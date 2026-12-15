@@ -27,10 +27,30 @@ import javax.swing.JComponent
 
 private val LOG = logger<CodeHeatmapEditor>()
 
-/** An experimental Code heatmap tab for a directory, a file, or a symbol, scoped like Deep topics. */
+/** What a Code heatmap tab shows: a picked directory, file, or symbol, or the files of a review's scope. */
+sealed interface CodeHeatmapSource {
+    val displayName: String
+
+    data class Target(
+        val target: DeepTopicsTarget,
+    ) : CodeHeatmapSource {
+        override val displayName get() = target.displayName
+    }
+
+    /** [key] names the review, so its tile reuses one tab; [files] are replaced each time the tile opens it. */
+    class ReviewFiles(
+        val key: String,
+        override val displayName: String,
+        @Volatile var files: List<CodeFile>,
+    ) : CodeHeatmapSource
+}
+
+/** An experimental Code heatmap tab for a directory, a file, a symbol, or a review's files. */
 class CodeHeatmapFile(
-    val target: DeepTopicsTarget,
-) : LightVirtualFile("Code Heatmap: ${target.displayName}") {
+    val source: CodeHeatmapSource,
+) : LightVirtualFile("Code Heatmap: ${source.displayName}") {
+    constructor(target: DeepTopicsTarget) : this(CodeHeatmapSource.Target(target))
+
     init {
         isWritable = false
         putUserData(FileEditorManagerKeys.FORBID_PREVIEW_TAB, true)
@@ -43,8 +63,24 @@ fun openCodeHeatmap(
     target: DeepTopicsTarget,
 ) {
     val manager = FileEditorManager.getInstance(project)
-    val existing = manager.openFiles.filterIsInstance<CodeHeatmapFile>().firstOrNull { it.target == target }
-    (existing ?: CodeHeatmapFile(target)).openInEditor(project)
+    val source = CodeHeatmapSource.Target(target)
+    val existing = manager.openFiles.filterIsInstance<CodeHeatmapFile>().firstOrNull { it.source == source }
+    (existing ?: CodeHeatmapFile(source)).openInEditor(project)
+    if (existing != null) manager.getEditors(existing).filterIsInstance<CodeHeatmapEditor>().forEach { it.reload() }
+}
+
+/** Opens the heatmap of a review's [files] in the tab named [displayName]; [key] tells the reviews apart. */
+fun openCodeHeatmapFiles(
+    project: Project,
+    key: String,
+    displayName: String,
+    files: List<CodeFile>,
+) {
+    val manager = FileEditorManager.getInstance(project)
+    val existing =
+        manager.openFiles.filterIsInstance<CodeHeatmapFile>().firstOrNull { (it.source as? CodeHeatmapSource.ReviewFiles)?.key == key }
+    (existing?.source as? CodeHeatmapSource.ReviewFiles)?.files = files
+    (existing ?: CodeHeatmapFile(CodeHeatmapSource.ReviewFiles(key, displayName, files))).openInEditor(project)
     if (existing != null) manager.getEditors(existing).filterIsInstance<CodeHeatmapEditor>().forEach { it.reload() }
 }
 
@@ -88,7 +124,13 @@ internal class CodeHeatmapEditor(
     }
 
     private fun loadTarget() {
-        val target = file.target
+        val source = file.source
+        if (source is CodeHeatmapSource.ReviewFiles) {
+            view.updateFiles(source.files, source.displayName)
+            loaded = true
+            return
+        }
+        val target = (source as CodeHeatmapSource.Target).target
         loadJob?.cancel()
         if (!loaded) view.setLoading("Loading ${target.displayName}…")
         loadJob =

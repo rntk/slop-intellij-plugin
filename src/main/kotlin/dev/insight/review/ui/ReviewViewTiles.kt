@@ -43,6 +43,7 @@ internal fun viewTileId(key: CanvasTabKey): String =
         CanvasTabKey.Semantic -> "view-metrics"
         CanvasTabKey.Moves -> "view-moves"
         CanvasTabKey.Walkthrough -> "view-walkthrough"
+        CanvasTabKey.Heatmap -> "view-heatmap"
         else ->
             "view-" +
                 key

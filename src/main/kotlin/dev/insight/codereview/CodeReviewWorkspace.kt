@@ -366,6 +366,11 @@ internal class CodeReviewWorkspace(
                 "Find error handling, conditions, loops, returns, resources, async and other constructs across files with line ranges",
             ) { errorHandlingStats() },
             ReviewViewOption(
+                CanvasTabKey.Heatmap,
+                "Heatmap",
+                "Describe what you look for and see which blocks of the files in scope match it",
+            ) { listOf(countStat(state.snapshot.files.size, "file")) },
+            ReviewViewOption(
                 CanvasTabKey.Wall,
                 ReviewVocabulary.CODE.wallName,
                 "Lay out the source of every file in scope as a movable block on one canvas",
@@ -411,6 +416,7 @@ internal class CodeReviewWorkspace(
             CanvasTabKey.Words -> openWords()
             CanvasTabKey.Semantic -> openSemantic()
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
+            CanvasTabKey.Heatmap -> openCodeHeatmapFiles(project, "code-review", "Code review", state.snapshot.files)
             else -> super.openView(key)
         }
     }

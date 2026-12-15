@@ -291,7 +291,8 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             listOf(ReviewTile(SOURCE_TILE, vocabulary.sourceTitle, vocabulary.sourceHint) { onOpenSource() }) +
                 views.map { option ->
                     ReviewTile(viewTileId(option.key), option.label, option.tooltip) {
-                        tileGrid.setSelected(viewTileId(option.key))
+                        // The heatmap opens as its own editor tab, so the selection stays on the page shown on the canvas.
+                        if (option.key != CanvasTabKey.Heatmap) tileGrid.setSelected(viewTileId(option.key))
                         openView(option.key)
                     }
                 } +
