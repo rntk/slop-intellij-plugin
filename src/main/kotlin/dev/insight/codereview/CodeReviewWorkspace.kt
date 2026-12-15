@@ -88,7 +88,6 @@ import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.ReviewChatScope
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTileStat
-import dev.insight.review.ui.ReviewViewCategory
 import dev.insight.review.ui.ReviewViewOption
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
@@ -188,10 +187,7 @@ internal class CodeReviewWorkspace(
     private val codeCards =
         CodeCanvasCards(
             open = { path -> openFile(path, null) },
-            removeWords = { key ->
-                state.hide(key)
-                renderCanvas()
-            },
+            removePage = ::removePage,
             chooseWordScope = ::chooseWordScope,
             openWallFile = { path, line -> openFile(path, line) },
             showAllFiles = { openCodeWall(state.snapshot.files, ALL_FILES) },
@@ -200,19 +196,11 @@ internal class CodeReviewWorkspace(
             reviewDestinations = { reviewDestinations() },
             contextSummaryActions = contextSummaryActions,
             wallLinks = CodeWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }, ::openCodeWall),
-            removeDeepTopics = { key ->
-                state.hide(key)
-                renderCanvas()
-            },
             onDeepTopicsChanged = ::scheduleTileRefresh,
             deepTopicsCompletion = complete?.let { c -> { c } },
             openDeepTopicsNode = { node -> showSourceBlock(node.path, node.lines) },
             metricActions =
                 CodeMetricCardActions(
-                    removeMetricPage = { page ->
-                        state.hide(page)
-                        renderCanvas()
-                    },
                     loadMetricTrend = ::loadMetricTrend,
                     openTrendCommit = ::openTrendCommit,
                 ),
@@ -288,7 +276,7 @@ internal class CodeReviewWorkspace(
                         },
                     summarize = { summarize() },
                     contextSummaryActions = contextSummaryActions,
-                    removeSummaries = ::closeSummaryPage,
+                    removeSummaries = ::removePage,
                     markReviewed = state::setReviewedPaths,
                     contextSummaries = summaryLauncher,
                     deleteOriginalSummaries = ::clearOriginalSummaries,
@@ -324,6 +312,7 @@ internal class CodeReviewWorkspace(
                 CanvasTabKey.Summaries,
                 "Summaries",
                 "Read the code as summaries, from the whole scope down to each file (/summaries)",
+                summarySubViews(),
             ) { summaryStats(state.summaries) },
             ReviewViewOption(
                 CanvasTabKey.Hierarchy,
@@ -338,12 +327,14 @@ internal class CodeReviewWorkspace(
             ReviewViewOption(
                 CanvasTabKey.Topics,
                 "Topics",
-                "Read the code grouped by topic, broad to specific, with each file's summary (/topics)",
+                ReviewVocabulary.CODE.topicsTooltip,
+                topicSubViews(),
             ) { topicStats(state.topics, "topic") },
             ReviewViewOption(
                 CanvasTabKey.DeepTopics,
                 "Deep topics",
                 "Group functions, methods, and types by topic using PSI structure",
+                deepTopicSubViews(),
             ) { codeCards.deepTopicsStats() },
             ReviewViewOption(
                 CanvasTabKey.Atoms,
@@ -353,7 +344,8 @@ internal class CodeReviewWorkspace(
             ReviewViewOption(
                 CanvasTabKey.Charts,
                 "Charts",
-                "Explore source lines, byte sizes and file counts by directory, or compare code structure on a radar",
+                ReviewVocabulary.CODE.chartsHint,
+                chartSubViews(),
             ),
             ReviewViewOption(
                 CanvasTabKey.ErrorHandling,
@@ -374,6 +366,7 @@ internal class CodeReviewWorkspace(
                 CanvasTabKey.Words,
                 "Words",
                 "Chart the most frequent words or source constructs in scope: larger ones occur more often",
+                CodeWordView.entries.map { view -> ReviewViewOption(view.page, view.label, view.hint) },
             ) {
                 // Only a count that matches the current files and scope; counting is left to the Words page.
                 wordsModel
@@ -385,6 +378,7 @@ internal class CodeReviewWorkspace(
                 CanvasTabKey.Metrics,
                 "Metrics",
                 "Count code metrics and function complexity for the current scope, and plot commit-range trends",
+                metricSubViews(),
             ) {
                 state.semantic.ready
                     ?.let { changes ->
@@ -404,16 +398,6 @@ internal class CodeReviewWorkspace(
         val skipped = skippedCount(snapshot)
         return listOfNotNull(countStat(snapshot.files.size, "file"), skipped.takeIf { it > 0 }?.let { countStat(it, "skipped", "skipped") })
     }
-
-    override fun viewCategories(): List<ReviewViewCategory> =
-        super.viewCategories() + listOf(
-            ReviewViewCategory(
-                key = CanvasTabKey.Words,
-                title = "Words",
-                hint = "Chart the most frequent words or source constructs in scope",
-                subViews = CodeWordView.entries.map { view -> ReviewViewOption(view.page, view.label, view.hint) },
-            ),
-        )
 
     override fun openView(key: CanvasTabKey) {
         when (key) {
@@ -752,7 +736,7 @@ internal class CodeReviewWorkspace(
         state.show(key)
         countWords()
         renderCanvas()
-        showCanvas { canvas.focusWords(key) }
+        showCanvas { canvas.focusCard(key) }
     }
 
     /** Counted from the current snapshot by code, so the metrics card needs no chat turn. */
@@ -760,7 +744,7 @@ internal class CodeReviewWorkspace(
         state.show(page)
         countSemantic()
         renderCanvas()
-        showCanvas { canvas.focusMetrics(page) }
+        showCanvas { canvas.focusCard(page) }
     }
 
     private fun countSemantic() {

@@ -56,7 +56,6 @@ internal data class CodeWallLinks(
 
 /** Optional metrics card actions supplied by [CodeReviewWorkspace]. */
 internal data class CodeMetricCardActions(
-    val removeMetricPage: (CanvasTabKey.MetricPage) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
     /** Opens the Context picker for the files and functions the metrics cover; null leaves the card without it. */
@@ -69,7 +68,8 @@ internal data class CodeMetricCardActions(
  */
 internal class CodeCanvasCards(
     private val open: (String) -> Unit,
-    private val removeWords: (CanvasTabKey.CodeWordPage) -> Unit = {},
+    /** Hides a page of this canvas and rebuilds it. */
+    private val removePage: (CanvasTabKey) -> Unit = {},
     /** Counts the words of one file or directory of the scope. */
     private val chooseWordScope: (WordScope) -> Unit = {},
     /** Opens a wall block's file in the editor, at the double-clicked line when there is one. */
@@ -85,14 +85,13 @@ internal class CodeCanvasCards(
     private val metricActions: CodeMetricCardActions = CodeMetricCardActions(),
 ) : CanvasExtension {
     private var wallLinks: CodeWallLinks? = null
-    private var removeDeepTopics: (CanvasTabKey.DeepTopicsPage) -> Unit = {}
     private var onDeepTopicsChanged: () -> Unit = {}
     private var deepTopicsCompletion: (suspend () -> CompletionFn?)? = null
     private var openDeepTopicsNode: ((SummaryNode) -> Unit)? = null
 
     internal constructor(
         open: (String) -> Unit,
-        removeWords: (CanvasTabKey.CodeWordPage) -> Unit,
+        removePage: (CanvasTabKey) -> Unit,
         chooseWordScope: (WordScope) -> Unit,
         openWallFile: (path: String, line: Int?) -> Unit,
         showAllFiles: () -> Unit,
@@ -101,14 +100,13 @@ internal class CodeCanvasCards(
         reviewDestinations: () -> Map<ReviewDestination, () -> Unit>,
         contextSummaryActions: ContextSummaryActions?,
         wallLinks: CodeWallLinks,
-        removeDeepTopics: (CanvasTabKey.DeepTopicsPage) -> Unit = {},
         onDeepTopicsChanged: () -> Unit = {},
         deepTopicsCompletion: (suspend () -> CompletionFn?)? = null,
         openDeepTopicsNode: ((SummaryNode) -> Unit)? = null,
         metricActions: CodeMetricCardActions = CodeMetricCardActions(),
     ) : this(
         open,
-        removeWords,
+        removePage,
         chooseWordScope,
         openWallFile,
         showAllFiles,
@@ -119,7 +117,6 @@ internal class CodeCanvasCards(
         metricActions,
     ) {
         this.wallLinks = wallLinks
-        this.removeDeepTopics = removeDeepTopics
         this.onDeepTopicsChanged = onDeepTopicsChanged
         this.deepTopicsCompletion = deepTopicsCompletion
         this.openDeepTopicsNode = openDeepTopicsNode
@@ -143,6 +140,7 @@ internal class CodeCanvasCards(
             actions =
                 project?.let { metricActions.copy(context = codeContextHost(it, reviewDestinations, contextSummaryActions)) }
                     ?: metricActions,
+            removePage = removePage,
             refresh = { refresh(it) },
         ).also { Disposer.register(this, it) }
 
@@ -170,7 +168,7 @@ internal class CodeCanvasCards(
                 // Relative paths resolve within the review's snapshot.
                 openAt = { path, _, line -> openWallFile(path, line) },
                 completion = { deepTopicsCompletion?.invoke() ?: configuredCompletion() },
-                onClose = { removeDeepTopics(it) },
+                onClose = removePage,
                 onChanged = { onDeepTopicsChanged() },
                 openOnCanvas = openDeepTopicsNode,
                 openOnWall = wallLinks?.openOnWall?.let { opener -> { files, title -> opener(files.filterIsInstance<CodeFile>(), title) } },
@@ -310,7 +308,7 @@ internal class CodeCanvasCards(
                         listOf(
                             InplaceButton(
                                 IconButton("Remove ${page.view.label}", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { removeWords(key) }
+                            ) { removePage(key) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         ),
                     ),

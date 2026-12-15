@@ -64,7 +64,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
                 { opened += it },
                 project,
                 openMovesOnWall = { wallScopes += it.map(ReviewFile::path) },
-                metricActions = MetricCardActions(removeMoves = { removed++ }),
+                metricActions = MetricCardActions(removePage = { if (it == CanvasTabKey.Moves) removed++ }),
             )
         val canvas = NoteCanvas({}, {}, extension = cards)
         try {

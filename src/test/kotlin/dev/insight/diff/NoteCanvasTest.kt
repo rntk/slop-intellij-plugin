@@ -131,7 +131,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 ),
                 CanvasState(notes = listOf(note)),
             )
-            canvas.focusWords(CanvasTabKey.WordChanges)
+            canvas.focusCard(CanvasTabKey.WordChanges)
             val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
 
             fun assertRetained() {
@@ -209,7 +209,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 ),
                 CanvasState(summaries = SummariesCard(summaries, false, true)),
             )
-            canvas.focusSummaries()
+            canvas.focusCard(CanvasTabKey.SummarySplit)
             layoutTree(canvas)
             val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
             val row = descendants(canvas).single { it.name == "summary:root" } as Container
@@ -1379,7 +1379,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 ),
             )
             assertEquals(listOf("Topics", "Grouping · Document"), (0 until canvas.tabs.tabCount).map(canvas.tabs::getTitleAt))
-            canvas.focusGrouping(CanvasTabKey.GroupingPage.DOCUMENT)
+            canvas.focusCard(CanvasTabKey.GroupingPage.DOCUMENT)
             layoutTree(canvas)
             val groupingPage = canvas.tabs.selectedComponent as Container
             assertTrue(

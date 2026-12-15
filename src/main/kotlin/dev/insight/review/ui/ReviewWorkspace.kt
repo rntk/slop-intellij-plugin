@@ -228,6 +228,8 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             is CanvasTabKey.ChartPage -> openCharts(key)
             CanvasTabKey.ErrorHandling -> openErrorHandling()
             CanvasTabKey.ReportViewer -> openReportViewer()
+            is CanvasTabKey.CategoryKey ->
+                logger<ReviewWorkspace<*, *>>().error("Review view category $key has no subviews; declare them on its ReviewViewOption")
             else -> {}
         }
     }
@@ -247,15 +249,8 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         add(ReviewDestination.SUMMARIES, CanvasTabKey.Summaries)
         add(ReviewDestination.HIERARCHY, CanvasTabKey.Hierarchy)
         add(ReviewDestination.DOCUMENT, CanvasTabKey.Document)
-        val subViews =
-            mapOf(
-                ReviewDestination.OUTLINE to CanvasTabKey.SummaryOutline,
-                ReviewDestination.EXPLORER to CanvasTabKey.SummaryExplorer,
-                ReviewDestination.SPLIT to CanvasTabKey.SummarySplit,
-                ReviewDestination.TREE to CanvasTabKey.SummaryTree,
-            ) + if (vocabulary == ReviewVocabulary.DIFF) mapOf(ReviewDestination.DIFF to CanvasTabKey.SummaryDiff) else emptyMap()
         if (CanvasTabKey.Summaries in available) {
-            subViews.forEach { (destination, key) ->
+            summaryDestinations().forEach { (destination, key) ->
                 destinations[destination] = { if (!disposed && !state.refreshing) openSummaryPage(key) }
             }
         }
@@ -286,133 +281,85 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     /** Built on first use, after the subclass has initialized what [viewOptions] reads. */
     private val views: List<ReviewViewOption> by lazy { viewOptions() }
 
-    /** Subviews offered inside the Summaries category page. */
+    /** Subviews of the Summaries category; the Diff review adds its Diff page. */
     protected open fun summarySubViews(): List<ReviewViewOption> =
-        buildList {
-            add(
-                ReviewViewOption(
-                    CanvasTabKey.SummarySplit,
-                    "Split",
-                    "The file tree beside aligned summaries; hover a row to match it with its summary",
-                ),
-            )
-            add(
-                ReviewViewOption(
-                    CanvasTabKey.SummaryOutline,
-                    "Outline",
-                    vocabulary.summariesOutlineTooltip,
-                ),
-            )
-            add(
-                ReviewViewOption(
-                    CanvasTabKey.SummaryExplorer,
-                    "Explorer",
-                    "Browse one level of summaries at a time, with Back and breadcrumbs",
-                ),
-            )
-            add(
-                ReviewViewOption(
-                    CanvasTabKey.SummaryTree,
-                    "Tree",
-                    "Follow linked summary parts from left to right; fold branches and unfold file diffs",
-                ),
-            )
-            if (vocabulary == ReviewVocabulary.DIFF) {
-                add(
-                    ReviewViewOption(
-                        CanvasTabKey.SummaryDiff,
-                        "Diff",
-                        "The selected file, or every file in the selected folder, rendered in full height beside a navigable file tree",
-                    ),
-                )
-            }
+        listOf(
+            ReviewViewOption(
+                CanvasTabKey.SummarySplit,
+                "Split",
+                "The file tree beside aligned summaries; hover a row to match it with its summary",
+            ),
+            ReviewViewOption(
+                CanvasTabKey.SummaryOutline,
+                "Outline",
+                vocabulary.summariesOutlineTooltip,
+            ),
+            ReviewViewOption(
+                CanvasTabKey.SummaryExplorer,
+                "Explorer",
+                "Browse one level of summaries at a time, with Back and breadcrumbs",
+            ),
+            ReviewViewOption(
+                CanvasTabKey.SummaryTree,
+                "Tree",
+                "Follow linked summary parts from left to right; fold branches and unfold file diffs",
+            ),
+        )
+
+    /** The summary pages the destinations open, in order; the Diff review adds its Diff page. */
+    protected open fun summaryDestinations(): Map<ReviewDestination, CanvasTabKey.SummaryPage> =
+        mapOf(
+            ReviewDestination.OUTLINE to CanvasTabKey.SummaryOutline,
+            ReviewDestination.EXPLORER to CanvasTabKey.SummaryExplorer,
+            ReviewDestination.SPLIT to CanvasTabKey.SummarySplit,
+            ReviewDestination.TREE to CanvasTabKey.SummaryTree,
+        )
+
+    /** Subviews of the Topics category. */
+    protected fun topicSubViews(): List<ReviewViewOption> =
+        CanvasTabKey.TopicPage.entries.map { page ->
+            val hint =
+                when (page) {
+                    CanvasTabKey.TopicPage.HIERARCHY -> "Read topics from broad to specific with each file's summary"
+                    CanvasTabKey.TopicPage.TREE -> "Expand topics and subtopics to see their summaries and files"
+                    CanvasTabKey.TopicPage.RADAR -> "Compare how many ${vocabulary.radarLines} each topic contains"
+                    CanvasTabKey.TopicPage.DOCUMENT -> "Read files in topic order alongside their summaries"
+                }
+            ReviewViewOption(page, page.mode.label, hint)
         }
 
-    /** Subviews offered inside the Charts category page. */
-    protected open fun chartSubViews(): List<ReviewViewOption> =
+    /** Subviews of the Deep topics category. */
+    protected fun deepTopicSubViews(): List<ReviewViewOption> =
+        CanvasTabKey.DeepTopicsPage.entries.map { page ->
+            val hint =
+                when (page) {
+                    CanvasTabKey.DeepTopicsPage.HIERARCHY -> "Read topics from broad to specific with each symbol’s summary"
+                    CanvasTabKey.DeepTopicsPage.TREE -> "Expand topics and subtopics to explore their symbols"
+                    CanvasTabKey.DeepTopicsPage.RADAR -> "Compare how many source lines each topic contains"
+                    CanvasTabKey.DeepTopicsPage.DOCUMENT -> "Read source files with annotations beside their declarations"
+                }
+            ReviewViewOption(page, page.mode.label, hint)
+        }
+
+    /** Subviews of the Charts category. */
+    protected fun chartSubViews(): List<ReviewViewOption> =
         ChartType.entries.map { type ->
             ReviewViewOption(type.toTabKey(), type.label(vocabulary == ReviewVocabulary.DIFF), type.hint(vocabulary == ReviewVocabulary.DIFF))
         }
 
-    /** Second-level view categories whose hub tiles open a [ReviewCategoryScreen] of subview tiles. */
-    protected open fun viewCategories(): List<ReviewViewCategory> =
-        listOf(
-            ReviewViewCategory(
-                key = CanvasTabKey.Summaries,
-                title = "Summaries",
-                hint = vocabulary.summariesTooltip,
-                subViews = summarySubViews(),
-            ),
-            ReviewViewCategory(
-                key = CanvasTabKey.Topics,
-                title = "Topics",
-                hint = vocabulary.topicsTooltip,
-                subViews =
-                    CanvasTabKey.TopicPage.entries.map { page ->
-                        val hint =
-                            when (page) {
-                                CanvasTabKey.TopicPage.HIERARCHY -> "Read topics from broad to specific with each file's summary"
-                                CanvasTabKey.TopicPage.TREE -> "Expand topics and subtopics to see their summaries and files"
-                                CanvasTabKey.TopicPage.RADAR -> "Compare how many ${vocabulary.radarLines} each topic contains"
-                                CanvasTabKey.TopicPage.DOCUMENT -> "Read files in topic order alongside their summaries"
-                            }
-                        ReviewViewOption(page, page.label, hint)
-                    },
-            ),
-            ReviewViewCategory(
-                key = CanvasTabKey.DeepTopics,
-                title = "Deep topics",
-                hint = "Explore functions, methods, and types grouped by topic",
-                subViews =
-                    CanvasTabKey.DeepTopicsPage.entries.map { page ->
-                        val hint =
-                            when (page) {
-                                CanvasTabKey.DeepTopicsPage.HIERARCHY -> "Read topics from broad to specific with each symbol’s summary"
-                                CanvasTabKey.DeepTopicsPage.TREE -> "Expand topics and subtopics to explore their symbols"
-                                CanvasTabKey.DeepTopicsPage.RADAR -> "Compare how many source lines each topic contains"
-                                CanvasTabKey.DeepTopicsPage.DOCUMENT -> "Read source files with annotations beside their declarations"
-                            }
-                        ReviewViewOption(page, page.mode.label, hint)
-                    },
-            ),
-            ReviewViewCategory(
-                key = CanvasTabKey.Charts,
-                title = "Charts",
-                hint =
-                    if (vocabulary == ReviewVocabulary.DIFF) {
-                        "Explore added or removed lines by directory and file, inspect the change as a tree, walk through it as circles, or compare it on a radar"
-                    } else {
-                        "Explore source lines, byte sizes and file counts by directory, inspect the project as a tree, walk through it as circles, or compare code structure on a radar"
-                    },
-                subViews = chartSubViews(),
-            ),
-            ReviewViewCategory(
-                key = CanvasTabKey.Metrics,
-                title = "Metrics",
-                hint = "Explore structural metrics, function complexity, and trends across Git commits",
-                subViews =
-                    CanvasTabKey.MetricPage.entries.map { page ->
-                        val hint =
-                            when (page) {
-                                CanvasTabKey.MetricPage.METRICS ->
-                                    if (vocabulary == ReviewVocabulary.DIFF) {
-                                        "Compare metric totals before and after the change"
-                                    } else {
-                                        "See metric totals for the files in scope"
-                                    }
-                                CanvasTabKey.MetricPage.COMPLEXITY ->
-                                    if (vocabulary == ReviewVocabulary.DIFF) {
-                                        "Compare each function's complexity before and after the change"
-                                    } else {
-                                        "Rank functions in scope by complexity"
-                                    }
-                                CanvasTabKey.MetricPage.TREND -> "Plot how a metric changes across a Git commit range"
-                            }
-                        ReviewViewOption(page, page.label, hint)
-                    },
-            ),
-        )
+    /** Subviews of the Metrics category. */
+    protected fun metricSubViews(): List<ReviewViewOption> =
+        CanvasTabKey.MetricPage.entries.map { page ->
+            val hint =
+                when (page) {
+                    CanvasTabKey.MetricPage.METRICS -> vocabulary.metricsTotalsHint
+                    CanvasTabKey.MetricPage.COMPLEXITY -> vocabulary.metricsComplexityHint
+                    CanvasTabKey.MetricPage.TREND -> "Plot how a metric changes across a Git commit range"
+                }
+            ReviewViewOption(page, page.label, hint)
+        }
 
+    /** Whether the view tiles open, and why not (null while they do); the one place the reason is dropped when enabled. */
     private fun tileAvailability(): Pair<Boolean, String?> {
         val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
         val reason = if (state.refreshing) "Loading the files; the views open once they are loaded" else vocabulary.noFiles
@@ -429,17 +376,11 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             selectedCanvasKey = { canvas.selectedKey },
             onOpenView = ::openView,
             onSelectCategory = { key -> tileGrid.setSelected(viewTileId(key)) },
-            categoriesProvider = ::viewCategories,
+            viewsProvider = { views },
         )
 
-    /** Returns the [ReviewCategoryScreen] for a category [key] registered by [viewCategories]. */
+    /** Returns the [ReviewCategoryScreen] for a category [key] among the [viewOptions]. */
     internal fun categoryScreen(key: CanvasTabKey): ReviewCategoryScreen = categories.screen(key)
-
-    /** The category page opened by the Summaries hub tile, showing tiles for each Summaries subview. */
-    internal val summariesCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Summaries)
-
-    /** The category page opened by the Charts hub tile, showing tiles for each chart. */
-    internal val chartsCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Charts)
 
     /** The source tile, a tile per view, and the chat tile; the selected one follows the view page shown in the editor. */
     val tileGrid: ReviewTileGrid by lazy {
@@ -849,21 +790,17 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         }.also { if (it == null) runningPipeline = null }
     }
 
-    /** Opens the Summaries category page showing tiles for each Summaries subview. */
-    fun openSummariesCategory(focus: Boolean = true) {
-        categories.open(CanvasTabKey.Summaries, focus)
-    }
-
     /** Puts the summaries card on the canvas and shows it; the summaries are generated from the card or a [schedule]. */
     fun openSummaries() = openSummaryPage(CanvasTabKey.SummarySplit)
 
     private fun openSummaryPage(key: CanvasTabKey.SummaryPage) {
         state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusSummaries(key) }
+        showCanvas { canvas.focusCard(key) }
     }
 
-    protected fun closeSummaryPage(key: CanvasTabKey.SummaryPage) {
+    /** Hides the canvas page [key] and rebuilds the canvas. */
+    protected fun removePage(key: CanvasTabKey) {
         state.hide(key)
         renderCanvas()
     }
@@ -880,16 +817,11 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         return true
     }
 
-    /** Opens the Charts category page showing tiles for each chart. */
-    fun openChartsCategory(focus: Boolean = true) {
-        categories.open(CanvasTabKey.Charts, focus)
-    }
-
     /** Puts the chart page [key] on the canvas and shows it; its charts are computed from the files in scope, not generated. */
     fun openCharts(key: CanvasTabKey.ChartPage = CanvasTabKey.ChartLines) {
         state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusCharts(key) }
+        showCanvas { canvas.focusCard(key) }
     }
 
     /** Puts the Report viewer page on the canvas and shows it. */
@@ -976,19 +908,19 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     fun openTopics(key: CanvasTabKey.TopicPage = CanvasTabKey.TopicPage.HIERARCHY) {
         state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusTopics(key) }
+        showCanvas { canvas.focusCard(key) }
     }
 
     fun openDeepTopics(key: CanvasTabKey.DeepTopicsPage = CanvasTabKey.DeepTopicsPage.HIERARCHY) {
         state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusDeepTopics(key) }
+        showCanvas { canvas.focusCard(key) }
     }
 
     private fun openGrouping(key: CanvasTabKey.GroupingPage) {
         state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusGrouping(key) }
+        showCanvas { canvas.focusCard(key) }
     }
 
     protected abstract fun createAtomsMode(): AtomsMode<S>

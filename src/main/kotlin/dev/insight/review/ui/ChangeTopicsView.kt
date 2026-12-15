@@ -24,6 +24,7 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
+import dev.insight.review.TopicMode
 import dev.insight.review.TopicNode
 import dev.insight.review.TopicOutline
 import dev.insight.review.TopicRailSummaries
@@ -60,7 +61,7 @@ internal data class TopicsCard(
  * radar compares how many lines the topics at the picked level hold; the tree reads each topic and its summary left to right,
  * unfolding to its subtopics and files.
  */
-internal typealias ChangeTopicsMode = CanvasTabKey.TopicPage
+internal typealias ChangeTopicsMode = TopicMode
 
 /** What the shown outline was filtered for: the card, both trimmed queries, and the unviewed filter. */
 private data class OutlineFilter(

@@ -97,7 +97,6 @@ import dev.insight.review.ui.ReviewCategoryScreen
 import dev.insight.review.ui.ReviewChatScope
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTileStat
-import dev.insight.review.ui.ReviewViewCategory
 import dev.insight.review.ui.ReviewViewOption
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
@@ -222,21 +221,10 @@ internal class DiffReviewWorkspace(
             openMovesOnWall = { files -> openDiffsWall(files, "Moved code") },
             metricActions =
                 MetricCardActions(
-                    removeWords = { key ->
-                        state.hide(key)
-                        renderCanvas()
-                    },
-                    removeMetricPage = { page ->
-                        state.hide(page)
-                        renderCanvas()
-                    },
+                    removePage = ::removePage,
                     chooseWordScope = ::chooseWordScope,
                     loadMetricTrend = ::loadMetricTrend,
                     openTrendCommit = ::openTrendCommit,
-                    removeMoves = {
-                        state.hide(CanvasTabKey.Moves)
-                        renderCanvas()
-                    },
                 ),
             openWallDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
             showAllChanges = { openDiffsWall(state.snapshot.files, ALL_CHANGES) },
@@ -249,10 +237,6 @@ internal class DiffReviewWorkspace(
             wallLinks = DiffWallLinks(scope, { state.snapshot.files }, { state.summaries.tree }),
             deepTopicsActions =
                 DiffDeepTopicsActions(
-                    remove = { key ->
-                        state.hide(key)
-                        renderCanvas()
-                    },
                     onChanged = ::scheduleTileRefresh,
                     completion = complete?.let { c -> { c } },
                 ),
@@ -320,7 +304,7 @@ internal class DiffReviewWorkspace(
                         },
                     summarize = { summarize() },
                     contextSummaryActions = contextSummaryActions,
-                    removeSummaries = ::closeSummaryPage,
+                    removeSummaries = ::removePage,
                     markReviewed = state::setReviewedPaths,
                     contextSummaries = summaryLauncher,
                     deleteOriginalSummaries = ::clearOriginalSummaries,
@@ -379,6 +363,7 @@ internal class DiffReviewWorkspace(
                 CanvasTabKey.Summaries,
                 "Summaries",
                 "Read the change as summaries, from the whole change down to each file (/summaries)",
+                summarySubViews(),
             ) { summaryStats(state.summaries) },
             ReviewViewOption(
                 CanvasTabKey.Hierarchy,
@@ -393,17 +378,20 @@ internal class DiffReviewWorkspace(
             ReviewViewOption(
                 CanvasTabKey.Topics,
                 "Topics",
-                "Read the change grouped by topic, broad to specific, with each file's summary (/topics)",
+                ReviewVocabulary.DIFF.topicsTooltip,
+                topicSubViews(),
             ) { topicStats(state.topics, "topic") },
             ReviewViewOption(
                 CanvasTabKey.DeepTopics,
                 "Deep topics",
                 "Group functions, methods, and types of the changed files by topic using PSI structure",
+                deepTopicSubViews(),
             ) { diffCards.deepTopicsStats() },
             ReviewViewOption(
                 CanvasTabKey.Grouping,
                 "Grouping",
-                "Read the change grouped by shared change cause and affected code (/grouping)",
+                ReviewVocabulary.DIFF.groupingTooltip,
+                groupingSubViews(),
             ) { topicStats(state.grouping, "group") },
             ReviewViewOption(
                 CanvasTabKey.Atoms,
@@ -413,7 +401,8 @@ internal class DiffReviewWorkspace(
             ReviewViewOption(
                 CanvasTabKey.Charts,
                 "Charts",
-                "Explore added or removed lines by directory and file, or compare changes on a radar",
+                ReviewVocabulary.DIFF.chartsHint,
+                chartSubViews(),
             ),
             ReviewViewOption(
                 CanvasTabKey.ErrorHandling,
@@ -434,11 +423,13 @@ internal class DiffReviewWorkspace(
                 CanvasTabKey.Words,
                 "Words",
                 "Explore added and removed words and source constructs, line counts, and vocabulary balance",
+                DiffWordView.entries.map { view -> ReviewViewOption(view.toTabKey(), view.label, view.hint) },
             ) { lineStats() },
             ReviewViewOption(
                 CanvasTabKey.Metrics,
                 "Metrics",
                 "Count code metrics from both sides of every changed file, function complexity, and commit-range trends",
+                metricSubViews(),
             ) {
                 state.semantic.ready
                     ?.let { listOf(countStat(it.declarations.size, "function counted", "functions counted")) }
@@ -465,34 +456,30 @@ internal class DiffReviewWorkspace(
 
     override fun sourceStats(): List<ReviewTileStat> = diffSourceStats(state.snapshot.files)
 
-    /** The category page opened by the Words hub tile, showing tiles for Word changes, Diff overview, and Constructs. */
-    internal val wordsCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Words)
+    /** The Summaries subviews with the Diff page, which renders whole files and exists only in the Diff review. */
+    override fun summarySubViews(): List<ReviewViewOption> =
+        super.summarySubViews() +
+            ReviewViewOption(
+                CanvasTabKey.SummaryDiff,
+                "Diff",
+                "The selected file, or every file in the selected folder, rendered in full height beside a navigable file tree",
+            )
 
-    override fun viewCategories(): List<ReviewViewCategory> =
-        super.viewCategories() + listOf(
-            ReviewViewCategory(
-                key = CanvasTabKey.Grouping,
-                title = "Grouping",
-                hint = ReviewVocabulary.DIFF.groupingTooltip,
-                subViews =
-                    CanvasTabKey.GroupingPage.entries.map { page ->
-                        val hint =
-                            when (page) {
-                                CanvasTabKey.GroupingPage.HIERARCHY -> "Read groups from broad to specific with each file's summary"
-                                CanvasTabKey.GroupingPage.TREE -> "Expand groups and subgroups to see their summaries and files"
-                                CanvasTabKey.GroupingPage.RADAR -> "Compare how many changed lines each group contains"
-                                CanvasTabKey.GroupingPage.DOCUMENT -> "Read files in group order alongside their summaries"
-                            }
-                        ReviewViewOption(page, page.mode.label, hint)
-                    },
-            ),
-            ReviewViewCategory(
-                key = CanvasTabKey.Words,
-                title = "Words",
-                hint = "Explore added and removed words and source constructs, line counts, and vocabulary balance",
-                subViews = DiffWordView.entries.map { view -> ReviewViewOption(view.toTabKey(), view.label, view.hint) },
-            ),
-        )
+    override fun summaryDestinations(): Map<ReviewDestination, CanvasTabKey.SummaryPage> =
+        super.summaryDestinations() + (ReviewDestination.DIFF to CanvasTabKey.SummaryDiff)
+
+    /** Subviews of the Grouping category. */
+    private fun groupingSubViews(): List<ReviewViewOption> =
+        CanvasTabKey.GroupingPage.entries.map { page ->
+            val hint =
+                when (page) {
+                    CanvasTabKey.GroupingPage.HIERARCHY -> "Read groups from broad to specific with each file's summary"
+                    CanvasTabKey.GroupingPage.TREE -> "Expand groups and subgroups to see their summaries and files"
+                    CanvasTabKey.GroupingPage.RADAR -> "Compare how many changed lines each group contains"
+                    CanvasTabKey.GroupingPage.DOCUMENT -> "Read files in group order alongside their summaries"
+                }
+            ReviewViewOption(page, page.mode.label, hint)
+        }
 
     override fun openView(key: CanvasTabKey) {
         when (key) {
@@ -862,7 +849,7 @@ internal class DiffReviewWorkspace(
     fun openWords(key: CanvasTabKey.DiffWordPage = CanvasTabKey.WordChanges) {
         state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusWords(key) }
+        showCanvas { canvas.focusCard(key) }
     }
 
     internal fun chooseWordScope(scope: WordScope) {
@@ -884,7 +871,7 @@ internal class DiffReviewWorkspace(
     private fun openMetrics(page: CanvasTabKey.MetricPage) {
         state.show(page)
         renderCanvas()
-        showCanvas { canvas.focusMetrics(page) }
+        showCanvas { canvas.focusCard(page) }
     }
 
     /** Matched from the snapshot patches by code, so the chart needs no chat turn. */

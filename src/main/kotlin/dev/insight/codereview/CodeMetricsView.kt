@@ -528,6 +528,7 @@ internal class CodeComplexityChart(
 internal class CodeMetricsCard(
     private val openFile: (path: String, line: Int?) -> Unit,
     private val actions: CodeMetricCardActions,
+    private val removePage: (CanvasTabKey) -> Unit,
     private val refresh: (CanvasTabKey.MetricPage) -> Unit,
 ) : Disposable {
     private var semanticMetric = Metric.CYCLOMATIC
@@ -619,7 +620,7 @@ internal class CodeMetricsCard(
                         add(
                             InplaceButton(
                                 IconButton("Close ${page.label} page", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removeMetricPage(page) }
+                            ) { removePage(page) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         )
                     },

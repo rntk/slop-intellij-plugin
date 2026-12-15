@@ -137,7 +137,7 @@ class SemanticChangesViewTest {
             click(Metric.CODE_LINES)
             assertEquals(listOf(listOf("a.kt", "b.kt")), directories)
 
-            canvas.focusMetrics(CanvasTabKey.MetricPage.COMPLEXITY)
+            canvas.focusCard(CanvasTabKey.MetricPage.COMPLEXITY)
             assertTrue(descendants(canvas.tabs.selectedComponent as Container).none { it is SemanticMetricsTable })
             assertEquals(Metric.CYCLOMATIC, descendants(canvas).filterIsInstance<SemanticComplexityChart>().single().metric)
             @Suppress("UNCHECKED_CAST")

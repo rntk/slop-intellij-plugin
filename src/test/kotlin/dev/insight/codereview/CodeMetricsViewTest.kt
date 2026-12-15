@@ -204,7 +204,7 @@ class CodeMetricsViewTest {
             cards.metricPages = CanvasTabKey.MetricPage.entries.toSet()
             canvas.showNotes(dev.insight.review.ui.CanvasState(emptyList()))
             assertEquals(CanvasTabKey.MetricPage.entries.toSet(), canvas.pageKeys)
-            canvas.focusMetrics(CanvasTabKey.MetricPage.TREND)
+            canvas.focusCard(CanvasTabKey.MetricPage.TREND)
             assertEquals(
                 "Enter a Git commit range such as HEAD~10..HEAD or HEAD~10..main and click Analyze.",
                 descendants(canvas).filterIsInstance<JLabel>().single { it.name == "trend-idle" }.text,
@@ -289,7 +289,7 @@ class CodeMetricsViewTest {
             assertEquals(Metric.CODE_LINES, descendants(canvas).filterIsInstance<MetricTrendChart>().single().metric)
 
             // Open Complexity and verify the ranked chart and metric selector.
-            canvas.focusMetrics(CanvasTabKey.MetricPage.COMPLEXITY)
+            canvas.focusCard(CanvasTabKey.MetricPage.COMPLEXITY)
             val complexityPage = canvas.tabs.selectedComponent as Container
             assertEquals("1 file skipped", descendants(complexityPage).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text)
             val complexity = descendants(canvas).filterIsInstance<CodeComplexityChart>().single()
@@ -309,7 +309,7 @@ class CodeMetricsViewTest {
             )
 
             // Switch back to Metrics and click a single-file metric (TODOS -> src/b.kt).
-            canvas.focusMetrics(CanvasTabKey.MetricPage.METRICS)
+            canvas.focusCard(CanvasTabKey.MetricPage.METRICS)
             val table = descendants(canvas).filterIsInstance<CodeMetricsTable>().single()
             val todosBounds = table.rowBounds(table.rows().indexOfFirst { it.metric == Metric.TODOS })
             table.dispatchEvent(

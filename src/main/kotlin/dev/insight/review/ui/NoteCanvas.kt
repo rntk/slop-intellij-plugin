@@ -139,7 +139,8 @@ internal class NoteCanvas(
 
     private fun topicsBuilder(key: CanvasTabKey): TopicsCanvasCard =
         topicsBuilders.getOrPut(key) {
-            val page = key as? CanvasTabKey.TopicViewPage
+            // Deep topics pages are removed by the per-flow cards, never through [onRemoveTopicView].
+            val page = (key as? CanvasTabKey.TopicViewPage)?.takeUnless { it is CanvasTabKey.DeepTopicsPage }
             val grouped = key is CanvasTabKey.GroupingPage
             val actions = if (grouped) groupingActions else topicActions
             val closeText = if (page == null) "Remove change topics" else "Close ${tabTitle(page)}"
@@ -506,24 +507,8 @@ internal class NoteCanvas(
         focusCard(diffCardKey(path))
     }
 
-    internal fun focusTopics(key: CanvasTabKey.TopicPage) {
-        focusCard(key)
-    }
-
-    internal fun focusGrouping(key: CanvasTabKey.GroupingPage) {
-        focusCard(key)
-    }
-
     internal fun focusAtoms() {
         focusCard(CanvasTabKey.Atoms)
-    }
-
-    internal fun focusDeepTopics(key: CanvasTabKey.DeepTopicsPage) {
-        focusCard(key)
-    }
-
-    internal fun focusCharts(key: CanvasTabKey.ChartPage = CanvasTabKey.ChartLines) {
-        focusCard(key)
     }
 
     internal fun focusErrorHandling() {
@@ -532,14 +517,6 @@ internal class NoteCanvas(
 
     internal fun focusReportViewer() {
         focusCard(CanvasTabKey.ReportViewer)
-    }
-
-    internal fun focusWords(key: CanvasTabKey = CanvasTabKey.Words) {
-        focusCard(key)
-    }
-
-    internal fun focusMetrics(page: CanvasTabKey.MetricPage) {
-        focusCard(page)
     }
 
     internal fun focusMoves() {
@@ -563,22 +540,19 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.FileView)
     }
 
-    internal fun focusSummaries(key: CanvasTabKey.SummaryPage = CanvasTabKey.SummarySplit) {
-        focusCard(key)
-    }
-
     /** Selects the summaries in the Tree view and unfolds the route to the file at [path]. */
     internal fun showSummariesInTree(path: String) {
         summariesCardBuilder.showInTree(path)
-        focusSummaries(CanvasTabKey.SummaryTree)
+        focusCard(CanvasTabKey.SummaryTree)
     }
 
     internal fun showSummariesMode(mode: dev.insight.review.ReviewSummariesMode) {
         summariesCardBuilder.showMode(mode)
-        focusSummaries(CanvasTabKey.SummarySplit)
+        focusCard(CanvasTabKey.SummarySplit)
     }
 
-    private fun focusCard(key: CanvasTabKey) {
+    /** Selects the tab for [key] and highlights it. */
+    internal fun focusCard(key: CanvasTabKey) {
         val page = pages[key] ?: return
         tabs.selectedComponent = page
         flushDirtyCard(key)
@@ -597,21 +571,18 @@ internal class NoteCanvas(
 
     private fun tabTitle(key: CanvasTabKey): String =
         extension?.title(key) ?: when (key) {
-            CanvasTabKey.Topics -> "Topics"
-            is CanvasTabKey.TopicPage -> "Topics · ${key.label}"
-            CanvasTabKey.DeepTopics -> "Deep topics"
+            // Category keys open a screen, not a tab; only the Topics fallback card is titled, by its name.
+            is CanvasTabKey.CategoryKey -> key.toString()
+            is CanvasTabKey.TopicPage -> "Topics · ${key.mode.label}"
             is CanvasTabKey.DeepTopicsPage -> "Deep topics · ${key.mode.label}"
             CanvasTabKey.Atoms -> "Atoms"
-            CanvasTabKey.Grouping -> "Grouping"
             is CanvasTabKey.GroupingPage -> "Grouping · ${key.mode.label}"
-            CanvasTabKey.Summaries -> "Summaries"
             is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
-            CanvasTabKey.Charts -> "Charts"
             is CanvasTabKey.ChartPage -> key.toChartType().label(vocabulary == ReviewVocabulary.DIFF)
             CanvasTabKey.ErrorHandling -> "Constructs"
             CanvasTabKey.ReportViewer -> "Report viewer"
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
-            CanvasTabKey.Words, CanvasTabKey.Metrics, CanvasTabKey.Moves -> key.toString()
+            CanvasTabKey.Moves -> key.toString()
             is CanvasTabKey.MetricPage -> key.title
             is CanvasTabKey.CodeWordPage -> key.label
             CanvasTabKey.WordChanges -> "Word changes"
@@ -1057,7 +1028,6 @@ internal class NoteCanvas(
         val card =
             when (key) {
                 is CanvasTabKey.DeepTopicsPage,
-                CanvasTabKey.Words,
                 is CanvasTabKey.DiffWordPage,
                 is CanvasTabKey.CodeWordPage,
                 is CanvasTabKey.MetricPage,
@@ -1067,6 +1037,7 @@ internal class NoteCanvas(
                 ->
                     extension?.card(key, snapshotCards)
                 CanvasTabKey.Atoms -> atoms?.let(atomsPage::card)
+                // A topics card without pages shows under the Topics key itself.
                 CanvasTabKey.Topics, is CanvasTabKey.TopicPage -> topics?.let { topicViewCard(key, it) }
                 is CanvasTabKey.GroupingPage -> grouping?.let { topicViewCard(key, it) }
                 is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> null
@@ -1074,13 +1045,7 @@ internal class NoteCanvas(
                 CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
-                CanvasTabKey.Summaries,
-                CanvasTabKey.Charts,
-                CanvasTabKey.Metrics,
-                CanvasTabKey.Grouping,
-                CanvasTabKey.DeepTopics,
-                CanvasTabKey.Heatmap,
-                -> null
+                is CanvasTabKey.CategoryKey, CanvasTabKey.Heatmap -> null
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)

@@ -190,7 +190,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("Hierarchy", "Tree", "Radar", "Document"), category.tileGrid.tiles.map { it.title })
             for (page in CanvasTabKey.TopicPage.entries) {
                 category.tileGrid.click(viewTileId(page))
-                val file = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics · ${page.label}") }
+                val file = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics · ${page.mode.label}") }
                 val editor = manager.getEditors(file).single()
                 assertSame(tab.canvas.editorPage(page), editor.preferredFocusedComponent)
                 val presentation =
@@ -324,7 +324,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertFalse(tab.session.busy)
 
             // Focusing a page from the canvas selects its tile without running its open action.
-            tab.canvas.focusWords(CanvasTabKey.WordChanges)
+            tab.canvas.focusCard(CanvasTabKey.WordChanges)
             assertEquals("Words", shownView(tab))
 
             // A tile reopens the page of its view once its editor tab is closed.
@@ -2064,11 +2064,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.state.summarize(tab.state.revision, tab.state.summaries.tree.nodes.associate { it.id to "Summary" })
 
             chooseView(tab, "Summaries")
-            assertTrue(manager.isFileOpen(tab.summariesCategory.file))
-            assertEquals("Diff Review: Summaries", tab.summariesCategory.file.name)
+            assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Summaries).file))
+            assertEquals("Diff Review: Summaries", tab.categoryScreen(CanvasTabKey.Summaries).file.name)
             assertEquals(
                 listOf("Split", "Outline", "Explorer", "Tree", "Diff"),
-                tab.summariesCategory.tileGrid.tiles.map { it.title },
+                tab.categoryScreen(CanvasTabKey.Summaries).tileGrid.tiles.map { it.title },
             )
 
             for ((title, key) in listOf(
@@ -2078,7 +2078,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 "Tree" to CanvasTabKey.SummaryTree,
                 "Diff" to CanvasTabKey.SummaryDiff,
             )) {
-                tab.summariesCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                tab.categoryScreen(CanvasTabKey.Summaries).tileGrid.click(dev.insight.review.ui.viewTileId(key))
                 assertTrue(tab.state.isShown(key))
                 assertEquals(key, tab.canvas.selectedKey)
                 val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Diff Review: $title" }
@@ -2145,11 +2145,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(listOf(file("a.kt")), emptyList()))
 
             chooseView(tab, "Words")
-            assertTrue(manager.isFileOpen(tab.wordsCategory.file))
-            assertEquals("Diff Review: Words", tab.wordsCategory.file.name)
+            assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Words).file))
+            assertEquals("Diff Review: Words", tab.categoryScreen(CanvasTabKey.Words).file.name)
             assertEquals(
                 listOf("Word changes", "Diff overview", "Constructs"),
-                tab.wordsCategory.tileGrid.tiles.map { it.title },
+                tab.categoryScreen(CanvasTabKey.Words).tileGrid.tiles.map { it.title },
             )
 
             for ((title, key) in listOf(
@@ -2157,7 +2157,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 "Diff overview" to CanvasTabKey.DiffOverview,
                 "Constructs" to CanvasTabKey.WordConstructs,
             )) {
-                tab.wordsCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                tab.categoryScreen(CanvasTabKey.Words).tileGrid.click(dev.insight.review.ui.viewTileId(key))
                 assertTrue(tab.state.isShown(key))
                 assertEquals(key, tab.canvas.selectedKey)
                 assertEquals("Words", shownView(tab))
@@ -2178,11 +2178,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(listOf(file("a.kt")), emptyList()))
 
             chooseView(tab, "Charts")
-            assertTrue(manager.isFileOpen(tab.chartsCategory.file))
-            assertEquals("Diff Review: Charts", tab.chartsCategory.file.name)
+            assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Charts).file))
+            assertEquals("Diff Review: Charts", tab.categoryScreen(CanvasTabKey.Charts).file.name)
             assertEquals(
                 listOf("Changed lines", "Tree", "Circles", "Radar"),
-                tab.chartsCategory.tileGrid.tiles.map { it.title },
+                tab.categoryScreen(CanvasTabKey.Charts).tileGrid.tiles.map { it.title },
             )
 
             for ((title, key) in listOf(
@@ -2191,7 +2191,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 "Circles" to CanvasTabKey.ChartCircles,
                 "Radar" to CanvasTabKey.ChartRadar,
             )) {
-                tab.chartsCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                tab.categoryScreen(CanvasTabKey.Charts).tileGrid.click(dev.insight.review.ui.viewTileId(key))
                 assertTrue(tab.state.isShown(key))
                 assertEquals(key, tab.canvas.selectedKey)
                 val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Diff Review: $title" }

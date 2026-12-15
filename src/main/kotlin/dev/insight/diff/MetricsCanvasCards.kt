@@ -42,9 +42,7 @@ internal data class MetricsCanvasActions(
     val open: (String) -> Unit,
     val openDirectoryDiff: ((List<ReviewFile>) -> Unit)? = null,
     val openOnWall: (List<ReviewFile>) -> Unit = {},
-    val removeWords: (CanvasTabKey.DiffWordPage) -> Unit = {},
-    val removeMetricPage: (CanvasTabKey.MetricPage) -> Unit = {},
-    val removeMoves: () -> Unit = {},
+    val removePage: (CanvasTabKey) -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
@@ -158,7 +156,7 @@ internal class MetricsCanvasCards(
                                     AllIcons.Actions.Close,
                                     AllIcons.Actions.CloseHovered,
                                 ),
-                            ) { actions.removeWords(page.view.toTabKey()) }
+                            ) { actions.removePage(page.view.toTabKey()) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         ),
                     ),
@@ -333,7 +331,7 @@ internal class MetricsCanvasCards(
                         add(
                             InplaceButton(
                                 IconButton("Close ${page.label} page", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removeMetricPage(page) }
+                            ) { actions.removePage(page) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         )
                     },
@@ -540,7 +538,7 @@ internal class MetricsCanvasCards(
                         add(
                             InplaceButton(
                                 IconButton("Remove moved code", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removeMoves() }
+                            ) { actions.removePage(CanvasTabKey.Moves) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         )
                     },

@@ -9,52 +9,62 @@ data class ReviewNote(
     internal val key get() = ReviewNoteKey(paths, symbol)
 }
 
+/** How a topics-like page presents its topics; every [CanvasTabKey.TopicViewPage] fixes one. */
+internal enum class TopicMode(
+    val label: String,
+) {
+    HIERARCHY("Hierarchy"),
+    TREE("Tree"),
+    RADAR("Radar"),
+    DOCUMENT("Document"),
+}
+
 /** One tab of a review canvas: a fixed view, a summary search, or a note, source or diff by its [ReviewNoteKey]. */
 internal sealed interface CanvasTabKey {
-    data object Topics : CanvasTabKey
+    /** A hub category: its tile opens a screen of subview tiles. Only [Topics] is also a card, when a topics card names no pages. */
+    sealed interface CategoryKey : CanvasTabKey
+
+    data object Topics : CategoryKey
 
     sealed interface TopicViewPage : CanvasTabKey {
-        val mode: TopicPage
+        val mode: TopicMode
     }
 
     enum class TopicPage(
-        val label: String,
+        override val mode: TopicMode,
     ) : TopicViewPage {
-        HIERARCHY("Hierarchy"),
-        TREE("Tree"),
-        RADAR("Radar"),
-        DOCUMENT("Document"),
-        ;
-
-        override val mode: TopicPage get() = this
+        HIERARCHY(TopicMode.HIERARCHY),
+        TREE(TopicMode.TREE),
+        RADAR(TopicMode.RADAR),
+        DOCUMENT(TopicMode.DOCUMENT),
     }
 
-    data object DeepTopics : CanvasTabKey
+    data object DeepTopics : CategoryKey
 
     enum class DeepTopicsPage(
-        val mode: TopicPage,
-    ) : CanvasTabKey {
-        HIERARCHY(TopicPage.HIERARCHY),
-        TREE(TopicPage.TREE),
-        RADAR(TopicPage.RADAR),
-        DOCUMENT(TopicPage.DOCUMENT),
+        override val mode: TopicMode,
+    ) : TopicViewPage {
+        HIERARCHY(TopicMode.HIERARCHY),
+        TREE(TopicMode.TREE),
+        RADAR(TopicMode.RADAR),
+        DOCUMENT(TopicMode.DOCUMENT),
     }
 
-    data object Grouping : CanvasTabKey
+    data object Grouping : CategoryKey
 
     enum class GroupingPage(
-        override val mode: TopicPage,
+        override val mode: TopicMode,
     ) : TopicViewPage {
-        HIERARCHY(TopicPage.HIERARCHY),
-        TREE(TopicPage.TREE),
-        RADAR(TopicPage.RADAR),
-        DOCUMENT(TopicPage.DOCUMENT),
+        HIERARCHY(TopicMode.HIERARCHY),
+        TREE(TopicMode.TREE),
+        RADAR(TopicMode.RADAR),
+        DOCUMENT(TopicMode.DOCUMENT),
     }
 
     /** Experimental: brief summaries of every hunk or declaration, with their source beside them. */
     data object Atoms : CanvasTabKey
 
-    data object Words : CanvasTabKey
+    data object Words : CategoryKey
 
     /** The Code Review Words subviews; the Words hub tile opens a screen with one tile per page. */
     enum class CodeWordPage(
@@ -72,7 +82,7 @@ internal sealed interface CanvasTabKey {
 
     data object WordConstructs : DiffWordPage
 
-    data object Metrics : CanvasTabKey
+    data object Metrics : CategoryKey
 
     enum class MetricPage(
         val label: String,
@@ -94,7 +104,7 @@ internal sealed interface CanvasTabKey {
     /** The review's wall of file blocks: the Diffs wall, or a code review's wall of source files. */
     data object Wall : CanvasTabKey
 
-    data object Summaries : CanvasTabKey
+    data object Summaries : CategoryKey
 
     sealed interface SummaryPage : CanvasTabKey
 
@@ -113,7 +123,7 @@ internal sealed interface CanvasTabKey {
     data object Document : SummaryPage
 
     /** The Charts category: its hub tile opens a screen of subview tiles, one per [ChartPage]. */
-    data object Charts : CanvasTabKey
+    data object Charts : CategoryKey
 
     sealed interface ChartPage : CanvasTabKey
 

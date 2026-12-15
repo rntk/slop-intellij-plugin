@@ -41,19 +41,17 @@ import dev.insight.review.wall.WallReviewSupport
 import kotlinx.coroutines.CoroutineScope
 import javax.swing.JPanel
 
-/** Metric card removal and Words controls supplied by the review hosting the canvas. */
+/** Page removal and Words controls supplied by the review hosting the canvas. */
 internal data class MetricCardActions(
-    val removeWords: (CanvasTabKey.DiffWordPage) -> Unit = {},
-    val removeMetricPage: (CanvasTabKey.MetricPage) -> Unit = {},
-    val removeMoves: () -> Unit = {},
+    /** Hides a page of the canvas and rebuilds it. */
+    val removePage: (CanvasTabKey) -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
 )
 
-/** Deep Topics lifecycle and completion callbacks supplied by the diff review hosting the canvas. */
+/** Deep Topics refresh and completion callbacks supplied by the diff review hosting the canvas. */
 internal data class DiffDeepTopicsActions(
-    val remove: (CanvasTabKey.DeepTopicsPage) -> Unit = {},
     val onChanged: () -> Unit = {},
     val completion: (suspend () -> CompletionFn?)? = null,
 )
@@ -248,7 +246,7 @@ internal class DiffCanvasCards(
                     if (!opened) open(path)
                 },
                 completion = { deepTopicsActions.completion?.invoke() ?: configuredCompletion() },
-                onClose = deepTopicsActions.remove,
+                onClose = metricActions.removePage,
                 onChanged = { deepTopicsActions.onChanged() },
                 openOnCanvas = openWallOnCanvas?.let { openCanvas -> { node -> openCanvas(node.path, node.lines?.first) } },
                 openOnWall = null,
@@ -266,9 +264,7 @@ internal class DiffCanvasCards(
                 open = open,
                 openDirectoryDiff = openDirectoryDiff,
                 openOnWall = openMovesOnWall,
-                removeWords = metricActions.removeWords,
-                removeMetricPage = metricActions.removeMetricPage,
-                removeMoves = metricActions.removeMoves,
+                removePage = metricActions.removePage,
                 chooseWordScope = metricActions.chooseWordScope,
                 loadMetricTrend = metricActions.loadMetricTrend,
                 openTrendCommit = metricActions.openTrendCommit,
@@ -339,7 +335,6 @@ internal class DiffCanvasCards(
     override fun title(key: CanvasTabKey): String? =
         when (key) {
             is CanvasTabKey.DiffWordPage -> key.toWordView().label
-            CanvasTabKey.Words -> "Words"
             CanvasTabKey.Moves -> "Moved code"
             CanvasTabKey.Wall -> ReviewVocabulary.DIFF.wallName
             CanvasTabKey.Walkthrough -> "Walkthrough"

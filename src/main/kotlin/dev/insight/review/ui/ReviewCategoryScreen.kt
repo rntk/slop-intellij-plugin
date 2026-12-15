@@ -22,29 +22,17 @@ import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
 
 /**
- * A top-level hub view category (such as Summaries or Words) whose hub tile opens a [ReviewCategoryScreen]
- * presenting tiles for its [subViews].
- */
-internal data class ReviewViewCategory(
-    val key: CanvasTabKey,
-    val title: String,
-    val heading: String = title,
-    val hint: String,
-    val subViews: List<ReviewViewOption>,
-)
-
-/**
  * A second-level category page in the editor area (e.g. Summaries or Words) showing tiles for its [category]'s subviews.
  * Clicking any tile opens that subview in its own editor tab.
  */
 internal class ReviewCategoryScreen(
     private val project: Project,
     vocabulary: ReviewVocabulary,
-    val category: ReviewViewCategory,
+    val category: ReviewViewOption,
     onOpenView: (CanvasTabKey) -> Unit,
     private val onSelected: () -> Unit = {},
 ) : Disposable {
-    private val options = category.subViews
+    private val options = requireNotNull(category.subViews) { "${category.key} is not a category" }
     private var disposed = false
 
     val tileGrid: ReviewTileGrid by lazy {
@@ -64,9 +52,9 @@ internal class ReviewCategoryScreen(
             add(
                 JPanel(VerticalLayout(JBUI.scale(10))).apply {
                     border = JBUI.Borders.emptyBottom(12)
-                    add(JLabel(category.heading).apply { font = JBFont.label().asBold().biggerOn(4f) })
+                    add(JLabel(category.label).apply { font = JBFont.label().asBold().biggerOn(4f) })
                     add(
-                        JBTextArea(category.hint).apply {
+                        JBTextArea(category.tooltip).apply {
                             isEditable = false
                             isFocusable = false
                             lineWrap = true
@@ -105,7 +93,7 @@ internal class ReviewCategoryScreen(
                     if (!disposed) onSelected()
                 }
             },
-        ).apply { renameReview(category.title) }
+        ).apply { renameReview(category.label) }
 
     fun open(focus: Boolean = true) {
         if (!disposed) openReviewCanvas(project, file, focus)
@@ -116,7 +104,7 @@ internal class ReviewCategoryScreen(
         reason: String?,
     ) {
         options.forEach {
-            tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason.takeUnless { enabled })
+            tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason)
         }
     }
 
@@ -139,7 +127,7 @@ internal class ReviewCategoryScreen(
 
 /**
  * Owns lazy [ReviewCategoryScreen] instances for a review workspace, synchronizing enabled state,
- * tile stats, subview selection, and disposal across all registered categories.
+ * tile stats, subview selection, and disposal across the categories among the review's views (those with subviews).
  */
 internal class ReviewCategoryRegistry(
     private val project: Project,
@@ -150,14 +138,14 @@ internal class ReviewCategoryRegistry(
     private val selectedCanvasKey: () -> CanvasTabKey?,
     private val onOpenView: (CanvasTabKey) -> Unit,
     private val onSelectCategory: (CanvasTabKey) -> Unit,
-    categoriesProvider: () -> List<ReviewViewCategory>,
+    viewsProvider: () -> List<ReviewViewOption>,
 ) {
-    private val categories: List<ReviewViewCategory> by lazy(categoriesProvider)
-    private val byKey: Map<CanvasTabKey, ReviewViewCategory> by lazy { categories.associateBy { it.key } }
+    private val categories: List<ReviewViewOption> by lazy { viewsProvider().filter { it.subViews != null } }
+    private val byKey: Map<CanvasTabKey, ReviewViewOption> by lazy { categories.associateBy { it.key } }
     private val parentBySubView: Map<CanvasTabKey, CanvasTabKey> by lazy {
         buildMap {
             for (category in categories) {
-                for (subView in category.subViews) {
+                for (subView in category.subViews.orEmpty()) {
                     put(subView.key, category.key)
                 }
             }
@@ -178,7 +166,7 @@ internal class ReviewCategoryRegistry(
             ).also { created ->
                 if (!isDisposed()) Disposer.register(parentDisposable, created)
                 val (enabled, reason) = enabledState()
-                created.updateEnabled(enabled, reason.takeUnless { enabled })
+                created.updateEnabled(enabled, reason)
                 created.refreshStats()
                 selectedCanvasKey()?.let { created.setSelected(it) }
             }

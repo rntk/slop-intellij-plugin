@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.openapi.diagnostic.thisLogger
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
@@ -9,13 +10,25 @@ import java.util.Locale
  * One view of a review, shown as a tile of the review's [ReviewTileGrid]: the canvas page it opens, its [label], what the
  * page shows, and the [stats] on its tile. [stats] runs on the EDT and reads only values already in memory; see
  * [ReviewWorkspace.scheduleTileRefresh].
+ *
+ * A non-null [subViews] makes the view a category: its tile opens a [ReviewCategoryScreen] titled [label] with [tooltip] as its
+ * hint and a tile per subview. A category's [key] is a [CanvasTabKey.CategoryKey], which [ReviewWorkspace.openView] relies on.
  */
 internal class ReviewViewOption(
     val key: CanvasTabKey,
     val label: String,
     val tooltip: String,
+    val subViews: List<ReviewViewOption>? = null,
     val stats: () -> List<ReviewTileStat> = { emptyList() },
 ) {
+    init {
+        // Logged rather than thrown (the log fails tests), so a drifted declaration cannot take a review down.
+        if ((subViews != null) != (key is CanvasTabKey.CategoryKey)) {
+            val problem = if (subViews != null) "has subviews but is not a CategoryKey" else "is a CategoryKey without subviews"
+            thisLogger().error("Review view $key $problem")
+        }
+    }
+
     override fun toString() = label
 }
 
@@ -25,50 +38,19 @@ internal const val SOURCE_TILE = "source"
 /** The tile that shows the review's chat in the side panel. */
 internal const val CHAT_TILE = "chat"
 
-/** The stable id of the tile of the view on [key]'s page: "view-summaries", "view-words", … */
-internal fun viewTileId(key: CanvasTabKey): String =
-    when (key) {
-        CanvasTabKey.Summaries -> "view-summaries"
-        CanvasTabKey.SummarySplit -> "view-summaries-split"
-        CanvasTabKey.SummaryOutline -> "view-summaries-outline"
-        CanvasTabKey.SummaryExplorer -> "view-summaries-explorer"
-        CanvasTabKey.SummaryTree -> "view-summaries-tree"
-        CanvasTabKey.SummaryDiff -> "view-summaries-diff"
-        CanvasTabKey.Hierarchy -> "view-hierarchy"
-        CanvasTabKey.Document -> "view-document"
-        CanvasTabKey.Charts -> "view-charts"
-        CanvasTabKey.ChartLines -> "view-charts-lines"
-        CanvasTabKey.ChartTree -> "view-charts-tree"
-        CanvasTabKey.ChartCircles -> "view-charts-circles"
-        CanvasTabKey.ChartRadar -> "view-charts-radar"
-        CanvasTabKey.ReportViewer -> "view-report-viewer"
-        CanvasTabKey.ErrorHandling -> "view-error-handling"
-        CanvasTabKey.Topics -> "view-topics"
-        is CanvasTabKey.TopicPage -> "view-topics-${key.name.lowercase(Locale.ROOT)}"
-        CanvasTabKey.DeepTopics -> "view-deep-topics"
-        is CanvasTabKey.DeepTopicsPage -> "view-deep-topics-${key.name.lowercase(Locale.ROOT)}"
-        CanvasTabKey.Grouping -> "view-grouping"
-        is CanvasTabKey.GroupingPage -> "view-grouping-${key.name.lowercase(Locale.ROOT)}"
-        CanvasTabKey.Atoms -> "view-atoms"
-        CanvasTabKey.Wall -> "view-wall"
-        CanvasTabKey.Words -> "view-words"
-        is CanvasTabKey.CodeWordPage -> "view-words-${key.name.lowercase(Locale.ROOT)}"
-        CanvasTabKey.WordChanges -> "view-words-changes"
-        CanvasTabKey.DiffOverview -> "view-words-overview"
-        CanvasTabKey.WordConstructs -> "view-words-constructs"
-        CanvasTabKey.Metrics -> "view-metrics"
-        is CanvasTabKey.MetricPage -> "view-metrics-${key.name.lowercase(Locale.ROOT)}"
-        CanvasTabKey.Moves -> "view-moves"
-        CanvasTabKey.Walkthrough -> "view-walkthrough"
-        CanvasTabKey.Heatmap -> "view-heatmap"
-        else ->
-            "view-" +
-                key
-                    .toString()
-                    .lowercase()
-                    .replace(Regex("[^a-z0-9]+"), "-")
-                    .trim('-')
-    }
+/**
+ * The stable id of the tile of the view on [key]'s page: "view-summaries", "view-deep-topics", "view-summary-split", …. An enum page
+ * adds its class, as constants repeat across enums: "view-metric-page-trend".
+ */
+internal fun viewTileId(key: CanvasTabKey): String {
+    val name = if (key is Enum<*>) "${key.javaClass.simpleName}-${key.name}" else key.toString()
+    return "view-" +
+        name
+            .replace(Regex("([a-z0-9])([A-Z])"), "\$1-\$2")
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+}
 
 /*
  * The stats on the hub's tiles; see [ReviewWorkspace.scheduleTileRefresh]. They are read on the EDT from values a review already

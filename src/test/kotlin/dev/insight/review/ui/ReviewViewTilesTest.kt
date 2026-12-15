@@ -4,6 +4,15 @@ import dev.insight.review.CanvasTabKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.reflect.KClass
+
+/** The objects and enum constants among [type] and its sealed subtypes. */
+private fun tabKeyObjects(type: KClass<out CanvasTabKey>): List<CanvasTabKey> =
+    type.sealedSubclasses.flatMap { sub ->
+        listOfNotNull<CanvasTabKey>(sub.objectInstance) +
+            sub.java.enumConstants.orEmpty().filterIsInstance<CanvasTabKey>() +
+            tabKeyObjects(sub)
+    }
 
 class ReviewViewTilesTest {
     @Test fun `view tiles have stable ids distinct from the source and chat tiles`() {
@@ -43,18 +52,18 @@ class ReviewViewTilesTest {
         assertEquals(
             listOf(
                 "view-summaries",
-                "view-summaries-split",
-                "view-summaries-outline",
-                "view-summaries-explorer",
-                "view-summaries-tree",
-                "view-summaries-diff",
+                "view-summary-split",
+                "view-summary-outline",
+                "view-summary-explorer",
+                "view-summary-tree",
+                "view-summary-diff",
                 "view-hierarchy",
                 "view-document",
                 "view-charts",
-                "view-charts-lines",
-                "view-charts-tree",
-                "view-charts-circles",
-                "view-charts-radar",
+                "view-chart-lines",
+                "view-chart-tree",
+                "view-chart-circles",
+                "view-chart-radar",
                 "view-error-handling",
                 "view-report-viewer",
                 "view-topics",
@@ -63,19 +72,26 @@ class ReviewViewTilesTest {
                 "view-heatmap",
                 "view-wall",
                 "view-words",
-                "view-words-changes",
-                "view-words-overview",
-                "view-words-constructs",
+                "view-word-changes",
+                "view-diff-overview",
+                "view-word-constructs",
                 "view-metrics",
-                "view-metrics-metrics",
-                "view-metrics-complexity",
-                "view-metrics-trend",
+                "view-metric-page-metrics",
+                "view-metric-page-complexity",
+                "view-metric-page-trend",
                 "view-moves",
                 "view-walkthrough",
             ),
             keys.map(::viewTileId),
         )
         assertTrue(keys.map(::viewTileId).none { it == SOURCE_TILE || it == CHAT_TILE })
+    }
+
+    @Test fun `every category, enum page and page object has its own tile id`() {
+        val keys = tabKeyObjects(CanvasTabKey::class)
+        assertTrue("found only ${keys.size} keys", keys.size > 40)
+        val clashes = keys.groupBy(::viewTileId).filterValues { it.size > 1 }
+        assertTrue("Tile ids shared by several keys: $clashes", clashes.isEmpty())
     }
 
     @Test fun `counts read as numbers with singular or plural labels`() {
