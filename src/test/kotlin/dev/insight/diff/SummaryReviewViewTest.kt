@@ -282,9 +282,11 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
         topics = topics.assign("docs/readme.md", "Docs > Guide")
 
         for (isGrouping in listOf(false, true)) {
-            for (mode in ChangeTopicsMode.entries) {
+            val modes = if (isGrouping) CanvasTabKey.GroupingPage.entries.map { it.mode } else ChangeTopicsMode.entries
+            for (mode in modes) {
                 val state = DiffReviewState().apply { update(ReviewSnapshot(files, emptyList())) }
-                val card = TopicsCard(topics, summaries, canRun = true)
+                val pages = CanvasTabKey.GroupingPage.entries.filter { isGrouping && it.mode == mode }.toSet()
+                val card = TopicsCard(topics, summaries, canRun = true, pages = pages)
                 val canvas =
                     NoteCanvas(
                         {},
@@ -294,8 +296,7 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                     ).apply {
                         setSize(1600, 900)
                         if (isGrouping) {
-                            groupingView.mode = mode
-                            groupingTreeView.treeLevel = 100
+                            if (mode == ChangeTopicsMode.TREE) groupingTreeView.treeLevel = 100
                         } else {
                             topicsView.mode = mode
                             topicsTreeView.treeLevel =

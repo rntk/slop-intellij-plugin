@@ -1340,7 +1340,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         }
     }
 
-    fun testGroupingCardReusesDocumentAndHierarchyViewsIndependentlyOfTopics() {
+    fun testGroupingDocumentUsesGroupingAssignmentsIndependentlyOfTopics() {
         val files =
             listOf("storage/file.kt", "network/http.kt").map { path ->
                 ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
@@ -1360,12 +1360,11 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 CanvasState(
                     emptyList(),
                     topics = TopicsCard(topics, summaries, canRun = true),
-                    grouping = TopicsCard(grouping, summaries, canRun = true),
+                    grouping = TopicsCard(grouping, summaries, canRun = true, pages = setOf(CanvasTabKey.GroupingPage.DOCUMENT)),
                 ),
             )
-            assertEquals(listOf("Topics", "Grouping"), (0 until canvas.tabs.tabCount).map(canvas.tabs::getTitleAt))
-            canvas.focusGrouping()
-            assertEquals("Grouping", canvas.tabs.getTitleAt(canvas.tabs.selectedIndex))
+            assertEquals(listOf("Topics", "Grouping · Document"), (0 until canvas.tabs.tabCount).map(canvas.tabs::getTitleAt))
+            canvas.focusGrouping(CanvasTabKey.GroupingPage.DOCUMENT)
             layoutTree(canvas)
             val groupingPage = canvas.tabs.selectedComponent as Container
             assertTrue(
@@ -1373,11 +1372,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     it.text.startsWith("Change grouping · 2 groups · 2 of 2 files")
                 },
             )
-            val hierarchyPanel = descendants(groupingPage).filterIsInstance<ChangeTopicHierarchyPanel>().single()
-            assertNotNull(hierarchyPanel.components.singleOrNull { it.name == "topic:0:errors handling" })
-            selectTopicsMode(descendants(groupingPage), "Document")
-            layoutTree(canvas)
-            assertEquals(ChangeTopicsMode.DOCUMENT, canvas.groupingView.mode)
+            assertTrue(descendants(groupingPage).none { it.name == "topics-mode" })
             assertEquals(ChangeTopicsMode.HIERARCHY, canvas.topicsView.mode)
             val documentPanel = descendants(groupingPage).filterIsInstance<ChangeTopicsPanel>().single()
             assertTrue(documentPanel.railKeys.contains("0:errors handling"))

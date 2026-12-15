@@ -2021,6 +2021,53 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
+    fun testGroupingTileOpensCategoryWithFourSubviewTabs() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(ReviewSnapshot(listOf(file("grouped.kt")), emptyList()))
+            tab.state.assignGrouping(tab.state.revision, "grouped.kt", "Storage > Files")
+
+            chooseView(tab, "Grouping")
+            val category = tab.categoryScreen(CanvasTabKey.Grouping)
+            assertTrue(manager.isFileOpen(category.file))
+            assertEquals("Diff Review: Grouping", category.file.name)
+            assertTrue(tab.state.visibleGroupingPages.isEmpty())
+            assertEquals(listOf("Hierarchy", "Tree", "Radar", "Document"), category.tileGrid.tiles.map { it.title })
+
+            val presentations =
+                mapOf(
+                    CanvasTabKey.GroupingPage.HIERARCHY to ChangeTopicHierarchyPanel::class.java,
+                    CanvasTabKey.GroupingPage.TREE to ChangeSummaryTreePanel::class.java,
+                    CanvasTabKey.GroupingPage.RADAR to RadarChartPanel::class.java,
+                    CanvasTabKey.GroupingPage.DOCUMENT to ChangeTopicsPanel::class.java,
+                )
+            for ((key, presentation) in presentations) {
+                category.tileGrid.click(viewTileId(key))
+                assertEquals(key, tab.canvas.selectedKey)
+                assertEquals("Grouping", shownView(tab))
+                assertEquals(viewTileId(key), category.tileGrid.selectedId)
+                val editorFile = manager.openFiles.single { it.name == "Diff Review: Grouping · ${key.mode.label}" }
+                val components = descendants(manager.getEditors(editorFile).single().component)
+                assertTrue(components.any(presentation::isInstance))
+                assertTrue(components.none { it.name == "topics-mode" })
+            }
+            assertEquals(presentations.keys, tab.state.visibleGroupingPages)
+
+            val document = CanvasTabKey.GroupingPage.DOCUMENT
+            descendants(tab.canvas.editorPage(document))
+                .filterIsInstance<InplaceButton>()
+                .single { it.toolTipText == "Close Grouping · Document" }
+                .doClick()
+            assertEquals(presentations.keys - document, tab.state.visibleGroupingPages)
+            assertFalse(manager.openFiles.any { it.name == "Diff Review: Grouping · Document" })
+            assertTrue(manager.isFileOpen(category.file))
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+    }
+
     fun testWordsTileOpensCategoryWithThreeSubviewTilesAndNoViewSelector() {
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         val manager = FileEditorManager.getInstance(project)

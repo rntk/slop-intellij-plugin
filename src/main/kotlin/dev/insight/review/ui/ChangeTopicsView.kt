@@ -49,7 +49,7 @@ internal data class TopicsCard(
     val canRun: Boolean,
     val topicSummaries: ReviewSummaries = ReviewSummaries(buildTopicSummaryTree(topics)),
     /** Editor pages to show. An embedded card can use its own selector instead. */
-    val pages: Set<CanvasTabKey.TopicPage> = emptySet(),
+    val pages: Set<CanvasTabKey.TopicViewPage> = emptySet(),
 ) {
     /** What the hierarchy shows and traces; built once per card. */
     val reading: ReviewSummaries by lazy { topicReadingSummaries(topicSummaries, summaries) }

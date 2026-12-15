@@ -366,10 +366,6 @@ internal class DiffReviewWorkspace(
                 TopicCanvasActions(
                     fillTopicSummaries = { startPipeline(ReviewPipeline.GROUPING_SUMMARIES) },
                     generateTopics = { startPipeline(ReviewPipeline.GROUPING) },
-                    removeTopics = {
-                        state.hide(CanvasTabKey.Grouping)
-                        renderCanvas()
-                    },
                     beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.GROUPING) },
                 ),
             extension = diffCards,
@@ -473,13 +469,30 @@ internal class DiffReviewWorkspace(
     internal val wordsCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Words)
 
     override fun viewCategories(): List<ReviewViewCategory> =
-        super.viewCategories() +
+        super.viewCategories() + listOf(
+            ReviewViewCategory(
+                key = CanvasTabKey.Grouping,
+                title = "Grouping",
+                hint = ReviewVocabulary.DIFF.groupingTooltip,
+                subViews =
+                    CanvasTabKey.GroupingPage.entries.map { page ->
+                        val hint =
+                            when (page) {
+                                CanvasTabKey.GroupingPage.HIERARCHY -> "Read groups from broad to specific with each file's summary"
+                                CanvasTabKey.GroupingPage.TREE -> "Expand groups and subgroups to see their summaries and files"
+                                CanvasTabKey.GroupingPage.RADAR -> "Compare how many changed lines each group contains"
+                                CanvasTabKey.GroupingPage.DOCUMENT -> "Read files in group order alongside their summaries"
+                            }
+                        ReviewViewOption(page, page.mode.label, hint)
+                    },
+            ),
             ReviewViewCategory(
                 key = CanvasTabKey.Words,
                 title = "Words",
                 hint = "Explore added and removed words and source constructs, line counts, and vocabulary balance",
                 subViews = DiffWordView.entries.map { view -> ReviewViewOption(view.toTabKey(), view.label, view.hint) },
-            )
+            ),
+        )
 
     override fun openView(key: CanvasTabKey) {
         when (key) {

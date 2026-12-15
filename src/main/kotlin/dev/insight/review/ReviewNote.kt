@@ -13,18 +13,34 @@ data class ReviewNote(
 internal sealed interface CanvasTabKey {
     data object Topics : CanvasTabKey
 
+    sealed interface TopicViewPage : CanvasTabKey {
+        val mode: TopicPage
+    }
+
     enum class TopicPage(
         val label: String,
-    ) : CanvasTabKey {
+    ) : TopicViewPage {
         HIERARCHY("Hierarchy"),
         TREE("Tree"),
         RADAR("Radar"),
         DOCUMENT("Document"),
+        ;
+
+        override val mode: TopicPage get() = this
     }
 
     data object DeepTopics : CanvasTabKey
 
     data object Grouping : CanvasTabKey
+
+    enum class GroupingPage(
+        override val mode: TopicPage,
+    ) : TopicViewPage {
+        HIERARCHY(TopicPage.HIERARCHY),
+        TREE(TopicPage.TREE),
+        RADAR(TopicPage.RADAR),
+        DOCUMENT(TopicPage.DOCUMENT),
+    }
 
     /** Experimental: brief summaries of every hunk or declaration, with their source beside them. */
     data object Atoms : CanvasTabKey

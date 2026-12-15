@@ -131,22 +131,24 @@ internal class NoteCanvas(
         }
     internal val atomsPage by atomsView
     internal val topicsView get() = topicsCardBuilder.view
-    internal val groupingView get() = groupingCardBuilder.view
     internal val topicsTreeView get() = topicsCardBuilder.treeView
-    internal val groupingTreeView get() = groupingCardBuilder.treeView
+    internal val groupingTreeView get() = topicsBuilder(CanvasTabKey.GroupingPage.TREE).treeView
     private val topicsCardBuilder get() = topicsBuilder(CanvasTabKey.Topics)
     private val topicsBuilders = mutableMapOf<CanvasTabKey, TopicsCanvasCard>()
-    internal var onRemoveTopicPage: (CanvasTabKey.TopicPage) -> Unit = {}
+    internal var onRemoveTopicView: (CanvasTabKey.TopicViewPage) -> Unit = {}
 
     private fun topicsBuilder(key: CanvasTabKey): TopicsCanvasCard =
         topicsBuilders.getOrPut(key) {
-            val topicPage = key as? CanvasTabKey.TopicPage
+            val page = key as? CanvasTabKey.TopicViewPage
+            val grouped = key is CanvasTabKey.GroupingPage
+            val actions = if (grouped) groupingActions else topicActions
+            val closeText = if (page == null) "Remove change topics" else "Close ${tabTitle(page)}"
             TopicsCanvasCard(
                 vocabulary,
                 reviewed,
                 sourceActions,
                 summaryActions,
-                if (topicPage == null) topicActions else topicActions.copy(removeTopics = { onRemoveTopicPage(topicPage) }),
+                if (page == null) actions else actions.copy(removeTopics = { onRemoveTopicView(page) }),
                 TopicsCanvasActions(
                     open,
                     openSummaryNode,
@@ -157,41 +159,22 @@ internal class NoteCanvas(
                 ),
                 project,
                 labels =
-                    TopicsCardLabels(
-                        vocabulary.topicsTitle,
-                        vocabulary.topicsTooltip,
-                        closeText = topicPage?.let { "Close Topics · ${it.label}" } ?: "Remove change topics",
-                    ),
+                    if (grouped) {
+                        TopicsCardLabels(
+                            vocabulary.groupingTitle,
+                            vocabulary.groupingTooltip,
+                            singular = "group",
+                            plural = "groups",
+                            closeText = closeText,
+                        )
+                    } else {
+                        TopicsCardLabels(vocabulary.topicsTitle, vocabulary.topicsTooltip, closeText = closeText)
+                    },
                 reviewDestinations = { reviewDestinations() },
-                fixedMode = topicPage,
-            ).also { it.update(topics) }
+                fixedMode = page?.mode,
+            ).also { it.update(if (grouped) grouping else topics) }
         }
 
-    private val groupingCardBuilder =
-        TopicsCanvasCard(
-            vocabulary,
-            reviewed,
-            sourceActions,
-            summaryActions,
-            groupingActions,
-            TopicsCanvasActions(
-                open,
-                openSummaryNode,
-                showSummaryNode,
-                openSummaryLines,
-                ::toggleReviewed,
-                refresh = { refreshCard(CanvasTabKey.Grouping) },
-            ),
-            project,
-            TopicsCardLabels(
-                vocabulary.groupingTitle,
-                vocabulary.groupingTooltip,
-                singular = "group",
-                plural = "groups",
-                closeText = "Remove change grouping",
-            ),
-            reviewDestinations = { reviewDestinations() },
-        )
     internal var onTopicSummariesFinished: () -> Unit = {}
     private val summarySession: CanvasSummarySession =
         CanvasSummarySession(
@@ -200,8 +183,7 @@ internal class NoteCanvas(
             changed = { version ->
                 summariesCardBuilder.generationChanged(version)
                 if (version == null) {
-                    refreshTopics()
-                    refreshGrouping()
+                    refreshTopicViews()
                 }
             },
             topicsFinished = { onTopicSummariesFinished() },
@@ -239,10 +221,7 @@ internal class NoteCanvas(
                 rebuildPages = { showNotes(state) },
                 focus = ::focusCard,
                 restyleReview = ::restyleReview,
-                refreshTopics = {
-                    refreshTopics()
-                    refreshGrouping()
-                },
+                refreshTopics = ::refreshTopicViews,
                 requestInstructions = { node, recursive, destination -> requestResummaryInstructions(node, recursive, destination) },
                 reviewDestinations = { reviewDestinations() },
             ),
@@ -355,15 +334,9 @@ internal class NoteCanvas(
     private fun syncReviewedViews() {
         chartsCardBuilder.refreshViewed()
         summariesCardBuilder.syncReview()
-        groupingCardBuilder.syncReview()
         topicsBuilders.forEach { (key, builder) ->
             builder.syncReview()
             if (builder.view.showOnlyUnviewed) refreshCard(key) else restyleReview(key)
-        }
-        if (groupingCardBuilder.view.showOnlyUnviewed) {
-            refreshCard(CanvasTabKey.Grouping)
-        } else {
-            restyleReview(CanvasTabKey.Grouping)
         }
         if (atomsView.isInitialized()) atomsPage.syncReviewed()
         extension?.syncReviewed()
@@ -398,12 +371,12 @@ internal class NoteCanvas(
         this.state = state
         extension?.update()
         val summaries = state.summaries
-        val topicKeys = topicKeys(topics)
-        topicsBuilders.keys.filter { it !in topicKeys && it != CanvasTabKey.Topics }.forEach { key ->
+        val topicsKeys = topicsKeys(topics)
+        val groupingKeys = grouping?.pages.orEmpty()
+        topicsBuilders.keys.filter { it !in topicsKeys && it !in groupingKeys && it != CanvasTabKey.Topics }.forEach { key ->
             topicsBuilders.remove(key)?.dispose()
         }
-        topicsBuilders.values.forEach { it.update(topics) }
-        groupingCardBuilder.update(grouping)
+        topicsBuilders.forEach { (key, builder) -> builder.update(if (key is CanvasTabKey.GroupingPage) grouping else topics) }
         summariesCardBuilder.update(summaries)
         chartsCardBuilder.update(charts)
         reportViewerCardBuilder.update(reportViewer)
@@ -437,11 +410,11 @@ internal class NoteCanvas(
                 ?.let { card -> card.pages.map { key -> deferredOrBuild(key) { chartsCardBuilder.card(card, key.toChartType()) } } }
                 .orEmpty()
         val topicCards =
-            topics?.let { content -> topicKeys.map { key -> deferredOrBuild(key) { topicsCard(key, content) } } }.orEmpty()
+            topics?.let { content -> topicsKeys.map { key -> deferredOrBuild(key) { topicViewCard(key, content) } } }.orEmpty() +
+                grouping?.let { content -> groupingKeys.map { key -> deferredOrBuild(key) { topicViewCard(key, content) } } }.orEmpty()
         val built =
             topicCards.toMap() +
                 listOfNotNull(
-                    grouping?.let { deferredOrBuild(CanvasTabKey.Grouping) { groupingCard(it) } },
                     atoms?.let { CanvasTabKey.Atoms to atomsPage.card(it) },
                 ).toMap() +
                 extension?.leadingCards().orEmpty() +
@@ -537,6 +510,10 @@ internal class NoteCanvas(
         focusCard(key)
     }
 
+    internal fun focusGrouping(key: CanvasTabKey.GroupingPage) {
+        focusCard(key)
+    }
+
     internal fun focusAtoms() {
         focusCard(CanvasTabKey.Atoms)
     }
@@ -555,10 +532,6 @@ internal class NoteCanvas(
 
     internal fun focusReportViewer() {
         focusCard(CanvasTabKey.ReportViewer)
-    }
-
-    internal fun focusGrouping() {
-        focusCard(CanvasTabKey.Grouping)
     }
 
     internal fun focusWords(key: CanvasTabKey = CanvasTabKey.Words) {
@@ -629,6 +602,7 @@ internal class NoteCanvas(
             CanvasTabKey.DeepTopics -> "Deep topics"
             CanvasTabKey.Atoms -> "Atoms"
             CanvasTabKey.Grouping -> "Grouping"
+            is CanvasTabKey.GroupingPage -> "Grouping · ${key.mode.label}"
             CanvasTabKey.Summaries -> "Summaries"
             is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
             CanvasTabKey.Charts -> "Charts"
@@ -776,7 +750,7 @@ internal class NoteCanvas(
         }
     }
 
-    private fun topicKeys(content: TopicsCard?): Set<CanvasTabKey> =
+    private fun topicsKeys(content: TopicsCard?): Set<CanvasTabKey> =
         when {
             content == null -> emptySet()
             content.pages.isEmpty() -> setOf(CanvasTabKey.Topics)
@@ -785,51 +759,48 @@ internal class NoteCanvas(
 
     /** Updates all open Topics presentations from the same analysis. */
     fun updateTopics(content: TopicsCard?) {
-        val keys = topicKeys(content)
-        if (keys != topicKeys(topics) || !cards.keys.containsAll(keys)) {
+        val keys = topicsKeys(content)
+        if (keys != topicsKeys(topics) || !cards.keys.containsAll(keys)) {
             showNotes(state.copy(topics = content))
             return
         }
         if (content == topics) return
         state = state.copy(topics = content)
-        topicsBuilders.values.forEach { it.update(content) }
-        refreshTopics()
+        topicsBuilders.filterKeys { it !is CanvasTabKey.GroupingPage }.values.forEach {
+            it.update(content)
+            it.refresh()
+        }
     }
 
-    private fun topicsCard(
+    private fun topicViewCard(
         key: CanvasTabKey,
         content: TopicsCard,
-    ): JPanel =
-        topicsBuilder(key).card(
+    ): JPanel {
+        val grouped = key is CanvasTabKey.GroupingPage
+        return topicsBuilder(key).card(
             content,
             summaryGenerationRunning,
-            summarySession.topicStatusFor(CanvasTabKey.Topics),
-            topicEntryMenu(content, topicActions) { topics },
+            summarySession.topicStatusFor(if (grouped) CanvasTabKey.Grouping else CanvasTabKey.Topics),
+            topicEntryMenu(content, if (grouped) groupingActions else topicActions) { if (grouped) grouping else topics },
         )
+    }
 
-    private fun refreshTopics() = topicsBuilders.values.forEach { it.refresh() }
+    private fun refreshTopicViews() = topicsBuilders.values.forEach { it.refresh() }
 
-    /** Follows grouping assignments, summaries and chat state without rebuilding the other cards while the card stays on the canvas. */
+    /** Updates all open Grouping presentations from the same analysis. */
     fun updateGrouping(content: TopicsCard?) {
-        if ((content == null) != (grouping == null) || (content != null && cards[CanvasTabKey.Grouping] == null)) {
+        val keys = content?.pages.orEmpty()
+        if (keys != grouping?.pages.orEmpty() || !cards.keys.containsAll(keys)) {
             showNotes(state.copy(grouping = content))
             return
         }
         if (content == grouping) return
         state = state.copy(grouping = content)
-        groupingCardBuilder.update(content)
-        refreshGrouping()
+        topicsBuilders.filterKeys { it is CanvasTabKey.GroupingPage }.values.forEach {
+            it.update(content)
+            it.refresh()
+        }
     }
-
-    private fun groupingCard(content: TopicsCard): JPanel =
-        groupingCardBuilder.card(
-            content,
-            summaryGenerationRunning,
-            summarySession.topicStatusFor(CanvasTabKey.Grouping),
-            topicEntryMenu(content, groupingActions) { grouping },
-        )
-
-    private fun refreshGrouping() = groupingCardBuilder.refresh()
 
     internal var requestResummaryInstructions: (SummaryNode, Boolean, ResummaryDestination) -> String? = { node, recursive, destination ->
         ResummaryDialog(this, node, recursive, destination).let { if (it.showAndGet()) it.instructions else null }
@@ -1092,14 +1063,14 @@ internal class NoteCanvas(
                 ->
                     extension?.card(key, snapshotCards)
                 CanvasTabKey.Atoms -> atoms?.let(atomsPage::card)
-                CanvasTabKey.Topics, is CanvasTabKey.TopicPage -> topics?.let { topicsCard(key, it) }
-                CanvasTabKey.Grouping -> grouping?.let(::groupingCard)
+                CanvasTabKey.Topics, is CanvasTabKey.TopicPage -> topics?.let { topicViewCard(key, it) }
+                is CanvasTabKey.GroupingPage -> grouping?.let { topicViewCard(key, it) }
                 is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> null
                 is CanvasTabKey.ChartPage -> charts?.let { chartsCardBuilder.card(it, key.toChartType()) }
                 CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
-                CanvasTabKey.Summaries, CanvasTabKey.Charts, CanvasTabKey.Heatmap -> null // Opens as an editor tab, not a canvas page.
+                CanvasTabKey.Summaries, CanvasTabKey.Charts, CanvasTabKey.Grouping, CanvasTabKey.Heatmap -> null
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)
@@ -1130,7 +1101,6 @@ internal class NoteCanvas(
         summarySession.dispose()
         summariesCardBuilder.dispose()
         topicsBuilders.values.forEach { it.dispose() }
-        groupingCardBuilder.dispose()
         chartsCardBuilder.dispose()
         Disposer.dispose(reportViewerCardBuilder)
         if (atomsView.isInitialized()) Disposer.dispose(atomsPage)

@@ -222,7 +222,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         when (key) {
             is CanvasTabKey.SummaryPage -> openSummaryPage(key)
             is CanvasTabKey.TopicPage -> openTopics(key)
-            CanvasTabKey.Grouping -> openGrouping()
+            is CanvasTabKey.GroupingPage -> openGrouping(key)
             CanvasTabKey.Atoms -> openAtoms()
             is CanvasTabKey.ChartPage -> openCharts(key)
             CanvasTabKey.ErrorHandling -> openErrorHandling()
@@ -587,7 +587,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         canvas.onPagesChanged = {
             updateArtifactFiles()
         }
-        canvas.onRemoveTopicPage = { key ->
+        canvas.onRemoveTopicView = { key ->
             state.hide(key)
             renderCanvas()
         }
@@ -937,10 +937,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         showCanvas { canvas.focusTopics(key) }
     }
 
-    fun openGrouping() {
-        state.show(CanvasTabKey.Grouping)
+    private fun openGrouping(key: CanvasTabKey.GroupingPage) {
+        state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusGrouping() }
+        showCanvas { canvas.focusGrouping(key) }
     }
 
     protected abstract fun createAtomsMode(): AtomsMode<S>
@@ -1085,14 +1085,9 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             TopicsCard(state.topics, state.summaries, canSummarize, state.topicSummaries, pages)
         }
 
-    protected fun groupingCard() =
-        if (state.isShown(
-                CanvasTabKey.Grouping,
-            )
-        ) {
-            TopicsCard(state.grouping, state.summaries, canSummarize, state.groupingSummaries)
-        } else {
-            null
+    protected fun groupingCard(): TopicsCard? =
+        state.visibleGroupingPages.takeIf { it.isNotEmpty() }?.let { pages ->
+            TopicsCard(state.grouping, state.summaries, canSummarize, state.groupingSummaries, pages)
         }
 
     /** Snapshot of the current summary state and pending fills for cards and extensions. */
