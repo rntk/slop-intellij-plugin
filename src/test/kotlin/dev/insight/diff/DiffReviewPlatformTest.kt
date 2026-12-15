@@ -2023,6 +2023,39 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
+    fun testChartsTileOpensCategoryWithFourSubviewTilesAndNoChartSelector() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(ReviewSnapshot(listOf(file("a.kt")), emptyList()))
+
+            chooseView(tab, "Charts")
+            assertTrue(manager.isFileOpen(tab.chartsCategory.file))
+            assertEquals("Diff Review: Charts", tab.chartsCategory.file.name)
+            assertEquals(
+                listOf("Changed lines", "Tree", "Circles", "Radar"),
+                tab.chartsCategory.tileGrid.tiles.map { it.title },
+            )
+
+            for ((title, key) in listOf(
+                "Changed lines" to CanvasTabKey.ChartLines,
+                "Tree" to CanvasTabKey.ChartTree,
+                "Circles" to CanvasTabKey.ChartCircles,
+                "Radar" to CanvasTabKey.ChartRadar,
+            )) {
+                tab.chartsCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                assertTrue(tab.state.isShown(key))
+                assertEquals(key, tab.canvas.selectedKey)
+                val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Diff Review: $title" }
+                assertTrue(manager.isFileOpen(openFile))
+                assertTrue(descendants(tab.canvas.editorPage(key)).none { it.name == "charts-type-selector" })
+            }
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+    }
+
     private fun file(path: String) = ReviewFile(path, "/project/$path", null, "modified", "-old\n+new\n", "1")
 
     private fun runWithEvents(action: suspend () -> Unit) {

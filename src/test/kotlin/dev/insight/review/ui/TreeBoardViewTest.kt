@@ -31,7 +31,6 @@ import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JButton
 import javax.swing.JCheckBox
-import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JScrollPane
 import javax.swing.JToggleButton
@@ -46,10 +45,9 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         val marks = ReviewedFiles().apply { restore(files) }
         val canvas = NoteCanvas({}, {}, reviewed = marks).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(CanvasState(summaries = SummariesCard(summaries, false, true), charts = ChartsCard(summaries)))
+            canvas.showNotes(CanvasState(summaries = SummariesCard(summaries, false, true), charts = treeChartsCard(summaries)))
 
             fun components() = descendants(canvas)
-            components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }.selectedItem = "Tree"
             val board = components().filterIsInstance<TreeBoardPanel>().single()
             val toggle = components().filterIsInstance<PillToggleButton>().single { it.name == "charts-tree-show-only-unviewed" }
             toggle.doClick()
@@ -161,9 +159,8 @@ class TreeBoardViewTest : BasePlatformTestCase() {
                 reviewed = ReviewedFiles().apply { restore(listOf(file)) },
             )
         try {
-            builder.view.chart = ChartType.TREE
             builder.view.searchStatus = "The search failed. ${"Long message. ".repeat(20)}"
-            val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))))
+            val card = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))), ChartType.TREE)
             card.setSize(JBUI.scale(900), JBUI.scale(740))
             layoutTree(card)
             val components = descendants(card)
@@ -173,7 +170,6 @@ class TreeBoardViewTest : BasePlatformTestCase() {
             val toolbar = component("charts-controls")
             val controls =
                 listOf(
-                    "charts-type-selector",
                     "charts-tree-source-preview-toggle",
                     "charts-tree-unfold-all",
                     "charts-tree-fold-all",
@@ -230,8 +226,6 @@ class TreeBoardViewTest : BasePlatformTestCase() {
 
         fun components() = descendants(canvas)
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
-
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
 
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
@@ -239,8 +233,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         fun button(name: String) = components().filterIsInstance<JButton>().single { it.name == name }
 
         try {
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
-            selector().selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(ReviewSummaries(buildSummaryTree(files)))))
 
             canvas.setSize(JBUI.scale(640), JBUI.scale(480))
             layoutTree(canvas)
@@ -422,8 +415,6 @@ class TreeBoardViewTest : BasePlatformTestCase() {
 
         fun components() = descendants(canvas)
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
-
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
 
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
@@ -431,8 +422,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         fun summaryToggle() = components().filterIsInstance<PillToggleButton>().single { it.name == "charts-tree-toggle-summaries" }
 
         try {
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(emptySummaries)))
-            selector().selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(emptySummaries)))
             val emptyBoard =
                 boardPanel().apply {
                     setSize(1000, 700)
@@ -441,7 +431,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
             assertFalse(summaryToggle().isVisible)
             assertNull(emptyBoard.summaryButtonScreenBounds("src/a.kt"))
 
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(withSummaries, revision = 1)))
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(withSummaries, revision = 1)))
             val board =
                 boardPanel().apply {
                     setSize(1000, 700)
@@ -598,13 +588,10 @@ class TreeBoardViewTest : BasePlatformTestCase() {
 
         fun components() = descendants(canvas)
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
-
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
 
         try {
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
-            selector().selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(summaries)))
             val board =
                 boardPanel().apply {
                     setSize(1000, 700)
@@ -686,8 +673,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
             )
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {})
         try {
-            builder.view.chart = ChartType.TREE
-            val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(files))))
+            val card = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(files))), ChartType.TREE)
             card.setSize(JBUI.scale(900), JBUI.scale(600))
             layoutTree(card)
             val board = descendants(card).filterIsInstance<TreeBoardPanel>().single()
@@ -745,9 +731,8 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         for (previewWidth in listOf(JBUI.scale(700), JBUI.scale(900))) {
             val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, project = project)
             try {
-                builder.view.chart = ChartType.TREE
                 builder.view.treePreviewWidth = previewWidth
-                val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))))
+                val card = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))), ChartType.TREE)
                 card.setSize(JBUI.scale(900), JBUI.scale(400))
                 layoutTree(card)
                 val board = descendants(card).filterIsInstance<TreeBoardPanel>().single()

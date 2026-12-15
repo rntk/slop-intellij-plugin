@@ -38,6 +38,12 @@ internal fun chooseWordsSubView(
     label: String,
 ) = chooseCategorySubView(tab, "Words", dev.insight.review.CanvasTabKey.Words, label)
 
+/** Opens the Charts category and clicks the subview tile with [label]; disabled tiles do nothing. */
+internal fun chooseChartsSubView(
+    tab: ReviewWorkspace<*, *>,
+    label: String,
+) = chooseCategorySubView(tab, "Charts", dev.insight.review.CanvasTabKey.Charts, label)
+
 /** The titles of [tab]'s view tiles, in order. */
 internal fun viewLabels(tab: ReviewWorkspace<*, *>): List<String> = viewTiles(tab).map { it.title }
 

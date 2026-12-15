@@ -224,7 +224,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             CanvasTabKey.Topics -> openTopics()
             CanvasTabKey.Grouping -> openGrouping()
             CanvasTabKey.Atoms -> openAtoms()
-            CanvasTabKey.Charts -> openCharts()
+            is CanvasTabKey.ChartPage -> openCharts(key)
             CanvasTabKey.ErrorHandling -> openErrorHandling()
             CanvasTabKey.ReportViewer -> openReportViewer()
             else -> {}
@@ -327,6 +327,12 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             }
         }
 
+    /** Subviews offered inside the Charts category page. */
+    protected open fun chartSubViews(): List<ReviewViewOption> =
+        ChartType.entries.map { type ->
+            ReviewViewOption(type.toTabKey(), type.label(vocabulary == ReviewVocabulary.DIFF), type.hint(vocabulary == ReviewVocabulary.DIFF))
+        }
+
     /** Second-level view categories whose hub tiles open a [ReviewCategoryScreen] of subview tiles. */
     protected open fun viewCategories(): List<ReviewViewCategory> =
         listOf(
@@ -335,6 +341,17 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                 title = "Summaries",
                 hint = vocabulary.summariesTooltip,
                 subViews = summarySubViews(),
+            ),
+            ReviewViewCategory(
+                key = CanvasTabKey.Charts,
+                title = "Charts",
+                hint =
+                    if (vocabulary == ReviewVocabulary.DIFF) {
+                        "Explore added or removed lines by directory and file, inspect the change as a tree, walk through it as circles, or compare it on a radar"
+                    } else {
+                        "Explore source lines, byte sizes and file counts by directory, inspect the project as a tree, walk through it as circles, or compare code structure on a radar"
+                    },
+                subViews = chartSubViews(),
             ),
         )
 
@@ -362,6 +379,9 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     /** The category page opened by the Summaries hub tile, showing tiles for each Summaries subview. */
     internal val summariesCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Summaries)
+
+    /** The category page opened by the Charts hub tile, showing tiles for each chart. */
+    internal val chartsCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Charts)
 
     /** The source tile, a tile per view, and the chat tile; the selected one follows the view page shown in the editor. */
     val tileGrid: ReviewTileGrid by lazy {
@@ -551,8 +571,8 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         canvas.onPagesChanged = {
             updateArtifactFiles()
         }
-        canvas.onRemoveCharts = {
-            state.hide(CanvasTabKey.Charts)
+        canvas.onRemoveCharts = { key ->
+            state.hide(key)
             renderCanvas()
         }
         canvas.onRemoveReportViewer = {
@@ -798,11 +818,16 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         return true
     }
 
-    /** Puts the Charts page on the canvas and shows it; its charts are computed from the files in scope, not generated. */
-    fun openCharts() {
-        state.show(CanvasTabKey.Charts)
+    /** Opens the Charts category page showing tiles for each chart. */
+    fun openChartsCategory(focus: Boolean = true) {
+        categories.open(CanvasTabKey.Charts, focus)
+    }
+
+    /** Puts the chart page [key] on the canvas and shows it; its charts are computed from the files in scope, not generated. */
+    fun openCharts(key: CanvasTabKey.ChartPage = CanvasTabKey.ChartLines) {
+        state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusCharts() }
+        showCanvas { canvas.focusCharts(key) }
     }
 
     /** Puts the Report viewer page on the canvas and shows it. */
@@ -1019,10 +1044,12 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     }
 
     protected fun chartsCard(snapshot: ReviewSummarySnapshot): ChartsCard? {
-        if (!state.isShown(CanvasTabKey.Charts)) return null
+        val pages = state.visibleChartPages
+        if (pages.isEmpty()) return null
         return ChartsCard(
             summarySnapshot = snapshot,
             revision = state.revision,
+            pages = pages,
             topics = state.topics,
             topicSummaries = state.topicSummaries,
             grouping = state.grouping,

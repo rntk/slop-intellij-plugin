@@ -98,6 +98,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     internal val visibleSummaryPages: Set<CanvasTabKey.SummaryPage> get() = visiblePagesOf(CanvasTabKey.SummaryPage::class.java)
 
+    internal val visibleChartPages: Set<CanvasTabKey.ChartPage> get() = visiblePagesOf(CanvasTabKey.ChartPage::class.java)
+
     internal fun <K : CanvasTabKey> visiblePagesOf(type: Class<K>): Set<K> =
         shownPages.mapNotNullTo(linkedSetOf()) { if (type.isInstance(it)) type.cast(it) else null }
 

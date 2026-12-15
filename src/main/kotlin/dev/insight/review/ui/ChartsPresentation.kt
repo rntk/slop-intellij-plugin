@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartSearchResult
 import dev.insight.review.LineChartMetric
 import dev.insight.review.ReviewLineChart
@@ -26,6 +27,30 @@ internal enum class ChartType {
             RADAR -> "Radar"
         }
 
+    fun hint(diff: Boolean): String =
+        when (this) {
+            LINES ->
+                if (diff) {
+                    "Explore added or removed lines by directory and file"
+                } else {
+                    "Explore source lines, byte sizes, file counts and PSI lenses by directory and file"
+                }
+            TREE ->
+                if (diff) {
+                    "Inspect the whole diff tree on a pannable board with summaries and connections"
+                } else {
+                    "Inspect the whole project tree on a pannable board with summaries and connections"
+                }
+            CIRCLES ->
+                if (diff) "Walk through changed directories and files as packed circles" else "Walk through directories and files as packed circles"
+            RADAR ->
+                if (diff) {
+                    "Compare changed folders and files across metrics on a radar"
+                } else {
+                    "Compare folders and files across code structure metrics on a radar"
+                }
+        }
+
     companion object {
         fun labels(diff: Boolean): List<String> = entries.map { it.label(diff) }
 
@@ -35,6 +60,22 @@ internal enum class ChartType {
         ): ChartType = entries.firstOrNull { it.label(diff) == label } ?: LINES
     }
 }
+
+internal fun ChartType.toTabKey(): CanvasTabKey.ChartPage =
+    when (this) {
+        ChartType.LINES -> CanvasTabKey.ChartLines
+        ChartType.TREE -> CanvasTabKey.ChartTree
+        ChartType.CIRCLES -> CanvasTabKey.ChartCircles
+        ChartType.RADAR -> CanvasTabKey.ChartRadar
+    }
+
+internal fun CanvasTabKey.ChartPage.toChartType(): ChartType =
+    when (this) {
+        CanvasTabKey.ChartLines -> ChartType.LINES
+        CanvasTabKey.ChartTree -> ChartType.TREE
+        CanvasTabKey.ChartCircles -> ChartType.CIRCLES
+        CanvasTabKey.ChartRadar -> ChartType.RADAR
+    }
 
 /** What a Charts page shows for its view state and content: the chart and the metric tabs. */
 internal data class ChartsPage(
@@ -59,6 +100,7 @@ internal class ChartsPresentation(
      * lens whose declarations disappeared, falls back to the first metric.
      */
     fun page(
+        chart: ChartType,
         files: List<ReviewSource>,
         revision: Int,
     ): ChartsPage {
@@ -74,7 +116,7 @@ internal class ChartsPresentation(
             }
         val metrics = base + listOfNotNull(LineChartMetric.FOUND.takeIf { searchable && view.searchResult?.files?.isNotEmpty() == true })
         val metric = view.lineMetric?.takeIf { it in metrics } ?: metrics.first()
-        return ChartsPage(view.chart, metrics, metric)
+        return ChartsPage(chart, metrics, metric)
     }
 
     /** The files the hierarchy shows for [metric]: the search's files on the Search tab, all files otherwise. */
@@ -130,8 +172,8 @@ internal class ChartsPresentation(
  * Whether new content for the same tree must rebuild the page: the Tree follows summaries and connections, and an open
  * summary preview follows its summary.
  */
-internal val ChartsViewState.followsContent: Boolean
-    get() = chart == ChartType.TREE || (chart != ChartType.RADAR && linesPreview?.kind == LineChartPreviewKind.SUMMARY)
+internal fun ChartsViewState.followsContent(chart: ChartType): Boolean =
+    chart == ChartType.TREE || (chart == ChartType.LINES && linesPreview?.kind == LineChartPreviewKind.SUMMARY)
 
 internal fun String.ellipsized(max: Int) = if (length <= max) this else take(max - 1) + "…"
 

@@ -61,8 +61,18 @@ internal sealed interface CanvasTabKey {
 
     data object Document : SummaryPage
 
-    /** Charts that compare how much the folders and files of the review hold, starting with the radar. */
+    /** The Charts category: its hub tile opens a screen of subview tiles, one per [ChartPage]. */
     data object Charts : CanvasTabKey
+
+    sealed interface ChartPage : CanvasTabKey
+
+    data object ChartLines : ChartPage
+
+    data object ChartTree : ChartPage
+
+    data object ChartCircles : ChartPage
+
+    data object ChartRadar : ChartPage
 
     /** Markdown and text report viewer with smart clickable project paths and context picker support. */
     data object ReportViewer : CanvasTabKey

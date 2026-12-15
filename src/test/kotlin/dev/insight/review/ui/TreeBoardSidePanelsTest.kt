@@ -127,8 +127,6 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
         fun components() = descendants(canvas)
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
-
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
 
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
@@ -149,14 +147,13 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
                 CanvasState(
                     emptyList(),
                     charts =
-                        ChartsCard(
+                        treeChartsCard(
                             summaries = summaries,
                             topics = topics,
                             topicSummaries = topicSummaries,
                         ),
                 ),
             )
-            selector().selectedItem = "Tree"
 
             val board =
                 boardPanel().apply {
@@ -374,8 +371,6 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
         fun components() = descendants(canvas)
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
-
         fun railSegment(name: String) = components().filterIsInstance<JToggleButton>().single { it.name == name }
 
         fun levelCombo() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-tree-rail-level" }
@@ -387,7 +382,7 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
                 CanvasState(
                     emptyList(),
                     charts =
-                        ChartsCard(
+                        treeChartsCard(
                             summaries = summaries,
                             topics = topics,
                             grouping = grouping,
@@ -395,7 +390,6 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
                         ),
                 ),
             )
-            selector().selectedItem = "Tree"
             boardPanel().apply {
                 setSize(1360, 680)
                 layoutTree(this)
@@ -475,15 +469,12 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
         fun components() = descendants(canvas)
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
-
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
 
         fun toggleButton(name: String) = components().filterIsInstance<JToggleButton>().single { it.name == name }
 
         try {
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
-            selector().selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(summaries)))
             val board =
                 boardPanel().apply {
                     setSize(1200, 680)
@@ -808,8 +799,6 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
         fun components() = descendants(canvas)
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
-
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
 
         fun boardPanel() = components().filterIsInstance<TreeBoardPanel>().single()
@@ -820,8 +809,7 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
             descendants(panel).filterIsInstance<JButton>().single { it.name == "charts-tree-summary-reset-position" }
 
         try {
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
-            selector().selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(summaries)))
             val board =
                 boardPanel().apply {
                     setSize(1200, 680)

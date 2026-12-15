@@ -47,7 +47,6 @@ import java.awt.Container
 import java.awt.image.BufferedImage
 import javax.swing.JButton
 import javax.swing.JCheckBox
-import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JMenuItem
@@ -74,7 +73,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                 }
 
             val tabs = bounds("charts-lines-metric-tabs")
-            val toolbar = listOf("charts-type-selector", "charts-search-field", "charts-search-send").map(::bounds)
+            val toolbar = listOf("charts-search-field", "charts-search-send").map(::bounds)
             assertTrue(toolbar.all { it.width > 0 && it.x >= 0 && it.maxX <= card.width && it.maxY <= tabs.y })
             assertTrue(toolbar.maxOf { it.y } < toolbar.minOf { it.maxY })
 
@@ -203,9 +202,9 @@ class LineChartViewTest : BasePlatformTestCase() {
 
         fun click(name: String) = components().filterIsInstance<ActionLink>().single { it.name == name }.doClick()
 
-        fun selector() = components().filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }
         try {
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
+            val pages = setOf(CanvasTabKey.ChartLines, CanvasTabKey.ChartRadar)
+            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)), pages = pages)))
             assertEquals(listOf("charts-lines-entry:src", "charts-lines-entry:readme.md"), entries().map { it.name })
             click("charts-lines-entry:src")
             assertEquals(listOf("charts-lines-entry:src/a.kt", "charts-lines-entry:src/nested"), entries().map { it.name })
@@ -213,9 +212,9 @@ class LineChartViewTest : BasePlatformTestCase() {
             click("charts-lines-entry:src/nested")
             click("charts-lines-entry:src/nested/b.kt")
             assertEquals(listOf("src/nested/b.kt"), opened)
-            selector().selectedItem = "Radar"
+            canvas.selectPage(CanvasTabKey.ChartRadar)
             assertEquals(1, components().filterIsInstance<RadarChartPanel>().size)
-            selector().selectedItem = "File metrics"
+            canvas.selectPage(CanvasTabKey.ChartLines)
             assertEquals(
                 "src/nested",
                 components()
@@ -750,7 +749,7 @@ class LineChartViewTest : BasePlatformTestCase() {
             assertNull(canvas.chartsView.searchResult)
 
             visible = true
-            canvas.selectPage(CanvasTabKey.Charts)
+            canvas.selectPage(CanvasTabKey.ChartLines)
             assertEquals("The review changed during the search. Send again to search the current files.", canvas.chartsView.searchStatus)
         } finally {
             scope.cancel()

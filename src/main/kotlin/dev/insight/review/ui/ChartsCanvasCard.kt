@@ -26,6 +26,7 @@ import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.showContextPicker
 import dev.insight.core.withFractionProgress
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartSearchResult
 import dev.insight.review.LineChartMetric
 import dev.insight.review.OutlineDeclaration
@@ -84,6 +85,8 @@ internal data class ChartsCard(
     val summarySnapshot: ReviewSummarySnapshot,
     /** The review state's revision; search results of another revision are discarded. */
     val revision: Int = 0,
+    /** The chart pages on the canvas; each one is a tab of its own. */
+    val pages: Set<CanvasTabKey.ChartPage> = setOf(CanvasTabKey.ChartLines),
     val topics: ReviewTopics? = null,
     val topicSummaries: ReviewSummaries? = null,
     val grouping: ReviewTopics? = null,
@@ -100,7 +103,6 @@ internal data class ChartsCard(
 internal class ChartsViewState {
     /** The radar's folder level, 1 being the root's entries; null picks the first level with a few entries. */
     var radarLevel: Int? = null
-    var chart: ChartType = ChartType.LINES
     var linesPath: String? = null
     var linesPreview: LineChartPreview? = null
     var linesTagsCloud = false
@@ -114,9 +116,6 @@ internal class ChartsViewState {
 
     /** The divider between the chart and its preview, once moved or laid out. */
     var linesDivider: Int? = null
-
-    /** Whether the chart had keyboard focus when it was last rebuilt. */
-    var linesFocused = false
 
     /** Collapsed directories in the Tree board, kept across metric changes. */
     var treeCollapsed: Set<String> = emptySet()
@@ -177,8 +176,8 @@ internal class TreeChartCard : JPanel(BorderLayout())
 internal class ChartsCanvasCard(
     private val vocabulary: ReviewVocabulary,
     private val open: (String) -> Unit,
-    private val refresh: () -> Unit,
-    private val close: (() -> Unit)? = null,
+    private val refresh: (CanvasTabKey.ChartPage) -> Unit,
+    private val close: ((CanvasTabKey.ChartPage) -> Unit)? = null,
     private val project: Project? = null,
     private val openOnCanvas: ((SummaryNode) -> Unit)? = null,
     private val openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
@@ -200,8 +199,11 @@ internal class ChartsCanvasCard(
     private val presentation = ChartsPresentation(view, vocabulary == ReviewVocabulary.DIFF, search != null)
     private val zoom = 1.0
     private var preview: HierarchyPreviewPanel? = null
-    private var currentCard: JPanel? = null
-    private var currentMetricTabs: JBTabbedPane? = null
+    private val currentCards = mutableMapOf<ChartType, JPanel>()
+    private val currentMetricTabs = mutableMapOf<ChartType, JBTabbedPane>()
+
+    /** The charts that had keyboard focus when they were last rebuilt. */
+    private val focusedCharts = mutableSetOf<ChartType>()
     private var activeSymbolKey: String? = null
     private val pendingSymbols = mutableSetOf<String>()
     private val symbolErrors = mutableMapOf<String, String>()
@@ -232,27 +234,49 @@ internal class ChartsCanvasCard(
 
     fun update(content: ChartsCard?) {
         chartsContent.value = content
-        if (content == null) {
+        val open = content?.pages.orEmpty().mapTo(mutableSetOf()) { it.toChartType() }
+        if (ChartType.TREE !in open) {
             resetTreeConnections()
             currentTreeBoard?.releasePreviews()
             currentTreeBoard = null
+        }
+        if (ChartType.LINES !in open) {
             preview?.let(Disposer::dispose)
             preview = null
-            currentCard = null
-            currentMetricTabs = null
             activeSymbolKey = null
         }
+        currentCards.keys.retainAll(open)
+        currentMetricTabs.keys.retainAll(open)
+        focusedCharts.retainAll(open)
     }
 
-    fun card(content: ChartsCard): JPanel {
-        currentTreeBoard?.releasePreviews()
-        preview?.let(Disposer::dispose)
-        preview = null
-        activeSymbolKey = null
+    /**
+     * Rebuilds the open charts of [source]'s family that satisfy [predicate], or [source] alone when none is open, as in a
+     * card built without a canvas.
+     */
+    private fun refreshShared(
+        source: ChartType,
+        predicate: (ChartType) -> Boolean,
+    ) {
+        val open = chartsContent.value?.pages.orEmpty().filter { predicate(it.toChartType()) }
+        if (open.isEmpty()) refresh(source.toTabKey()) else open.forEach(refresh)
+    }
+
+    /** The chart [chartType]'s page for [content]; the page's own controls replace the former chart selector. */
+    fun card(
+        content: ChartsCard,
+        chartType: ChartType = ChartType.LINES,
+    ): JPanel {
+        if (chartType == ChartType.TREE) currentTreeBoard?.releasePreviews()
+        if (chartType == ChartType.LINES) {
+            preview?.let(Disposer::dispose)
+            preview = null
+            activeSymbolKey = null
+        }
         val diff = vocabulary == ReviewVocabulary.DIFF
         if (renderedRevision != content.revision) resetTreeSelections()
         renderedRevision = content.revision
-        val (chartType, metrics, metric) = presentation.page(content.tree.files, content.revision)
+        val (_, metrics, metric) = presentation.page(chartType, content.tree.files, content.revision)
         val radar = chartType == ChartType.RADAR
         val circles = chartType == ChartType.CIRCLES
         val tree = chartType == ChartType.TREE
@@ -261,20 +285,15 @@ internal class ChartsCanvasCard(
         val lines = chartType == ChartType.LINES
         val chart by lazy { summaryRadar(content.tree, view.radarLevel, view.radarSymbols) }
         val width = scaled(RadarChartPanel.DEFAULT_WIDTH)
+        val closeButton =
+            close?.let { remove ->
+                InplaceButton(
+                    IconButton("Remove ${chartType.label(diff).lowercase()}", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
+                ) { remove(chartType.toTabKey()) }.apply { cursor = Cursor.getDefaultCursor() }
+            }
         val chartOptions =
             pillToolbarRow(
-                listOfNotNull(
-                    PillComboBox(ChartType.labels(diff), name = "charts-type-selector", prefix = "Chart").apply {
-                        accessibleContext.accessibleName = "Chart type"
-                        font = scaledFont(JBFont.small())
-                        selectedItem = chartType.label(diff)
-                        addActionListener {
-                            view.chart = ChartType.fromLabel(selectedItem as String, diff)
-                            refresh()
-                        }
-                    },
-                    if (radar && chart.levels > 1) radarLevels(chart) else null,
-                ),
+                listOfNotNull(if (radar && chart.levels > 1) radarLevels(chart) else null),
                 listOfNotNull(
                     if (radar && vocabulary == ReviewVocabulary.CODE) {
                         checkBox(
@@ -282,6 +301,7 @@ internal class ChartsCanvasCard(
                             "charts-radar-symbols",
                             view.radarSymbols,
                             "Compare PSI declarations (including constructors) and comment blocks; uncheck to compare lines",
+                            chartType,
                         ) {
                             view.radarSymbols = it
                         }
@@ -294,17 +314,13 @@ internal class ChartsCanvasCard(
                             "charts-radar-log",
                             view.radarLog,
                             "Space the rings logarithmically, so small folders stay visible beside a large one",
+                            chartType,
                         ) { view.radarLog = it }
                     } else {
                         null
                     },
                 ),
-                listOfNotNull(
-                    close?.let { remove ->
-                        InplaceButton(IconButton("Remove charts", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { remove() }
-                            .apply { cursor = Cursor.getDefaultCursor() }
-                    },
-                ),
+                listOfNotNull(closeButton),
             )
         val inner = width - scaled(2 * PADDING + 4) - scaled(16)
         val hierarchy =
@@ -328,7 +344,7 @@ internal class ChartsCanvasCard(
                     { path ->
                         view.linesPath = path
                         view.linesScroll = 0
-                        rebuildKeepingFocus()
+                        rebuildKeepingFocus(chartType) { it == ChartType.CIRCLES }
                     },
                     open,
                     // Search rows offer only the matching files, never the hidden ones of the same folder.
@@ -336,7 +352,7 @@ internal class ChartsCanvasCard(
                     preview = activePreview,
                     togglePreview = { selection ->
                         presentation.togglePreview(selection)
-                        rebuildKeepingFocus()
+                        rebuildKeepingFocus(chartType)
                     },
                     expanded = view.linesExpanded,
                     expansionChanged = { view.linesExpanded = it },
@@ -349,11 +365,11 @@ internal class ChartsCanvasCard(
             } else {
                 null
             }
-        val circleChart = if (hierarchy != null && circles) circleChart(hierarchy, content.tree, inner) else null
-        if (project != null && (tree || treeConnectionIndex != null)) {
+        val circleChart = if (hierarchy != null && circles) circleChart(hierarchy, content.tree, inner, chartType) else null
+        if (project != null && tree) {
             val sources = content.connectionSources
             if (treeConnectionIndex?.matchesSources(sources) == false) resetTreeConnections()
-            if (tree && treeConnectionIndex == null) {
+            if (treeConnectionIndex == null) {
                 treeConnectionIndex = TreeFileConnectionIndex(project, sources, treeConnectionScope)
             }
         }
@@ -502,12 +518,12 @@ internal class ChartsCanvasCard(
                     railModeChanged = { mode ->
                         view.treeRailMode = mode
                         view.treeSelectedRailKey = null
-                        refresh()
+                        refresh(CanvasTabKey.ChartTree)
                     },
                     railLevel = view.treeRailLevel,
                     railLevelChanged = { level ->
                         view.treeRailLevel = level
-                        refresh()
+                        refresh(CanvasTabKey.ChartTree)
                     },
                     initialSelectedRailKey = view.treeSelectedRailKey,
                     selectedRailKeyChanged = { view.treeSelectedRailKey = it },
@@ -595,7 +611,7 @@ internal class ChartsCanvasCard(
             } else {
                 null
             }
-        currentTreeBoard = treeBoard
+        if (tree) currentTreeBoard = treeBoard
         val body =
             JPanel(VerticalLayout(scaled(8))).apply {
                 isOpaque = false
@@ -696,9 +712,9 @@ internal class ChartsCanvasCard(
                 verticalScrollBar.unitIncrement = scaled(16)
                 if (lines) {
                     val restore = view.linesScroll
-                    verticalScrollBar.addAdjustmentListener { if (currentCard === card) view.linesScroll = it.value }
+                    verticalScrollBar.addAdjustmentListener { if (currentCards[chartType] === card) view.linesScroll = it.value }
                     SwingUtilities.invokeLater {
-                        if (currentCard === card) verticalScrollBar.value = restore
+                        if (currentCards[chartType] === card) verticalScrollBar.value = restore
                     }
                 }
             }
@@ -713,7 +729,7 @@ internal class ChartsCanvasCard(
                         hint,
                         detail = detail,
                         dividerLocation = view.linesDivider,
-                        rememberDivider = { if (currentCard === card) view.linesDivider = it },
+                        rememberDivider = { if (currentCards[chartType] === card) view.linesDivider = it },
                         contextHost = chartsContextHost(),
                     ).also {
                         if (activePreview?.kind == LineChartPreviewKind.SOURCE && declaration != null) {
@@ -732,11 +748,12 @@ internal class ChartsCanvasCard(
                     actions,
                     content.tree.files,
                     content.revision,
+                    chartType,
                 )
             }
         val header =
             if (tabbed) {
-                compactToolbar(chartOptions, searchRow, treeBoard)
+                compactToolbar(closeButton, searchRow, treeBoard)
             } else {
                 JPanel(BorderLayout(scaled(8), 0)).apply {
                     name = "charts-controls"
@@ -744,21 +761,16 @@ internal class ChartsCanvasCard(
                     border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
                     add(chartOptions, BorderLayout.WEST)
                     add(
-                        JLabel("Charts").apply {
+                        JLabel("Radar").apply {
                             font = scaledFont(JBFont.small())
                             foreground = UIUtil.getContextHelpForeground()
-                            toolTipText =
-                                if (diff) {
-                                    "Explore added or removed lines by directory, inspect the whole tree on a board, walk through them as circles, or compare changes on the radar"
-                                } else {
-                                    "Explore source lines, byte sizes, file counts and PSI lenses (classes, functions, tests…) by directory and down into each file's declarations, inspect the whole project tree on a board, walk through them as circles, or compare code structure on the radar"
-                                }
+                            toolTipText = chartType.hint(diff)
                         },
                         BorderLayout.CENTER,
                     )
                 }
             }
-        val tabs = if (tabbed) metricTabs(metrics, metric, readingArea.takeUnless { treeBoard != null }) else null
+        val tabs = if (tabbed) metricTabs(chartType, metrics, metric, readingArea.takeUnless { treeBoard != null }) else null
         if (treeBoard != null && tabs != null) {
             // The tabs select the metric while the canvas fills the space below the tab strip.
             card.add(
@@ -773,18 +785,17 @@ internal class ChartsCanvasCard(
             card.add(header, BorderLayout.NORTH)
             card.add(tabs ?: readingArea, BorderLayout.CENTER)
         }
-        currentCard = card
-        currentMetricTabs = tabs
+        currentCards[chartType] = card
+        if (tabs != null) currentMetricTabs[chartType] = tabs else currentMetricTabs.remove(chartType)
         val focusTarget: JComponent? = lineChart ?: circleChart ?: treeBoard
-        if (focusTarget != null && view.linesFocused) {
-            view.linesFocused = false
-            SwingUtilities.invokeLater { if (currentCard === card) focusTarget.requestFocusInWindow() }
+        if (focusTarget != null && focusedCharts.remove(chartType)) {
+            SwingUtilities.invokeLater { if (currentCards[chartType] === card) focusTarget.requestFocusInWindow() }
         }
         return card
     }
 
     private fun compactToolbar(
-        chartOptions: JComponent,
+        closeButton: JComponent?,
         search: JComponent?,
         board: TreeBoardPanel?,
     ) = JPanel(GridBagLayout()).apply {
@@ -796,19 +807,22 @@ internal class ChartsCanvasCard(
                 gridy = 0
                 fill = GridBagConstraints.HORIZONTAL
                 insets = JBUI.insets(0, 4)
-                weightx = if (search == null && board == null) 1.0 else 0.0
             }
-        add(chartOptions, constraints)
         board?.let {
-            add(ToolbarDivider(), constraints)
+            constraints.weightx = 0.0
             add(it.controls, constraints)
         }
         constraints.weightx = 1.0
         if (search != null) {
             add(search, constraints)
-        } else if (board != null) {
+        } else if (board != null || closeButton != null) {
             add(JPanel().apply { isOpaque = false }, constraints)
         }
+        closeButton?.let {
+            constraints.weightx = 0.0
+            add(it, constraints)
+        }
+        if (componentCount == 0) isVisible = false
     }
 
     /** Shows the coordinator's state on the current Tree board. */
@@ -924,6 +938,7 @@ internal class ChartsCanvasCard(
     }
 
     private fun metricTabs(
+        chartType: ChartType,
         metrics: List<LineChartMetric>,
         selected: LineChartMetric,
         content: JComponent?,
@@ -955,11 +970,11 @@ internal class ChartsCanvasCard(
         addChangeListener {
             val restoreFocus = isFocusOwner
             view.lineMetric = metrics[selectedIndex]
-            refresh()
+            refreshShared(chartType) { it.tabbed }
             if (restoreFocus) {
-                val card = currentCard
-                val tabs = currentMetricTabs
-                SwingUtilities.invokeLater { if (currentCard === card) tabs?.requestFocusInWindow() }
+                val card = currentCards[chartType]
+                val tabs = currentMetricTabs[chartType]
+                SwingUtilities.invokeLater { if (currentCards[chartType] === card) tabs?.requestFocusInWindow() }
             }
         }
     }
@@ -972,6 +987,7 @@ internal class ChartsCanvasCard(
         actions: ChartSearchActions,
         files: List<ReviewSource>,
         revision: Int,
+        chartType: ChartType,
     ): JComponent {
         val status =
             object : JLabel(view.searchStatus.orEmpty()) {
@@ -1014,7 +1030,7 @@ internal class ChartsCanvasCard(
         val start = {
             val query = field.text.trim()
             if (query.isNotEmpty() && !view.searchRunning) {
-                runSearch(actions, query, files, revision)
+                runSearch(actions, query, files, revision, chartType)
                 field.isEnabled = false
                 send.isEnabled = false
                 send.text = "Searching…"
@@ -1039,7 +1055,7 @@ internal class ChartsCanvasCard(
                             InplaceButton(IconButton("Clear search", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
                                 view.searchResult = null
                                 view.searchStatus = null
-                                refresh()
+                                refreshShared(chartType) { it.tabbed }
                             }.apply {
                                 name = "charts-search-clear"
                                 cursor = Cursor.getDefaultCursor()
@@ -1057,6 +1073,7 @@ internal class ChartsCanvasCard(
         query: String,
         files: List<ReviewSource>,
         revision: Int,
+        chartType: ChartType,
     ) {
         if (!actions.scope.isActive) return
         // The review context is captured here on the EDT; the client, which reads the password safe, starts on IO.
@@ -1067,7 +1084,7 @@ internal class ChartsCanvasCard(
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Could not start the Charts search", e)
                 view.searchStatus = "The search could not start. See the IDE log."
-                return refresh()
+                return refreshShared(chartType) { it.tabbed }
             }
         view.searchRunning = true
         view.searchStatus = "Searching…"
@@ -1081,16 +1098,23 @@ internal class ChartsCanvasCard(
                 view.searchStatus = chartSearchFailure(e)
             } finally {
                 view.searchRunning = false
-                if (isActive && currentCard != null) refresh()
+                if (isActive && currentCards.keys.any { it.tabbed }) refreshShared(chartType) { it.tabbed }
             }
         }
     }
 
     /** Rebuilds the card, returning keyboard focus to the chart when it had it. */
-    private fun rebuildKeepingFocus() {
+    private fun rebuildKeepingFocus(
+        chartType: ChartType,
+        alsoRefresh: (ChartType) -> Boolean = { false },
+    ) {
         val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-        view.linesFocused = owner != null && currentCard?.let { SwingUtilities.isDescendingFrom(owner, it) } == true
-        refresh()
+        if (owner != null && currentCards[chartType]?.let { SwingUtilities.isDescendingFrom(owner, it) } == true) {
+            focusedCharts += chartType
+        } else {
+            focusedCharts -= chartType
+        }
+        refreshShared(chartType) { it == chartType || alsoRefresh(it) }
     }
 
     /** The circles of the shown directory; walking into a folder keeps the hierarchy's directory in step. */
@@ -1098,6 +1122,7 @@ internal class ChartsCanvasCard(
         hierarchy: ReviewLineChart,
         tree: ReviewSummaryTree,
         width: Int,
+        chartType: ChartType,
     ): CircleChartPanel =
         CircleChartPanel(
             hierarchy,
@@ -1107,7 +1132,7 @@ internal class ChartsCanvasCard(
             navigate = { path ->
                 view.linesPath = path
                 view.linesScroll = 0
-                rebuildKeepingFocus()
+                rebuildKeepingFocus(chartType) { it == ChartType.LINES }
             },
             open = open,
             contextMenu = project?.let { { entry -> contextMenu(tree, entry, hierarchy.files(hierarchy.root.path)) } },
@@ -1139,6 +1164,7 @@ internal class ChartsCanvasCard(
                             "charts-lines-tags-cloud",
                             view.linesTagsCloud,
                             "Size summary words by their importance in the child summaries or file source",
+                            ChartType.LINES,
                         ) {
                             view.linesTagsCloud = it
                         },
@@ -1208,7 +1234,7 @@ internal class ChartsCanvasCard(
                                 primary = error == null,
                             ) {
                                 runSymbolTask(source, actions, generate = true)
-                                rebuildKeepingFocus()
+                                rebuildKeepingFocus(ChartType.LINES)
                             }.apply {
                                 font = scaledFont(JBFont.small())
                                 isEnabled = !pending
@@ -1255,7 +1281,7 @@ internal class ChartsCanvasCard(
                 symbolErrors[key] = "The summary failed. See the IDE log."
             } finally {
                 pendingSymbols.remove(key)
-                if (isActive && activeSymbolKey == key && currentCard != null) rebuildKeepingFocus()
+                if (isActive && activeSymbolKey == key && currentCards[ChartType.LINES] != null) rebuildKeepingFocus(ChartType.LINES)
             }
         }
     }
@@ -1316,12 +1342,13 @@ internal class ChartsCanvasCard(
         name: String,
         selected: Boolean,
         tooltip: String,
+        chartType: ChartType,
         set: (Boolean) -> Unit,
     ) = PillCheckBox(text, name, tooltip, selected).apply {
         font = scaledFont(JBFont.small())
         addActionListener {
             set(isSelected)
-            refresh()
+            refresh(chartType.toTabKey())
         }
     }
 
@@ -1346,7 +1373,7 @@ internal class ChartsCanvasCard(
             selectedIndex = chart.level - 1
             addActionListener {
                 view.radarLevel = selectedIndex + 1
-                refresh()
+                refresh(CanvasTabKey.ChartRadar)
             }
         }
 
@@ -1361,8 +1388,9 @@ internal class ChartsCanvasCard(
         currentTreeBoard = null
         preview?.let(Disposer::dispose)
         preview = null
-        currentCard = null
-        currentMetricTabs = null
+        currentCards.clear()
+        currentMetricTabs.clear()
+        focusedCharts.clear()
         activeSymbolKey = null
     }
 

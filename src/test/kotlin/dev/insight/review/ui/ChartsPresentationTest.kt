@@ -33,28 +33,28 @@ class ChartsPresentationTest {
 
     @Test fun `offers diff or code metrics, and lenses only for declarations in scope`() {
         val diff = ChartsPresentation(ChartsViewState(), diff = true, searchable = true)
-        assertEquals(listOf(LineChartMetric.ADDED, LineChartMetric.REMOVED), diff.page(withLens, 0).metrics)
+        assertEquals(listOf(LineChartMetric.ADDED, LineChartMetric.REMOVED), diff.page(ChartType.LINES, withLens, 0).metrics)
         val code = ChartsPresentation(ChartsViewState(), diff = false, searchable = true)
         val lens = LineChartMetric.lens(RadarSymbolKind.FUNCTION)
-        assertEquals(listOf(LineChartMetric.LINES, LineChartMetric.SIZE, LineChartMetric.ITEMS, lens), code.page(withLens, 0).metrics)
-        assertFalse(lens in code.page(withoutLens, 0).metrics)
+        assertEquals(listOf(LineChartMetric.LINES, LineChartMetric.SIZE, LineChartMetric.ITEMS, lens), code.page(ChartType.LINES, withLens, 0).metrics)
+        assertFalse(lens in code.page(ChartType.LINES, withoutLens, 0).metrics)
     }
 
     @Test fun `switching metrics keeps an open preview while its entry remains`() {
-        val view = ChartsViewState().apply { chart = ChartType.LINES }
+        val view = ChartsViewState()
         val presentation = ChartsPresentation(view, diff = false, searchable = false)
         val tree = buildSummaryTree(withLens)
         val summary = LineChartPreview("src/a.kt", LineChartPreviewKind.SUMMARY)
         presentation.togglePreview(summary)
         view.lineMetric = LineChartMetric.SIZE
-        val page = presentation.page(withLens, 0)
+        val page = presentation.page(ChartType.LINES, withLens, 0)
         assertEquals(LineChartMetric.SIZE, page.metric)
         assertEquals(summary, presentation.preview(ReviewLineChart(tree, page.metric)))
-        assertTrue(view.followsContent)
+        assertTrue(view.followsContent(ChartType.LINES))
         // Toggling the same selection closes it.
         presentation.togglePreview(summary)
         assertNull(view.linesPreview)
-        assertFalse(view.followsContent)
+        assertFalse(view.followsContent(ChartType.LINES))
     }
 
     @Test fun `a preview whose entry vanished closes`() {
@@ -70,18 +70,18 @@ class ChartsPresentationTest {
     @Test fun `a lens that disappears falls back to the first metric`() {
         val view = ChartsViewState().apply { lineMetric = LineChartMetric.lens(RadarSymbolKind.FUNCTION) }
         val presentation = ChartsPresentation(view, diff = false, searchable = false)
-        assertEquals(LineChartMetric.lens(RadarSymbolKind.FUNCTION), presentation.page(withLens, 0).metric)
-        assertEquals(LineChartMetric.LINES, presentation.page(withoutLens, 1).metric)
+        assertEquals(LineChartMetric.lens(RadarSymbolKind.FUNCTION), presentation.page(ChartType.LINES, withLens, 0).metric)
+        assertEquals(LineChartMetric.LINES, presentation.page(ChartType.LINES, withoutLens, 1).metric)
         // The choice is kept, so the lens returns once its declarations do.
-        assertEquals(LineChartMetric.lens(RadarSymbolKind.FUNCTION), presentation.page(withLens, 2).metric)
+        assertEquals(LineChartMetric.lens(RadarSymbolKind.FUNCTION), presentation.page(ChartType.LINES, withLens, 2).metric)
     }
 
     @Test fun `a finished search adds the Search tab and its files`() {
         val view = ChartsViewState().apply { lineMetric = LineChartMetric.FOUND }
         val presentation = ChartsPresentation(view, diff = false, searchable = true)
-        assertEquals(LineChartMetric.LINES, presentation.page(withLens, 3).metric)
+        assertEquals(LineChartMetric.LINES, presentation.page(ChartType.LINES, withLens, 3).metric)
         presentation.searchFinished("handlers", listOf("src/a.kt"), withLens, searchRevision = 3, currentRevision = 3)
-        val page = presentation.page(withLens, 3)
+        val page = presentation.page(ChartType.LINES, withLens, 3)
         assertEquals(LineChartMetric.FOUND, page.metrics.last())
         assertEquals(LineChartMetric.FOUND, page.metric)
         assertEquals(setOf("src/a.kt"), presentation.only(page.metric))
@@ -94,7 +94,7 @@ class ChartsPresentationTest {
         val presentation = ChartsPresentation(view, diff = false, searchable = true)
         presentation.searchFinished("handlers", listOf("src/a.kt"), withLens, searchRevision = 3, currentRevision = 4)
         assertNull(view.searchResult)
-        assertFalse(LineChartMetric.FOUND in presentation.page(withLens, 4).metrics)
+        assertFalse(LineChartMetric.FOUND in presentation.page(ChartType.LINES, withLens, 4).metrics)
         assertEquals("The review changed during the search. Send again to search the current files.", view.searchStatus)
     }
 
@@ -102,8 +102,8 @@ class ChartsPresentationTest {
         val view = ChartsViewState()
         val presentation = ChartsPresentation(view, diff = false, searchable = true)
         presentation.searchFinished("handlers", listOf("src/a.kt"), withLens, searchRevision = 3, currentRevision = 3)
-        assertTrue(LineChartMetric.FOUND in presentation.page(withLens, 3).metrics)
-        assertFalse(LineChartMetric.FOUND in presentation.page(withLens, 4).metrics)
+        assertTrue(LineChartMetric.FOUND in presentation.page(ChartType.LINES, withLens, 3).metrics)
+        assertFalse(LineChartMetric.FOUND in presentation.page(ChartType.LINES, withLens, 4).metrics)
         assertNull(view.searchResult)
         assertNull(view.searchStatus)
     }
@@ -117,15 +117,19 @@ class ChartsPresentationTest {
         assertEquals("No matching files for “nothing”.", view.searchStatus)
     }
 
-    @Test fun `only the Tree and open summary previews follow content of the same tree`() {
+    @Test fun `only the Tree and an open summary preview of the lines follow content of the same tree`() {
         val view = ChartsViewState()
-        assertFalse(view.followsContent)
-        view.chart = ChartType.TREE
-        assertTrue(view.followsContent)
+        assertFalse(view.followsContent(ChartType.LINES))
+        assertTrue(view.followsContent(ChartType.TREE))
         view.linesPreview = LineChartPreview("src", LineChartPreviewKind.SUMMARY)
-        view.chart = ChartType.RADAR
-        assertFalse(view.followsContent)
-        view.chart = ChartType.CIRCLES
-        assertTrue(view.followsContent)
+        assertTrue(view.followsContent(ChartType.LINES))
+        assertFalse(view.followsContent(ChartType.RADAR))
+        assertFalse(view.followsContent(ChartType.CIRCLES))
+    }
+
+    @Test fun `chart types map to their tab keys and name a hint by vocabulary`() {
+        for (type in ChartType.entries) assertEquals(type, type.toTabKey().toChartType())
+        assertEquals(ChartType.entries.size, ChartType.entries.map { it.toTabKey() }.toSet().size)
+        for (type in ChartType.entries) assertTrue(type.hint(diff = true) != type.hint(diff = false))
     }
 }

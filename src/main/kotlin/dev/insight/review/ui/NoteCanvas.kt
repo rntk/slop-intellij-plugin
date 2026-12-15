@@ -236,14 +236,14 @@ internal class NoteCanvas(
         )
     private val charts: ChartsCard? get() = state.charts
 
-    /** What the Charts page's close button does: take the page off the canvas. */
-    internal var onRemoveCharts: () -> Unit = {}
+    /** What a chart page's close button does: take that page off the canvas. */
+    internal var onRemoveCharts: (CanvasTabKey.ChartPage) -> Unit = {}
     private val chartsCardBuilder =
         ChartsCanvasCard(
             vocabulary,
             open,
-            refresh = { refreshCard(CanvasTabKey.Charts) },
-            close = { onRemoveCharts() },
+            refresh = ::refreshCard,
+            close = { onRemoveCharts(it) },
             project = project,
             openOnCanvas = summaryActions.openOnCanvas,
             openOnWall = summaryActions.openOnWall,
@@ -415,6 +415,10 @@ internal class NoteCanvas(
             } else {
                 emptyList()
             }
+        val chartCards =
+            charts
+                ?.let { card -> card.pages.map { key -> deferredOrBuild(key) { chartsCardBuilder.card(card, key.toChartType()) } } }
+                .orEmpty()
         val built =
             listOfNotNull(
                 topics?.let { deferredOrBuild(CanvasTabKey.Topics) { topicsCard(it) } },
@@ -424,10 +428,10 @@ internal class NoteCanvas(
                 extension?.leadingCards().orEmpty() +
                 summaryCards +
                 listOfNotNull(
-                    charts?.let { deferredOrBuild(CanvasTabKey.Charts) { chartsCardBuilder.card(it) } },
                     errorHandling?.let { CanvasTabKey.ErrorHandling to errorHandlingCard(it) },
                     reportViewer?.let { CanvasTabKey.ReportViewer to reportViewerCardBuilder.card(it) },
                 ).toMap() +
+                chartCards +
                 listOfNotNull(
                     fileView?.let { deferredOrBuild(CanvasTabKey.FileView) { fileViewCard(it) } },
                     flow?.let {
@@ -522,8 +526,8 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.DeepTopics)
     }
 
-    internal fun focusCharts() {
-        focusCard(CanvasTabKey.Charts)
+    internal fun focusCharts(key: CanvasTabKey.ChartPage = CanvasTabKey.ChartLines) {
+        focusCard(key)
     }
 
     internal fun focusErrorHandling() {
@@ -608,6 +612,7 @@ internal class NoteCanvas(
             CanvasTabKey.Summaries -> "Summaries"
             is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
             CanvasTabKey.Charts -> "Charts"
+            is CanvasTabKey.ChartPage -> key.toChartType().label(vocabulary == ReviewVocabulary.DIFF)
             CanvasTabKey.ErrorHandling -> "Constructs"
             CanvasTabKey.ReportViewer -> "Report viewer"
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
@@ -928,7 +933,8 @@ internal class NoteCanvas(
 
     /** Follows the scope and the selected summary without rebuilding the other cards. */
     fun updateCharts(content: ChartsCard?) {
-        if ((content == null) != (charts == null) || (content != null && cards[CanvasTabKey.Charts] == null)) {
+        val pages = content?.pages.orEmpty()
+        if (pages != charts?.pages.orEmpty() || pages.any { cards[it] == null }) {
             showNotes(state.copy(charts = content))
             return
         }
@@ -936,8 +942,9 @@ internal class NoteCanvas(
         if (content == previous) return
         chartsCardBuilder.update(content)
         state = state.copy(charts = content)
-        if (content?.revision != previous?.revision || content?.tree != previous?.tree || chartsView.followsContent) {
-            refreshCard(CanvasTabKey.Charts)
+        val structuralChange = content?.revision != previous?.revision || content?.tree != previous?.tree
+        pages.forEach { key ->
+            if (structuralChange || chartsView.followsContent(key.toChartType())) refreshCard(key)
         }
     }
 
@@ -1057,11 +1064,11 @@ internal class NoteCanvas(
                 CanvasTabKey.Topics -> topics?.let(::topicsCard)
                 CanvasTabKey.Grouping -> grouping?.let(::groupingCard)
                 is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> null
-                CanvasTabKey.Charts -> charts?.let(chartsCardBuilder::card)
+                is CanvasTabKey.ChartPage -> charts?.let { chartsCardBuilder.card(it, key.toChartType()) }
                 CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
-                CanvasTabKey.Summaries, CanvasTabKey.Heatmap -> null // Opens as an editor tab, not a canvas page.
+                CanvasTabKey.Summaries, CanvasTabKey.Charts, CanvasTabKey.Heatmap -> null // Opens as an editor tab, not a canvas page.
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)

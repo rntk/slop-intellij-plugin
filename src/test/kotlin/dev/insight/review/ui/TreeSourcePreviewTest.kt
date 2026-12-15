@@ -27,8 +27,7 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
     fun testPreviewFollowsHoverWhenEnabledAndPinsFromTheRowIcon() {
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, project = project)
         try {
-            builder.view.chart = ChartType.TREE
-            val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(files))))
+            val card = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(files))), ChartType.TREE)
             card.setSize(JBUI.scale(1200), JBUI.scale(800))
             layoutTree(card)
             val board = descendants(card).filterIsInstance<TreeBoardPanel>().single()
@@ -107,7 +106,7 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
             )
 
             // The pin survives a rebuild of the page.
-            val rebuilt = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(files)), revision = 0))
+            val rebuilt = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(files)), revision = 0), ChartType.TREE)
             rebuilt.setSize(JBUI.scale(1200), JBUI.scale(800))
             layoutTree(rebuilt)
             val again = descendants(rebuilt).filterIsInstance<TreeBoardPanel>().single()

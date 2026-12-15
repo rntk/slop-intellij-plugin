@@ -35,7 +35,6 @@ import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
-import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.KeyStroke
@@ -152,8 +151,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         }
         try {
             canvas.setSize(1200, 800)
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
-            descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }.selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(ReviewSummaries(buildSummaryTree(files)))))
             val initial = panel()
             assertNull(initial.connectionButtonScreenBounds("api"))
             clickConnections(initial, api)
@@ -567,8 +565,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         }
         try {
             canvas.setSize(1200, 800)
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
-            descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }.selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(ReviewSummaries(buildSummaryTree(files)))))
             val initial = panel()
 
             // Root has no focus button; directories and files have non-overlapping focus & connection buttons.
@@ -699,10 +696,10 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 assertEquals(SummaryKind.FILE, kind)
                 fills++
                 val id = tree.scopeNode(path, kind)!!.id
-                canvas.updateCharts(ChartsCard(summaries, pendingEntries = setOf(id)))
+                canvas.updateCharts(treeChartsCard(summaries, pendingEntries = setOf(id)))
                 javax.swing.SwingUtilities.invokeLater {
                     summaries = summaries.summarize(mapOf(id to Summary.plain("Starts the service\nand creates models")))
-                    canvas.updateCharts(ChartsCard(summaries))
+                    canvas.updateCharts(treeChartsCard(summaries))
                 }
                 true
             })
@@ -718,8 +715,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         fun panel() = descendants(canvas).filterIsInstance<TreeBoardPanel>().single()
         try {
             canvas.setSize(1200, 800)
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
-            descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }.selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(summaries)))
             var board = panel()
             assertNull(board.briefButtonScreenBounds("api"))
             val button = checkNotNull(board.briefButtonScreenBounds(api))
@@ -886,7 +882,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals("calls `Api.run` to start at api/Api.java:L3", summarizedClientSite.brief)
 
             // A new review revision with the same file scope retains the live-source graph and its cached briefs.
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries, revision = 1)))
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(summaries, revision = 1)))
             val refreshed = panel()
             checkNotNull(refreshed.connectionButtonScreenBounds(client)).let {
                 clickRowAction(refreshed, it)
@@ -928,7 +924,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 CanvasState(
                     emptyList(),
                     charts =
-                        ChartsCard(
+                        treeChartsCard(
                             ReviewSummaries(buildSummaryTree(files.filter { it.path != client })),
                             revision = 2,
                         ),
@@ -987,8 +983,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         fun panel() = descendants(canvas).filterIsInstance<TreeBoardPanel>().single()
         try {
             canvas.setSize(1200, 800)
-            canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(summaries)))
-            descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "charts-type-selector" }.selectedItem = "Tree"
+            canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(summaries)))
             clickRowAction(panel(), checkNotNull(panel().connectionButtonScreenBounds(api)))
             PlatformTestUtil.waitWithEventsDispatching(
                 "Api links should resolve",

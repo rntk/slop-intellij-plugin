@@ -36,7 +36,6 @@ import kotlinx.coroutines.launch
 import java.awt.Container
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
-import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JRootPane
 import javax.swing.tree.DefaultMutableTreeNode
@@ -435,17 +434,16 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val file = codeFile("a.kt", "val a = 1\n")
             tab.update(codeSnapshot(file))
             tab.openCharts()
-            val charts = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Charts") }
+            val charts = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("File metrics") }
             val editor = manager.getEditors(charts).single()
             val lineChart = descendants(editor.component).filterIsInstance<LineChartPanel>().single()
             assertEquals(file.path, lineChart.cursorPath)
             assertSame(lineChart, editor.preferredFocusedComponent)
 
-            descendants(editor.component)
-                .filterIsInstance<JComboBox<*>>()
-                .single { it.name == "charts-type-selector" }
-                .selectedItem = "Radar"
-            assertSame(charts.review.canvas, editor.preferredFocusedComponent)
+            tab.openCharts(CanvasTabKey.ChartRadar)
+            val radar = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Radar") }
+            val radarEditor = manager.getEditors(radar).single()
+            assertSame(radar.review.canvas, radarEditor.preferredFocusedComponent)
         } finally {
             Disposer.dispose(tab)
         }
@@ -964,6 +962,43 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         } finally {
             Disposer.dispose(tab)
         }
+    }
+
+    fun testChartsTileOpensCategoryWithFourSubviewTilesAndNoChartSelector() {
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(codeSnapshot(codeFile("a.kt", "fun a() = 1\n")))
+
+            chooseView(tab, "Charts")
+            assertTrue(manager.isFileOpen(tab.chartsCategory.file))
+            assertEquals("Code Review: Charts", tab.chartsCategory.file.name)
+            assertEquals(
+                listOf("File metrics", "Tree", "Circles", "Radar"),
+                tab.chartsCategory.tileGrid.tiles.map { it.title },
+            )
+
+            for ((title, key) in listOf(
+                "File metrics" to CanvasTabKey.ChartLines,
+                "Tree" to CanvasTabKey.ChartTree,
+                "Circles" to CanvasTabKey.ChartCircles,
+                "Radar" to CanvasTabKey.ChartRadar,
+            )) {
+                tab.chartsCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                assertTrue(tab.state.isShown(key))
+                assertEquals(key, tab.canvas.selectedKey)
+                val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Code Review: $title" }
+                assertTrue(manager.isFileOpen(openFile))
+                assertTrue(descendants(tab.canvas.editorPage(key)).none { it.name == "charts-type-selector" })
+            }
+            assertTrue(tab.state.isShown(CanvasTabKey.ChartLines))
+            tab.canvas.onRemoveCharts(CanvasTabKey.ChartRadar)
+            assertFalse(tab.state.isShown(CanvasTabKey.ChartRadar))
+            assertTrue(tab.state.isShown(CanvasTabKey.ChartLines))
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
     fun testSummariesTileOpensCategoryWithFourSubviewTilesAndNoViewSelector() {

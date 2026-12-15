@@ -20,4 +20,33 @@ internal fun ChartsCard(
     topicSummaries: ReviewSummaries? = null,
     grouping: ReviewTopics? = null,
     groupingSummaries: ReviewSummaries? = null,
-) = ChartsCard(ReviewSummarySnapshot(summaries, pendingIds = pendingEntries), revision, topics, topicSummaries, grouping, groupingSummaries)
+    pages: Set<CanvasTabKey.ChartPage> = setOf(CanvasTabKey.ChartLines),
+) = ChartsCard(
+    ReviewSummarySnapshot(summaries, pendingIds = pendingEntries),
+    revision,
+    pages,
+    topics,
+    topicSummaries,
+    grouping,
+    groupingSummaries,
+)
+
+/** A [ChartsCard] that shows only the Tree chart. */
+internal fun treeChartsCard(
+    summaries: ReviewSummaries,
+    pendingEntries: Set<Int> = emptySet(),
+    revision: Int = 0,
+    topics: ReviewTopics? = null,
+    topicSummaries: ReviewSummaries? = null,
+    grouping: ReviewTopics? = null,
+    groupingSummaries: ReviewSummaries? = null,
+) = ChartsCard(
+    summaries,
+    pendingEntries,
+    revision,
+    topics,
+    topicSummaries,
+    grouping,
+    groupingSummaries,
+    setOf(CanvasTabKey.ChartTree),
+)
