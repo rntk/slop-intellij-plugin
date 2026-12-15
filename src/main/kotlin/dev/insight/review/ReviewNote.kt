@@ -13,6 +13,15 @@ data class ReviewNote(
 internal sealed interface CanvasTabKey {
     data object Topics : CanvasTabKey
 
+    enum class TopicPage(
+        val label: String,
+    ) : CanvasTabKey {
+        HIERARCHY("Hierarchy"),
+        TREE("Tree"),
+        RADAR("Radar"),
+        DOCUMENT("Document"),
+    }
+
     data object DeepTopics : CanvasTabKey
 
     data object Grouping : CanvasTabKey

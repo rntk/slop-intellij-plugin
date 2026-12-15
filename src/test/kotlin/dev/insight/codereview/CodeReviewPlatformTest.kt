@@ -109,8 +109,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             tab.state.assignTopic(tab.state.revision, "native-tabs.kt", "Review>Editors")
             tab.openSummaries()
             tab.openTopics()
-            val topics = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics") }
-            assertEquals("Code Review: Topics", topics.name)
+            val topics = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics · Hierarchy") }
+            assertEquals("Code Review: Topics · Hierarchy", topics.name)
             assertTrue(manager.isFileOpen(tab.canvasFile))
             assertFalse(descendants(manager.getEditors(topics).single().component).any { it is javax.swing.JTabbedPane })
             manager.closeFile(tab.canvasFile)
@@ -241,7 +241,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(files, review.state.snapshot.files)
 
             review.openTopics()
-            val topicsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Topics") }
+            val topicsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Topics · Hierarchy") }
             val editor = manager.getEditors(topicsFile).single()
 
             fun generateButton() = descendants(editor.component).filterIsInstance<JButton>().single { it.name == "topics-generate" }
@@ -275,7 +275,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertSame("The one review moves to the single file", review, singleReview)
             PlatformTestUtil.waitWithEventsDispatching("The single-file review should load", { !singleReview.state.refreshing }, 10)
             singleReview.openTopics()
-            val singleTopicsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Topics") }
+            val singleTopicsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Topics · Hierarchy") }
             val singleEditor = manager.getEditors(singleTopicsFile).single()
             val singleButton = descendants(singleEditor.component).filterIsInstance<JButton>().single { it.name == "topics-generate" }
             assertEquals("Classify", singleButton.text)

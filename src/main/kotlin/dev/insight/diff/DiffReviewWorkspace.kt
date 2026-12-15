@@ -360,10 +360,6 @@ internal class DiffReviewWorkspace(
                 TopicCanvasActions(
                     fillTopicSummaries = { startPipeline(ReviewPipeline.TOPIC_SUMMARIES) },
                     generateTopics = { startPipeline(ReviewPipeline.TOPICS) },
-                    removeTopics = {
-                        state.hide(CanvasTabKey.Topics)
-                        renderCanvas()
-                    },
                     beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
                 ),
             groupingActions =

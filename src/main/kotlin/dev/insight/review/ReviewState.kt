@@ -98,6 +98,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     internal val visibleSummaryPages: Set<CanvasTabKey.SummaryPage> get() = visiblePagesOf(CanvasTabKey.SummaryPage::class.java)
 
+    internal val visibleTopicPages: Set<CanvasTabKey.TopicPage> get() = visiblePagesOf(CanvasTabKey.TopicPage::class.java)
+
     internal val visibleChartPages: Set<CanvasTabKey.ChartPage> get() = visiblePagesOf(CanvasTabKey.ChartPage::class.java)
 
     internal fun <K : CanvasTabKey> visiblePagesOf(type: Class<K>): Set<K> =
@@ -279,7 +281,7 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
             disk.forget(ReviewDiskCache.TOPICS, ReviewDiskCache.FILLED)
             persist()
         }
-        show(CanvasTabKey.Topics)
+        if (visibleTopicPages.isEmpty()) show(CanvasTabKey.TopicPage.HIERARCHY)
         return topics
     }
 

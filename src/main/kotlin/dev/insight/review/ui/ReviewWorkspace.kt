@@ -221,7 +221,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         if (categories.open(key)) return
         when (key) {
             is CanvasTabKey.SummaryPage -> openSummaryPage(key)
-            CanvasTabKey.Topics -> openTopics()
+            is CanvasTabKey.TopicPage -> openTopics(key)
             CanvasTabKey.Grouping -> openGrouping()
             CanvasTabKey.Atoms -> openAtoms()
             is CanvasTabKey.ChartPage -> openCharts(key)
@@ -341,6 +341,22 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                 title = "Summaries",
                 hint = vocabulary.summariesTooltip,
                 subViews = summarySubViews(),
+            ),
+            ReviewViewCategory(
+                key = CanvasTabKey.Topics,
+                title = "Topics",
+                hint = vocabulary.topicsTooltip,
+                subViews =
+                    CanvasTabKey.TopicPage.entries.map { page ->
+                        val hint =
+                            when (page) {
+                                CanvasTabKey.TopicPage.HIERARCHY -> "Read topics from broad to specific with each file's summary"
+                                CanvasTabKey.TopicPage.TREE -> "Expand topics and subtopics to see their summaries and files"
+                                CanvasTabKey.TopicPage.RADAR -> "Compare how many ${vocabulary.radarLines} each topic contains"
+                                CanvasTabKey.TopicPage.DOCUMENT -> "Read files in topic order alongside their summaries"
+                            }
+                        ReviewViewOption(page, page.label, hint)
+                    },
             ),
             ReviewViewCategory(
                 key = CanvasTabKey.Charts,
@@ -570,6 +586,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         }
         canvas.onPagesChanged = {
             updateArtifactFiles()
+        }
+        canvas.onRemoveTopicPage = { key ->
+            state.hide(key)
+            renderCanvas()
         }
         canvas.onRemoveCharts = { key ->
             state.hide(key)
@@ -911,10 +931,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         return listOf(countStat(total, "occurrence"), countStat(fileCount, "file"))
     }
 
-    fun openTopics() {
-        state.show(CanvasTabKey.Topics)
+    fun openTopics(key: CanvasTabKey.TopicPage = CanvasTabKey.TopicPage.HIERARCHY) {
+        state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusTopics() }
+        showCanvas { canvas.focusTopics(key) }
     }
 
     fun openGrouping() {
@@ -1060,8 +1080,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     protected fun reportViewerCard(): ReportViewerCard? =
         if (!state.isShown(CanvasTabKey.ReportViewer)) null else ReportViewerCard(state.snapshotFiles, state.summaries.tree, state.revision)
 
-    protected fun topicsCard() =
-        if (state.isShown(CanvasTabKey.Topics)) TopicsCard(state.topics, state.summaries, canSummarize, state.topicSummaries) else null
+    protected fun topicsCard(): TopicsCard? =
+        state.visibleTopicPages.takeIf { it.isNotEmpty() }?.let { pages ->
+            TopicsCard(state.topics, state.summaries, canSummarize, state.topicSummaries, pages)
+        }
 
     protected fun groupingCard() =
         if (state.isShown(

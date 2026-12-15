@@ -304,10 +304,6 @@ internal class CodeReviewWorkspace(
                 TopicCanvasActions(
                     generateTopics = { startPipeline(ReviewPipeline.TOPICS) },
                     fillTopicSummaries = { startPipeline(ReviewPipeline.TOPIC_SUMMARIES) },
-                    removeTopics = {
-                        state.hide(CanvasTabKey.Topics)
-                        renderCanvas()
-                    },
                     beginTopicSummarySave = { beginTopicSummarySave(ReviewSummaryTarget.TOPICS) },
                 ),
             extension = codeCards,

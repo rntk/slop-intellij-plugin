@@ -11,6 +11,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.diff.ReviewFile
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.PatchLineKind
 import dev.insight.review.PatchSource
 import dev.insight.review.RadarSeries
@@ -47,6 +48,8 @@ internal data class TopicsCard(
     val summaries: ReviewSummaries,
     val canRun: Boolean,
     val topicSummaries: ReviewSummaries = ReviewSummaries(buildTopicSummaryTree(topics)),
+    /** Editor pages to show. An embedded card can use its own selector instead. */
+    val pages: Set<CanvasTabKey.TopicPage> = emptySet(),
 ) {
     /** What the hierarchy shows and traces; built once per card. */
     val reading: ReviewSummaries by lazy { topicReadingSummaries(topicSummaries, summaries) }
@@ -57,7 +60,7 @@ internal data class TopicsCard(
  * radar compares how many lines the topics at the picked level hold; the tree reads each topic and its summary left to right,
  * unfolding to its subtopics and files.
  */
-internal enum class ChangeTopicsMode { HIERARCHY, TREE, RADAR, DOCUMENT }
+internal typealias ChangeTopicsMode = CanvasTabKey.TopicPage
 
 /** What the shown outline was filtered for: the card, both trimmed queries, and the unviewed filter. */
 private data class OutlineFilter(

@@ -76,8 +76,11 @@ internal class TopicsCanvasCard(
     private val stickHeadersToBodyViewport: Boolean = false,
     /** Where the Context picker can carry a pick in the hosting review, such as the review's other views. */
     private val reviewDestinations: () -> Map<dev.insight.context.ReviewDestination, () -> Unit> = { emptyMap() },
+    private val fixedMode: ChangeTopicsMode? = null,
 ) : Disposable {
-    val view = ChangeTopicsViewState(vocabulary.foldLargeTopics, reviewed)
+    val view = ChangeTopicsViewState(vocabulary.foldLargeTopics, reviewed).apply {
+        fixedMode?.let { mode = it }
+    }
     private var scrollPosition = Point()
 
     /** Where the Document camera is, kept across rebuilds of this card when no host keeps it. */
@@ -344,43 +347,38 @@ internal class TopicsCanvasCard(
                         if (document) add(controlsSlot)
                         // The tree has its own levels beside its Navigate field.
                         if (outline.depth > 0 && !tree) add(topicLevels(outline))
-                        add(
-                            viewSelector(
-                                "topics-mode",
-                                ChangeTopicsMode.entries,
-                                view.mode,
-                                0,
-                                smallFont,
-                                {
-                                    when (it) {
-                                        ChangeTopicsMode.DOCUMENT -> "Document"
-                                        ChangeTopicsMode.HIERARCHY -> "Hierarchy"
-                                        ChangeTopicsMode.TREE -> "Tree"
-                                        ChangeTopicsMode.RADAR -> "Radar"
-                                    }
+                        if (fixedMode == null) {
+                            add(
+                                viewSelector(
+                                    "topics-mode",
+                                    ChangeTopicsMode.entries,
+                                    view.mode,
+                                    0,
+                                    smallFont,
+                                    { it.label },
+                                    {
+                                        when (it) {
+                                            ChangeTopicsMode.DOCUMENT ->
+                                                "Every ${labels.entry} in ${labels.singular} order, with its summary " +
+                                                    "and the ${labels.singular} rail"
+                                            ChangeTopicsMode.HIERARCHY -> "${labels.plural.replaceFirstChar { ch ->
+                                                ch.titlecase()
+                                            }} broad to specific, left to right, with each ${labels.entry}'s summary"
+                                            ChangeTopicsMode.TREE ->
+                                                "Each ${labels.singular} and its summary; unfold it for its " +
+                                                    "sub${labels.plural} and ${labels.entries}, " +
+                                                    "and a ${labels.entry} for its ${if (vocabulary == ReviewVocabulary.CODE) "source" else "diff"}"
+                                            ChangeTopicsMode.RADAR ->
+                                                "How many ${vocabulary.radarLines} the ${labels.plural} at the picked level hold"
+                                        }
+                                    },
+                                ) {
+                                    view.mode = it
+                                    scrollPosition = Point()
+                                    canvasActions.refresh()
                                 },
-                                {
-                                    when (it) {
-                                        ChangeTopicsMode.DOCUMENT ->
-                                            "Every ${labels.entry} in ${labels.singular} order, with its summary " +
-                                                "and the ${labels.singular} rail"
-                                        ChangeTopicsMode.HIERARCHY -> "${labels.plural.replaceFirstChar { ch ->
-                                            ch.titlecase()
-                                        }} broad to specific, left to right, with each ${labels.entry}'s summary"
-                                        ChangeTopicsMode.TREE ->
-                                            "Each ${labels.singular} and its summary; unfold it for its " +
-                                                "sub${labels.plural} and ${labels.entries}, " +
-                                                "and a ${labels.entry} for its ${if (vocabulary == ReviewVocabulary.CODE) "source" else "diff"}"
-                                        ChangeTopicsMode.RADAR ->
-                                            "How many ${vocabulary.radarLines} the ${labels.plural} at the picked level hold"
-                                    }
-                                },
-                            ) {
-                                view.mode = it
-                                scrollPosition = Point()
-                                canvasActions.refresh()
-                            },
-                        )
+                            )
+                        }
                     }
                 val actions =
                     buildList<JComponent> {

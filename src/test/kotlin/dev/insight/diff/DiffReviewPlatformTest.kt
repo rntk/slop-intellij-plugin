@@ -48,9 +48,13 @@ import dev.insight.review.summarize
 import dev.insight.review.ui.API_LOGS_TOOL
 import dev.insight.review.ui.AtomsRunner
 import dev.insight.review.ui.CANVAS_SESSIONS_TOOL
+import dev.insight.review.ui.ChangeSummaryTreePanel
+import dev.insight.review.ui.ChangeTopicHierarchyPanel
+import dev.insight.review.ui.ChangeTopicsPanel
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.REPORT_VIEWER_TOOL
+import dev.insight.review.ui.RadarChartPanel
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.SourcePreviewViewers
@@ -61,6 +65,7 @@ import dev.insight.review.ui.chooseWordsSubView
 import dev.insight.review.ui.shownView
 import dev.insight.review.ui.tileStats
 import dev.insight.review.ui.viewLabels
+import dev.insight.review.ui.viewTileId
 import dev.insight.review.ui.viewsEnabled
 import dev.insight.review.wall.WallView
 import dev.insight.settings.ChatSettings
@@ -177,22 +182,47 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.openSummaries()
             val summariesEditor = manager.getEditors(tab.canvasFile).single()
             tab.canvas.summariesView.fuzzy = "preserve this filter"
+            chooseView(tab, "Topics")
+            val category = tab.categoryScreen(CanvasTabKey.Topics)
+            assertTrue(manager.isFileOpen(category.file))
+            assertTrue(tab.state.visibleTopicPages.isEmpty())
+            assertEquals(listOf("Hierarchy", "Tree", "Radar", "Document"), category.tileGrid.tiles.map { it.title })
+            for (page in CanvasTabKey.TopicPage.entries) {
+                category.tileGrid.click(viewTileId(page))
+                val file = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics · ${page.label}") }
+                val editor = manager.getEditors(file).single()
+                assertSame(tab.canvas.editorPage(page), editor.preferredFocusedComponent)
+                val presentation =
+                    when (page) {
+                        CanvasTabKey.TopicPage.HIERARCHY -> ChangeTopicHierarchyPanel::class.java
+                        CanvasTabKey.TopicPage.TREE -> ChangeSummaryTreePanel::class.java
+                        CanvasTabKey.TopicPage.RADAR -> RadarChartPanel::class.java
+                        CanvasTabKey.TopicPage.DOCUMENT -> ChangeTopicsPanel::class.java
+                    }
+                val components = descendants(editor.component)
+                assertTrue(components.any(presentation::isInstance))
+                assertTrue(components.none { it.name == "topics-mode" })
+                assertEquals(page, tab.canvas.selectedKey)
+                assertEquals("Topics", shownView(tab))
+                assertEquals(viewTileId(page), category.tileGrid.selectedId)
+            }
+            assertEquals(CanvasTabKey.TopicPage.entries.toSet(), tab.state.visibleTopicPages)
             tab.openTopics()
-            val topicsFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics") }
+            val topicsFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics · Hierarchy") }
             val topicsEditor = manager.getEditors(topicsFile).single()
             assertTrue(topicsEditor.preferredFocusedComponent!!.isVisible)
             assertNotSame(tab.canvasFile, topicsFile)
             assertTrue(manager.isFileOpen(tab.canvasFile))
             assertFalse(descendants(summariesEditor.component).any { it is javax.swing.JTabbedPane })
             assertFalse(descendants(topicsEditor.component).any { it is javax.swing.JTabbedPane })
-            assertSame(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.Topics), topicsEditor.preferredFocusedComponent)
+            assertSame(tab.canvas.editorPage(CanvasTabKey.TopicPage.HIERARCHY), topicsEditor.preferredFocusedComponent)
 
             // Rebuilding the review updates both open editors without moving their pages into each other.
             tab.update(ReviewSnapshot(listOf(file("native-tabs.kt")), emptyList()))
             assertTrue(descendants(summariesEditor.component).any { it.name == "summary-split-panels" })
             assertTrue(descendants(topicsEditor.component).filterIsInstance<JLabel>().any { it.text.startsWith("Change topics ·") })
             assertEquals("Diff Review: Split", tab.canvasFile.name)
-            assertEquals("Diff Review: Topics", topicsFile.name)
+            assertEquals("Diff Review: Topics · Hierarchy", topicsFile.name)
 
             manager.closeFile(topicsFile)
             assertTrue(manager.isFileOpen(tab.canvasFile))
@@ -200,10 +230,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(manager.isFileOpen(topicsFile))
             assertEquals("preserve this filter", tab.canvas.summariesView.fuzzy)
             assertFalse(tab.session.busy)
-            tab.state.hide(CanvasTabKey.Topics)
+            tab.state.hide(CanvasTabKey.TopicPage.HIERARCHY)
             tab.update(ReviewSnapshot(listOf(file("native-tabs.kt")), emptyList()))
             assertFalse(manager.isFileOpen(topicsFile))
             assertFalse(topicsFile.isValid)
+            assertTrue(CanvasTabKey.TopicPage.DOCUMENT in tab.canvas.pageKeys)
             assertTrue(manager.isFileOpen(tab.canvasFile))
         } finally {
             Disposer.dispose(tab)

@@ -44,6 +44,7 @@ internal fun viewTileId(key: CanvasTabKey): String =
         CanvasTabKey.ReportViewer -> "view-report-viewer"
         CanvasTabKey.ErrorHandling -> "view-error-handling"
         CanvasTabKey.Topics -> "view-topics"
+        is CanvasTabKey.TopicPage -> "view-topics-${key.name.lowercase(Locale.ROOT)}"
         CanvasTabKey.DeepTopics -> "view-deep-topics"
         CanvasTabKey.Grouping -> "view-grouping"
         CanvasTabKey.Atoms -> "view-atoms"
