@@ -1,7 +1,7 @@
 package dev.insight.codereview
 
-import dev.insight.diff.FileMetrics
 import dev.insight.diff.Metric
+import dev.insight.diff.SourceMetrics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,7 +11,7 @@ class CodeConstructsTest {
         path: String,
         vararg counts: Pair<Metric, Int>,
         skipped: String? = null,
-    ) = FileMetrics(path, "added", emptyMap(), counts.toMap(), emptyList(), skipped)
+    ) = SourceMetrics(path, if (skipped == null) counts.toMap() else null, emptyList(), skipped)
 
     @Test fun testCountsConstructsOfEveryFileAndTheFilesHoldingThem() {
         val constructs =

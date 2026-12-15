@@ -92,17 +92,13 @@ internal class CodeMatchView(
     private val syntaxHighlights = SourceSyntaxHighlights(project).also { Disposer.register(this, it) }
     private val cache = ErrorRankingCache()
     private var extractJob: Job? = null
-    private var extractRun = 0
     private var rankJob: Job? = null
     private var rankRun = 0
     private var lastTextEditor: WeakReference<Editor>? = null
 
-    private var lastRequest: Triple<List<Triple<String, String, String>>, IntRange?, String?>? = null
-    private var scopeLabel: String? = null
-    private var explicitScopeNotice: String? = null
-    internal var files: List<HeatFile> = emptyList()
-        private set
-    private var placeholder: String? = "Loading code…"
+    private val scopeModel = HeatScopeModel()
+    internal val files: List<HeatFile>
+        get() = scopeModel.files
     private var pickedReference: CodeMatchReference? = null
     private var updatingReferenceText = false
     private var activeCacheKey: String? = null
@@ -164,7 +160,7 @@ internal class CodeMatchView(
                         if (pickedReference != null && text != pickedReference?.code) {
                             pickedReference = null
                         }
-                        updateReferenceSummary()
+                        referenceChanged()
                     }
                 },
             )
@@ -374,17 +370,15 @@ internal class CodeMatchView(
     }
 
     fun setLoading(message: String) {
-        placeholder = message
+        scopeModel.setLoading(message)
         render()
     }
 
     fun setError(message: String) {
-        extractRun++
         extractJob?.cancel()
+        extractJob = null
         stopRanking()
-        lastRequest = null
-        files = emptyList()
-        placeholder = message
+        scopeModel.setError(message)
         updateScopeNotice()
         render()
     }
@@ -397,63 +391,58 @@ internal class CodeMatchView(
         targetName: String? = null,
         scopeNotice: String? = null,
     ) {
-        this.scopeLabel = scopeLabel
-        this.explicitScopeNotice = scopeNotice
-        val request = Triple(files.map { Triple(it.path, it.absolutePath, it.text) }, targetLines, targetName)
-        if (request == lastRequest) {
+        val request = scopeModel.begin(files, scopeLabel, targetLines, targetName, scopeNotice)
+        if (request == null) {
             updateScopeNotice()
             updateStatus()
             return
         }
-        lastRequest = request
-        val run = ++extractRun
         extractJob?.cancel()
+        extractJob = null
         if (rankJob?.isActive == true) {
             stopRanking()
             notice = "Stopped because the files changed. Match again to score the rest."
         }
-        this.files = emptyList()
         currentHit = null
         orderedBy = emptyList()
         failures.clear()
         document.reset()
 
-        fun show(extraction: DeepTopicExtraction) {
+        fun show(extracted: List<HeatFile>) {
+            if (!scopeModel.complete(request, extracted)) return
             if (rankJob?.isActive == true) stopRanking()
             extractJob = null
-            this.files = heatFiles(extraction.units, minGapLines = if (targetLines != null) Int.MAX_VALUE else HEAT_MIN_GAP_LINES)
-            placeholder = if (this.files.isEmpty()) "No code to score." else null
             currentHit = null
             orderedBy = emptyList()
             document.reset()
             updateScopeNotice()
             render()
         }
-        if (project == null) {
-            show(
-                DeepTopicExtraction(files.flatMap { deepTopicExtraction(it, null, targetLines, targetName).units }, emptyMap(), emptySet()),
-            )
-            return
-        }
-        placeholder = "Extracting PSI symbols…"
         updateScopeNotice()
         render()
         extractJob =
             scope.value.launch {
                 try {
-                    val extraction = extractDeepTopicUnits(project, files, targetLines, targetName)
-                    withContext(Dispatchers.EDT) { if (run == extractRun) show(extraction) }
+                    val extracted =
+                        withContext(Dispatchers.Default) {
+                            val units =
+                                if (project == null) {
+                                    files.flatMap { deepTopicExtraction(it, null, targetLines, targetName).units }
+                                } else {
+                                    extractDeepTopicUnits(project, files, targetLines, targetName).units
+                                }
+                            val minGapLines = if (targetLines != null) Int.MAX_VALUE else HEAT_MIN_GAP_LINES
+                            heatFiles(units, minGapLines = minGapLines)
+                        }
+                    show(extracted)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     LOG.warn("Code match PSI extraction failed", e)
                     withContext(Dispatchers.EDT) {
-                        if (run == extractRun) {
-                            lastRequest = null
+                        if (scopeModel.fail(request, "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}")) {
                             extractJob = null
                             stopRanking()
-                            this@CodeMatchView.files = emptyList()
-                            placeholder = "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}"
                             updateScopeNotice()
                             render()
                         }
@@ -463,6 +452,7 @@ internal class CodeMatchView(
     }
 
     fun setReference(reference: CodeMatchReference?) {
+        val previous = currentReference()
         pickedReference = reference
         updatingReferenceText = true
         try {
@@ -471,7 +461,7 @@ internal class CodeMatchView(
         } finally {
             updatingReferenceText = false
         }
-        updateReferenceSummary()
+        if (currentReference() != previous) referenceChanged()
     }
 
     internal fun currentReference(): CodeMatchReference? {
@@ -486,10 +476,9 @@ internal class CodeMatchView(
     }
 
     fun stop() {
-        if (extractJob?.isActive == true) {
-            extractRun++
+        if (scopeModel.abandon()) {
             extractJob?.cancel()
-            lastRequest = null
+            extractJob = null
         }
         if (rankJob?.isActive == true) {
             stopRanking()
@@ -555,7 +544,7 @@ internal class CodeMatchView(
 
     /** Scores every block in scope against the current reference and [query]. */
     internal fun match(query: String = queryField.text) {
-        if (extractJob?.isActive == true) {
+        if (scopeModel.isLoading) {
             notice = "Still loading files in scope…"
             updateStatus()
             return
@@ -596,15 +585,17 @@ internal class CodeMatchView(
                 suspend fun score(reporter: RawProgressReporter?) {
                     val decide = decisions()
                     if (decide == null) {
-                        if (current()) notice = "The Decisions API is not configured. Set it up in Insight Chat settings."
+                        withContext(Dispatchers.EDT) {
+                            if (current()) notice = "The Decisions API is not configured. Set it up in Insight Chat settings."
+                        }
                         return
                     }
                     var done = 0
                     CodeMatchRanker(decide).rank(ref, normalizedQuery, pending) { result ->
                         currentCoroutineContext().ensureActive()
                         withContext(Dispatchers.EDT) {
-                            cache.record(cacheKey, result.scores)
                             if (!current()) return@withContext
+                            cache.record(cacheKey, result.scores)
                             failures.putAll(result.failures)
                             done += result.scores.size + result.failures.size
                             reporter?.fraction(done.toDouble() / pending.size)
@@ -687,6 +678,7 @@ internal class CodeMatchView(
     }
 
     internal fun currentExport(): Pair<List<HeatExportEntry>, HeatExportContext>? {
+        if (scopeModel.isLoading) return null
         if (activeCacheKey == null) return null
         val query = activeQuery ?: return null
         val ref = activeReference
@@ -696,7 +688,7 @@ internal class CodeMatchView(
                 query = query,
                 thresholdPercent = thresholdSlider.value,
                 totalBlocks = files.sumOf { it.blocks.size },
-                scopeLabel = scopeLabel,
+                scopeLabel = scopeModel.scopeLabel,
                 title = "Code match",
                 referenceLabel = ref?.displaySummary(),
             )
@@ -717,7 +709,7 @@ internal class CodeMatchView(
         }
 
     private fun updateScopeNotice() {
-        scopeNoticeLabel.text = codeMatchScopeNotice(scopeLabel, files.size, explicitScopeNotice)
+        scopeNoticeLabel.text = codeMatchScopeNotice(scopeModel.scopeLabel, files.size, scopeModel.scopeNotice)
     }
 
     private fun updateReferenceSummary() {
@@ -726,14 +718,29 @@ internal class CodeMatchView(
         clearReferenceButton.isEnabled = ref != null
     }
 
+    private fun referenceChanged() {
+        updateReferenceSummary()
+        notice = null
+        if (activeCacheKey == null) {
+            updateStatus()
+            return
+        }
+        stopRanking()
+        activeCacheKey = null
+        activeReference = null
+        activeQuery = null
+        failures.clear()
+        currentHit = null
+        orderedBy = emptyList()
+        render()
+    }
+
     private fun updateStatus() {
-        val extracting = extractJob?.isActive == true
         matchButton.text = if (isRunning()) "Stop" else "Match"
-        val hasBlocks = !extracting && files.any { it.blocks.isNotEmpty() }
-        matchButton.isEnabled = isRunning() || hasBlocks
-        pickSymbolButton.isEnabled = hasBlocks
+        matchButton.isEnabled = isRunning() || scopeModel.canScore
+        pickSymbolButton.isEnabled = scopeModel.hasBlocks
         val parts = mutableListOf<String>()
-        scopeLabel?.takeIf { it.isNotBlank() }?.let { parts += it }
+        scopeModel.scopeLabel?.takeIf { it.isNotBlank() }?.let { parts += it }
         val total = files.sumOf { it.blocks.size }
         progress?.let { (done, all) -> parts += "Scoring $done / $all…" }
         val scores = scores()
@@ -744,7 +751,7 @@ internal class CodeMatchView(
             } else {
                 0
             }
-        exportButton.isEnabled = !extracting && hits > 0
+        exportButton.isEnabled = scopeModel.canExport(hits > 0)
         if (activeCacheKey != null && total > 0) {
             parts += "$hits of $total blocks ≥ ${thresholdSlider.value}%"
             currentHit
@@ -760,7 +767,7 @@ internal class CodeMatchView(
 
     private fun render() {
         body.removeAll()
-        val message = placeholder
+        val message = scopeModel.placeholder
         shown = message == null && files.isNotEmpty()
         val scores = scores()
         if (!shown) {
@@ -792,8 +799,9 @@ internal class CodeMatchView(
 
     override fun dispose() {
         disposed = true
-        extractRun++
+        scopeModel.abandon()
         extractJob?.cancel()
+        extractJob = null
         stopRanking()
         if (scope.isInitialized()) scope.value.cancel()
         document.dispose()

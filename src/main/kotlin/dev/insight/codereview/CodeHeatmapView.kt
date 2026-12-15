@@ -74,15 +74,12 @@ internal class CodeHeatmapView(
     private val syntaxHighlights = SourceSyntaxHighlights(project).also { Disposer.register(this, it) }
     private val cache = ErrorRankingCache()
     private var extractJob: Job? = null
-    private var extractRun = 0
     private var rankJob: Job? = null
     private var rankRun = 0
 
-    private var lastRequest: Triple<List<Triple<String, String, String>>, IntRange?, String?>? = null
-    private var scopeLabel: String? = null
-    internal var files: List<HeatFile> = emptyList()
-        private set
-    private var placeholder: String? = "Loading code…"
+    private val scopeModel = HeatScopeModel()
+    internal val files: List<HeatFile>
+        get() = scopeModel.files
     private var askedQuery: String? = null
     private val failures = LinkedHashMap<String, String>()
     private var progress: Pair<Int, Int>? = null
@@ -228,17 +225,15 @@ internal class CodeHeatmapView(
     }
 
     fun setLoading(message: String) {
-        placeholder = message
+        scopeModel.setLoading(message)
         render()
     }
 
     fun setError(message: String) {
-        extractRun++
         extractJob?.cancel()
+        extractJob = null
         stopRanking()
-        lastRequest = null
-        files = emptyList()
-        placeholder = message
+        scopeModel.setError(message)
         render()
     }
 
@@ -249,20 +244,27 @@ internal class CodeHeatmapView(
         targetLines: IntRange? = null,
         targetName: String? = null,
     ) {
-        this.scopeLabel = scopeLabel
-        val request = Triple(files.map { Triple(it.path, it.absolutePath, it.text) }, targetLines, targetName)
-        if (request == lastRequest) return
-        lastRequest = request
-        val run = ++extractRun
+        val request = scopeModel.begin(files, scopeLabel, targetLines, targetName)
+        if (request == null) {
+            updateStatus()
+            return
+        }
         extractJob?.cancel()
+        extractJob = null
         if (rankJob?.isActive == true) {
             stopRanking()
             notice = "Stopped because the files changed. Ask again to score the rest."
         }
+        currentHit = null
+        orderedBy = emptyList()
+        failures.clear()
+        document.reset()
 
         fun show(extraction: DeepTopicExtraction) {
-            this.files = heatFiles(extraction.units, minGapLines = if (targetLines != null) Int.MAX_VALUE else HEAT_MIN_GAP_LINES)
-            placeholder = if (this.files.isEmpty()) "No code to score." else null
+            val extracted = heatFiles(extraction.units, minGapLines = if (targetLines != null) Int.MAX_VALUE else HEAT_MIN_GAP_LINES)
+            if (!scopeModel.complete(request, extracted)) return
+            if (rankJob?.isActive == true) stopRanking()
+            extractJob = null
             currentHit = null
             orderedBy = emptyList()
             document.reset()
@@ -274,21 +276,20 @@ internal class CodeHeatmapView(
             )
             return
         }
-        placeholder = "Extracting PSI symbols…".takeIf { this.files.isEmpty() }
         render()
         extractJob =
             scope.value.launch {
                 try {
                     val extraction = extractDeepTopicUnits(project, files, targetLines, targetName)
-                    withContext(Dispatchers.EDT) { if (run == extractRun) show(extraction) }
+                    withContext(Dispatchers.EDT) { show(extraction) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     LOG.warn("Code heatmap PSI extraction failed", e)
                     withContext(Dispatchers.EDT) {
-                        if (run == extractRun) {
-                            lastRequest = null
-                            placeholder = "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}"
+                        if (scopeModel.fail(request, "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}")) {
+                            extractJob = null
+                            stopRanking()
                             render()
                         }
                     }
@@ -298,10 +299,9 @@ internal class CodeHeatmapView(
 
     /** Cancels extraction and scoring, for when the view is hidden but kept. */
     fun stop() {
-        if (extractJob?.isActive == true) {
-            extractRun++
+        if (scopeModel.abandon()) {
             extractJob?.cancel()
-            lastRequest = null
+            extractJob = null
         }
         if (rankJob?.isActive == true) {
             stopRanking()
@@ -324,6 +324,11 @@ internal class CodeHeatmapView(
 
     /** Scores every block not yet scored for [query]; the heat fills in as each request returns. */
     internal fun ask(query: String) {
+        if (scopeModel.isLoading) {
+            notice = "Still loading files in scope…"
+            updateStatus()
+            return
+        }
         val normalized = normalizeRankQuestion(query)
         if (normalized.isEmpty()) {
             notice = "Type what you are looking for first."
@@ -415,10 +420,20 @@ internal class CodeHeatmapView(
 
     private fun heat() = HeatScores(scores(), failures.toMap(), threshold(), currentHit)
 
+    private fun updateThresholdHistogram(scores: Map<String, Double>) {
+        thresholdPanel.setScores(
+            if (shown) {
+                files.flatMap { it.blocks }.distinctBy { it.id }.mapNotNull { scores[it.id] }
+            } else {
+                emptyList()
+            },
+        )
+    }
+
     /** Updates the shown panel in place; files are reordered only by [render], so they stay put while answers arrive. */
     private fun applyScores() {
         val scores = scores()
-        thresholdPanel.setScores(files.flatMap { it.blocks }.distinctBy { it.id }.mapNotNull { scores[it.id] })
+        updateThresholdHistogram(scores)
         if (shown) document.applyScores(heat())
         updateStatus()
     }
@@ -439,9 +454,10 @@ internal class CodeHeatmapView(
 
     /** The blocks at or above the threshold for the asked query, best first, with the question they answer; null before asking. */
     internal fun currentExport(): Pair<List<HeatExportEntry>, HeatExportContext>? {
+        if (scopeModel.isLoading) return null
         val query = askedQuery ?: return null
         val entries = heatExportEntries(files, scores(), threshold())
-        return entries to HeatExportContext(query, thresholdSlider.value, files.sumOf { it.blocks.size }, scopeLabel)
+        return entries to HeatExportContext(query, thresholdSlider.value, files.sumOf { it.blocks.size }, scopeModel.scopeLabel)
     }
 
     internal fun exportMenu(): JPopupMenu =
@@ -457,18 +473,24 @@ internal class CodeHeatmapView(
 
     private fun updateStatus() {
         askButton.text = if (isRunning()) "Stop" else "Ask"
-        exportButton.isEnabled = currentExport()?.first?.isNotEmpty() == true
+        askButton.isEnabled = isRunning() || scopeModel.canScore
         val parts = mutableListOf<String>()
-        scopeLabel?.takeIf { it.isNotBlank() }?.let { parts += it }
+        scopeModel.scopeLabel?.takeIf { it.isNotBlank() }?.let { parts += it }
         val total = files.sumOf { it.blocks.size }
         progress?.let { (done, all) -> parts += "Scoring $done / $all…" }
         val scores = scores()
+        val threshold = threshold()
+        val hits =
+            if (askedQuery != null && total > 0) {
+                files.sumOf { file -> file.blocks.count { (scores[it.id] ?: -1.0) >= threshold } }
+            } else {
+                0
+            }
+        exportButton.isEnabled = scopeModel.canExport(hits > 0)
         if (askedQuery != null && total > 0) {
-            val all = files.flatMap { it.blocks }
-            val hits = all.count { (scores[it.id] ?: -1.0) >= threshold() }
             parts += "$hits of $total blocks ≥ ${thresholdSlider.value}%"
             currentHit
-                ?.let { key -> heatHits(files, scores, threshold()).indexOfFirst { it.key == key }.takeIf { it >= 0 } }
+                ?.let { key -> heatHits(files, scores, threshold).indexOfFirst { it.key == key }.takeIf { it >= 0 } }
                 ?.let { parts += "hit ${it + 1}" }
         } else if (total > 0) {
             parts += "$total blocks"
@@ -480,8 +502,9 @@ internal class CodeHeatmapView(
 
     private fun render() {
         body.removeAll()
-        val message = placeholder
+        val message = scopeModel.placeholder
         shown = message == null && files.isNotEmpty()
+        val scores = scores()
         if (!shown) {
             body.add(
                 JBLabel(message ?: "No code to score.", SwingConstants.CENTER).apply {
@@ -490,7 +513,6 @@ internal class CodeHeatmapView(
                 BorderLayout.CENTER,
             )
         } else {
-            val scores = scores()
             // The order is kept while answers arrive and recomputed on the next full render, so files do not jump under the reader.
             val ordered =
                 if (!sortCheckBox.isSelected) {
@@ -505,6 +527,7 @@ internal class CodeHeatmapView(
             body.add(documentPane, BorderLayout.CENTER)
             body.add(documentControls, BorderLayout.NORTH)
         }
+        updateThresholdHistogram(scores)
         updateStatus()
         body.revalidate()
         body.repaint()
@@ -512,8 +535,9 @@ internal class CodeHeatmapView(
 
     override fun dispose() {
         disposed = true
-        extractRun++
+        scopeModel.abandon()
         extractJob?.cancel()
+        extractJob = null
         stopRanking()
         if (scope.isInitialized()) scope.value.cancel()
         document.dispose()

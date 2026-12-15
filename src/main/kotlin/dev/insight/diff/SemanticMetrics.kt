@@ -59,58 +59,55 @@ internal class SemanticMetrics(
         val after = file.after
         if (before == null || after == null) return skipped("Content unavailable (binary, unreadable or too large)")
         if (before.length > MAX_TEXT || after.length > MAX_TEXT) return skipped("Not analyzed: over the 1 MB size limit")
-        val type =
-            FileTypeManager.getInstance().getFileTypeByFileName(file.path.substringAfterLast('/')) as? LanguageFileType
-                ?: return skipped("Not source code")
-        val live =
-            if (file.status == "deleted" || after.isEmpty()) {
-                null
-            } else {
-                LocalFileSystem
-                    .getInstance()
-                    .findFileByPath(file.absolutePath)
-                    ?.let { PsiManager.getInstance(project).findFile(it) }
-                    ?.takeIf { it.text == after && CallGraphAnalyzer.isInProject(project, it) }
-            }
-        val afterPsi = live ?: after.takeIf { it.isNotEmpty() }?.let { parse(file.path, type, it) }
-        val beforePsi = before.takeIf { it.isNotEmpty() }?.let { parse(file.path, type, it) }
-        val beforeSupports = beforePsi?.callGraphSupports().orEmpty()
-        val afterSupports = afterPsi?.callGraphSupports().orEmpty()
-        if (beforeSupports.isEmpty() && afterSupports.isEmpty()) return skipped("No code analysis for this language")
-        val directory = file.absolutePath.substringBeforeLast('/', "")
-        val old = beforePsi?.let { Side(it, directory, beforeSupports) }
-        val new = afterPsi?.let { Side(it, directory, afterSupports) }
-        val declarations = mutableListOf<DeclarationMetrics>()
-        for (kind in listOf(SymbolKind.CLASS, SymbolKind.FUNCTION)) {
-            for ((left, right) in matchDeclarations(old?.declarations(kind).orEmpty(), new?.declarations(kind).orEmpty())) {
-                val beforeVector = left?.let { old!!.own(it) }
-                val afterVector = right?.let { new!!.own(it) }
-                if (left != null && right != null && left.text == right.text && beforeVector == afterVector) continue
-                val shown = (right ?: left)!!
-                declarations += DeclarationMetrics(file.path, shown.qualifiedName, kind, shown.lines.first, beforeVector, afterVector)
-            }
+        if (before.isEmpty() && after.isEmpty()) {
+            val empty = measure(file.path, "", file.absolutePath, useLivePsi = false)
+            return compareFileMetrics(file.path, file.status, empty, empty)
         }
-        declarations.sortBy { it.line }
-        return FileMetrics(file.path, file.status, old?.vector.orEmpty(), new?.vector.orEmpty(), declarations)
+        val beforeMetrics = before.takeIf { it.isNotEmpty() }?.let { measure(file.path, it, file.absolutePath, useLivePsi = false) }
+        val afterMetrics =
+            after.takeIf { it.isNotEmpty() }?.let { measure(file.path, it, file.absolutePath, useLivePsi = file.status != "deleted") }
+        return compareFileMetrics(file.path, file.status, beforeMetrics, afterMetrics)
     }
 
     fun isPotentialSourceFile(path: String): Boolean =
         FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')) is LanguageFileType
 
+    fun measure(
+        path: String,
+        text: String,
+        absolutePath: String? = null,
+        useLivePsi: Boolean = absolutePath != null,
+    ): SourceMetrics {
+        if (text.length > MAX_TEXT) return SourceMetrics(path, null, emptyList(), "Not analyzed: over the 1 MB size limit")
+        val type =
+            FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')) as? LanguageFileType
+                ?: return SourceMetrics(path, null, emptyList(), "Not source code")
+        if (text.isEmpty()) {
+            val supports = parse(path, type, "").callGraphSupports()
+            if (supports.isEmpty()) return SourceMetrics(path, null, emptyList(), "No code analysis for this language")
+            return SourceMetrics(path, emptyMap(), emptyList())
+        }
+        val live =
+            if (!useLivePsi || absolutePath == null) {
+                null
+            } else {
+                LocalFileSystem
+                    .getInstance()
+                    .findFileByPath(absolutePath)
+                    ?.let { PsiManager.getInstance(project).findFile(it) }
+                    ?.takeIf { it.text == text && CallGraphAnalyzer.isInProject(project, it) }
+            }
+        val psi = live ?: parse(path, type, text)
+        val supports = psi.callGraphSupports()
+        if (supports.isEmpty()) return SourceMetrics(path, null, emptyList(), "No code analysis for this language")
+        val side = Side(psi, (absolutePath ?: path).substringBeforeLast('/', ""), supports)
+        return SourceMetrics(path, side.vector, side.declarations)
+    }
+
     fun countText(
         path: String,
         text: String,
-    ): MetricVector? {
-        if (text.length > MAX_TEXT) return null
-        val type =
-            FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')) as? LanguageFileType
-                ?: return null
-        val psi = parse(path, type, text)
-        val supports = psi.callGraphSupports()
-        if (supports.isEmpty()) return null
-        if (text.isEmpty()) return emptyMap()
-        return Side(psi, path.substringBeforeLast('/', ""), supports).vector
-    }
+    ): MetricVector? = measure(path, text, useLivePsi = false).takeIf { it.skipped == null }?.metrics
 
     private fun parse(
         path: String,
@@ -127,14 +124,11 @@ internal class SemanticMetrics(
         private val found =
             sideDeclarations(file, supports)
                 .filter { it.second.kind == SymbolKind.FUNCTION || it.second.kind == SymbolKind.CLASS }
-        private val elements = IdentityHashMap<SideDeclaration, PsiElement>().apply { found.forEach { put(it.second, it.first) } }
         private val counter =
             Counter(file, directory, supports, found.mapTo(java.util.Collections.newSetFromMap(IdentityHashMap())) { it.first })
         val vector: MetricVector = counter.count()
-
-        fun declarations(kind: SymbolKind) = found.map { it.second }.filter { it.kind == kind }
-
-        fun own(declaration: SideDeclaration): MetricVector = counter.own[elements[declaration]].orEmpty()
+        val declarations: List<DeclarationMeasurement> =
+            found.map { (element, declaration) -> DeclarationMeasurement(declaration, counter.own[element].orEmpty()) }
     }
 
     /** Counts owned by one function, class or the file's top-level code. */

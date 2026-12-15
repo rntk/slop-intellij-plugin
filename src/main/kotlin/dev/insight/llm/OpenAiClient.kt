@@ -43,8 +43,18 @@ class OpenAiClient(
         )
     override val endpoint: URI get() = http.endpoint
 
-    override suspend fun complete(request: CompletionRequest): Completion {
-        val body =
+    override suspend fun complete(request: CompletionRequest): Completion =
+        http.post(encodeRequest(request, model, serviceTier, promptCacheKey), LlmJson::decode)
+
+    companion object {
+        const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
+
+        internal fun encodeRequest(
+            request: CompletionRequest,
+            model: String,
+            serviceTier: String?,
+            promptCacheKey: String?,
+        ): String =
             LlmJson.encode(
                 request.copy(responseFormat = request.responseFormat?.let(::namedSchema)),
                 model,
@@ -56,11 +66,6 @@ class OpenAiClient(
                 serviceTier?.takeIf { it.isNotBlank() }?.let { addProperty("service_tier", it) }
                 promptCacheKey?.takeIf { it.isNotBlank() }?.let { addProperty("prompt_cache_key", it) }
             }
-        return http.post(body, LlmJson::decode)
-    }
-
-    companion object {
-        const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
         /** OpenAI rejects a `json_schema` response format without a `name`; other servers do not need one. */
         internal fun namedSchema(format: JsonObject): JsonObject {

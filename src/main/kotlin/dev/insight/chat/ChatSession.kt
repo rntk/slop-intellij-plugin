@@ -7,12 +7,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.agent.ChatConversation
 import dev.insight.agent.ChatMessage
-import dev.insight.agent.ChatRole
 import dev.insight.agent.FileTrace
 import dev.insight.agent.FileTraceContext
-import dev.insight.agent.ToolCallEvent
-import dev.insight.agent.attributeReplies
-import dev.insight.agent.describeChatFailure
 import dev.insight.settings.ChatModelSelection
 import dev.insight.settings.ChatSettings
 import kotlinx.coroutines.CancellationException
@@ -46,25 +42,14 @@ open class ChatSession(
         onClear: () -> Unit = {},
         restored: List<ChatMessage>,
     ) : this(project, scope, backendFactory, welcome, onClear) {
-        history += restored.dropWhile { it.role == ChatRole.NOTICE && it.text == history.firstOrNull()?.text }
+        state.restore(restored)
     }
 
-    private val history =
-        mutableListOf(
-            ChatMessage(
-                ChatRole.NOTICE,
-                welcome ?: "Welcome to Insight. Ask about this project.",
-            ),
-        )
+    private val state = ChatTurnState(welcome)
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private var turn: Job? = null
-
-    /** Bumped by restart and discard, so a cancelled turn that finishes late can't touch the conversation that replaced it. */
-    private var generation = 0
-    private var discarded = false
-    final override var busy: Boolean = false
-        private set
-    final override val messages: List<ChatMessage> get() = history.toList()
+    final override val busy: Boolean get() = state.busy
+    final override val messages: List<ChatMessage> get() = state.messages
     internal val fileTraces = mutableListOf<FileTrace>()
 
     /**
@@ -87,55 +72,47 @@ open class ChatSession(
 
     /** Replies run on the default dispatcher. UI callers and notifications run on the EDT. */
     final override fun send(text: String) {
-        if (discarded || busy || text.isBlank()) return
-        history += ChatMessage(ChatRole.USER, text.trim())
+        if (state.discarded || state.busy || text.isBlank()) return
+        // The whole transcript goes to the backend: it replays the conversation and digests tool events, never sending them as messages.
+        val turnModel = this.model?.let { ChatTurnModel(it.id, it.label) }
+        val started = state.beginTurn(text, turnModel) ?: return
         val fileTrace =
-            FileTrace(text.trim()) {
-                withContext(NonCancellable + Dispatchers.EDT) { if (!discarded) notifyViews() }
+            FileTrace(started.prompt) {
+                withContext(NonCancellable + Dispatchers.EDT) { if (!state.discarded) notifyViews() }
             }
         fileTraces += fileTrace
-        busy = true
         notifyViews()
-        // The whole transcript goes to the backend: it replays the conversation and digests tool events, never sending them as messages.
-        val turnModel = this.model
-        val author = turnModel?.label
-        val request = author?.let { attributeReplies(messages, it) } ?: messages
         val selection = turnModel?.id?.let(::ChatModelSelection) ?: EmptyCoroutineContext
-        val turnGeneration = generation
-
-        fun current() = turnGeneration == generation
         turn =
             scope.launch(Dispatchers.EDT) {
                 try {
                     suspend fun requestReply(): String =
                         withContext(Dispatchers.Default + FileTraceContext(fileTrace) + selection) {
                             val backend = withContext(Dispatchers.IO) { backendFactory.create() }
-                            backend.reply(request) { event ->
+                            backend.reply(started.request) { event ->
                                 withContext(Dispatchers.EDT) {
-                                    if (!current()) return@withContext
+                                    if (!state.apply(started, ChatTurnEvent.ToolCall(event))) return@withContext
                                     fileTrace.tool(event)
-                                    history += ChatMessage(ChatRole.TOOL, describe(event), toolCall = event)
                                     notifyViews()
                                 }
                             }
                         }
                     val reply =
-                        replyProgressTitle(text.trim())?.let { title ->
+                        replyProgressTitle(started.prompt)?.let { title ->
                             withBackgroundProgress(project, title) { requestReply() }
                         } ?: requestReply()
-                    if (current()) history += ChatMessage(ChatRole.ASSISTANT, reply, model = author)
+                    state.apply(started, ChatTurnEvent.Reply(reply))
                 } catch (e: CancellationException) {
                     // The IDE cancels the progress scope; Stop/discard cancel this entire turn instead.
-                    if (coroutineContext.isActive && current()) history += ChatMessage(ChatRole.NOTICE, "Stopped.")
+                    state.apply(started, ChatTurnEvent.Cancelled(external = coroutineContext.isActive))
                     throw e
                 } catch (e: Exception) {
                     LOG.warn("Chat reply failed", e)
-                    if (current()) history += ChatMessage(ChatRole.NOTICE, "The response failed: ${describeChatFailure(e)}")
+                    state.apply(started, ChatTurnEvent.Failed(e))
                 } finally {
                     fileTrace.finish()
                     // After restart or discard, busy and turn belong to the next conversation (or were already released).
-                    if (current()) {
-                        busy = false
+                    if (state.apply(started, ChatTurnEvent.Finished)) {
                         turn = null
                         notifyViews()
                     }
@@ -147,42 +124,34 @@ open class ChatSession(
     fun stop() {
         val running = turn ?: return
         running.cancel()
-        history += ChatMessage(ChatRole.NOTICE, "Stopped.")
+        state.stop()
         notifyViews()
     }
 
     fun clear() {
-        if (busy) return
+        if (!state.clear()) return
         backendFactory.clear()
         onClear()
-        history.clear()
         fileTraces.clear()
         notifyViews()
     }
 
     final override fun restart(welcome: String) {
-        if (discarded) return
-        generation++
+        if (!state.restart(welcome)) return
         turn?.cancel()
         turn = null
-        busy = false
         backendFactory.clear()
         onClear()
-        history.clear()
-        history += ChatMessage(ChatRole.NOTICE, welcome)
         fileTraces.clear()
         notifyViews()
     }
 
     /** Permanently releases an owned conversation, including a turn cancelled before it starts. */
     final override fun discard() {
-        discarded = true
-        generation++
+        state.discard()
         backendFactory.dispose()
         turn?.cancel()
         turn = null
-        busy = false
-        history.clear()
         fileTraces.clear()
         listeners.clear()
     }
@@ -199,17 +168,6 @@ open class ChatSession(
      * Returns null when the backend owns the reply's progress.
      */
     protected open fun replyProgressTitle(text: String): String? = "Insight chat"
-
-    private fun describe(event: ToolCallEvent): String {
-        val arguments =
-            event.arguments
-                .entrySet()
-                .joinToString(", ") { (key, value) ->
-                    "$key=${if (value.isJsonPrimitive) value.asString else value.toString()}"
-                }.let { if (it.length > 120) it.take(119) + "…" else it }
-        val outcome = if (event.failed) " — ${event.result.lineSequence().first().take(160)}" else ""
-        return "${event.name}($arguments)$outcome"
-    }
 
     private companion object {
         val LOG = logger<ChatSession>()

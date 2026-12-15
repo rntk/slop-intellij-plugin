@@ -1,6 +1,9 @@
 package dev.insight.callgraph
 
+import com.intellij.psi.PsiElement
+import com.intellij.psi.SmartPsiElementPointer
 import dev.insight.graph.CallGraphEdge
+import dev.insight.graph.CallGraphNode
 import dev.insight.graph.CallOperation
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
@@ -9,6 +12,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Proxy
 
 class ProjectGraphReplayTest {
     private fun key(name: String): NodeKey = Triple("/p/$name.kt", 0, SymbolKind.FUNCTION)
@@ -17,6 +21,8 @@ class ProjectGraphReplayTest {
         edges: List<CachedEdge> = emptyList(),
         unresolvedEdges: List<CachedUnresolvedEdge> = emptyList(),
         directoryEdges: List<CachedDirectoryEdge> = emptyList(),
+        boundaryNodes: List<CachedBoundaryNode> = emptyList(),
+        unresolvedNodes: List<CachedUnresolvedNode> = emptyList(),
     ) = CachedFileResolution(
         "/p/a.kt",
         FileStamp(1, 1),
@@ -25,8 +31,8 @@ class ProjectGraphReplayTest {
         emptySet(),
         emptySet(),
         false,
-        emptyList(),
-        emptyList(),
+        boundaryNodes,
+        unresolvedNodes,
         unresolvedEdges,
         edges,
         directoryEdges,
@@ -107,5 +113,63 @@ class ProjectGraphReplayTest {
     @Test fun `only invocations are calls`() {
         assertEquals(RelationKind.CALL, relationOf(CallOperation.INVOKE))
         assertEquals(RelationKind.REFERENCE, relationOf(CallOperation.CALLABLE_REFERENCE))
+    }
+
+    private inline fun <reified T> fake(name: String): T =
+        Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { proxy, method, args ->
+            when (method.name) {
+                "toString" -> name
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.get(0)
+                else -> throw UnsupportedOperationException(method.name)
+            }
+        } as T
+
+    private fun node(name: String) = CallGraphNode(-1, name, "", "", 0, false)
+
+    @Test fun `a stale pointer after a live one rejects the whole replay before anything is added`() {
+        val live = fake<SmartPsiElementPointer<PsiElement>>("live")
+        val stale = fake<SmartPsiElementPointer<PsiElement>>("stale")
+        val element = fake<PsiElement>("element")
+        val resolved = mutableListOf<String>()
+        val resolve = { p: SmartPsiElementPointer<PsiElement> ->
+            resolved += p.toString()
+            element.takeIf { p === live }
+        }
+        val boundaryFirst =
+            resolution(
+                boundaryNodes = listOf(CachedBoundaryNode(key("x"), node("x"), live), CachedBoundaryNode(key("y"), node("y"), stale)),
+            )
+        assertNull(replayTargets(boundaryFirst, { false }, resolve))
+        assertEquals(listOf("live", "stale"), resolved)
+
+        val unresolvedLater =
+            resolution(
+                boundaryNodes = listOf(CachedBoundaryNode(key("x"), node("x"), live)),
+                unresolvedNodes = listOf(CachedUnresolvedNode(node("u1"), live), CachedUnresolvedNode(node("u2"), stale)),
+            )
+        assertNull(replayTargets(unresolvedLater, { false }, resolve))
+    }
+
+    @Test fun `replay targets skip present and repeated keys but keep every unresolved node`() {
+        val live = fake<SmartPsiElementPointer<PsiElement>>("live")
+        val stale = fake<SmartPsiElementPointer<PsiElement>>("stale")
+        val element = fake<PsiElement>("element")
+        val x = CachedBoundaryNode(key("x"), node("x"), live)
+        val cached =
+            resolution(
+                boundaryNodes =
+                    listOf(
+                        CachedBoundaryNode(key("a"), node("a"), stale),
+                        x,
+                        CachedBoundaryNode(key("x"), node("x again"), stale),
+                    ),
+                unresolvedNodes = listOf(CachedUnresolvedNode(node("u1"), live), CachedUnresolvedNode(node("u2"), live)),
+            )
+        val targets = replayTargets(cached, ids::containsKey) { p -> element.takeIf { p === live } }
+        assertNotNull(targets)
+        targets!!
+        assertEquals(listOf(x to element), targets.boundary)
+        assertEquals(listOf(element, element), targets.unresolved)
     }
 }

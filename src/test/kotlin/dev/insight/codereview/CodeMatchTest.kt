@@ -1,15 +1,18 @@
 package dev.insight.codereview
 
 import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionContextLimitException
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.errors.RankBatchResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -116,4 +119,92 @@ class CodeMatchTest {
             assertTrue(failures.single().scores.isEmpty())
             assertEquals(blocks.map { it.id }.toSet(), failures.single().failures.keys)
         }
+
+    @Test
+    fun `ranker splits context limit failures and reports each block once`() =
+        runBlocking {
+            val blocks =
+                heatFiles(
+                    listOf(atom("a", 1..2), atom("b", 5..6), atom("c", 10..11), atom("oversized", 15..30)),
+                    minGapLines = Int.MAX_VALUE,
+                ).single().blocks
+            val attempts = mutableListOf<List<String>>()
+            val results = mutableListOf<RankBatchResult>()
+            val scores = mapOf("a" to 0.1, "b" to 0.2, "c" to 0.3)
+            val ranker =
+                CodeMatchRanker({ request ->
+                    val names =
+                        request.questions.mapValues { (_, question) ->
+                            question.instructions.asJsonObject.getAsJsonObject("block")["declaration"].asString
+                        }
+                    attempts += names.values.toList()
+                    if ("oversized" in names.values) throw DecisionContextLimitException("context window exceeded")
+                    val answers = names.mapValues { (_, name) -> DecisionAnswer.Noul(scores.getValue(name)) }
+                    DecisionResponse("jev", answers, DecisionUsage(1, 1))
+                }, batchSize = 4, parallelism = 1)
+
+            ranker.rank(CodeMatchReference("fun x() = 1"), "q", blocks) { results += it }
+
+            assertEquals(
+                listOf(listOf("a", "b", "c", "oversized"), listOf("a", "b"), listOf("c", "oversized"), listOf("c"), listOf("oversized")),
+                attempts,
+            )
+            assertEquals(
+                listOf(
+                    RankBatchResult(mapOf(blocks[0].id to 0.1, blocks[1].id to 0.2), emptyMap()),
+                    RankBatchResult(mapOf(blocks[2].id to 0.3), emptyMap()),
+                    RankBatchResult(emptyMap(), mapOf(blocks[3].id to "context window exceeded")),
+                ),
+                results,
+            )
+        }
+
+    @Test
+    fun `ranker recovers all scores when the context limit only affects the original batch`() =
+        runBlocking {
+            val blocks =
+                heatFiles(
+                    listOf(atom("a", 1..2), atom("b", 5..6), atom("c", 10..11)),
+                    minGapLines = Int.MAX_VALUE,
+                ).single().blocks
+            val attempts = mutableListOf<Int>()
+            val results = mutableListOf<RankBatchResult>()
+            val ranker =
+                CodeMatchRanker({ request ->
+                    attempts += request.questions.size
+                    if (request.questions.size > 2) throw DecisionContextLimitException("context window exceeded")
+                    DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.8) }, DecisionUsage(1, 1))
+                }, batchSize = 3, parallelism = 1)
+
+            ranker.rank(CodeMatchReference("fun x() = 1"), "q", blocks) { results += it }
+
+            assertEquals(listOf(3, 1, 2), attempts)
+            assertEquals(blocks.map { it.id to 0.8 }, results.flatMap { result -> result.scores.map { it.toPair() } })
+            assertTrue(results.all { it.failures.isEmpty() })
+        }
+
+    @Test
+    fun `ranker propagates cancellation during a split retry`() {
+        val blocks = heatFiles(listOf(atom("a", 5..10), atom("b", 20..30)), minGapLines = Int.MAX_VALUE).single().blocks
+        val cancellation = CancellationException("cancel retry")
+        val attempts = mutableListOf<Int>()
+        val results = mutableListOf<RankBatchResult>()
+        val ranker =
+            CodeMatchRanker({ request ->
+                attempts += request.questions.size
+                if (request.questions.size > 1) throw DecisionContextLimitException("context window exceeded")
+                throw cancellation
+            }, batchSize = 2, parallelism = 1)
+
+        val thrown =
+            assertThrows(CancellationException::class.java) {
+                runBlocking {
+                    ranker.rank(CodeMatchReference("fun x() = 1"), "q", blocks) { results += it }
+                }
+            }
+
+        assertEquals(cancellation.message, thrown.message)
+        assertEquals(listOf(2, 1), attempts)
+        assertTrue(results.isEmpty())
+    }
 }

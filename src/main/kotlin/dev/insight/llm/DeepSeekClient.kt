@@ -40,20 +40,24 @@ class DeepSeekClient(
         )
     override val endpoint: URI get() = http.endpoint
 
-    override suspend fun complete(request: CompletionRequest): Completion {
-        val format = request.responseFormat?.let { if (it.string("type") == "json_schema") jsonObjectFormat else it }
-        val body =
-            LlmJson.encode(
+    override suspend fun complete(request: CompletionRequest): Completion =
+        http.post(encodeRequest(request, model), LlmJson::decode)
+
+    companion object {
+        const val DEFAULT_BASE_URL = "https://api.deepseek.com/chat/completions"
+        private val jsonObjectFormat = JsonObject().apply { addProperty("type", "json_object") }
+
+        internal fun encodeRequest(
+            request: CompletionRequest,
+            model: String,
+        ): String {
+            val format = request.responseFormat?.let { if (it.string("type") == "json_schema") jsonObjectFormat else it }
+            return LlmJson.encode(
                 request.copy(responseFormat = format),
                 model,
                 cachePrompt = false,
                 replayReasoning = request.tools.isNotEmpty(),
             )
-        return http.post(body, LlmJson::decode)
-    }
-
-    companion object {
-        const val DEFAULT_BASE_URL = "https://api.deepseek.com/chat/completions"
-        private val jsonObjectFormat = JsonObject().apply { addProperty("type", "json_object") }
+        }
     }
 }

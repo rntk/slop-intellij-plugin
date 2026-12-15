@@ -96,35 +96,32 @@ data class LlmConfiguration(
         return object : LlmClient {
             override val endpoint: URI get() = client.endpoint
 
-            override suspend fun complete(request: CompletionRequest): Completion {
-                var configured =
-                    if (request.maxTokens == null &&
-                        maxOutputTokens > 0
-                    ) {
-                        request.copy(maxTokens = maxOutputTokens)
-                    } else {
-                        request
-                    }
-                if (contextWindowTokens > 0 && configured.fitOutputToContext && configured.maxTokens != null) {
-                    // Estimate the full serialized input, including the schema, before allocating output. Using
-                    // the original budget here is conservative: a smaller budget has no more serialized digits.
-                    val inputTokens = (requestChars(configured).toLong() + 3) / 4
-                    val available = contextWindowTokens.toLong() - inputTokens
-                    if (available <= 0) throw contextLimitException()
-                    configured = configured.copy(maxTokens = minOf(configured.maxTokens!!, available.toInt()))
-                }
-                val outputTokens = configured.maxTokens ?: if (provider == LlmProvider.ANTHROPIC) DEFAULT_OUTPUT_TOKENS else 0
-                if (contextWindowTokens > 0 &&
-                    (
-                        outputTokens >= contextWindowTokens ||
-                            requestChars(configured) > contextInputChars(contextWindowTokens, outputTokens)
-                    )
-                ) {
-                    throw contextLimitException()
-                }
-                return client.complete(configured)
-            }
+            override suspend fun complete(request: CompletionRequest): Completion = client.complete(prepareRequest(request))
         }
+    }
+
+    internal fun prepareRequest(request: CompletionRequest): CompletionRequest {
+        var configured =
+            if (request.maxTokens == null && maxOutputTokens > 0) {
+                request.copy(maxTokens = maxOutputTokens)
+            } else {
+                request
+            }
+        if (contextWindowTokens == 0) return configured
+
+        val requestedOutput = configured.maxTokens
+        if (configured.fitOutputToContext && requestedOutput != null) {
+            // Estimate using the original budget. Reducing it can only shorten the encoded number.
+            val inputTokens = (requestChars(configured).toLong() + 3) / 4
+            val available = contextWindowTokens.toLong() - inputTokens
+            if (available <= 0) throw contextLimitException()
+            configured = configured.copy(maxTokens = minOf(requestedOutput, available.toInt()))
+        }
+        val outputTokens = configured.maxTokens ?: defaultOutputTokens
+        if (outputTokens >= contextWindowTokens || requestChars(configured) > contextInputChars(contextWindowTokens, outputTokens)) {
+            throw contextLimitException()
+        }
+        return configured
     }
 
     private fun contextLimitException() =
@@ -134,23 +131,15 @@ data class LlmConfiguration(
 
     private fun requestChars(original: CompletionRequest): Int {
         val request = original.forContextEstimate()
-        return when (provider) {
-            // Includes replayed thinking blocks, which the OpenAI-compatible representation omits.
-            LlmProvider.ANTHROPIC -> AnthropicJson.encode(request, model, DEFAULT_OUTPUT_TOKENS, serviceTier, cachePrompt).length
-            LlmProvider.OPENAI ->
-                LlmJson
-                    .encode(
-                        request.copy(responseFormat = request.responseFormat?.let(OpenAiClient::namedSchema)),
-                        model,
-                        cachePrompt = false,
-                        maxTokensKey = "max_completion_tokens",
-                        replayReasoning = false,
-                    ) {
-                        serviceTier.takeIf { it.isNotBlank() }?.let { addProperty("service_tier", it) }
-                        promptCacheKey.takeIf { it.isNotBlank() }?.let { addProperty("prompt_cache_key", it) }
-                    }.length
-            else -> LlmJson.encode(request, model, cachePrompt).length
-        }
+        val model = model.trim()
+        val body =
+            when (provider) {
+                LlmProvider.LLAMA_CPP -> LlmJson.encode(request, model, cachePrompt)
+                LlmProvider.OPENAI -> OpenAiClient.encodeRequest(request, model, serviceTier, promptCacheKey)
+                LlmProvider.DEEPSEEK -> DeepSeekClient.encodeRequest(request, model)
+                LlmProvider.ANTHROPIC -> AnthropicJson.encode(request, model, DEFAULT_OUTPUT_TOKENS, serviceTier, cachePrompt)
+            }
+        return body.length
     }
 }
 

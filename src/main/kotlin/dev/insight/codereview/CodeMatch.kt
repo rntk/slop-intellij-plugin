@@ -3,6 +3,7 @@ package dev.insight.codereview
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionContextLimitException
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
@@ -14,6 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -107,7 +110,7 @@ internal fun codeMatchScopeNotice(
 
 /**
  * Scores candidate [HeatBlock]s against a [CodeMatchReference] and an optional user [query] using one Noul per block,
- * [batchSize] blocks per request, and at most [parallelism] concurrent requests.
+ * up to [batchSize] blocks per request, and at most [parallelism] concurrent requests.
  */
 internal class CodeMatchRanker(
     private val decide: DecisionFn,
@@ -118,7 +121,7 @@ internal class CodeMatchRanker(
         require(batchSize > 0 && parallelism > 0)
     }
 
-    /** Scores [blocks] against [reference] and [query]; [onBatch] runs after each request, serialized. */
+    /** Scores [blocks] against [reference] and [query]. [onBatch] runs serially for each completed batch or sub-batch. */
     suspend fun rank(
         reference: CodeMatchReference,
         query: String,
@@ -131,43 +134,59 @@ internal class CodeMatchRanker(
         val requestState = state(reference, effectiveQuery)
         val permits = Semaphore(parallelism)
         val report = Mutex()
+
+        suspend fun rankBatch(batch: List<HeatBlock>) {
+            val result =
+                try {
+                    permits.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        evaluate(requestState, batch)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e is DecisionContextLimitException && batch.size > 1) {
+                        val midpoint = batch.size / 2
+                        rankBatch(batch.subList(0, midpoint))
+                        rankBatch(batch.subList(midpoint, batch.size))
+                        return
+                    }
+                    val message = e.message ?: e.javaClass.simpleName
+                    RankBatchResult(emptyMap(), batch.associate { it.id to message })
+                }
+            report.withLock {
+                currentCoroutineContext().ensureActive()
+                onBatch(result)
+            }
+        }
+
         coroutineScope {
             blocks
                 .chunked(batchSize)
-                .map { batch ->
-                    async {
-                        val result = permits.withPermit { evaluate(requestState, batch) }
-                        report.withLock { onBatch(result) }
-                    }
-                }.awaitAll()
+                .map { batch -> async { rankBatch(batch) } }
+                .awaitAll()
         }
     }
 
     private suspend fun evaluate(
         requestState: JsonObject,
         batch: List<HeatBlock>,
-    ): RankBatchResult =
-        try {
-            val questions =
-                batch.withIndex().associate { (index, block) ->
-                    "block_${index + 1}" to DecisionQuestion.Noul(instructions(block), CRITERIA)
-                }
-            val response = decide(DecisionRequest(requestState, questions))
-            val scores = LinkedHashMap<String, Double>()
-            val failures = LinkedHashMap<String, String>()
-            batch.forEachIndexed { index, block ->
-                when (val answer = response.answers["block_${index + 1}"]) {
-                    is DecisionAnswer.Noul -> scores[block.id] = answer.noul.coerceIn(0.0, 1.0)
-                    else -> failures[block.id] = "No answer for this block"
-                }
+    ): RankBatchResult {
+        val questions =
+            batch.withIndex().associate { (index, block) ->
+                "block_${index + 1}" to DecisionQuestion.Noul(instructions(block), CRITERIA)
             }
-            RankBatchResult(scores, failures)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val message = e.message ?: e.javaClass.simpleName
-            RankBatchResult(emptyMap(), batch.associate { it.id to message })
+        val response = decide(DecisionRequest(requestState, questions))
+        val scores = LinkedHashMap<String, Double>()
+        val failures = LinkedHashMap<String, String>()
+        batch.forEachIndexed { index, block ->
+            when (val answer = response.answers["block_${index + 1}"]) {
+                is DecisionAnswer.Noul -> scores[block.id] = answer.noul.coerceIn(0.0, 1.0)
+                else -> failures[block.id] = "No answer for this block"
+            }
         }
+        return RankBatchResult(scores, failures)
+    }
 
     companion object {
         private val CRITERIA =

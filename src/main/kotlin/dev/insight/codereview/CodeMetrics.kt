@@ -2,26 +2,60 @@ package dev.insight.codereview
 
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.project.Project
-import dev.insight.diff.ReviewFile
+import dev.insight.diff.DeclarationMetrics
+import dev.insight.diff.FileMetrics
 import dev.insight.diff.SemanticChanges
 import dev.insight.diff.SemanticMetrics
+import dev.insight.diff.SourceMetrics
 
 /**
- * Parses [files] as current-state files (empty before side) and counts [dev.insight.diff.Metric]s per file and per
- * declaration. Each file is read in its own smart read action so a write only restarts the file being parsed.
+ * Parses [files] and counts [dev.insight.diff.Metric]s per file and per declaration.
+ * Each file is read in its own smart read action so a write only restarts the file being parsed.
+ */
+internal suspend fun measureCodeFiles(
+    project: Project,
+    files: List<CodeFile>,
+    checkCanceled: () -> Unit = {},
+): List<SourceMetrics> {
+    val metrics = SemanticMetrics(project)
+    return files.map { file ->
+        checkCanceled()
+        smartReadAction(project) { metrics.measure(file.path, file.text, file.absolutePath) }
+    }
+}
+
+/** Converts single-source measurements into [SemanticChanges] for the code review views. */
+internal fun codeMetrics(files: List<SourceMetrics>): SemanticChanges =
+    SemanticChanges(
+        files.map { file ->
+            if (file.skipped != null) {
+                FileMetrics(file.path, "current", null, null, emptyList(), file.skipped)
+            } else {
+                val declarations =
+                    file.declarations
+                        .map { (declaration, vector) ->
+                            DeclarationMetrics(
+                                file.path,
+                                declaration.qualifiedName,
+                                declaration.kind,
+                                declaration.lines.first,
+                                null,
+                                vector,
+                            )
+                        }.sortedBy { it.line }
+                FileMetrics(file.path, "current", null, file.metrics.orEmpty(), declarations)
+            }
+        },
+    )
+
+/**
+ * Parses [files] and counts [dev.insight.diff.Metric]s per file and per declaration.
+ * Each file is read in its own smart read action so a write only restarts the file being parsed.
  */
 internal suspend fun countCodeMetrics(
     project: Project,
     files: List<CodeFile>,
-): SemanticChanges {
-    val metrics = SemanticMetrics(project)
-    return SemanticChanges(
-        files.map { file ->
-            val whole = ReviewFile(file.path, file.absolutePath, null, "added", "", file.fingerprint, before = "", after = file.text)
-            smartReadAction(project) { metrics.file(whole) }
-        },
-    )
-}
+): SemanticChanges = codeMetrics(measureCodeFiles(project, files))
 
 /**
  * Computes repository-relative Git pathspecs for the reviewed [snapshot].

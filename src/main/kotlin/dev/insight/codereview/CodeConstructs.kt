@@ -1,11 +1,8 @@
 package dev.insight.codereview
 
-import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.project.Project
-import dev.insight.diff.FileMetrics
 import dev.insight.diff.Metric
-import dev.insight.diff.ReviewFile
-import dev.insight.diff.SemanticMetrics
+import dev.insight.diff.SourceMetrics
 import dev.insight.review.CanvasTabKey
 
 /** What a Words subview counts: the words of the source, or its source constructs. */
@@ -29,14 +26,14 @@ internal fun CanvasTabKey.CodeWordPage.toWordView(): CodeWordView = CodeWordView
  * analyzed (no code analysis for their language, too large…) are left out, and constructs that do not occur are omitted.
  * [CodeWords.distinctWords] is the number of constructs found, [CodeWords.totalWords] their occurrences.
  */
-internal fun codeConstructs(files: List<FileMetrics>): CodeWords {
+internal fun codeConstructs(files: List<SourceMetrics>): CodeWords {
     val words =
         Metric.entries
             .filter { it.construct }
             .mapNotNull { metric ->
                 val byFile = linkedMapOf<String, Int>()
                 files.filter { it.skipped == null }.forEach { file ->
-                    file.after
+                    file.metrics
                         ?.get(metric)
                         ?.takeIf { it > 0 }
                         ?.let { byFile[file.path] = it }
@@ -54,14 +51,4 @@ internal suspend fun countCodeConstructs(
     project: Project,
     files: List<CodeFile>,
     checkCanceled: () -> Unit = {},
-): CodeWords {
-    val metrics = SemanticMetrics(project)
-    return codeConstructs(
-        files.map { file ->
-            checkCanceled()
-            // An empty before side makes the file an added one, so only its own side is parsed.
-            val whole = ReviewFile(file.path, file.absolutePath, null, "added", "", file.fingerprint, before = "", after = file.text)
-            smartReadAction(project) { metrics.file(whole) }
-        },
-    )
-}
+): CodeWords = codeConstructs(measureCodeFiles(project, files, checkCanceled))

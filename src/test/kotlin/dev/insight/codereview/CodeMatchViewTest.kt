@@ -13,6 +13,8 @@ import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.ThresholdSliderPanel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JLabel
@@ -59,6 +61,7 @@ class CodeMatchViewTest : BasePlatformTestCase() {
             scopeLabel = "Diff review",
             scopeNotice = "Scoped search: changed files in this diff only, not the whole project.",
         )
+        waitFor { view.files.size == 2 }
 
         val scopeLabel = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-match-scope" }.text
         assertTrue(scopeLabel, "Scoped search:" in scopeLabel && "2 files" in scopeLabel)
@@ -78,7 +81,7 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         waitFor { !view.isRunning() }
         assertEquals(2, asked)
 
-        // Changing reference or query re-scores.
+        // Changing the query re-scores.
         view.match("Different query")
         waitFor { !view.isRunning() && asked == 4 }
 
@@ -92,6 +95,25 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         assertEquals("retryWithBackoff · Retry.kt:1", context.referenceLabel)
         assertEquals("Different query", context.query)
         assertEquals("Diff review", context.scopeLabel)
+
+        val histogram = descendants(view.component).filterIsInstance<ThresholdSliderPanel>().single()
+        view.referenceCodeArea.append(" // edited")
+        assertNull(view.currentExport())
+        assertFalse(view.exportButton.isEnabled)
+        assertTrue(histogram.currentScores.isEmpty())
+        assertEquals(listOf("A.txt", "B.txt"), panel.files.map { it.filePath })
+
+        view.setReference(ref)
+        assertNull(view.currentExport())
+        view.match("Different query")
+        assertEquals(4, asked)
+        assertTrue(view.exportButton.isEnabled)
+
+        view.clearReferenceButton.doClick()
+        assertNull(view.currentReference())
+        assertNull(view.currentExport())
+        assertFalse(view.exportButton.isEnabled)
+        assertTrue(histogram.currentScores.isEmpty())
     }
 
     fun `test restoring cached query refreshes threshold histogram`() {
@@ -106,6 +128,7 @@ class CodeMatchViewTest : BasePlatformTestCase() {
             })
         Disposer.register(testRootDisposable, view)
         view.updateFiles(listOf(codeFile("A.txt", "alpha\nbeta\ngamma\ndelta")))
+        waitFor { view.files.isNotEmpty() }
         view.setReference(CodeMatchReference("alpha"))
 
         val histogram = descendants(view.component).filterIsInstance<ThresholdSliderPanel>().single()
@@ -122,36 +145,33 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         assertEquals(listOf(0.9), histogram.currentScores)
     }
 
-    fun `test updateFiles clears stale scope immediately while async extraction runs`() {
+    fun `test editing reference cancels an in-flight match`() {
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
         val view =
-            CodeMatchView(project, decisions = {
-                { request ->
-                    val answers = request.questions.keys.associateWith { DecisionAnswer.Noul(0.9) }
-                    DecisionResponse("jev", answers, DecisionUsage(1, 1))
+            CodeMatchView(null, decisions = {
+                {
+                    started.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        stopped.complete(Unit)
+                    }
                 }
             })
         Disposer.register(testRootDisposable, view)
-
-        val firstFile = myFixture.addFileToProject("First.kt", "fun firstFn() = 1\n")
-        val secondFile = myFixture.addFileToProject("Second.kt", "fun secondFn() = 2\n")
-
-        view.updateFiles(listOf(CodeFile("First.kt", firstFile.virtualFile.path, firstFile.text)))
+        view.updateFiles(listOf(codeFile("A.txt", "alpha\nbeta\ngamma\ndelta")))
         waitFor { view.files.isNotEmpty() }
+        view.setReference(CodeMatchReference("alpha"))
+        view.match("first")
+        waitFor { started.isCompleted }
 
-        view.setReference(CodeMatchReference("fun firstFn() = 1"))
-        view.match("match")
-        waitFor { !view.isRunning() && view.exportButton.isEnabled }
-
-        // Switching to a new scope immediately clears old files and disables scope-dependent controls until extraction finishes.
-        view.updateFiles(listOf(CodeFile("Second.kt", secondFile.virtualFile.path, secondFile.text)))
-        assertTrue(view.files.isEmpty())
-        assertFalse(view.pickSymbolButton.isEnabled)
-        assertFalse(view.matchButton.isEnabled)
-        assertFalse(view.exportButton.isEnabled)
-
-        waitFor { view.files.map { it.filePath } == listOf("Second.kt") }
-        assertTrue(view.pickSymbolButton.isEnabled)
-        assertTrue(view.matchButton.isEnabled)
+        view.referenceCodeArea.append(" edited")
+        assertFalse(view.isRunning())
+        assertNull(view.currentExport())
+        waitFor { stopped.isCompleted }
+        assertEquals("Match", view.matchButton.text)
+        assertNull(view.currentExport())
     }
 
     fun `test From editor tracks most recently active text editor via FileEditorManagerListener`() {

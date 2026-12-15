@@ -402,6 +402,8 @@ object ProjectGraphAnalyzer {
                     read {
                         builder.rollback(checkpoint)
                         replayed = builder.replayWithPointers(cached)
+                        // The resolution below checkpoints afresh, so leave nothing of a failed replay behind.
+                        if (!replayed) builder.rollback(checkpoint)
                     }
                     if (replayed) return@forEachIndexed
                 }
@@ -882,11 +884,13 @@ internal class ProjectGraphBuilder(
         return replayCached(cached, unresolvedIds = emptyList())
     }
 
-    /** Replays a cached file resolution that may contain boundary or unresolved smart pointers. Read action only. */
+    /**
+     * Replays a cached file resolution that may contain boundary or unresolved smart pointers. Read action only.
+     * Resolves every pointer before touching the graph, so a stale pointer leaves the builder unchanged.
+     */
     fun replayWithPointers(cached: CachedFileResolution): Boolean {
-        for (bn in cached.boundaryNodes) {
-            if (ids[bn.key] != null) continue
-            val element = bn.pointer.element?.takeIf { it.isValid } ?: return false
+        val targets = replayTargets(cached, { ids[it] != null }) { it.element?.takeIf(PsiElement::isValid) } ?: return false
+        for ((bn, element) in targets.boundary) {
             val newId = nodes.size
             nodes += bn.node.copy(id = newId)
             nodeKeys += bn.key
@@ -896,8 +900,7 @@ internal class ProjectGraphBuilder(
             if (boundaryKeys.add(bn.key)) boundaryKeyLog += bn.key
         }
         val unresolvedIds = ArrayList<Int>(cached.unresolvedNodes.size)
-        for (un in cached.unresolvedNodes) {
-            val element = un.pointer.element?.takeIf { it.isValid } ?: return false
+        for ((un, element) in cached.unresolvedNodes.zip(targets.unresolved)) {
             val newId = nodes.size
             nodes += un.node.copy(id = newId)
             nodeKeys += null
@@ -931,4 +934,29 @@ internal class ProjectGraphBuilder(
         val kept = withoutShadowedReferences(edges)
         return CallGraphResult(CallGraph(nodes.toList(), kept, false, projectGraph = true), pointers.toList(), occurrences.toList())
     }
+}
+
+/** The live elements behind a cached resolution's pointers: new boundary nodes, and one element per unresolved node. */
+internal class ReplayTargets(
+    val boundary: List<Pair<CachedBoundaryNode, PsiElement>>,
+    val unresolved: List<PsiElement>,
+)
+
+/**
+ * Resolves the pointers [cached] needs without changing any graph. Skips boundary nodes whose key [isPresent] or
+ * repeats an earlier one. Returns null as soon as a needed pointer no longer [resolve]s.
+ */
+internal fun replayTargets(
+    cached: CachedFileResolution,
+    isPresent: (NodeKey) -> Boolean,
+    resolve: (SmartPsiElementPointer<PsiElement>) -> PsiElement?,
+): ReplayTargets? {
+    val seen = hashSetOf<NodeKey>()
+    val boundary =
+        cached.boundaryNodes.mapNotNull { bn ->
+            if (isPresent(bn.key) || !seen.add(bn.key)) return@mapNotNull null
+            bn to (resolve(bn.pointer) ?: return null)
+        }
+    val unresolved = cached.unresolvedNodes.map { resolve(it.pointer) ?: return null }
+    return ReplayTargets(boundary, unresolved)
 }

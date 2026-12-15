@@ -1,0 +1,51 @@
+package dev.insight.codereview
+
+import dev.insight.diff.DeclarationMeasurement
+import dev.insight.diff.Metric
+import dev.insight.diff.SideDeclaration
+import dev.insight.diff.SourceMetrics
+import dev.insight.graph.SymbolKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CodeMetricsTest {
+    @Test fun `codeMetrics builds totals, sorts declarations by line, and preserves skipped files`() {
+        val changes =
+            codeMetrics(
+                listOf(
+                    SourceMetrics(
+                        path = "a.kt",
+                        metrics = mapOf(Metric.FUNCTIONS to 2, Metric.CYCLOMATIC to 5, Metric.MAX_PARAMETERS to 3),
+                        declarations =
+                            listOf(
+                                DeclarationMeasurement(
+                                    SideDeclaration("A.second", SymbolKind.FUNCTION, "fun second()", "fun second() {}", 20..25),
+                                    mapOf(Metric.CYCLOMATIC to 3),
+                                ),
+                                DeclarationMeasurement(
+                                    SideDeclaration("A.first", SymbolKind.FUNCTION, "fun first()", "fun first() {}", 5..10),
+                                    mapOf(Metric.CYCLOMATIC to 2),
+                                ),
+                            ),
+                    ),
+                    SourceMetrics(
+                        path = "b.kt",
+                        metrics = mapOf(Metric.FUNCTIONS to 1, Metric.CYCLOMATIC to 2, Metric.MAX_PARAMETERS to 5),
+                        declarations = emptyList(),
+                    ),
+                    SourceMetrics("logo.png", null, emptyList(), skipped = "Not source code"),
+                ),
+            )
+
+        assertEquals(3, changes.after[Metric.FUNCTIONS])
+        assertEquals(7, changes.after[Metric.CYCLOMATIC])
+        assertEquals(5, changes.after[Metric.MAX_PARAMETERS])
+        assertEquals(listOf("A.first" to 5, "A.second" to 20), changes.declarations.map { it.qualifiedName to it.line })
+        assertEquals(null, changes.declarations.first().before)
+        assertEquals(mapOf(Metric.CYCLOMATIC to 2), changes.declarations.first().after)
+        val skipped = changes.files.last()
+        assertEquals("Not source code", skipped.skipped)
+        assertNull(skipped.after)
+    }
+}

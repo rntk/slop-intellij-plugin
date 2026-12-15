@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.project.Project
 import dev.insight.graph.SymbolKind
+import java.util.IdentityHashMap
 
 /** What a semantic metric measures; [group] orders the rows of the metrics table. */
 internal enum class MetricGroup(
@@ -147,6 +148,56 @@ internal data class SemanticChanges(
         }
         return result
     }
+}
+
+/** One declaration's own counted [metrics], PSI-free. */
+internal data class DeclarationMeasurement(
+    val declaration: SideDeclaration,
+    val metrics: MetricVector,
+)
+
+/** Metrics counted from one source file, PSI-free; [skipped] explains files without metrics. */
+internal data class SourceMetrics(
+    val path: String,
+    val metrics: MetricVector?,
+    val declarations: List<DeclarationMeasurement> = emptyList(),
+    val skipped: String? = null,
+)
+
+/**
+ * Compares two single-source measurements into a [FileMetrics] diff, keeping only declarations that were added,
+ * removed, or whose own text or metrics changed.
+ */
+internal fun compareFileMetrics(
+    path: String,
+    status: String,
+    before: SourceMetrics?,
+    after: SourceMetrics?,
+): FileMetrics {
+    val skippedReason = before?.skipped ?: after?.skipped
+    if (skippedReason != null) return FileMetrics(path, status, null, null, emptyList(), skippedReason)
+    val declarations = mutableListOf<DeclarationMetrics>()
+    for (kind in listOf(SymbolKind.CLASS, SymbolKind.FUNCTION)) {
+        val beforeByKind = before?.declarations?.filter { it.declaration.kind == kind }.orEmpty()
+        val afterByKind = after?.declarations?.filter { it.declaration.kind == kind }.orEmpty()
+        val beforeVectors =
+            IdentityHashMap<SideDeclaration, MetricVector>().apply {
+                beforeByKind.forEach { put(it.declaration, it.metrics) }
+            }
+        val afterVectors =
+            IdentityHashMap<SideDeclaration, MetricVector>().apply {
+                afterByKind.forEach { put(it.declaration, it.metrics) }
+            }
+        for ((left, right) in matchDeclarations(beforeByKind.map { it.declaration }, afterByKind.map { it.declaration })) {
+            val beforeVector = left?.let { beforeVectors[it].orEmpty() }
+            val afterVector = right?.let { afterVectors[it].orEmpty() }
+            if (left != null && right != null && left.text == right.text && beforeVector == afterVector) continue
+            val shown = (right ?: left)!!
+            declarations += DeclarationMetrics(path, shown.qualifiedName, kind, shown.lines.first, beforeVector, afterVector)
+        }
+    }
+    declarations.sortBy { it.line }
+    return FileMetrics(path, status, before?.metrics.orEmpty(), after?.metrics.orEmpty(), declarations)
 }
 
 /**
