@@ -23,6 +23,9 @@ import java.util.concurrent.Callable
 /** Full source behind the picker scopes, whose previews may be truncated. */
 internal val SUMMARY_SOURCE_TEXT = ContextKey<String>("summarySourceText")
 
+/** The complete source texts a multi-file review pick captured, by project-relative path; exports prefer them to live files. */
+internal val CAPTURED_SOURCES = ContextKey<Map<String, String>>("capturedSources")
+
 private object ContextPickerPreparation
 
 /** What a host hands the picker: the candidate scopes, the one to select first, and the host's extras. */
@@ -108,6 +111,22 @@ internal fun reviewDiffPick(
     data.put(ContextKeys.REVIEW_FILE, file)
     data.put(dev.insight.diff.REVIEW_CONTEXT_FILES, allFiles ?: listOf(file))
     return ContextPick(origin, diffScopes(file, line, side, symbols, allFiles, selection), data)
+}
+
+/**
+ * [data] as actions on [context] see it: when the pick lists several review files (a move's two sides, the files of a word), the
+ * [ContextKeys.REVIEW_FILE] of the context's own file instead of the pick's lead file. [data] itself when they already agree.
+ */
+internal fun reviewDataFor(
+    context: CodeContext,
+    data: ContextData,
+): ContextData {
+    val lead = data[ContextKeys.REVIEW_FILE] ?: return data
+    val path = context.path ?: return data
+    if (lead.path == path || lead.previousPath == path) return data
+    val files = data[dev.insight.diff.REVIEW_CONTEXT_FILES].orEmpty()
+    val own = files.firstOrNull { it.path == path } ?: files.firstOrNull { it.previousPath == path } ?: return data
+    return data.copy().put(ContextKeys.REVIEW_FILE, own)
 }
 
 /**

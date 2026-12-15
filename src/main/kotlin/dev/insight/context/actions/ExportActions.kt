@@ -14,9 +14,11 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileVisitor
 import com.intellij.util.concurrency.AppExecutorUtil
 import dev.insight.InsightBundle
+import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.SourceSide
 import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.findSourceFile
+import dev.insight.context.CAPTURED_SOURCES
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextExport
@@ -95,6 +97,10 @@ internal class CopyReferencesAction : ExportContextAction() {
         // A directory without listed files needs its paths listed, without reading them; every other scope names its places.
         if (context.kind == ContextScopeKind.DIRECTORY && context.files.isEmpty()) {
             readInBackground(request, { it.directoryReferences() }, copy)
+        } else if (context.files.size > MAX_EXPORT_FILES) {
+            // A selection past the limit lists one file too many, so the cut is known; copy the same files other exports read.
+            val listed = context.copy(files = context.files.take(MAX_EXPORT_FILES))
+            copy(ContextExport(listed, listOf(listed), notes = listOf(onlyFirstFilesNote())))
         } else {
             copy(ContextExport(context, listOf(context)))
         }
@@ -172,6 +178,9 @@ internal fun needsReading(context: CodeContext) =
     context.kind == ContextScopeKind.DIRECTORY ||
         (context.kind == ContextScopeKind.CHANGE && context.files.isNotEmpty()) ||
         (context.kind != ContextScopeKind.SUMMARY && isCappedText(context.text))
+
+/** The note of an export that left out files past [MAX_EXPORT_FILES]. */
+private fun onlyFirstFilesNote() = "Only the first $MAX_EXPORT_FILES files are included."
 
 /** Scope kinds that cover several files or none: a captured single-file source never belongs to them. */
 private val MULTI_OR_SUMMARY_KINDS = setOf(ContextScopeKind.DIRECTORY, ContextScopeKind.CHANGE, ContextScopeKind.SUMMARY)
@@ -291,7 +300,7 @@ internal class ExportReader(
     /** The files a multi-file scope lists, else those under its directory; notes when there are more than [MAX_EXPORT_FILES]. */
     private fun listedPaths(): List<String> {
         val paths = context.files.ifEmpty { if (context.kind == ContextScopeKind.DIRECTORY) directoryFiles() else emptyList() }
-        if (paths.size > MAX_EXPORT_FILES) notes += "Only the first $MAX_EXPORT_FILES files are included."
+        if (paths.size > MAX_EXPORT_FILES) notes += onlyFirstFilesNote()
         return paths
     }
 
@@ -317,6 +326,9 @@ internal class ExportReader(
         if (review != null) {
             val captured = if (context.side == SourceSide.BEFORE) review.before else review.after
             if (captured != null || context.side == SourceSide.BEFORE) return captured
+        } else {
+            // A code review's captured text, as the picker previewed it, even when the file has changed or gone since.
+            request.data[CAPTURED_SOURCES]?.get(path)?.let { return StringUtil.convertLineSeparators(it) }
         }
         val file =
             request.data[ContextKeys.VIRTUAL_FILE]?.takeIf { it.isValid && !it.isDirectory && path == context.path }
@@ -350,7 +362,9 @@ internal class ExportReader(
                 override fun visitFile(file: VirtualFile): Boolean {
                     ProgressManager.checkCanceled()
                     if (found.size > MAX_EXPORT_FILES) return false
-                    if (file != directory && (types.isFileIgnored(file) || index.isExcluded(file))) return false
+                    if (file != directory && (types.isFileIgnored(file) || index.isExcluded(file) || ProjectDataPaths.isInternal(file))) {
+                        return false
+                    }
                     if (!file.isDirectory && !file.fileType.isBinary) {
                         found += prefix + VfsUtilCore.getRelativePath(file, directory, '/')
                     }

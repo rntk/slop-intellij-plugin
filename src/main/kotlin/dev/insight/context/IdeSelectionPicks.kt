@@ -13,6 +13,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileVisitor
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.InsightBundle
+import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.SourceSide
 import dev.insight.core.ProjectPaths
 import dev.insight.diff.reviewFilesOfChanges
@@ -73,7 +74,9 @@ internal fun multiFilePick(
                 null,
                 null,
                 SourceSide.CURRENT,
-                filesPreview(linked.map { it.path }.zip(files)),
+                // The extra file past the limit makes exports note the omission; the preview states it up front.
+                (if (files.size > MAX_EXPORT_FILES) "… more than $MAX_EXPORT_FILES files selected; only the first $MAX_EXPORT_FILES are used.\n\n" else "") +
+                    filesPreview(linked.map { it.path }.zip(files)),
                 files = linked.map { it.path },
             )
     }
@@ -118,7 +121,10 @@ internal fun showChangesPicker(
     }.queue()
 }
 
-/** The project text files at or under [entries], skipping ignored, excluded and binary files, up to [MAX_EXPORT_FILES]. */
+/**
+ * The project text files at or under [entries], skipping ignored, excluded, binary and private Insight files. Stops after
+ * [MAX_EXPORT_FILES] plus one, so a result longer than the limit tells consumers that files were left out.
+ */
 private fun projectTextFiles(
     project: Project,
     entries: List<VirtualFile>,
@@ -127,7 +133,7 @@ private fun projectTextFiles(
     val types = FileTypeRegistry.getInstance()
     val found = LinkedHashSet<VirtualFile>()
     for (entry in entries) {
-        if (found.size >= MAX_EXPORT_FILES) break
+        if (found.size > MAX_EXPORT_FILES) break
         if (!entry.isDirectory) {
             if (!entry.fileType.isBinary) found += entry
             continue
@@ -137,8 +143,10 @@ private fun projectTextFiles(
             object : VirtualFileVisitor<Unit>() {
                 override fun visitFile(file: VirtualFile): Boolean {
                     ProgressManager.checkCanceled()
-                    if (found.size >= MAX_EXPORT_FILES) return false
-                    if (file != entry && (types.isFileIgnored(file) || index.isExcluded(file))) return false
+                    if (found.size > MAX_EXPORT_FILES) return false
+                    if (file != entry && (types.isFileIgnored(file) || index.isExcluded(file) || ProjectDataPaths.isInternal(file))) {
+                        return false
+                    }
                     if (!file.isDirectory && !file.fileType.isBinary) found += file
                     return true
                 }

@@ -198,6 +198,9 @@ class ContextData {
     ): ContextData = apply { values[key] = value }
 
     operator fun contains(key: ContextKey<*>) = key in values
+
+    /** A shallow copy, for one request's view of shared data that must not leak into the others. */
+    internal fun copy(): ContextData = ContextData().also { it.values.putAll(values) }
 }
 
 /** Keys hosts commonly fill; plugin views may declare their own. */

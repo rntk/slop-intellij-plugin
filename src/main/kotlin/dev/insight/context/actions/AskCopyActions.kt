@@ -12,6 +12,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.toMarkdown
 import dev.insight.diff.DIFF_REVIEW_TOOL_WINDOW
 import dev.insight.diff.DiffReviewPanel
+import dev.insight.diff.REVIEW_CONTEXT_FILES
 
 /** Adds the context as Markdown to the review shell's chat input and focuses it; the user sends it. */
 internal class AskInChatAction : ContextAction {
@@ -27,6 +28,8 @@ internal class AskInChatAction : ContextAction {
             request.origin == ContextOrigin.DIFFS_WALL ||
                 request.origin == ContextOrigin.IDE_DIFF ||
                 ContextKeys.REVIEW_FILE in request.data ||
+                // A directory or several files of a diff list their review files without a single REVIEW_FILE.
+                REVIEW_CONTEXT_FILES in request.data ||
                 ContextKeys.REVIEW_SNAPSHOT in request.data
         val toolWindowId = if (useDiffReview) DIFF_REVIEW_TOOL_WINDOW else CODE_REVIEW_TOOL_WINDOW
         val window =

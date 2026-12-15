@@ -6,6 +6,7 @@ import com.intellij.ui.awt.RelativePoint
 import dev.insight.InsightBundle
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.DeepTopicSource
+import dev.insight.context.CAPTURED_SOURCES
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
@@ -449,6 +450,9 @@ internal fun putReviewSources(
     data.put(ContextKeys.LINKED_FILES, files.map { LinkedFile(it.path, it.absolutePath, lines(it)) })
     val diffs = files.filterIsInstance<ReviewFile>()
     if (diffs.isNotEmpty()) data.put(REVIEW_CONTEXT_FILES, diffs)
+    // Exports read the captured code, as the picker previews it, rather than the file as it is now.
+    val sources = files.filter { it !is PatchSource }.mapNotNull { source -> source.text?.let { source.path to it } }.toMap()
+    if (sources.isNotEmpty()) data.put(CAPTURED_SOURCES, sources)
 }
 
 internal fun putReviewWallOpeners(

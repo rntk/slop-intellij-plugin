@@ -393,7 +393,7 @@ internal class ContextPicker(
         scopes.requestFocusInWindow()
     }
 
-    private fun requestFor(context: CodeContext) = ContextRequest(project, context, candidates, origin, data, owner)
+    private fun requestFor(context: CodeContext) = ContextRequest(project, context, candidates, origin, reviewDataFor(context, data), owner)
 
     private fun showSelectedScope() {
         val context = selectedContext

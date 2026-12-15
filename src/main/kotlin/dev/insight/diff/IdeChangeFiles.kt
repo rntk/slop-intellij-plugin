@@ -8,6 +8,7 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.openapi.vcs.changes.BinaryContentRevision
 import com.intellij.openapi.vcs.changes.Change
+import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.ContentRevision
 import com.intellij.openapi.vcs.changes.CurrentContentRevision
 import dev.insight.agent.ProjectDataPaths
@@ -44,11 +45,12 @@ internal fun reviewFilesOfChanges(
         }.take(MAX_IDE_CHANGES)
         .map { change ->
             ProgressManager.checkCanceled()
-            ideChangeFile(change, roots)
+            ideChangeFile(project, change, roots)
         }.toList()
 }
 
 private fun ideChangeFile(
+    project: Project,
     change: Change,
     roots: List<String>,
 ): ReviewFile {
@@ -63,7 +65,8 @@ private fun ideChangeFile(
             previous != null -> "renamed"
             else -> "modified"
         }
-    val workingTree = after == null || after is CurrentContentRevision
+    // A deletion has no after revision whether it is local or a commit's; only the local change list tells them apart.
+    val workingTree = after is CurrentContentRevision || (after == null && isLocalDeletion(project, before!!))
     val old = if (before == null) "" else revisionText(before)
     val fresh =
         if (after == null) {
@@ -97,6 +100,15 @@ private fun ideChangeFile(
         afterLabel,
         workingTree,
     )
+}
+
+/** Whether the deletion of [before] is an uncommitted change in the working tree rather than one a commit made. */
+private fun isLocalDeletion(
+    project: Project,
+    before: ContentRevision,
+): Boolean {
+    val local = ChangeListManager.getInstance(project).getChange(before.file) ?: return false
+    return local.afterRevision == null && local.beforeRevision?.revisionNumber == before.revisionNumber
 }
 
 /** The working copy as the user sees it, unsaved edits included. */
