@@ -24,7 +24,6 @@ import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryMatch
 import dev.insight.review.ui.SummaryTrace
 import dev.insight.review.ui.SummaryWord
-import dev.insight.review.ui.selectSummariesMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -86,7 +85,7 @@ class SummaryExplorerTest {
             // Streaming summaries and view switches retain the folder being read.
             canvas.updateSummaries(SummariesCard(summaries.summarize(mapOf(tree.nodes.last().id to "Updated summary.")), true, false))
             assertEquals(listOf("summary:file:src/nested/b.kt", "summary:file:src/nested/c.kt"), rows())
-            for (mode in listOf("outline", "explorer")) selectSummariesMode(descendants(canvas), mode)
+            for (mode in listOf(ReviewSummariesMode.OUTLINE, ReviewSummariesMode.EXPLORER)) canvas.showSummariesMode(mode)
             assertEquals(listOf("summary:file:src/nested/b.kt", "summary:file:src/nested/c.kt"), rows())
             back()
             assertEquals(listOf("summary:directory:src/nested", "summary:file:src/a.kt"), rows())

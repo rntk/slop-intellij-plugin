@@ -9,7 +9,7 @@ internal fun SummariesCard(
     summaries: ReviewSummaries,
     running: Boolean,
     canRun: Boolean,
-    pages: Set<CanvasTabKey.SummaryPage> = setOf(CanvasTabKey.Summaries),
+    pages: Set<CanvasTabKey.SummaryPage> = setOf(CanvasTabKey.SummarySplit),
 ) = SummariesCard(ReviewSummarySnapshot(summaries, running), canRun, pages)
 
 internal fun ChartsCard(

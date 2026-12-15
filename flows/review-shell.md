@@ -1,6 +1,6 @@
 # Review shell flow
 
-Code Review and Diff Review share one shell around their views, reached from a single tool window icon. Its Start page shows both flows side by side: the diff to review on the left, the code scope on the right, each with its files and the analyses to generate. Starting either opens that review's hub, which shows the review's scope and tiles that open its views, such as [Summaries](summaries-views.md), [Charts](charts-tab.md), [Document](document.md), or the [Code heatmap](code-heatmap.md).
+Code Review and Diff Review share one shell around their views, reached from a single tool window icon. Its Start page shows both flows side by side: the diff to review on the left, the code scope on the right, each with its files and the analyses to generate. Starting either opens that review's hub, which shows the review's scope and tiles that open its views or second-level category tabs of subview tiles (such as [Summaries](summaries-views.md) and Diff Review's [Words](diff-words.md)), as well as [Charts](charts-tab.md), [Document](document.md), or the [Code heatmap](code-heatmap.md).
 
 Each panel holds a single review of the chosen source. Narrower questions are answered inside it rather than by separate reviews: views take their own sub-scope (a wall, an Atoms scope, a picked file), To Chat focuses the review's chat on a file or summary, and reviewed marks track progress. Reviews opened from elsewhere, such as a folder's Topics or a file's summary, move the review to that source.
 
@@ -13,6 +13,7 @@ Entry points for further exploration:
 - [ReviewLauncher.kt](../src/main/kotlin/dev/insight/review/ui/ReviewLauncher.kt) — Start page with both flows and the Tools section
 - [ReviewStartScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewStartScreen.kt) — one flow's column of the Start page
 - [ReviewHubScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHubScreen.kt) — hub and view tiles
+- [ReviewCategoryScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewCategoryScreen.kt) — second-level category tab with subview tiles
 - [ReviewHost.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHost.kt) — navigation between hub, Start page, and chat
 - [ReviewWorkspace.kt](../src/main/kotlin/dev/insight/review/ui/ReviewWorkspace.kt) — the review's chat, canvas, and views
 - [ReviewState.kt](../src/main/kotlin/dev/insight/review/ReviewState.kt) — review state, revisions, and persistence

@@ -22,6 +22,14 @@ internal sealed interface CanvasTabKey {
 
     data object Words : CanvasTabKey
 
+    sealed interface DiffWordPage : CanvasTabKey
+
+    data object WordChanges : DiffWordPage
+
+    data object DiffOverview : DiffWordPage
+
+    data object WordConstructs : DiffWordPage
+
     data object Semantic : CanvasTabKey
 
     data object Moves : CanvasTabKey
@@ -35,9 +43,19 @@ internal sealed interface CanvasTabKey {
     /** The review's wall of file blocks: the Diffs wall, or a code review's wall of source files. */
     data object Wall : CanvasTabKey
 
+    data object Summaries : CanvasTabKey
+
     sealed interface SummaryPage : CanvasTabKey
 
-    data object Summaries : SummaryPage
+    data object SummarySplit : SummaryPage
+
+    data object SummaryOutline : SummaryPage
+
+    data object SummaryExplorer : SummaryPage
+
+    data object SummaryTree : SummaryPage
+
+    data object SummaryDiff : SummaryPage
 
     data object Hierarchy : SummaryPage
 

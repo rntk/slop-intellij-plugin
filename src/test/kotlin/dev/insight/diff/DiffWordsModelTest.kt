@@ -57,13 +57,12 @@ class DiffWordsModelTest {
         assertTrue(model.setWordCount(allReq.files, allReq.scope, allCounts))
         assertSame(allCounts, model.countedAllWords)
 
-        val changesPage = model.page(null)
+        val changesPage = model.page(DiffWordView.CHANGES)
         assertSame(allCounts, changesPage.words)
         assertFalse(changesPage.updating)
 
-        assertTrue(model.selectView(DiffWordView.OVERVIEW))
         assertNull(model.pendingWordCount())
-        val overviewPage = model.page(null)
+        val overviewPage = model.page(DiffWordView.OVERVIEW)
         assertSame(allCounts, overviewPage.words)
         assertFalse(overviewPage.updating)
 
@@ -73,37 +72,32 @@ class DiffWordsModelTest {
         assertEquals(scopeB, scopedReq.scope)
 
         // While counting, page keeps previous words with updating = true.
-        val updatingPage = model.page(null)
+        val updatingPage = model.page(DiffWordView.OVERVIEW)
         assertSame(allCounts, updatingPage.words)
         assertTrue(updatingPage.updating)
 
         val bCounts = wordChanges(files.drop(1))
         assertTrue(model.setWordCount(scopedReq.files, scopedReq.scope, bCounts))
-        assertSame(bCounts, model.page(null).words)
-        assertTrue(model.selectView(DiffWordView.CHANGES))
-        assertSame(bCounts, model.page(null).words)
+        assertSame(bCounts, model.page(DiffWordView.OVERVIEW).words)
+        assertSame(bCounts, model.page(DiffWordView.CHANGES).words)
 
         // Returning to all-files reuses allWords without requesting a new count.
         assertTrue(model.selectScope(model.scopes.first()))
         assertNull(model.pendingWordCount())
-        assertSame(allCounts, model.page(null).words)
+        assertSame(allCounts, model.page(DiffWordView.CHANGES).words)
     }
 
     @Test
-    fun `constructs never requests word counting and caches scoped construct changes`() {
+    fun `constructs caches scoped construct changes`() {
         val model = DiffWordsModel()
         val files = listOf(file("a.kt"), file("b.kt"))
         model.updateFiles(files)
-        assertTrue(model.selectView(DiffWordView.CONSTRUCTS))
-        assertTrue(model.needsConstructs)
-        assertNull(model.pendingWordCount())
 
         val scopeA = model.scopes.single { it.path == "a.kt" }
         assertTrue(model.selectScope(scopeA))
-        assertNull(model.pendingWordCount())
 
-        assertEquals(SemanticResult.Counting, model.page(null).constructs)
-        assertEquals(SemanticResult.Failed("boom"), model.page(SemanticResult.Failed("boom")).constructs)
+        assertEquals(SemanticResult.Counting, model.page(DiffWordView.CONSTRUCTS, null).constructs)
+        assertEquals(SemanticResult.Failed("boom"), model.page(DiffWordView.CONSTRUCTS, SemanticResult.Failed("boom")).constructs)
 
         val changes =
             SemanticChanges(
@@ -112,12 +106,12 @@ class DiffWordsModelTest {
                     FileMetrics("b.kt", "modified", mapOf(Metric.LOOPS to 1), mapOf(Metric.LOOPS to 0), emptyList()),
                 ),
             )
-        val pageA = model.page(SemanticResult.Ready(changes))
+        val pageA = model.page(DiffWordView.CONSTRUCTS, SemanticResult.Ready(changes))
         assertEquals(listOf("if"), pageA.constructWords!!.words.map { it.word })
-        assertSame(pageA.constructWords, model.page(SemanticResult.Ready(changes)).constructWords)
+        assertSame(pageA.constructWords, model.page(DiffWordView.CONSTRUCTS, SemanticResult.Ready(changes)).constructWords)
 
         assertTrue(model.selectScope(model.scopes.first()))
-        val pageAll = model.page(SemanticResult.Ready(changes))
+        val pageAll = model.page(DiffWordView.CONSTRUCTS, SemanticResult.Ready(changes))
         assertEquals(
             setOf("if", "loop"),
             pageAll.constructWords!!
@@ -139,10 +133,8 @@ class DiffWordsModelTest {
         assertFalse(model.setWordCount(staleReq.files, staleReq.scope, wordChanges(oldFiles)))
         assertNull(model.countedAllWords)
 
-        assertTrue(model.selectView(DiffWordView.CONSTRUCTS))
         assertTrue(model.selectScope(WordScope("b.kt", false, 1)))
         model.reset()
-        assertEquals(DiffWordView.CHANGES, model.view)
         assertEquals("", model.scope.path)
     }
 }

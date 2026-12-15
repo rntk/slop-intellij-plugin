@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
@@ -1033,20 +1034,25 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
 
         fun field() = descendants(canvas).filterIsInstance<JTextField>().single { it.name == "summary-tree-navigate" }
         try {
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, false)))
-            assertNotSame(ReviewSummariesMode.TREE, canvas.summariesView.mode)
+            val treeView = canvas.summariesView(CanvasTabKey.SummaryTree)!!
+            canvas.showNotes(
+                CanvasState(emptyList(), summaries = SummariesCard(summaries, false, false, pages = setOf(CanvasTabKey.SummaryTree))),
+            )
+            assertTrue(treeView.treeExpanded.isEmpty())
             canvas.showSummariesInTree("/repo/a/b/c.kt")
             UIUtil.dispatchAllInvocationEvents()
-            assertEquals(ReviewSummariesMode.TREE, canvas.summariesView.mode)
+            assertEquals(ReviewSummariesMode.TREE, treeView.mode)
             assertEquals("/repo/a/b/c.kt", field().text)
-            assertTrue(canvas.summariesView.treeExpanded.isNotEmpty())
+            assertTrue(treeView.treeExpanded.isNotEmpty())
             val unrelated = root.pathKeys("other/d/e.kt") - root.pathKeys("a/b/c.kt")
-            assertTrue(unrelated.isNotEmpty() && unrelated.none { it in canvas.summariesView.treeExpanded })
+            assertTrue(unrelated.isNotEmpty() && unrelated.none { it in treeView.treeExpanded })
             // The request is spent: a later rebuild must not unfold again.
-            canvas.summariesView.treeExpanded.clear()
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, false)))
+            treeView.treeExpanded.clear()
+            canvas.showNotes(
+                CanvasState(emptyList(), summaries = SummariesCard(summaries, false, false, pages = setOf(CanvasTabKey.SummaryTree))),
+            )
             UIUtil.dispatchAllInvocationEvents()
-            assertTrue(canvas.summariesView.treeExpanded.isEmpty())
+            assertTrue(treeView.treeExpanded.isEmpty())
         } finally {
             canvas.dispose()
         }
@@ -1056,11 +1062,14 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val summaries = deepSummaries()
         val canvas = NoteCanvas({}, {}).apply { setSize(1600, 900) }
         try {
+            val treeView = canvas.summariesView(CanvasTabKey.SummaryTree)!!
             canvas.showSummariesInTree("a/b/c.kt")
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, false)))
+            canvas.showNotes(
+                CanvasState(emptyList(), summaries = SummariesCard(summaries, false, false, pages = setOf(CanvasTabKey.SummaryTree))),
+            )
             UIUtil.dispatchAllInvocationEvents()
-            assertEquals(ReviewSummariesMode.TREE, canvas.summariesView.mode)
-            assertTrue(canvas.summariesView.treeExpanded.isNotEmpty())
+            assertEquals(ReviewSummariesMode.TREE, treeView.mode)
+            assertTrue(treeView.treeExpanded.isNotEmpty())
         } finally {
             canvas.dispose()
         }

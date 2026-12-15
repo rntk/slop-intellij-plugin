@@ -1,8 +1,9 @@
 package dev.insight.diff
 
+import dev.insight.review.CanvasTabKey
 import dev.insight.review.WordScope
 
-/** The views of the Words card in Diff Review. */
+/** The views of the Words category in Diff Review. */
 internal enum class DiffWordView(
     val label: String,
     val hint: String,
@@ -11,6 +12,20 @@ internal enum class DiffWordView(
     OVERVIEW("Diff overview", "Compare line counts and see how vocabulary shifted"),
     CONSTRUCTS("Constructs", "Source constructs removed on the left and added on the right"),
 }
+
+internal fun CanvasTabKey.DiffWordPage.toWordView(): DiffWordView =
+    when (this) {
+        CanvasTabKey.WordChanges -> DiffWordView.CHANGES
+        CanvasTabKey.DiffOverview -> DiffWordView.OVERVIEW
+        CanvasTabKey.WordConstructs -> DiffWordView.CONSTRUCTS
+    }
+
+internal fun DiffWordView.toTabKey(): CanvasTabKey.DiffWordPage =
+    when (this) {
+        DiffWordView.CHANGES -> CanvasTabKey.WordChanges
+        DiffWordView.OVERVIEW -> CanvasTabKey.DiffOverview
+        DiffWordView.CONSTRUCTS -> CanvasTabKey.WordConstructs
+    }
 
 /** A pending word-count request for [scope] within [files]. */
 internal data class WordCountRequest(
@@ -30,7 +45,7 @@ internal data class DiffWordsPage(
 )
 
 /**
- * Owns the Words card's view selection, scope listing/fallback, and scoped word/construct caches outside Swing.
+ * Owns the Words subviews' scope listing/fallback, and scoped word/construct caches outside Swing.
  * Word changes and Diff overview share the same scoped [WordChanges]; Constructs only consumes [SemanticResult].
  */
 internal class DiffWordsModel {
@@ -38,9 +53,6 @@ internal class DiffWordsModel {
     private var _scopes: List<WordScope> = wordScopes(emptyList())
     private var scopesReady = true
     private var _scope: WordScope = _scopes.first()
-
-    var view: DiffWordView = DiffWordView.CHANGES
-        private set
 
     private var allWords: Pair<List<ReviewFile>, WordChanges>? = null
     private var scopedWords: ScopedWordCount? = null
@@ -59,8 +71,6 @@ internal class DiffWordsModel {
             return _scopes
         }
 
-    val needsConstructs: Boolean get() = view == DiffWordView.CONSTRUCTS
-
     /** All-files word counts when already counted for the current snapshot, else null; never triggers counting. */
     val countedAllWords: WordChanges? get() = allWords?.takeIf { it.first === files }?.second
 
@@ -78,21 +88,13 @@ internal class DiffWordsModel {
         return true
     }
 
-    fun selectView(next: DiffWordView): Boolean {
-        if (next == view) return false
-        view = next
-        return true
-    }
-
     fun reset() {
-        view = DiffWordView.CHANGES
         _scope = if (scopesReady) _scopes.first() else WordScope("", true, 0)
         scopedConstructs = null
     }
 
-    /** Returns the scope and files to count off the EDT, or null when Constructs is selected or the scope is cached. */
+    /** Returns the scope and files to count off the EDT, or null when the scope is already cached. */
     fun pendingWordCount(): WordCountRequest? {
-        if (view == DiffWordView.CONSTRUCTS) return null
         ensureScopes()
         if (currentWords() != null) return null
         return WordCountRequest(files, _scope)
@@ -116,8 +118,11 @@ internal class DiffWordsModel {
         return true
     }
 
-    /** Builds the immutable page snapshot for [semantic] without triggering any patch word counting. */
-    fun page(semantic: SemanticResult?): DiffWordsPage {
+    /** Builds the immutable page snapshot for [view] and [semantic] without triggering any patch word counting. */
+    fun page(
+        view: DiffWordView,
+        semantic: SemanticResult? = null,
+    ): DiffWordsPage {
         ensureScopes()
         if (view == DiffWordView.CONSTRUCTS) {
             val changes = (semantic as? SemanticResult.Ready)?.changes

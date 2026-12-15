@@ -12,6 +12,32 @@ internal fun chooseView(
     tab.tileGrid.click(viewTiles(tab).single { it.title == label }.id)
 }
 
+/** Opens [categoryLabel]'s category screen and clicks the subview tile with [subViewLabel]; disabled tiles do nothing. */
+internal fun chooseCategorySubView(
+    tab: ReviewWorkspace<*, *>,
+    categoryLabel: String,
+    categoryKey: dev.insight.review.CanvasTabKey,
+    subViewLabel: String,
+) {
+    chooseView(tab, categoryLabel)
+    val category = tab.categoryScreen(categoryKey)
+    category.tileGrid.click(
+        category.tileGrid.tiles.single { it.title == subViewLabel }.id,
+    )
+}
+
+/** Opens the Summaries category and clicks the subview tile with [label]; disabled tiles do nothing. */
+internal fun chooseSummarySubView(
+    tab: ReviewWorkspace<*, *>,
+    label: String,
+) = chooseCategorySubView(tab, "Summaries", dev.insight.review.CanvasTabKey.Summaries, label)
+
+/** Opens the Words category and clicks the subview tile with [label]; disabled tiles do nothing. */
+internal fun chooseWordsSubView(
+    tab: ReviewWorkspace<*, *>,
+    label: String,
+) = chooseCategorySubView(tab, "Words", dev.insight.review.CanvasTabKey.Words, label)
+
 /** The titles of [tab]'s view tiles, in order. */
 internal fun viewLabels(tab: ReviewWorkspace<*, *>): List<String> = viewTiles(tab).map { it.title }
 

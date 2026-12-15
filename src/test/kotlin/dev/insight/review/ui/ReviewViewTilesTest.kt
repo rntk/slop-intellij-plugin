@@ -10,6 +10,11 @@ class ReviewViewTilesTest {
         val keys =
             listOf(
                 CanvasTabKey.Summaries,
+                CanvasTabKey.SummarySplit,
+                CanvasTabKey.SummaryOutline,
+                CanvasTabKey.SummaryExplorer,
+                CanvasTabKey.SummaryTree,
+                CanvasTabKey.SummaryDiff,
                 CanvasTabKey.Hierarchy,
                 CanvasTabKey.Document,
                 CanvasTabKey.Charts,
@@ -21,6 +26,9 @@ class ReviewViewTilesTest {
                 CanvasTabKey.Heatmap,
                 CanvasTabKey.Wall,
                 CanvasTabKey.Words,
+                CanvasTabKey.WordChanges,
+                CanvasTabKey.DiffOverview,
+                CanvasTabKey.WordConstructs,
                 CanvasTabKey.Semantic,
                 CanvasTabKey.Moves,
                 CanvasTabKey.Walkthrough,
@@ -28,6 +36,11 @@ class ReviewViewTilesTest {
         assertEquals(
             listOf(
                 "view-summaries",
+                "view-summaries-split",
+                "view-summaries-outline",
+                "view-summaries-explorer",
+                "view-summaries-tree",
+                "view-summaries-diff",
                 "view-hierarchy",
                 "view-document",
                 "view-charts",
@@ -39,6 +52,9 @@ class ReviewViewTilesTest {
                 "view-heatmap",
                 "view-wall",
                 "view-words",
+                "view-words-changes",
+                "view-words-overview",
+                "view-words-constructs",
                 "view-metrics",
                 "view-moves",
                 "view-walkthrough",

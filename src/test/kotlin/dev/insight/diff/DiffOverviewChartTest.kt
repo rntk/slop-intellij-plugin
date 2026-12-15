@@ -96,7 +96,7 @@ class DiffOverviewChartTest {
     }
 
     @Test
-    fun testBothViewsShareOneTabAndFollowScopeChanges() {
+    fun testWordChangesAndDiffOverviewOpenAsSeparateTabsAndFollowScopeChanges() {
         val files = listOf(file("a.kt", "@@ -1 +1 @@\n-oldOne\n+newOne\n"), file("b.kt", "@@ -0,0 +1 @@\n+newTwo\n"))
         val model = DiffWordsModel().apply { updateFiles(files) }
 
@@ -106,8 +106,19 @@ class DiffOverviewChartTest {
                 model.setWordCount(req.files, req.scope, wordChanges(scoped))
             }
         }
+
+        fun content() =
+            DiffCanvasContent(
+                wordPages =
+                    mapOf(
+                        dev.insight.review.CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES),
+                        dev.insight.review.CanvasTabKey.DiffOverview to model.page(DiffWordView.OVERVIEW),
+                    ),
+                wordFiles = files,
+            )
+
         syncWords()
-        val counts = model.page(null).words!!
+        val counts = model.page(DiffWordView.CHANGES).words!!
         lateinit var canvas: NoteCanvas
         lateinit var cards: DiffCanvasCards
         cards =
@@ -115,47 +126,36 @@ class DiffOverviewChartTest {
                 {},
                 metricActions =
                     MetricCardActions(
-                        chooseWordView = {
-                            if (model.selectView(it)) {
-                                syncWords()
-                                canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
-                            }
-                        },
                         chooseWordScope = {
                             if (model.selectScope(it)) {
                                 syncWords()
-                                canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
+                                canvas.showNotes(cards, content())
                             }
                         },
                     ),
             )
         canvas = NoteCanvas({}, {}, extension = cards)
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
-            canvas.focusWords()
-            assertEquals(1, canvas.tabs.tabCount)
-            assertEquals("Words", canvas.tabs.getTitleAt(0))
+            canvas.showNotes(cards, content())
+            assertTrue(descendants(canvas).filterIsInstance<JComboBox<*>>().none { it.name == "words-view" })
+            assertEquals(2, canvas.tabs.tabCount)
+            assertEquals("Word changes", canvas.tabs.getTitleAt(0))
+            assertEquals("Diff overview", canvas.tabs.getTitleAt(1))
             val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
-
-            chooseView(canvas, 1)
-            assertEquals(1, canvas.tabs.tabCount)
-            assertEquals(0, canvas.tabs.selectedIndex)
             val overview = descendants(canvas).filterIsInstance<DiffOverviewChart>().single()
             assertSame(counts, overview.changes)
             assertTrue(descendants(canvas).any { it is WordBalanceChart })
 
-            chooseView(canvas, 0)
+            canvas.showNotes(cards, content())
             assertSame(chart, descendants(canvas).filterIsInstance<WordChangeChart>().single())
-            chooseView(canvas, 1)
             assertSame(overview, descendants(canvas).filterIsInstance<DiffOverviewChart>().single())
+
             model.selectScope(model.scopes.single { it.path == "b.kt" })
             syncWords()
-            canvas.showNotes(cards, DiffCanvasContent(words = model.page(null), wordFiles = files))
+            canvas.showNotes(cards, content())
             val scoped = descendants(canvas).filterIsInstance<DiffOverviewChart>().single().changes
             assertEquals(setOf("newTwo"), scoped.words.map { it.word }.toSet())
             assertEquals(ChangedLineCounts(0, 1), scoped.lines)
-
-            chooseView(canvas, 0)
             assertSame(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
         } finally {
             Disposer.dispose(canvas)
@@ -194,7 +194,14 @@ class DiffOverviewChartTest {
         try {
             canvas.showNotes(
                 cards,
-                DiffCanvasContent(words = DiffWordsPage(view = DiffWordView.OVERVIEW, words = counts), wordFiles = files),
+                DiffCanvasContent(
+                    wordPages =
+                        mapOf(
+                            dev.insight.review.CanvasTabKey.DiffOverview to
+                                DiffWordsPage(view = DiffWordView.OVERVIEW, words = counts),
+                        ),
+                    wordFiles = files,
+                ),
             )
             val chart = descendants(canvas).filterIsInstance<DiffOverviewChart>().single()
             assertEquals(ChangedLineCounts(1, 2), chart.changes.lines)
@@ -208,13 +215,6 @@ class DiffOverviewChartTest {
         } finally {
             Disposer.dispose(canvas)
         }
-    }
-
-    private fun chooseView(
-        canvas: NoteCanvas,
-        index: Int,
-    ) {
-        descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "words-view" }.selectedIndex = index
     }
 
     private fun descendants(component: Container): List<java.awt.Component> =

@@ -13,11 +13,6 @@ internal fun selectView(
     combo.selectedItem = (0 until combo.itemCount).map { combo.getItemAt(it) as Enum<*> }.single { it.name.equals(mode, ignoreCase = true) }
 }
 
-internal fun selectSummariesMode(
-    components: List<Component>,
-    mode: String,
-) = selectView(components, "summaries-mode", mode)
-
 internal fun selectTopicsMode(
     components: List<Component>,
     mode: String,

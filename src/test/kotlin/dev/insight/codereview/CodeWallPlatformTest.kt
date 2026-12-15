@@ -61,6 +61,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
                     "Atoms",
                     "Charts",
                     "Constructs",
+                    "Heatmap",
                     "Code wall",
                     "Words",
                     "Metrics",

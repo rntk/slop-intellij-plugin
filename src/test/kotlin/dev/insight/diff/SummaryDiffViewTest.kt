@@ -17,7 +17,6 @@ import dev.insight.review.ui.ChangeSummaryActions
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryReviewPresentation
-import dev.insight.review.ui.selectSummariesMode
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallLine
 import java.awt.Component
@@ -72,10 +71,10 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertFalse(SwingUtilities.isDescendingFrom(third, canvas))
             val rebuilt = viewer()
             assertEquals(files[2], rebuilt.file)
-            selectSummariesMode(descendants(canvas), "outline")
+            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
             assertFalse(SwingUtilities.isDescendingFrom(rebuilt, canvas))
             assertTrue(descendants(canvas).none { it is SummaryDiffBlockView })
-            selectSummariesMode(descendants(canvas), "diff")
+            canvas.showSummariesMode(ReviewSummariesMode.DIFF)
             val restored = viewer()
             assertEquals(files[2], restored.file)
             canvas.showNotes(CanvasState())
@@ -616,9 +615,9 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
                 val unviewed = named(header, "summaries-show-only-unviewed")
                 val resummarize = named(header, "resummarize-with-context")
                 val cancel = named(header, "summaries-cancel-search")
-                val modeSelector = named(header, "summaries-mode")
+                assertTrue(descendants(header).none { it.name == "summaries-mode" })
                 val ys =
-                    listOf(search, unviewed, resummarize, cancel, modeSelector)
+                    listOf(search, unviewed, resummarize, cancel)
                         .map { SwingUtilities.convertPoint(it.parent, it.location, header).y }
                 assertTrue(
                     "Controls should sit on one row at 1600px in $mode (ys=$ys, headerHeight=${header.height})",

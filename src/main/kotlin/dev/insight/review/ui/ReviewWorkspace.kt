@@ -44,7 +44,6 @@ import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewPipelineQueue
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewState
-import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ReviewVocabulary
@@ -95,7 +94,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     Disposable,
     ReviewCanvasOwner {
     init {
-        state.show(CanvasTabKey.Summaries)
+        state.show(CanvasTabKey.SummarySplit)
     }
 
     protected val scope = uiCoroutineScope(project)
@@ -181,7 +180,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     /** Focused when the panel's Chat page is selected. */
     abstract val chatInput: JComponent
     private val artifactFiles = mutableMapOf<CanvasTabKey, ReviewCanvasFile>()
-    val canvasFile = artifactFile(CanvasTabKey.Summaries)
+    val canvasFile = artifactFile(CanvasTabKey.SummarySplit)
     internal val contextSummaryActions =
         ContextSummaryActions(
             ::canFillSummary,
@@ -219,6 +218,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     /** Opens the page of [key]; summaries, topics and grouping are generated only from their page's buttons or a [schedule]. */
     protected open fun openView(key: CanvasTabKey) {
+        if (categories.open(key)) return
         when (key) {
             is CanvasTabKey.SummaryPage -> openSummaryPage(key)
             CanvasTabKey.Topics -> openTopics()
@@ -246,16 +246,16 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         add(ReviewDestination.SUMMARIES, CanvasTabKey.Summaries)
         add(ReviewDestination.HIERARCHY, CanvasTabKey.Hierarchy)
         add(ReviewDestination.DOCUMENT, CanvasTabKey.Document)
-        val modes =
+        val subViews =
             mapOf(
-                ReviewDestination.OUTLINE to ReviewSummariesMode.OUTLINE,
-                ReviewDestination.EXPLORER to ReviewSummariesMode.EXPLORER,
-                ReviewDestination.SPLIT to ReviewSummariesMode.SPLIT,
-                ReviewDestination.TREE to ReviewSummariesMode.TREE,
-            ) + if (vocabulary == ReviewVocabulary.DIFF) mapOf(ReviewDestination.DIFF to ReviewSummariesMode.DIFF) else emptyMap()
+                ReviewDestination.OUTLINE to CanvasTabKey.SummaryOutline,
+                ReviewDestination.EXPLORER to CanvasTabKey.SummaryExplorer,
+                ReviewDestination.SPLIT to CanvasTabKey.SummarySplit,
+                ReviewDestination.TREE to CanvasTabKey.SummaryTree,
+            ) + if (vocabulary == ReviewVocabulary.DIFF) mapOf(ReviewDestination.DIFF to CanvasTabKey.SummaryDiff) else emptyMap()
         if (CanvasTabKey.Summaries in available) {
-            modes.forEach { (destination, mode) ->
-                destinations[destination] = { if (!disposed && !state.refreshing) openSummariesMode(mode) }
+            subViews.forEach { (destination, key) ->
+                destinations[destination] = { if (!disposed && !state.refreshing) openSummaryPage(key) }
             }
         }
         add(ReviewDestination.TOPICS, CanvasTabKey.Topics)
@@ -285,6 +285,84 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     /** Built on first use, after the subclass has initialized what [viewOptions] reads. */
     private val views: List<ReviewViewOption> by lazy { viewOptions() }
 
+    /** Subviews offered inside the Summaries category page. */
+    protected open fun summarySubViews(): List<ReviewViewOption> =
+        buildList {
+            add(
+                ReviewViewOption(
+                    CanvasTabKey.SummarySplit,
+                    "Split",
+                    "The file tree beside aligned summaries; hover a row to match it with its summary",
+                ),
+            )
+            add(
+                ReviewViewOption(
+                    CanvasTabKey.SummaryOutline,
+                    "Outline",
+                    vocabulary.summariesOutlineTooltip,
+                ),
+            )
+            add(
+                ReviewViewOption(
+                    CanvasTabKey.SummaryExplorer,
+                    "Explorer",
+                    "Browse one level of summaries at a time, with Back and breadcrumbs",
+                ),
+            )
+            add(
+                ReviewViewOption(
+                    CanvasTabKey.SummaryTree,
+                    "Tree",
+                    "Follow linked summary parts from left to right; fold branches and unfold file diffs",
+                ),
+            )
+            if (vocabulary == ReviewVocabulary.DIFF) {
+                add(
+                    ReviewViewOption(
+                        CanvasTabKey.SummaryDiff,
+                        "Diff",
+                        "The selected file, or every file in the selected folder, rendered in full height beside a navigable file tree",
+                    ),
+                )
+            }
+        }
+
+    /** Second-level view categories whose hub tiles open a [ReviewCategoryScreen] of subview tiles. */
+    protected open fun viewCategories(): List<ReviewViewCategory> =
+        listOf(
+            ReviewViewCategory(
+                key = CanvasTabKey.Summaries,
+                title = "Summaries",
+                hint = vocabulary.summariesTooltip,
+                subViews = summarySubViews(),
+            ),
+        )
+
+    private fun tileAvailability(): Pair<Boolean, String?> {
+        val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
+        val reason = if (state.refreshing) "Loading the files; the views open once they are loaded" else vocabulary.noFiles
+        return enabled to reason.takeUnless { enabled }
+    }
+
+    private val categories =
+        ReviewCategoryRegistry(
+            project = project,
+            vocabulary = vocabulary,
+            parentDisposable = this,
+            isDisposed = { disposed },
+            enabledState = ::tileAvailability,
+            selectedCanvasKey = { canvas.selectedKey },
+            onOpenView = ::openView,
+            onSelectCategory = { key -> tileGrid.setSelected(viewTileId(key)) },
+            categoriesProvider = ::viewCategories,
+        )
+
+    /** Returns the [ReviewCategoryScreen] for a category [key] registered by [viewCategories]. */
+    internal fun categoryScreen(key: CanvasTabKey): ReviewCategoryScreen = categories.screen(key)
+
+    /** The category page opened by the Summaries hub tile, showing tiles for each Summaries subview. */
+    internal val summariesCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Summaries)
+
     /** The source tile, a tile per view, and the chat tile; the selected one follows the view page shown in the editor. */
     val tileGrid: ReviewTileGrid by lazy {
         ReviewTileGrid(
@@ -302,7 +380,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     /** Selects the tile of the view on [key]'s page; pages that are not views leave the selection as it is. */
     private fun showView(key: CanvasTabKey) {
-        if (views.any { it.key == key }) tileGrid.setSelected(viewTileId(key))
+        when {
+            views.any { it.key == key } -> tileGrid.setSelected(viewTileId(key))
+            else -> categories.selectSubView(key)?.let { parent -> tileGrid.setSelected(viewTileId(parent)) }
+        }
     }
 
     /**
@@ -344,11 +425,11 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     /** View tiles open only while the review has files and is not refreshing; the reason shows on the disabled tiles. */
     protected fun updateViewTiles() {
-        val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
-        val reason = if (state.refreshing) "Loading the files; the views open once they are loaded" else vocabulary.noFiles
+        val (enabled, reason) = tileAvailability()
         views.forEach {
-            tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason.takeUnless { enabled })
+            tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason)
         }
+        categories.updateEnabled(enabled, reason)
         scheduleTileRefresh()
     }
 
@@ -389,6 +470,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             CHAT_TILE,
             chatStats(session.messages.count { it.role == ChatRole.USER || it.role == ChatRole.ASSISTANT }, session.busy),
         )
+        categories.refreshStats()
     }
 
     private fun artifactFile(key: CanvasTabKey): ReviewCanvasFile =
@@ -500,7 +582,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     fun openCanvas(focus: Boolean = false) {
         if (disposed) return
-        openArtifact(canvas.selectedKey ?: CanvasTabKey.Summaries, focus)
+        openArtifact(canvas.selectedKey ?: CanvasTabKey.SummarySplit, focus)
     }
 
     fun highlight(paths: Set<String>) {
@@ -685,8 +767,13 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         }.also { if (it == null) runningPipeline = null }
     }
 
+    /** Opens the Summaries category page showing tiles for each Summaries subview. */
+    fun openSummariesCategory(focus: Boolean = true) {
+        categories.open(CanvasTabKey.Summaries, focus)
+    }
+
     /** Puts the summaries card on the canvas and shows it; the summaries are generated from the card or a [schedule]. */
-    fun openSummaries() = openSummaryPage(CanvasTabKey.Summaries)
+    fun openSummaries() = openSummaryPage(CanvasTabKey.SummarySplit)
 
     private fun openSummaryPage(key: CanvasTabKey.SummaryPage) {
         state.show(key)
@@ -699,19 +786,13 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         renderCanvas()
     }
 
-    private fun openSummariesMode(mode: ReviewSummariesMode) {
-        state.show(CanvasTabKey.Summaries)
-        renderCanvas()
-        showCanvas { canvas.showSummariesMode(mode) }
-    }
-
     /**
      * Opens the summaries in the Tree view on the route to [path], a relative or absolute file path; false when the file is not in
      * the review. Like [openSummaries], it generates nothing.
      */
     fun showInSummaryTree(path: String): Boolean {
         if (disposed || state.snapshotFiles.none { it.path == path || it.absolutePath == path }) return false
-        state.show(CanvasTabKey.Summaries)
+        state.show(CanvasTabKey.SummaryTree)
         renderCanvas()
         showCanvas { canvas.showSummariesInTree(path) }
         return true

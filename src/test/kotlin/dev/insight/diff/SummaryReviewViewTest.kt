@@ -425,7 +425,7 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(
-                CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(CanvasTabKey.Summaries))),
+                CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true, pages = setOf(CanvasTabKey.SummarySplit))),
             )
             canvas.selectPage(CanvasTabKey.Wall)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()

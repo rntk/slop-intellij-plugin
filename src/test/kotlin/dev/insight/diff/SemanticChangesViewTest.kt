@@ -156,43 +156,27 @@ class SemanticChangesViewTest {
     }
 
     @Test
-    fun testWordsOffersConstructsAfterRequestingTheCountAndScopesThem() {
-        val requested = mutableListOf<Unit>()
+    fun testConstructsTabRendersAndRebuildsAcrossStates() {
         val opened = mutableListOf<String>()
         val files = listOf(file("a.kt"), file("b.kt"))
         val model = DiffWordsModel().apply { updateFiles(files) }
         val words = WordChanges(listOf(WordChange("x", 1, 1, setOf("a.kt"))), 1, 1)
         model.setWordCount(files, model.scope, words)
-        var semantic: SemanticResult? = null
-        lateinit var canvas: NoteCanvas
-        lateinit var cards: DiffCanvasCards
-        cards =
-            DiffCanvasCards(
-                { opened += it },
-                metricActions =
-                    MetricCardActions(
-                        chooseWordView = {
-                            if (model.selectView(it)) {
-                                if (it == DiffWordView.CONSTRUCTS && semantic == null) requested += Unit
-                                canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
-                            }
-                        },
-                    ),
+        val cards = DiffCanvasCards({ opened += it })
+        val canvas = NoteCanvas({ opened += it }, {}, extension = cards).apply { setSize(1200, 800) }
+        fun content(semantic: SemanticResult?) =
+            DiffCanvasContent(
+                wordPages = mapOf(dev.insight.review.CanvasTabKey.WordConstructs to model.page(DiffWordView.CONSTRUCTS, semantic)),
+                wordFiles = files,
             )
-        canvas = NoteCanvas({ opened += it }, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
-            val views = { descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "words-view" } }
-            assertEquals(3, views().itemCount)
-            views().selectedIndex = 2
-            assertEquals("choosing Constructs asks for the count", 1, requested.size)
-
-            semantic = SemanticResult.Counting
-            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
+            canvas.showNotes(cards, content(null))
+            assertTrue(descendants(canvas).filterIsInstance<JComboBox<*>>().none { it.name == "words-view" })
+            assertEquals("Constructs", canvas.tabs.getTitleAt(0))
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
 
-            semantic = SemanticResult.Ready(changes)
-            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
+            val semantic = SemanticResult.Ready(changes)
+            canvas.showNotes(cards, content(semantic))
             assertEquals(
                 listOf("if", "TODO", "loop"),
                 descendants(canvas)
@@ -201,11 +185,10 @@ class SemanticChangesViewTest {
                     .changes.words
                     .map { it.word },
             )
-            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
+            canvas.showNotes(cards, content(semantic))
             assertEquals("the view survives a rebuild", 1, descendants(canvas).filterIsInstance<WordChangeChart>().size)
 
-            semantic = SemanticResult.Failed("boom")
-            canvas.showNotes(cards, DiffCanvasContent(words = model.page(semantic), wordFiles = files))
+            canvas.showNotes(cards, content(SemanticResult.Failed("boom")))
             assertEquals(
                 "Could not count constructs: boom",
                 descendants(canvas)

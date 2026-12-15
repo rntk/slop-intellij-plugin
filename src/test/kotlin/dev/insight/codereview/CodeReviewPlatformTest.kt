@@ -22,6 +22,7 @@ import dev.insight.review.WordScope
 import dev.insight.review.summarize
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.LineChartPanel
+import dev.insight.review.ui.chooseSummarySubView
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.tileStats
 import dev.insight.review.ui.viewLabels
@@ -77,7 +78,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             }
             runWithEvents {
                 context.startSummaries()
-                assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
+                assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
                 context.startTopics()
                 context.assignTopic("src/a.kt", "Architecture>Review")
                 assertTrue(tab.state.topics.complete)
@@ -142,10 +143,11 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertSame(tab, panel.summaryReview(snapshot))
             assertSame(panel.review, tab)
             openContextSummaries(project, tab, destination.path, SummaryKind.FILE)
-            assertTrue(manager.isFileOpen(tab.canvasFile))
+            val treeFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Code Review: Tree" }
+            assertTrue(manager.isFileOpen(treeFile))
 
             gate.complete(Unit)
-            val editor = manager.getEditors(tab.canvasFile).single()
+            val editor = manager.getEditors(treeFile).single()
             PlatformTestUtil.waitWithEventsDispatching("The selected file's summary should appear in the editor", {
                 descendants(editor.component).filterIsInstance<JButton>().any { it.text.orEmpty().contains("file ${destination.path}") }
             }, 10)
@@ -399,14 +401,14 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 tab.captureContext().addNotes(listOf(ReviewNote(listOf(file.path), "Keep this card")))
                 tab.captureContext().showSource(ReviewSourceRange(file.path, 1, 2))
             }
-            tab.canvas.selectPage(dev.insight.review.CanvasTabKey.Summaries)
+            tab.canvas.selectPage(dev.insight.review.CanvasTabKey.SummarySplit)
             tab.openCanvas()
             tab.openCanvas()
             assertEquals(1, manager.getEditors(tab.canvasFile).size)
             val editor = manager.getEditors(tab.canvasFile).single()
             assertEquals("Code Review", editor.name)
             assertTrue(tab.canvasFile.name.startsWith("Code Review"))
-            assertSame(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.Summaries), editor.preferredFocusedComponent)
+            assertSame(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.SummarySplit), editor.preferredFocusedComponent)
             manager.closeFile(tab.canvasFile)
             assertFalse(manager.isFileOpen(tab.canvasFile))
             assertEquals(
@@ -499,7 +501,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("1 file"), tileStats(tab, "source"))
             assertEquals(listOf("1 file"), tileStats(tab, "view-wall"))
             assertTrue("Words are counted only by the Words page", tileStats(tab, "view-words").isEmpty())
-            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
+            assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertEquals(dev.insight.review.ReviewSummariesMode.SPLIT, tab.canvas.summariesView.mode)
             chooseView(tab, "Hierarchy")
             assertEquals(dev.insight.review.CanvasTabKey.Hierarchy, tab.canvas.selectedKey)
@@ -608,7 +610,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("review/a.kt", "review/sub/b.kt"), panel.listedFiles())
             assertEquals("2 files · 1 skipped", panel.status.text)
             val first = panel.review
-            assertEquals("Code Review: Summaries", first.canvasFile.name)
+            assertEquals("Code Review: Split", first.canvasFile.name)
             // The Start page opens first, where the scope is chosen; Start opens the hub, and the Scope tile opens the Start page again.
             assertEquals("Review: Start", panel.start.file.name)
             assertTrue(manager.isFileOpen(panel.start.file))
@@ -622,7 +624,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(manager.isFileOpen(panel.start.file))
             manager.closeFile(panel.start.file)
             manager.closeFile(panel.hub.file)
-            chooseView(first, "Summaries")
+            chooseSummarySubView(first, "Split")
             assertTrue(manager.isFileOpen(first.canvasFile))
             assertEquals(
                 listOf("review/a.kt", "review/sub/b.kt"),
@@ -962,6 +964,40 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         } finally {
             Disposer.dispose(tab)
         }
+    }
+
+    fun testSummariesTileOpensCategoryWithFourSubviewTilesAndNoViewSelector() {
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(codeSnapshot(codeFile("a.kt", "fun a() = 1\n")))
+            tab.state.summarize(tab.state.revision, tab.state.summaries.tree.nodes.associate { it.id to "Summary" })
+
+            chooseView(tab, "Summaries")
+            assertTrue(manager.isFileOpen(tab.summariesCategory.file))
+            assertEquals("Code Review: Summaries", tab.summariesCategory.file.name)
+            assertEquals(
+                listOf("Split", "Outline", "Explorer", "Tree"),
+                tab.summariesCategory.tileGrid.tiles.map { it.title },
+            )
+
+            for ((title, key) in listOf(
+                "Split" to CanvasTabKey.SummarySplit,
+                "Outline" to CanvasTabKey.SummaryOutline,
+                "Explorer" to CanvasTabKey.SummaryExplorer,
+                "Tree" to CanvasTabKey.SummaryTree,
+            )) {
+                tab.summariesCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                assertTrue(tab.state.isShown(key))
+                assertEquals(key, tab.canvas.selectedKey)
+                val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Code Review: $title" }
+                assertTrue(manager.isFileOpen(openFile))
+                assertTrue(descendants(tab.canvas.editorPage(key)).none { it.name == "summaries-mode" })
+            }
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
     private fun runWithEvents(action: suspend () -> Unit) {

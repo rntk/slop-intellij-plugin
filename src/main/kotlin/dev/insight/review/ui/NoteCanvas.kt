@@ -204,6 +204,8 @@ internal class NoteCanvas(
     private val summaryGenerationRunning: Boolean get() = summarySession.running
     private val summaries: SummariesCard? get() = state.summaries
     internal val summariesView get() = summariesCardBuilder.summariesView
+
+    internal fun summariesView(key: CanvasTabKey.SummaryPage) = summariesCardBuilder.viewState(key)
     private val summariesCardBuilder: SummariesCanvasCards =
         SummariesCanvasCards(
             vocabulary,
@@ -536,8 +538,8 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.Grouping)
     }
 
-    internal fun focusWords() {
-        focusCard(CanvasTabKey.Words)
+    internal fun focusWords(key: CanvasTabKey = CanvasTabKey.Words) {
+        focusCard(key)
     }
 
     internal fun focusSemantic() {
@@ -565,19 +567,19 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.FileView)
     }
 
-    internal fun focusSummaries(key: CanvasTabKey.SummaryPage = CanvasTabKey.Summaries) {
+    internal fun focusSummaries(key: CanvasTabKey.SummaryPage = CanvasTabKey.SummarySplit) {
         focusCard(key)
     }
 
     /** Selects the summaries in the Tree view and unfolds the route to the file at [path]. */
     internal fun showSummariesInTree(path: String) {
         summariesCardBuilder.showInTree(path)
-        focusSummaries()
+        focusSummaries(CanvasTabKey.SummaryTree)
     }
 
     internal fun showSummariesMode(mode: dev.insight.review.ReviewSummariesMode) {
         summariesCardBuilder.showMode(mode)
-        focusSummaries()
+        focusSummaries(CanvasTabKey.SummarySplit)
     }
 
     private fun focusCard(key: CanvasTabKey) {
@@ -603,12 +605,16 @@ internal class NoteCanvas(
             CanvasTabKey.DeepTopics -> "Deep topics"
             CanvasTabKey.Atoms -> "Atoms"
             CanvasTabKey.Grouping -> "Grouping"
+            CanvasTabKey.Summaries -> "Summaries"
             is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
             CanvasTabKey.Charts -> "Charts"
             CanvasTabKey.ErrorHandling -> "Constructs"
             CanvasTabKey.ReportViewer -> "Report viewer"
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
             CanvasTabKey.Words, CanvasTabKey.Semantic, CanvasTabKey.Moves -> key.toString()
+            CanvasTabKey.WordChanges -> "Word changes"
+            CanvasTabKey.DiffOverview -> "Diff overview"
+            CanvasTabKey.WordConstructs -> "Constructs"
             CanvasTabKey.Wall -> vocabulary.wallName
             CanvasTabKey.Walkthrough -> "Walkthrough"
             CanvasTabKey.Heatmap -> "Heatmap"
@@ -1040,6 +1046,7 @@ internal class NoteCanvas(
             when (key) {
                 CanvasTabKey.DeepTopics,
                 CanvasTabKey.Words,
+                is CanvasTabKey.DiffWordPage,
                 CanvasTabKey.Semantic,
                 CanvasTabKey.Moves,
                 CanvasTabKey.Wall,
@@ -1054,7 +1061,7 @@ internal class NoteCanvas(
                 CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
-                CanvasTabKey.Heatmap -> null // Opens as an editor tab, not a canvas page.
+                CanvasTabKey.Summaries, CanvasTabKey.Heatmap -> null // Opens as an editor tab, not a canvas page.
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)

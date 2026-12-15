@@ -22,7 +22,7 @@ import javax.swing.text.JTextComponent
 internal data class SummariesCard(
     val summarySnapshot: ReviewSummarySnapshot,
     val canRun: Boolean,
-    val pages: Set<CanvasTabKey.SummaryPage> = setOf(CanvasTabKey.Summaries),
+    val pages: Set<CanvasTabKey.SummaryPage> = setOf(CanvasTabKey.SummarySplit),
 ) {
     val summaries get() = summarySnapshot.summaries
     val reading get() = summarySnapshot.reading

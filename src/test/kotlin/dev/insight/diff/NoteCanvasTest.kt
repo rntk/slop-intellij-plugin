@@ -46,7 +46,6 @@ import dev.insight.review.ui.WrappedSummaryText
 import dev.insight.review.ui.changeFlow
 import dev.insight.review.ui.fuzzyMatches
 import dev.insight.review.ui.isFolderBranch
-import dev.insight.review.ui.selectSummariesMode
 import dev.insight.review.ui.selectTopicsMode
 import dev.insight.review.ui.selectionContext
 import dev.insight.review.ui.selectionMenu
@@ -124,15 +123,15 @@ class NoteCanvasTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(
                 cards,
-                DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
+                DiffCanvasContent(wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)), wordFiles = files, semantic = SemanticResult.Counting),
                 CanvasState(notes = listOf(note)),
             )
-            canvas.focusWords()
+            canvas.focusWords(CanvasTabKey.WordChanges)
             val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
 
             fun assertRetained() {
                 assertSame(chart, descendants(canvas).filterIsInstance<WordChangeChart>().single())
-                assertEquals("Words", canvas.tabs.getTitleAt(canvas.tabs.selectedIndex))
+                assertEquals("Word changes", canvas.tabs.getTitleAt(canvas.tabs.selectedIndex))
                 assertTrue(descendants(canvas).any { it.name == "semantic-counting" })
                 assertTrue((0 until canvas.tabs.tabCount).any { canvas.tabs.getTitleAt(it) == "Note · a.kt" })
             }
@@ -162,7 +161,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             model.setWordCount(files, model.scope, scoped)
             canvas.showNotes(
                 cards,
-                DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
+                DiffCanvasContent(wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)), wordFiles = files, semantic = SemanticResult.Counting),
                 CanvasState(notes = listOf(note)),
             )
             assertEquals(scoped, descendants(canvas).filterIsInstance<WordChangeChart>().single().changes)
@@ -192,7 +191,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(
                 cards,
-                DiffCanvasContent(words = model.page(null), wordFiles = files, semantic = SemanticResult.Counting),
+                DiffCanvasContent(wordPages = mapOf(CanvasTabKey.WordChanges to model.page(DiffWordView.CHANGES)), wordFiles = files, semantic = SemanticResult.Counting),
                 CanvasState(summaries = SummariesCard(summaries, false, true)),
             )
             canvas.focusSummaries()
@@ -1502,7 +1501,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             descendants(canvas).filterIsInstance<com.intellij.ui.components.ActionLink>().first { it.text == "Auth.kt" }.doClick()
             assertEquals(listOf("src/auth/Auth.kt"), opened)
             // Back in the outline, metadata is already in the header without opening extra rows.
-            selectSummariesMode(descendants(canvas), "Outline")
+            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
             layoutTree(canvas)
             assertEquals(1, descendants(canvas).filterIsInstance<ChangeSummariesPanel>().size)
             assertTrue(descendants(canvas).none { it.name?.startsWith("details:") == true })

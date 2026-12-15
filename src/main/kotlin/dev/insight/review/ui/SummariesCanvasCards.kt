@@ -144,7 +144,35 @@ internal class SummariesCanvasCards(
             }
     }
 
-    private val mainSummaries = SummariesTab(CanvasTabKey.Summaries, summariesView)
+    private val splitSummaries = SummariesTab(CanvasTabKey.SummarySplit, summariesView)
+    private val outlineSummaries =
+        SummariesTab(
+            CanvasTabKey.SummaryOutline,
+            ChangeSummariesViewState(reviewed = reviewed).apply {
+                mode = ReviewSummariesMode.OUTLINE
+            },
+        )
+    private val explorerSummaries =
+        SummariesTab(
+            CanvasTabKey.SummaryExplorer,
+            ChangeSummariesViewState(reviewed = reviewed).apply {
+                mode = ReviewSummariesMode.EXPLORER
+            },
+        )
+    private val treeSummaries =
+        SummariesTab(
+            CanvasTabKey.SummaryTree,
+            ChangeSummariesViewState(reviewed = reviewed).apply {
+                mode = ReviewSummariesMode.TREE
+            },
+        )
+    private val diffSummaries =
+        SummariesTab(
+            CanvasTabKey.SummaryDiff,
+            ChangeSummariesViewState(reviewed = reviewed).apply {
+                mode = ReviewSummariesMode.DIFF
+            },
+        )
     private val hierarchySummaries =
         SummariesTab(
             CanvasTabKey.Hierarchy,
@@ -159,9 +187,20 @@ internal class SummariesCanvasCards(
                 mode = ReviewSummariesMode.DOCUMENT
             },
         )
-    private val fixedTabs = listOf(mainSummaries, hierarchySummaries, documentSummaries)
+    private val fixedTabs =
+        listOf(
+            splitSummaries,
+            outlineSummaries,
+            explorerSummaries,
+            treeSummaries,
+            diffSummaries,
+            hierarchySummaries,
+            documentSummaries,
+        )
     private val searchTabs = mutableListOf<SummariesTab>()
     private var searchTabCount = 0
+
+    fun viewState(key: CanvasTabKey.SummaryPage): ChangeSummariesViewState? = fixedTabs.firstOrNull { it.key == key }?.view
 
     private fun summaryTabs() = fixedTabs.filter { it.key in summaries?.pages.orEmpty() } + searchTabs
 
@@ -233,7 +272,7 @@ internal class SummariesCanvasCards(
                 val titleLabel =
                     JLabel(
                         when (key) {
-                            CanvasTabKey.Hierarchy, CanvasTabKey.Document -> title(key)
+                            is CanvasTabKey.SummaryPage -> title(key)
                             is CanvasTabKey.SummarySearch -> vocabulary.summariesTitle + " · Search"
                             else -> vocabulary.summariesTitle
                         },
@@ -325,22 +364,6 @@ internal class SummariesCanvasCards(
                     summariesView.mode != ReviewSummariesMode.TREE
                 ) {
                     views += summaryLevels(tab, tree, branchLevels)
-                }
-                if (key == CanvasTabKey.Summaries || tab.search) {
-                    views +=
-                        viewSelector(
-                            "summaries-mode",
-                            summaryModes(tab),
-                            summariesView.mode,
-                            scaled(4),
-                            scaledFont(JBFont.small()),
-                            ::summaryModeLabel,
-                            ::summaryModeTooltip,
-                        ) {
-                            summariesView.mode = it
-                            tab.scroll = 0
-                            refreshSummaries(tab)
-                        }
                 }
                 val summarizeButton =
                     PillButton(
@@ -1053,8 +1076,7 @@ internal class SummariesCanvasCards(
 
     /** Reads the summaries in the Tree view with the route to [path] unfolded, once the tree is on the canvas. */
     fun showInTree(path: String) {
-        val tab = mainSummaries
-        tab.view.mode = ReviewSummariesMode.TREE
+        val tab = treeSummaries
         tab.scroll = 0
         tab.navigatePath = path
         tab.pendingNavigate = path
@@ -1062,39 +1084,10 @@ internal class SummariesCanvasCards(
     }
 
     fun showMode(mode: ReviewSummariesMode) {
-        mainSummaries.view.mode = mode
-        mainSummaries.scroll = 0
-        refreshSummaries(mainSummaries)
+        splitSummaries.view.mode = mode
+        splitSummaries.scroll = 0
+        refreshSummaries(splitSummaries)
     }
-
-    private fun summaryModes(tab: SummariesTab) =
-        ReviewSummariesMode.entries.filter { mode ->
-            (tab.search || (mode != ReviewSummariesMode.HIERARCHY && mode != ReviewSummariesMode.DOCUMENT)) &&
-                (mode != ReviewSummariesMode.DIFF || vocabulary == ReviewVocabulary.DIFF)
-        }
-
-    private fun summaryModeLabel(mode: ReviewSummariesMode) =
-        when (mode) {
-            ReviewSummariesMode.OUTLINE -> "Outline"
-            ReviewSummariesMode.HIERARCHY -> "Hierarchy"
-            ReviewSummariesMode.DOCUMENT -> "Document"
-            ReviewSummariesMode.EXPLORER -> "Explorer"
-            ReviewSummariesMode.SPLIT -> "Split"
-            ReviewSummariesMode.TREE -> "Tree"
-            ReviewSummariesMode.DIFF -> "Diff"
-        }
-
-    private fun summaryModeTooltip(mode: ReviewSummariesMode) =
-        when (mode) {
-            ReviewSummariesMode.OUTLINE -> vocabulary.summariesOutlineTooltip
-            ReviewSummariesMode.HIERARCHY -> "Folders broad to specific, left to right, with each file's summary"
-            ReviewSummariesMode.DOCUMENT -> "Every file in folder order, with its summary and file and folder cards"
-            ReviewSummariesMode.EXPLORER -> "Browse one level of summaries at a time, with Back and breadcrumbs"
-            ReviewSummariesMode.SPLIT -> "The file tree beside aligned summaries; hover a row to match it with its summary"
-            ReviewSummariesMode.TREE -> "Follow linked summary parts from left to right; fold branches and unfold file diffs"
-            ReviewSummariesMode.DIFF ->
-                "The selected file, or every file in the selected folder, rendered in full height beside a navigable file tree"
-        }
 
     /** Open folders through the picked 1-based level and fold deeper folders. */
     private fun summaryLevels(
@@ -1187,7 +1180,11 @@ internal class SummariesCanvasCards(
 
     fun title(key: CanvasTabKey): String =
         when (key) {
-            CanvasTabKey.Summaries -> "Summaries"
+            CanvasTabKey.SummarySplit -> "Split"
+            CanvasTabKey.SummaryOutline -> "Outline"
+            CanvasTabKey.SummaryExplorer -> "Explorer"
+            CanvasTabKey.SummaryTree -> "Tree"
+            CanvasTabKey.SummaryDiff -> "Diff"
             CanvasTabKey.Hierarchy -> "Hierarchy"
             CanvasTabKey.Document -> "Document"
             else ->

@@ -55,7 +55,9 @@ import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.SourcePreviewViewers
 import dev.insight.review.ui.WorkbenchToolPages
+import dev.insight.review.ui.chooseSummarySubView
 import dev.insight.review.ui.chooseView
+import dev.insight.review.ui.chooseWordsSubView
 import dev.insight.review.ui.shownView
 import dev.insight.review.ui.tileStats
 import dev.insight.review.ui.viewLabels
@@ -189,7 +191,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(listOf(file("native-tabs.kt")), emptyList()))
             assertTrue(descendants(summariesEditor.component).any { it.name == "summary-split-panels" })
             assertTrue(descendants(topicsEditor.component).filterIsInstance<JLabel>().any { it.text.startsWith("Change topics ·") })
-            assertEquals("Diff Review: Summaries", tab.canvasFile.name)
+            assertEquals("Diff Review: Split", tab.canvasFile.name)
             assertEquals("Diff Review: Topics", topicsFile.name)
 
             manager.closeFile(topicsFile)
@@ -252,17 +254,17 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(tileStats(tab, "view-topics").isEmpty())
             assertTrue(tileStats(tab, "chat").isEmpty())
 
-            chooseView(tab, "Words")
+            chooseWordsSubView(tab, "Word changes")
             PlatformTestUtil.waitWithEventsDispatching("Words should be counted", { tab.state.countedWords != null }, 20)
             assertEquals(listOf("+1 added", "−1 deleted"), tileStats(tab, "view-words"))
-            assertTrue(tab.state.isShown(CanvasTabKey.Words))
-            assertEquals(dev.insight.review.CanvasTabKey.Words, tab.canvas.selectedKey)
+            assertTrue(tab.state.isShown(CanvasTabKey.WordChanges))
+            assertEquals(CanvasTabKey.WordChanges, tab.canvas.selectedKey)
             chooseView(tab, "Metrics")
             assertTrue(tab.state.isShown(CanvasTabKey.Semantic))
             assertEquals(dev.insight.review.CanvasTabKey.Semantic, tab.canvas.selectedKey)
-            chooseView(tab, "Summaries")
-            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
-            assertEquals(dev.insight.review.CanvasTabKey.Summaries, tab.canvas.selectedKey)
+            chooseSummarySubView(tab, "Split")
+            assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
+            assertEquals(dev.insight.review.CanvasTabKey.SummarySplit, tab.canvas.selectedKey)
 
             chooseView(tab, "Hierarchy")
             assertEquals(dev.insight.review.CanvasTabKey.Hierarchy, tab.canvas.selectedKey)
@@ -285,13 +287,13 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertFalse(tab.session.busy)
 
             // Focusing a page from the canvas selects its tile without running its open action.
-            tab.canvas.focusWords()
+            tab.canvas.focusWords(CanvasTabKey.WordChanges)
             assertEquals("Words", shownView(tab))
 
             // A tile reopens the page of its view once its editor tab is closed.
             manager.openFiles.filterIsInstance<ReviewCanvasFile>().forEach(manager::closeFile)
-            chooseView(tab, "Words")
-            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Words") })
+            chooseWordsSubView(tab, "Word changes")
+            assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Word changes") })
 
             // While the files refresh nothing can be chosen, and the tiles say why.
             tab.invalidate(false)
@@ -314,17 +316,17 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(ReviewSnapshot(listOf(file("a.kt").copy(patch = "@@ -1 +1 @@\n-oldWord\n+newWord\n")), emptyList()))
-            chooseView(tab, "Words")
+            chooseWordsSubView(tab, "Word changes")
             PlatformTestUtil.waitWithEventsDispatching(
                 "Word chart should appear",
                 { descendants(tab.canvas).filterIsInstance<WordChangeChart>().size == 1 },
                 20,
             )
-            val wordsFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Words") }
-            tab.reviewDestinations().getValue(dev.insight.context.ReviewDestination.DIFF_OVERVIEW)()
-            assertEquals(dev.insight.review.CanvasTabKey.Words, tab.canvas.selectedKey)
+            tab.reviewDestinations().getValue(ReviewDestination.DIFF_OVERVIEW)()
+            val overviewFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Diff overview") }
+            assertEquals(CanvasTabKey.DiffOverview, tab.canvas.selectedKey)
             assertEquals("Words", shownView(tab))
-            assertEquals(wordsFile, manager.selectedFiles.single())
+            assertEquals(overviewFile, manager.selectedFiles.single())
             assertEquals(1, descendants(tab.canvas).filterIsInstance<DiffOverviewChart>().size)
             tab.update(
                 ReviewSnapshot(
@@ -343,13 +345,18 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 },
                 20,
             )
-            descendants(tab.canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove words" }.doClick()
-            assertFalse(tab.state.isShown(CanvasTabKey.Words))
-            assertTrue(descendants(tab.canvas).none { it is DiffOverviewChart || it is WordChangeChart })
+            descendants(tab.canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove diff overview" }.doClick()
+            assertFalse(tab.state.isShown(CanvasTabKey.DiffOverview))
+            assertTrue(tab.state.isShown(CanvasTabKey.WordChanges))
+            assertTrue(descendants(tab.canvas).none { it is DiffOverviewChart })
 
-            chooseView(tab, "Words")
+            descendants(tab.canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove word changes" }.doClick()
+            assertFalse(tab.state.isShown(CanvasTabKey.WordChanges))
+            assertTrue(descendants(tab.canvas).none { it is WordChangeChart })
+
+            chooseWordsSubView(tab, "Diff overview")
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
-            assertFalse(tab.state.isShown(CanvasTabKey.Words))
+            assertFalse(tab.state.isShown(CanvasTabKey.DiffOverview))
         } finally {
             Disposer.dispose(tab)
         }
@@ -370,8 +377,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     file("src/b.kt").copy(patch = "@@ -1 +1 @@\n-oldTwo\n+newTwo\n", before = "fun b() {}\n", after = "fun b() {}\n"),
                 )
             tab.update(ReviewSnapshot(files, emptyList()))
-            tab.chooseWordView(DiffWordView.CONSTRUCTS)
-            tab.openWords()
+            tab.openWords(CanvasTabKey.WordConstructs)
             PlatformTestUtil.waitWithEventsDispatching(
                 "Constructs should be counted",
                 { descendants(tab.canvas).filterIsInstance<WordChangeChart>().size == 1 },
@@ -401,14 +407,13 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 },
             )
 
-            tab.chooseWordView(DiffWordView.CHANGES)
+            tab.openWords(CanvasTabKey.WordChanges)
             PlatformTestUtil.waitWithEventsDispatching(
                 "Scoped words should be counted",
                 {
                     descendants(
                         tab.canvas,
-                    ).filterIsInstance<WordChangeChart>().singleOrNull()?.changes?.words?.any { it.word == "newTwo" } ==
-                        true
+                    ).filterIsInstance<WordChangeChart>().any { chart -> chart.changes.words.any { it.word == "newTwo" } }
                 },
                 20,
             )
@@ -740,8 +745,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.openCanvas()
             assertEquals(1, manager.getEditors(tab.canvasFile).size)
             val editor = manager.getEditors(tab.canvasFile).single()
-            assertEquals(listOf(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.Summaries)), editor.component.components.toList())
-            assertSame(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.Summaries), editor.preferredFocusedComponent)
+            assertEquals(listOf(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.SummarySplit)), editor.component.components.toList())
+            assertSame(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.SummarySplit), editor.preferredFocusedComponent)
             assertFalse(descendants(tab).any { it is NoteCanvas })
             assertFalse(descendants(editor.component).any { it is ChatPanel })
 
@@ -798,7 +803,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             // Without changed files the view tiles are disabled, so the canvas is opened directly.
             panel.openCanvas(true)
             assertTrue(manager.isFileOpen(first.canvasFile))
-            assertTrue(first.state.isShown(CanvasTabKey.Summaries))
+            assertTrue(first.state.isShown(CanvasTabKey.SummarySplit))
             assertEquals(dev.insight.review.ReviewSummariesMode.SPLIT, first.canvas.summariesView.mode)
             assertEquals(ReviewDiffMode.LOCAL, first.state.snapshot.comparison.request.mode)
             assertFalse(first.session.busy)
@@ -902,7 +907,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertSame(visible, manager.currentWindow)
             assertTrue(
                 javax.swing.SwingUtilities.isDescendingFrom(
-                    first.canvas.editorPage(dev.insight.review.CanvasTabKey.Summaries),
+                    first.canvas.editorPage(dev.insight.review.CanvasTabKey.SummarySplit),
                     visible.tabbedPane.component,
                 ),
             )
@@ -1806,21 +1811,21 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.state.summarize(tab.state.revision, nodes.associate { it.id to "Summary of ${it.location} & more" })
             val open =
                 object {
-                    fun doClick() = chooseView(tab, "Summaries")
+                    fun doClick() = chooseSummarySubView(tab, "Split")
                 }
             val manager = FileEditorManager.getInstance(project)
             manager.closeFile(tab.canvasFile)
             open.doClick()
             assertTrue("Summaries must show the canvas editor", manager.isFileOpen(tab.canvasFile))
-            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
+            assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertFalse(tab.session.busy)
             assertEquals(1, descendants(tab.canvas).count { it.name == "summary-split-panels" })
             assertTrue(descendants(tab.canvas).filterIsInstance<JButton>().single { it.text == "Regenerate" }.isEnabled)
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
-            assertFalse(tab.state.isShown(CanvasTabKey.Summaries))
+            assertFalse(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertTrue(descendants(tab.canvas).none { it.name == "summary-split-panels" })
             open.doClick()
-            assertTrue(tab.state.isShown(CanvasTabKey.Summaries))
+            assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertTrue(tab.state.summaries.complete)
             assertEquals(1, descendants(tab.canvas).count { it.name == "summary-split-panels" })
             assertFalse("Reopening completed summaries must not start a run", tab.workBusy)
@@ -1948,6 +1953,74 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         } finally {
             Disposer.dispose(tab)
         }
+    }
+
+    fun testSummariesTileOpensCategoryWithFiveSubviewTilesAndNoViewSelector() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(ReviewSnapshot(listOf(file("a.kt")), emptyList()))
+            tab.state.summarize(tab.state.revision, tab.state.summaries.tree.nodes.associate { it.id to "Summary" })
+
+            chooseView(tab, "Summaries")
+            assertTrue(manager.isFileOpen(tab.summariesCategory.file))
+            assertEquals("Diff Review: Summaries", tab.summariesCategory.file.name)
+            assertEquals(
+                listOf("Split", "Outline", "Explorer", "Tree", "Diff"),
+                tab.summariesCategory.tileGrid.tiles.map { it.title },
+            )
+
+            for ((title, key) in listOf(
+                "Split" to CanvasTabKey.SummarySplit,
+                "Outline" to CanvasTabKey.SummaryOutline,
+                "Explorer" to CanvasTabKey.SummaryExplorer,
+                "Tree" to CanvasTabKey.SummaryTree,
+                "Diff" to CanvasTabKey.SummaryDiff,
+            )) {
+                tab.summariesCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                assertTrue(tab.state.isShown(key))
+                assertEquals(key, tab.canvas.selectedKey)
+                val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Diff Review: $title" }
+                assertTrue(manager.isFileOpen(openFile))
+                assertTrue(descendants(tab.canvas.editorPage(key)).none { it.name == "summaries-mode" })
+            }
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+    }
+
+    fun testWordsTileOpensCategoryWithThreeSubviewTilesAndNoViewSelector() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(ReviewSnapshot(listOf(file("a.kt")), emptyList()))
+
+            chooseView(tab, "Words")
+            assertTrue(manager.isFileOpen(tab.wordsCategory.file))
+            assertEquals("Diff Review: Words", tab.wordsCategory.file.name)
+            assertEquals(
+                listOf("Word changes", "Diff overview", "Constructs"),
+                tab.wordsCategory.tileGrid.tiles.map { it.title },
+            )
+
+            for ((title, key) in listOf(
+                "Word changes" to CanvasTabKey.WordChanges,
+                "Diff overview" to CanvasTabKey.DiffOverview,
+                "Constructs" to CanvasTabKey.WordConstructs,
+            )) {
+                tab.wordsCategory.tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                assertTrue(tab.state.isShown(key))
+                assertEquals(key, tab.canvas.selectedKey)
+                assertEquals("Words", shownView(tab))
+                val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Diff Review: $title" }
+                assertTrue(manager.isFileOpen(openFile))
+                assertTrue(descendants(tab.canvas.editorPage(key)).none { it.name == "words-view" })
+            }
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
     private fun file(path: String) = ReviewFile(path, "/project/$path", null, "modified", "-old\n+new\n", "1")

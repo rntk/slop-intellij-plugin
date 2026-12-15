@@ -186,7 +186,7 @@ class CanvasRefreshOptimizationTest {
                 )
 
                 summariesShown = true
-                canvas.selectPage(CanvasTabKey.Summaries)
+                canvas.selectPage(CanvasTabKey.SummarySplit)
                 assertEquals(1, descendants(canvas).count { it.name == "summaries-controls" })
             } finally {
                 canvas.dispose()

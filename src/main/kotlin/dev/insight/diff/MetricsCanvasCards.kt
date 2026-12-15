@@ -43,11 +43,10 @@ internal data class MetricsCanvasActions(
     val open: (String) -> Unit,
     val openDirectoryDiff: ((List<ReviewFile>) -> Unit)? = null,
     val openOnWall: (List<ReviewFile>) -> Unit = {},
-    val removeWords: () -> Unit = {},
+    val removeWords: (CanvasTabKey.DiffWordPage) -> Unit = {},
     val removeSemantic: () -> Unit = {},
     val removeMoves: () -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
-    val chooseWordView: (DiffWordView) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
     val refresh: (CanvasTabKey) -> Unit,
@@ -155,21 +154,13 @@ internal class MetricsCanvasCards(
                     pillToolbarRow(
                         listOf(wordScopeButton(page.scope, page.scopes)),
                         listOf(
-                            viewSelector(
-                                "words-view",
-                                DiffWordView.entries,
-                                page.view,
-                                0,
-                                scaledFont(JBFont.small()),
-                                DiffWordView::label,
-                                DiffWordView::hint,
-                                actions.chooseWordView,
-                            ),
-                        ),
-                        listOf(
                             InplaceButton(
-                                IconButton("Remove words", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removeWords() }
+                                IconButton(
+                                    "Remove ${page.view.label.lowercase()}",
+                                    AllIcons.Actions.Close,
+                                    AllIcons.Actions.CloseHovered,
+                                ),
+                            ) { actions.removeWords(page.view.toTabKey()) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         ),
                     ),

@@ -96,7 +96,10 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         shownPages -= key
     }
 
-    internal val visibleSummaryPages: Set<CanvasTabKey.SummaryPage> get() = shownPages.filterIsInstanceTo(linkedSetOf())
+    internal val visibleSummaryPages: Set<CanvasTabKey.SummaryPage> get() = visiblePagesOf(CanvasTabKey.SummaryPage::class.java)
+
+    internal fun <K : CanvasTabKey> visiblePagesOf(type: Class<K>): Set<K> =
+        shownPages.mapNotNullTo(linkedSetOf()) { if (type.isInstance(it)) type.cast(it) else null }
 
     /** The scope of the wall while it is on the canvas; see [wallFiles]. */
     var wallScope: WallScope? = null
@@ -251,7 +254,7 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
     fun startSummaries(expected: Int): ReviewSummaries {
         check(expected)
         if (summaries.complete) clearSummaries()
-        if (visibleSummaryPages.isEmpty()) show(CanvasTabKey.Summaries)
+        if (visibleSummaryPages.isEmpty()) show(CanvasTabKey.SummarySplit)
         return summaries
     }
 

@@ -43,11 +43,10 @@ import javax.swing.JPanel
 
 /** Metric card removal and Words controls supplied by the review hosting the canvas. */
 internal data class MetricCardActions(
-    val removeWords: () -> Unit = {},
+    val removeWords: (CanvasTabKey.DiffWordPage) -> Unit = {},
     val removeSemantic: () -> Unit = {},
     val removeMoves: () -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
-    val chooseWordView: (DiffWordView) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
 )
@@ -62,7 +61,7 @@ internal data class DiffDeepTopicsActions(
 /** Content of the diff review's own canvas pages, alongside the shared canvas state. */
 internal data class DiffCanvasContent(
     val diffs: List<ReviewFile> = emptyList(),
-    val words: DiffWordsPage? = null,
+    val wordPages: Map<CanvasTabKey.DiffWordPage, DiffWordsPage> = emptyMap(),
     val wordFiles: List<ReviewFile> = emptyList(),
     val semantic: SemanticResult? = null,
     val metricTrend: MetricTrendResult = MetricTrendResult.Idle,
@@ -269,7 +268,6 @@ internal class DiffCanvasCards(
                 removeSemantic = metricActions.removeSemantic,
                 removeMoves = metricActions.removeMoves,
                 chooseWordScope = metricActions.chooseWordScope,
-                chooseWordView = metricActions.chooseWordView,
                 loadMetricTrend = metricActions.loadMetricTrend,
                 openTrendCommit = metricActions.openTrendCommit,
                 refresh = { refresh(it) },
@@ -314,10 +312,9 @@ internal class DiffCanvasCards(
             content.deepTopics?.let { CanvasTabKey.DeepTopics to deepTopicsCard(it) },
             content.wall?.let { CanvasTabKey.Wall to wallCard(it) },
             content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
-            content.words?.let { CanvasTabKey.Words to metricsCards.wordsCard(it) },
             content.semantic?.let { CanvasTabKey.Semantic to metricsCards.semanticCard(it) },
             content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) },
-        ).toMap()
+        ).toMap() + content.wordPages.mapValues { (_, page) -> metricsCards.wordsCard(page) }
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> =
         content.diffs.associate { it.diffKey to diffCard(it, snapshots) }
@@ -328,7 +325,7 @@ internal class DiffCanvasCards(
     ): JPanel? =
         when (key) {
             CanvasTabKey.DeepTopics -> content.deepTopics?.let(::deepTopicsCard)
-            CanvasTabKey.Words -> content.words?.let(metricsCards::wordsCard)
+            is CanvasTabKey.DiffWordPage -> content.wordPages[key]?.let(metricsCards::wordsCard)
             CanvasTabKey.Semantic -> content.semantic?.let(metricsCards::semanticCard)
             CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
             CanvasTabKey.Wall -> content.wall?.let(::wallCard)
@@ -340,6 +337,7 @@ internal class DiffCanvasCards(
     override fun title(key: CanvasTabKey): String? =
         when (key) {
             CanvasTabKey.DeepTopics -> "Deep topics"
+            is CanvasTabKey.DiffWordPage -> key.toWordView().label
             CanvasTabKey.Words -> "Words"
             CanvasTabKey.Semantic -> "Semantic changes"
             CanvasTabKey.Moves -> "Moved code"

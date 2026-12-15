@@ -406,7 +406,7 @@ class ReviewVocabularyTest {
             assertTrue(names().none { it.startsWith("chunk") || it == "node:file:src/Big.kt" })
             assertTrue(descendants(canvas).none { it.name == "toggle:file:src/Big.kt" })
 
-            selectSummariesMode(descendants(canvas), "outline")
+            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
             layoutTree(canvas)
             assertNotNull(canvas.named("summary-header:file:src/Big.kt"))
             assertTrue(descendants(canvas).none { it.name?.contains("chunk") == true })

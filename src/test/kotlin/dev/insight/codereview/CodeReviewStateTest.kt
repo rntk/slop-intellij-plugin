@@ -195,7 +195,7 @@ class CodeReviewStateTest {
         state.fill()
         assertTrue(state.summaries.complete)
         assertEquals(0, state.startSummaries(1).count)
-        assertTrue(state.isShown(CanvasTabKey.Summaries))
+        assertTrue(state.isShown(CanvasTabKey.SummarySplit))
         state.fill()
         state.clearSummaries()
         assertEquals(0, state.summaries.count)

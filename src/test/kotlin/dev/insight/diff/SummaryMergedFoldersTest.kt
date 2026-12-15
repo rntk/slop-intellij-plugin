@@ -14,7 +14,6 @@ import dev.insight.review.ui.SummaryContext
 import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryWord
 import dev.insight.review.ui.levelsBelow
-import dev.insight.review.ui.selectSummariesMode
 import dev.insight.review.ui.summaryNodeTitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,7 +70,7 @@ class SummaryMergedFoldersTest {
         fun rows() = descendants(canvas).mapNotNull { it.name }.filter { it.startsWith("summary:") }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-            selectSummariesMode(descendants(canvas), "outline")
+            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
             assertEquals(
                 listOf(
                     "summary:root",

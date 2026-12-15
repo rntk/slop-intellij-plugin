@@ -763,10 +763,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 layoutTree(canvas)
                 assertEquals(ReviewSummariesMode.SPLIT, canvas.summariesView.mode)
                 assertTrue(descendants(canvas).any { it.name == "summary-split-panels" })
-                val selector = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "summaries-mode" }
-                assertEquals(ReviewSummariesMode.SPLIT, selector.getItemAt(0))
-                assertEquals(0, selector.selectedIndex)
-                assertEquals(ReviewSummariesMode.SPLIT, selector.selectedItem)
+                assertTrue(descendants(canvas).none { it.name == "summaries-mode" })
             } finally {
                 canvas.dispose()
             }

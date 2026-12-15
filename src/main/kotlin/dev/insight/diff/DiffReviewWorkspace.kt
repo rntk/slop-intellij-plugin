@@ -93,9 +93,11 @@ import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.NOTES_CHANGED
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.review.ui.ReviewCategoryScreen
 import dev.insight.review.ui.ReviewChatScope
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTileStat
+import dev.insight.review.ui.ReviewViewCategory
 import dev.insight.review.ui.ReviewViewOption
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
@@ -220,8 +222,8 @@ internal class DiffReviewWorkspace(
             openMovesOnWall = { files -> openDiffsWall(files, "Moved code") },
             metricActions =
                 MetricCardActions(
-                    removeWords = {
-                        state.hide(CanvasTabKey.Words)
+                    removeWords = { key ->
+                        state.hide(key)
                         renderCanvas()
                     },
                     removeSemantic = {
@@ -229,7 +231,6 @@ internal class DiffReviewWorkspace(
                         renderCanvas()
                     },
                     chooseWordScope = ::chooseWordScope,
-                    chooseWordView = ::chooseWordView,
                     loadMetricTrend = ::loadMetricTrend,
                     openTrendCommit = ::openTrendCommit,
                     removeMoves = {
@@ -472,10 +473,22 @@ internal class DiffReviewWorkspace(
 
     override fun sourceStats(): List<ReviewTileStat> = diffSourceStats(state.snapshot.files)
 
+    /** The category page opened by the Words hub tile, showing tiles for Word changes, Diff overview, and Constructs. */
+    internal val wordsCategory: ReviewCategoryScreen get() = categoryScreen(CanvasTabKey.Words)
+
+    override fun viewCategories(): List<ReviewViewCategory> =
+        super.viewCategories() +
+            ReviewViewCategory(
+                key = CanvasTabKey.Words,
+                title = "Words",
+                hint = "Explore added and removed words and source constructs, line counts, and vocabulary balance",
+                subViews = DiffWordView.entries.map { view -> ReviewViewOption(view.toTabKey(), view.label, view.hint) },
+            )
+
     override fun openView(key: CanvasTabKey) {
         when (key) {
             CanvasTabKey.DeepTopics -> openDeepTopics()
-            CanvasTabKey.Words -> openWords()
+            is CanvasTabKey.DiffWordPage -> openWords(key)
             CanvasTabKey.Semantic -> openSemantic()
             CanvasTabKey.Moves -> openMoves()
             CanvasTabKey.Walkthrough -> openWalkthrough()
@@ -838,19 +851,14 @@ internal class DiffReviewWorkspace(
     }
 
     /** Counted from the snapshot by code, so the chart needs no chat turn. */
-    fun openWords() {
-        state.show(CanvasTabKey.Words)
+    fun openWords(key: CanvasTabKey.DiffWordPage = CanvasTabKey.WordChanges) {
+        state.show(key)
         renderCanvas()
-        showCanvas { canvas.focusWords() }
+        showCanvas { canvas.focusWords(key) }
     }
 
     internal fun chooseWordScope(scope: WordScope) {
         if (!state.selectWordScope(scope)) return
-        renderCanvas()
-    }
-
-    internal fun chooseWordView(view: DiffWordView) {
-        if (!state.selectWordView(view)) return
         renderCanvas()
     }
 
@@ -859,10 +867,7 @@ internal class DiffReviewWorkspace(
         if (ReviewDestination.WORDS !in destinations) return destinations
         return destinations + (
             ReviewDestination.DIFF_OVERVIEW to {
-                if (!disposed && !state.refreshing) {
-                    state.selectWordView(DiffWordView.OVERVIEW)
-                    openWords()
-                }
+                if (!disposed && !state.refreshing) openWords(CanvasTabKey.DiffOverview)
             }
         )
     }
@@ -1242,7 +1247,7 @@ internal class DiffReviewWorkspace(
     private var wordsTarget: WordCountRequest? = null
 
     private fun countWords() {
-        val target = if (state.isShown(CanvasTabKey.Words)) state.wordsModel.pendingWordCount() else null
+        val target = if (state.wordsWanted) state.wordsModel.pendingWordCount() else null
         if (target == null) {
             wordsJob?.cancel()
             wordsJob = null
@@ -1271,7 +1276,7 @@ internal class DiffReviewWorkspace(
                     }
                 if (wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) wordsTarget = null
                 val matched = state.wordsModel.setWordCount(target.files, target.scope, counted)
-                if (!disposed && state.isShown(CanvasTabKey.Words) && (matched || target.scope.path.isEmpty())) renderCanvas()
+                if (!disposed && state.wordsWanted && (matched || target.scope.path.isEmpty())) renderCanvas()
             }
     }
 
@@ -1427,7 +1432,7 @@ internal class DiffReviewWorkspace(
         diffCards.content =
             DiffCanvasContent(
                 state.diffs,
-                words = if (state.isShown(CanvasTabKey.Words)) state.wordsModel.page(state.semantic.result) else null,
+                wordPages = state.visibleWordPages.associateWith { key -> state.wordsModel.page(key.toWordView(), state.semantic.result) },
                 wordFiles = state.snapshot.files,
                 semantic = if (state.isShown(CanvasTabKey.Semantic)) state.semantic.result else null,
                 metricTrend = state.metricTrend,
