@@ -383,6 +383,17 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             ReviewViewOption(page, page.label, hint)
         }
 
+    /** Subviews of the Heatmap category. */
+    protected fun heatmapSubViews(): List<ReviewViewOption> =
+        CanvasTabKey.HeatmapPage.entries.map { page ->
+            val hint =
+                when (page) {
+                    CanvasTabKey.HeatmapPage.HEATMAP -> vocabulary.heatmapHint
+                    CanvasTabKey.HeatmapPage.MATCH -> vocabulary.codeMatchHint
+                }
+            ReviewViewOption(page, page.label, hint)
+        }
+
     /** Whether the view tiles open, and why not (null while they do); the one place the reason is dropped when enabled. */
     private fun tileAvailability(): Pair<Boolean, String?> {
         val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
@@ -412,8 +423,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             listOf(ReviewTile(SOURCE_TILE, vocabulary.sourceTitle, vocabulary.sourceHint) { onOpenSource() }) +
                 views.map { option ->
                     ReviewTile(viewTileId(option.key), option.label, option.tooltip) {
-                        // The heatmap opens as its own editor tab, so the selection stays on the page shown on the canvas.
-                        if (option.key != CanvasTabKey.Heatmap) tileGrid.setSelected(viewTileId(option.key))
+                        tileGrid.setSelected(viewTileId(option.key))
                         openView(option.key)
                     }
                 } +

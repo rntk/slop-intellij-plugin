@@ -54,6 +54,8 @@ internal data class ReviewVocabulary(
     val chartsHint: String,
     val metricsTotalsHint: String,
     val metricsComplexityHint: String,
+    val heatmapHint: String,
+    val codeMatchHint: String,
     /** What the radar counts: "changed lines" | "lines of code". */
     val radarLines: String = "changed lines",
     val groupingTitle: String = "Change grouping",
@@ -114,6 +116,10 @@ internal data class ReviewVocabulary(
                         "walk through the change as circles, or compare it on a radar",
                 metricsTotalsHint = "Compare metric totals before and after the change",
                 metricsComplexityHint = "Compare each function's complexity before and after the change",
+                heatmapHint = "Describe what you look for and see which blocks of the changed files match it",
+                codeMatchHint =
+                    "Scoped search over this diff's changed files only: pick a symbol or code snippet plus a query " +
+                        "and match it across the changed files",
             )
 
         val CODE =
@@ -166,6 +172,10 @@ internal data class ReviewVocabulary(
                         "walk through it as circles, or compare code structure on a radar",
                 metricsTotalsHint = "See metric totals for the files in scope",
                 metricsComplexityHint = "Rank functions in scope by complexity",
+                heatmapHint = "Describe what you look for and see which blocks of the files in scope match it",
+                codeMatchHint =
+                    "Scoped search over the current scope only: pick a symbol or code snippet plus a query " +
+                        "and match it across the files in scope",
             )
     }
 }

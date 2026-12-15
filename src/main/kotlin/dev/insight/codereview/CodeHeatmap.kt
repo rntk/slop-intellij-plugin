@@ -265,22 +265,27 @@ internal class CodeHeatmapRanker(
             )
         }
 
-        private fun numbered(block: HeatBlock): String {
-            val width =
-                block.lines.last
-                    .toString()
-                    .length
-            val out = StringBuilder()
-            for ((index, line) in block.code.split('\n').withIndex()) {
-                val formatted = "${(block.lines.first + index).toString().padStart(width)} | $line"
-                if (out.isNotEmpty() && out.length + formatted.length + 1 > HEAT_MAX_CODE_CHARS) {
-                    out.append("\n… (cut at line ${block.lines.first + index})")
-                    break
-                }
-                if (out.isNotEmpty()) out.append('\n')
-                out.append(formatted.take(HEAT_MAX_CODE_CHARS))
-            }
-            return out.toString()
-        }
+        private fun numbered(block: HeatBlock): String = numberedCode(block.code, block.lines.first)
     }
+}
+
+internal fun numberedCode(
+    code: String,
+    startLine: Int = 1,
+    maxChars: Int = HEAT_MAX_CODE_CHARS,
+): String {
+    val lines = code.split('\n')
+    val lastLine = startLine + (lines.size - 1).coerceAtLeast(0)
+    val width = lastLine.toString().length
+    val out = StringBuilder()
+    for ((index, line) in lines.withIndex()) {
+        val formatted = "${(startLine + index).toString().padStart(width)} | $line"
+        if (out.isNotEmpty() && out.length + formatted.length + 1 > maxChars) {
+            out.append("\n… (cut at line ${startLine + index})")
+            break
+        }
+        if (out.isNotEmpty()) out.append('\n')
+        out.append(formatted.take(maxChars))
+    }
+    return out.toString()
 }

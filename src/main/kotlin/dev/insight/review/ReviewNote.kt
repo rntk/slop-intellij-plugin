@@ -95,8 +95,16 @@ internal sealed interface CanvasTabKey {
 
     data object Moves : CanvasTabKey
 
-    /** The review's Code heatmap: opens as an editor tab of its own, never as a canvas page. */
-    data object Heatmap : CanvasTabKey
+    /** The Heatmap category: its hub tile opens a screen of heatmap subview tiles. */
+    data object Heatmap : CategoryKey
+
+    /** Subviews of the Heatmap category; each opens as an editor tab of its own, never as a canvas page. */
+    enum class HeatmapPage(
+        val label: String,
+    ) : CanvasTabKey {
+        HEATMAP("Heatmap"),
+        MATCH("Code match"),
+    }
 
     /** The walkthrough of a diff: steps of linked hunks on a canvas of their own. */
     data object Walkthrough : CanvasTabKey

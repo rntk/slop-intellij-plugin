@@ -58,9 +58,12 @@ internal data class HeatScores(
  * The document is laid out once at 100% and shown through a camera ([CameraCanvas]); file headers with the histogram's
  * ruler stick to the top and, like the bar labels, keep a readable size when zoomed out. Clicking a block focuses it.
  */
-internal class CodeHeatmapDocumentPanel(
+internal class CodeHeatmapDocumentPanel
+@JvmOverloads
+constructor(
     private val project: Project?,
     private val syntaxHighlights: SourceSyntaxHighlights?,
+    private val onUseAsReference: ((HeatBlock) -> Unit)? = null,
     private val openBlock: (HeatBlock) -> Unit,
 ) : CameraCanvas() {
     /** One file at 100%: its [section] (border, header band and code) and the source [view] inside it. */
@@ -189,6 +192,13 @@ internal class CodeHeatmapDocumentPanel(
             group.add(
                 object : DumbAwareAction(name?.let { "Open $it" } ?: "Open block in editor") {
                     override fun actionPerformed(e: AnActionEvent) = openBlock(first)
+                },
+            )
+        }
+        if (target is Target.Block && onUseAsReference != null) {
+            group.add(
+                object : DumbAwareAction("Use as match reference") {
+                    override fun actionPerformed(e: AnActionEvent) = onUseAsReference.invoke(target.block)
                 },
             )
         }

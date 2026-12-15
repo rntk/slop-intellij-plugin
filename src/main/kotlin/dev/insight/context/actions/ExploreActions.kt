@@ -16,6 +16,7 @@ import dev.insight.codereview.loadDirectorySnapshot
 import dev.insight.codereview.loadFilesSnapshot
 import dev.insight.codereview.loadSingleFileSnapshot
 import dev.insight.codereview.openCodeHeatmap
+import dev.insight.codereview.openCodeMatch
 import dev.insight.codereview.openDeepTopics
 import dev.insight.codereview.openOnCodeWall
 import dev.insight.codereview.showInSummaryTree
@@ -251,6 +252,13 @@ internal class OpenDeepTopicsContextAction : CodeTargetContextAction(::openDeepT
 internal class OpenCodeHeatmapContextAction : CodeTargetContextAction(::openCodeHeatmap) {
     override val id = "explore.codeHeatmap"
     override val title get() = InsightBundle.message("context.action.code.heatmap")
+    override val order = 56
+}
+
+/** Opens Code match for the picked directory, file, or symbol/class. */
+internal class OpenCodeMatchContextAction : CodeTargetContextAction(::openCodeMatch) {
+    override val id = "explore.codeMatch"
+    override val title get() = InsightBundle.message("context.action.code.match")
     override val order = 56
 }
 

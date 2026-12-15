@@ -22,12 +22,16 @@ internal data class HeatExportEntry(
 )
 
 /** The question and view settings an export answers. */
-internal data class HeatExportContext(
+internal data class HeatExportContext
+@JvmOverloads
+constructor(
     val query: String,
     val thresholdPercent: Int,
     /** Blocks the heatmap shows, matched or not. */
     val totalBlocks: Int,
     val scopeLabel: String? = null,
+    val title: String = "Code heatmap",
+    val referenceLabel: String? = null,
 )
 
 /** The blocks of [files] at or above [threshold], best first, ready to export. */
@@ -70,8 +74,9 @@ private fun formatMarkdown(
     val fileCount = entries.map { it.block.filePath }.distinct().size
     val blockWord = if (entries.size == 1) "block" else "blocks"
     val fileWord = if (fileCount == 1) "file" else "files"
-    lines += "# Code heatmap (${entries.size} $blockWord in $fileCount $fileWord)"
+    lines += "# ${context.title} (${entries.size} $blockWord in $fileCount $fileWord)"
     lines += ""
+    context.referenceLabel?.takeIf { it.isNotBlank() }?.let { lines += "- Reference: $it" }
     lines += "- Query: \"${context.query}\""
     lines += "- Threshold: ≥ ${context.thresholdPercent}% (${entries.size} of ${context.totalBlocks} blocks), best first"
     context.scopeLabel?.takeIf { it.isNotBlank() }?.let { lines += "- Scope: $it" }
@@ -106,6 +111,7 @@ private fun formatJson(
     root.addProperty("totalBlocks", context.totalBlocks)
     root.addProperty("totalMatches", entries.size)
     context.scopeLabel?.takeIf { it.isNotBlank() }?.let { root.addProperty("scope", it) }
+    context.referenceLabel?.takeIf { it.isNotBlank() }?.let { root.addProperty("reference", it) }
     val matches = JsonArray()
     for (entry in entries) {
         val block = entry.block

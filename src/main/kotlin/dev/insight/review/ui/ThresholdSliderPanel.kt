@@ -21,6 +21,7 @@ internal class ThresholdSliderPanel(
     barHeight: Int = 16,
 ) : JPanel(BorderLayout()) {
     private var scores: List<Double> = emptyList()
+    internal val currentScores: List<Double> get() = scores
     private var counts = IntArray(SCORE_HISTOGRAM_BINS)
     private val histogram =
         object : JComponent() {

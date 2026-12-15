@@ -590,7 +590,7 @@ internal class NoteCanvas(
             CanvasTabKey.WordConstructs -> "Constructs"
             CanvasTabKey.Wall -> vocabulary.wallName
             CanvasTabKey.Walkthrough -> "Walkthrough"
-            CanvasTabKey.Heatmap -> "Heatmap"
+            is CanvasTabKey.HeatmapPage -> key.label
             CanvasTabKey.SymbolFlow -> "Symbol flow"
             is ReviewNoteKey -> {
                 val path = key.paths.firstOrNull()?.substringAfterLast('/') ?: "Note"
@@ -1045,7 +1045,7 @@ internal class NoteCanvas(
                 CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
-                is CanvasTabKey.CategoryKey, CanvasTabKey.Heatmap -> null
+                is CanvasTabKey.CategoryKey, is CanvasTabKey.HeatmapPage -> null
                 CanvasTabKey.SymbolFlow -> snapshotCards.flowCard(changeFlow(notes))
                 is ReviewNoteKey ->
                     notes.firstOrNull { it.key == key }?.let(snapshotCards::noteCard)

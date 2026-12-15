@@ -32,6 +32,7 @@ import dev.insight.chat.showProjectSource
 import dev.insight.codereview.CONFIRM_REQUESTS
 import dev.insight.codereview.CodeFile
 import dev.insight.codereview.openCodeHeatmapFiles
+import dev.insight.codereview.openCodeMatchFiles
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
@@ -408,7 +409,8 @@ internal class DiffReviewWorkspace(
             ReviewViewOption(
                 CanvasTabKey.Heatmap,
                 "Heatmap",
-                "Describe what you look for and see which blocks of the changed files match it",
+                ReviewVocabulary.DIFF.heatmapHint,
+                heatmapSubViews(),
             ) { listOf(countStat(state.deepTopicsEvidence.files.size, "file")) },
             ReviewViewOption(
                 CanvasTabKey.Wall,
@@ -484,7 +486,15 @@ internal class DiffReviewWorkspace(
             CanvasTabKey.Moves -> openMoves()
             CanvasTabKey.Walkthrough -> openWalkthrough()
             CanvasTabKey.Wall -> openDiffsWall(state.snapshot.files, ALL_CHANGES)
-            CanvasTabKey.Heatmap -> openCodeHeatmapFiles(project, "diff-review", "Diff review", state.deepTopicsEvidence.files)
+            CanvasTabKey.HeatmapPage.HEATMAP -> openCodeHeatmapFiles(project, "diff-review", "Diff review", state.deepTopicsEvidence.files)
+            CanvasTabKey.HeatmapPage.MATCH ->
+                openCodeMatchFiles(
+                    project,
+                    "diff-review",
+                    "Diff review",
+                    state.deepTopicsEvidence.files,
+                    "Scoped search: changed files in this diff only, not the whole project.",
+                )
             else -> super.openView(key)
         }
     }

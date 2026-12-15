@@ -79,6 +79,7 @@
         <fileEditorProvider implementation="dev.insight.chat.SourcePointsEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.codereview.DeepTopicsEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.codereview.CodeHeatmapEditorProvider"/>
+        <fileEditorProvider implementation="dev.insight.codereview.CodeMatchEditorProvider"/>
         <codeInsight.daemonBoundCodeVisionProvider implementation="dev.insight.codereview.DeepTopicsCodeVisionProvider"/>
         <config.codeVisionGroupSettingProvider implementation="dev.insight.codereview.DeepTopicsCodeVisionSettings"/>
     </extensions>
@@ -130,6 +131,7 @@
         <contextAction implementation="dev.insight.context.actions.OpenTopicsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenDeepTopicsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCodeHeatmapContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenCodeMatchContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenAtomsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenErrorHandlingContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileContextAction"/>

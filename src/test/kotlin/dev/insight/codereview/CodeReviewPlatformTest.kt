@@ -1128,6 +1128,42 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
+    fun testHeatmapTileOpensCategoryWithHeatmapSubviewTile() {
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(codeSnapshot(codeFile("a.kt", "fun a() = 1\n")))
+
+            chooseView(tab, "Heatmap")
+            assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Heatmap).file))
+            assertEquals("Code Review: Heatmap", tab.categoryScreen(CanvasTabKey.Heatmap).file.name)
+            assertEquals(
+                listOf("Heatmap", "Code match"),
+                tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.tiles.map { it.title },
+            )
+            assertEquals("Heatmap", dev.insight.review.ui.shownView(tab))
+
+            tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.click(viewTileId(CanvasTabKey.HeatmapPage.HEATMAP))
+            val heatmapFile = manager.openFiles.filterIsInstance<CodeHeatmapFile>().single()
+            val source = heatmapFile.source as CodeHeatmapSource.ReviewFiles
+            assertEquals("code-review", source.key)
+            assertEquals(listOf("a.kt"), source.files.map { it.path })
+
+            tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.click(viewTileId(CanvasTabKey.HeatmapPage.MATCH))
+            val matchFile = manager.openFiles.filterIsInstance<CodeMatchFile>().single()
+            val matchSource = matchFile.source as CodeMatchSource.ReviewFiles
+            assertEquals("code-review", matchSource.key)
+            assertEquals(listOf("a.kt"), matchSource.files.map { it.path })
+        } finally {
+            manager.openFiles.filterIsInstance<CodeHeatmapFile>().forEach(manager::closeFile)
+            manager.openFiles.filterIsInstance<CodeMatchFile>().forEach(manager::closeFile)
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+        assertTrue(manager.openFiles.none { it is CodeHeatmapFile })
+        assertTrue(manager.openFiles.none { it is CodeMatchFile })
+    }
+
     fun testSummariesTileOpensCategoryWithFourSubviewTilesAndNoViewSelector() {
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         val manager = FileEditorManager.getInstance(project)

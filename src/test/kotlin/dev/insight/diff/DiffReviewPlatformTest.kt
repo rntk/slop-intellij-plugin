@@ -21,6 +21,10 @@ import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.DiffService
 import dev.insight.chat.ChatPanel
 import dev.insight.codereview.CodeFile
+import dev.insight.codereview.CodeHeatmapFile
+import dev.insight.codereview.CodeHeatmapSource
+import dev.insight.codereview.CodeMatchFile
+import dev.insight.codereview.CodeMatchSource
 import dev.insight.context.ReviewDestination
 import dev.insight.core.ProjectOpenedSignal
 import dev.insight.llm.Completion
@@ -2231,6 +2235,40 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             Disposer.dispose(tab)
         }
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+    }
+
+    fun testHeatmapTileOpensCategoryWithHeatmapSubviewTile() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(ReviewSnapshot(listOf(file("a.kt")), emptyList()))
+
+            chooseView(tab, "Heatmap")
+            assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Heatmap).file))
+            assertEquals("Diff Review: Heatmap", tab.categoryScreen(CanvasTabKey.Heatmap).file.name)
+            assertEquals(
+                listOf("Heatmap", "Code match"),
+                tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.tiles.map { it.title },
+            )
+            assertEquals("Heatmap", shownView(tab))
+
+            tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.click(viewTileId(CanvasTabKey.HeatmapPage.HEATMAP))
+            val heatmapFile = manager.openFiles.filterIsInstance<CodeHeatmapFile>().single()
+            val source = heatmapFile.source as CodeHeatmapSource.ReviewFiles
+            assertEquals("diff-review", source.key)
+
+            tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.click(viewTileId(CanvasTabKey.HeatmapPage.MATCH))
+            val matchFile = manager.openFiles.filterIsInstance<CodeMatchFile>().single()
+            val matchSource = matchFile.source as CodeMatchSource.ReviewFiles
+            assertEquals("diff-review", matchSource.key)
+        } finally {
+            manager.openFiles.filterIsInstance<CodeHeatmapFile>().forEach(manager::closeFile)
+            manager.openFiles.filterIsInstance<CodeMatchFile>().forEach(manager::closeFile)
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+        assertTrue(manager.openFiles.none { it is CodeHeatmapFile })
+        assertTrue(manager.openFiles.none { it is CodeMatchFile })
     }
 
     private fun file(path: String) = ReviewFile(path, "/project/$path", null, "modified", "-old\n+new\n", "1")

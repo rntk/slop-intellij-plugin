@@ -351,7 +351,8 @@ internal class CodeReviewWorkspace(
             ReviewViewOption(
                 CanvasTabKey.Heatmap,
                 "Heatmap",
-                "Describe what you look for and see which blocks of the files in scope match it",
+                ReviewVocabulary.CODE.heatmapHint,
+                heatmapSubViews(),
             ) { listOf(countStat(state.snapshot.files.size, "file")) },
             ReviewViewOption(
                 CanvasTabKey.Wall,
@@ -400,7 +401,15 @@ internal class CodeReviewWorkspace(
             is CanvasTabKey.CodeWordPage -> openWords(key)
             is CanvasTabKey.MetricPage -> openMetrics(key)
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
-            CanvasTabKey.Heatmap -> openCodeHeatmapFiles(project, "code-review", "Code review", state.snapshot.files)
+            CanvasTabKey.HeatmapPage.HEATMAP -> openCodeHeatmapFiles(project, "code-review", "Code review", state.snapshot.files)
+            CanvasTabKey.HeatmapPage.MATCH ->
+                openCodeMatchFiles(
+                    project,
+                    "code-review",
+                    "Code review",
+                    state.snapshot.files,
+                    "Scoped search: files in the current Code Review scope only, not the whole project.",
+                )
             else -> super.openView(key)
         }
     }

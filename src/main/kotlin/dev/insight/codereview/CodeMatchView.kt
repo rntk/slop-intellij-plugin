@@ -1,0 +1,836 @@
+package dev.insight.codereview
+
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerEvent
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.TextRange
+import com.intellij.platform.ide.progress.withBackgroundProgress
+import com.intellij.platform.util.progress.RawProgressReporter
+import com.intellij.platform.util.progress.reportRawProgress
+import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.JBColor
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.components.JBTextField
+import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
+import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import dev.insight.agent.findSourceFile
+import dev.insight.core.ProjectPaths
+import dev.insight.decisions.DecisionFn
+import dev.insight.decisions.configuredDecisions
+import dev.insight.review.errors.ErrorRankingCache
+import dev.insight.review.errors.normalizeRankQuestion
+import dev.insight.review.ui.CameraKeys
+import dev.insight.review.ui.CodeHeatmapDocumentPanel
+import dev.insight.review.ui.HeatScores
+import dev.insight.review.ui.PillButton
+import dev.insight.review.ui.PillCheckBox
+import dev.insight.review.ui.SourceSyntaxHighlights
+import dev.insight.review.ui.ThresholdSliderPanel
+import dev.insight.review.ui.pillToolbarRow
+import dev.insight.ui.uiCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.BorderLayout
+import java.awt.Dimension
+import java.awt.FlowLayout
+import java.awt.Font
+import java.lang.ref.WeakReference
+import javax.swing.BoxLayout
+import javax.swing.JPanel
+import javax.swing.JPopupMenu
+import javax.swing.JSlider
+import javax.swing.SwingConstants
+import javax.swing.event.DocumentEvent
+
+private val LOG = logger<CodeMatchView>()
+
+private const val DEFAULT_MATCH_THRESHOLD = 50
+
+/**
+ * Code match: lets the reader pick a symbol or code snippet plus an arbitrary query, scores every block in the
+ * current scope with the Decisions API, and shows the results over the source as a heatmap with a histogram rail
+ * ([CodeHeatmapDocumentPanel]). Clearly communicates that the search runs only over the current scope.
+ */
+internal class CodeMatchView(
+    private val project: Project?,
+    private val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
+    private val openAt: (path: String, absolutePath: String, line: Int) -> Unit = { path, absolutePath, line ->
+        if (project != null) {
+            findSourceFile(
+                project,
+                path,
+                absolutePath,
+            )?.let { OpenFileDescriptor(project, it, (line - 1).coerceAtLeast(0), 0).navigate(true) }
+        }
+    },
+    private val captureEditor: (Project, Editor?) -> CodeMatchReference? = ::captureActiveEditorReference,
+) : Disposable {
+    val component = JPanel(BorderLayout())
+
+    private val scope = lazy { uiCoroutineScope(project) }
+    private val syntaxHighlights = SourceSyntaxHighlights(project).also { Disposer.register(this, it) }
+    private val cache = ErrorRankingCache()
+    private var extractJob: Job? = null
+    private var extractRun = 0
+    private var rankJob: Job? = null
+    private var rankRun = 0
+    private var lastTextEditor: WeakReference<Editor>? = null
+
+    private var lastRequest: Triple<List<Triple<String, String, String>>, IntRange?, String?>? = null
+    private var scopeLabel: String? = null
+    private var explicitScopeNotice: String? = null
+    internal var files: List<HeatFile> = emptyList()
+        private set
+    private var placeholder: String? = "Loading code…"
+    private var pickedReference: CodeMatchReference? = null
+    private var updatingReferenceText = false
+    private var activeCacheKey: String? = null
+    private var activeReference: CodeMatchReference? = null
+    private var activeQuery: String? = null
+    private val failures = LinkedHashMap<String, String>()
+    private var progress: Pair<Int, Int>? = null
+    private var notice: String? = null
+    private var currentHit: String? = null
+    private var shown = false
+    private var disposed = false
+    private var orderedBy: List<String> = emptyList()
+
+    private val scopeNoticeLabel =
+        JBLabel(codeMatchScopeNotice(null, 0, null), AllIcons.General.Information, SwingConstants.LEFT).apply {
+            name = "code-match-scope"
+            font = JBFont.small()
+            foreground = UIUtil.getContextHelpForeground()
+        }
+
+    private val referenceLabel =
+        JBLabel("No symbol or snippet picked yet").apply {
+            name = "code-match-reference-label"
+            font = JBFont.small()
+            foreground = UIUtil.getContextHelpForeground()
+        }
+
+    internal val pickSymbolButton: PillButton =
+        PillButton(
+            "Pick symbol…",
+            "code-match-pick-symbol",
+            "Pick a symbol or block from the current scope as the match reference",
+        ) { showSymbolPicker() }.apply { isEnabled = false }
+
+    internal val fromEditorButton =
+        PillButton(
+            "From editor",
+            "code-match-from-editor",
+            "Use the current editor selection or line at caret as the match reference",
+        ) { captureFromEditor() }.apply { isEnabled = project != null }
+
+    internal val clearReferenceButton =
+        PillButton(
+            "Clear",
+            "code-match-clear",
+            "Clear the reference code",
+        ) { setReference(null) }
+
+    internal val referenceCodeArea =
+        JBTextArea(4, 40).apply {
+            name = "code-match-reference-code"
+            font = Font(Font.MONOSPACED, Font.PLAIN, JBFont.small().size)
+            emptyText.text = "Paste or pick a symbol/code snippet to match against the current scope…"
+            lineWrap = false
+            document.addDocumentListener(
+                object : DocumentAdapter() {
+                    override fun textChanged(e: DocumentEvent) {
+                        if (updatingReferenceText) return
+                        if (pickedReference != null && text != pickedReference?.code) {
+                            pickedReference = null
+                        }
+                        updateReferenceSummary()
+                    }
+                },
+            )
+        }
+
+    internal val queryField =
+        JBTextField().apply {
+            name = "code-match-query"
+            emptyText.text = "How should code match? e.g. Uses the same retry pattern, or handles the same error (optional)"
+            toolTipText = "Arbitrary query describing how candidate blocks should match the reference code"
+            addActionListener { matchOrStop() }
+        }
+
+    internal val matchButton =
+        PillButton(
+            "Match",
+            "code-match-run",
+            "Match the reference and query against every block in the current scope",
+            primary = true,
+        ) { matchOrStop() }
+
+    internal val exportButton: PillButton =
+        PillButton(
+            "Export",
+            "code-match-export",
+            "Copy or save the matched blocks at or above the threshold",
+            icon = AllIcons.ToolbarDecorator.Export,
+        ) { exportMenu().show(exportButton, 0, exportButton.height) }.apply { isEnabled = false }
+
+    internal val thresholdSlider =
+        JSlider(0, 100, DEFAULT_MATCH_THRESHOLD).apply {
+            name = "code-match-threshold"
+            toolTipText = "Tint blocks whose probability of matching is at least this value"
+            preferredSize = Dimension(JBUI.scale(170), preferredSize.height)
+            addChangeListener {
+                thresholdLabel.text = "≥ $value%"
+                applyScores()
+            }
+        }
+
+    private val thresholdPanel = ThresholdSliderPanel(thresholdSlider)
+
+    private val thresholdLabel =
+        JBLabel("≥ $DEFAULT_MATCH_THRESHOLD%").apply {
+            font = JBFont.small()
+            preferredSize = Dimension(JBUI.scale(40), preferredSize.height)
+        }
+
+    internal val sortCheckBox =
+        PillCheckBox(
+            "Sort files by score",
+            "code-match-sort",
+            "Show the files with the strongest matches first",
+            selected = true,
+        ).apply {
+            font = JBFont.small()
+            addActionListener {
+                orderedBy = emptyList()
+                render()
+            }
+        }
+
+    private val statusLabel =
+        JBLabel().apply {
+            name = "code-match-status"
+            font = JBFont.small()
+            foreground = UIUtil.getContextHelpForeground()
+            setCopyable(true)
+        }
+
+    private val body = JPanel(BorderLayout())
+
+    /** The source with its match heat and histogram rail. */
+    internal val document =
+        CodeHeatmapDocumentPanel(
+            project,
+            syntaxHighlights,
+            onUseAsReference = { block -> setReference(CodeMatchReference.fromBlock(block)) },
+            openBlock = { block -> openAt(block.filePath, block.absolutePath, block.lines.first) },
+        ).apply {
+            selected = { block ->
+                currentHit = block.key
+                applyScores()
+            }
+        }
+    private val documentPane = document.withScrollbars()
+    private val keys: CameraKeys
+    private val documentControls =
+        JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(2, 8)
+            add(document.controls())
+        }
+
+    init {
+        val referenceHeaderRow =
+            JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(
+                    pillToolbarRow(
+                        listOf(JBLabel("Reference").apply { font = JBFont.small() }),
+                        listOf(pickSymbolButton, fromEditorButton, clearReferenceButton),
+                    ),
+                    BorderLayout.WEST,
+                )
+                add(referenceLabel, BorderLayout.CENTER)
+            }
+        val referenceScroll =
+            JBScrollPane(referenceCodeArea).apply {
+                preferredSize = Dimension(JBUI.scale(400), JBUI.scale(76))
+                minimumSize = Dimension(JBUI.scale(160), JBUI.scale(60))
+            }
+        val referenceSection =
+            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                isOpaque = false
+                add(referenceHeaderRow, BorderLayout.NORTH)
+                add(referenceScroll, BorderLayout.CENTER)
+            }
+        val queryRow =
+            JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(JBLabel(AllIcons.Actions.Find), BorderLayout.WEST)
+                add(queryField, BorderLayout.CENTER)
+                add(matchButton, BorderLayout.EAST)
+            }
+        val controls =
+            JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(
+                    pillToolbarRow(
+                        listOf(JBLabel("Threshold").apply { font = JBFont.small() }, thresholdPanel, thresholdLabel),
+                        listOf(sortCheckBox),
+                        listOf(
+                            PillButton(
+                                "Previous",
+                                "code-match-previous",
+                                "Jump to the previous hit, best first (Shift+N)",
+                                icon = AllIcons.Actions.PreviousOccurence,
+                            ) { jump(-1) },
+                            PillButton(
+                                "Next",
+                                "code-match-next",
+                                "Jump to the next hit, best first (N)",
+                                icon = AllIcons.Actions.NextOccurence,
+                            ) { jump(1) },
+                        ),
+                        listOf(exportButton),
+                    ),
+                    BorderLayout.WEST,
+                )
+                add(statusLabel, BorderLayout.CENTER)
+            }
+        val header =
+            JPanel().apply {
+                layout = BoxLayout(this, BoxLayout.Y_AXIS)
+                border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 10, 6, 8))
+                add(
+                    JPanel(BorderLayout()).apply {
+                        isOpaque = false
+                        border = JBUI.Borders.emptyBottom(4)
+                        add(scopeNoticeLabel, BorderLayout.CENTER)
+                    },
+                )
+                add(
+                    JPanel(BorderLayout()).apply {
+                        isOpaque = false
+                        border = JBUI.Borders.emptyBottom(6)
+                        add(referenceSection, BorderLayout.CENTER)
+                    },
+                )
+                add(
+                    JPanel(BorderLayout()).apply {
+                        isOpaque = false
+                        border = JBUI.Borders.emptyBottom(4)
+                        add(queryRow, BorderLayout.CENTER)
+                    },
+                )
+                add(controls)
+            }
+        component.add(header, BorderLayout.NORTH)
+        component.add(body, BorderLayout.CENTER)
+        keys =
+            CameraKeys(
+                component,
+                listOf(
+                    Triple("code-match-next", listOf("N")) { jump(1) },
+                    Triple("code-match-previous", listOf("shift N")) { jump(-1) },
+                ),
+            ).also { it.target = document }
+        if (project != null) {
+            lastTextEditor = FileEditorManager.getInstance(project).selectedTextEditor?.let(::WeakReference)
+            project.messageBus.connect(this).subscribe(
+                FileEditorManagerListener.FILE_EDITOR_MANAGER,
+                object : FileEditorManagerListener {
+                    override fun selectionChanged(event: FileEditorManagerEvent) {
+                        val editor = (event.newEditor as? TextEditor)?.editor ?: (event.oldEditor as? TextEditor)?.editor
+                        if (editor != null && !editor.isDisposed) {
+                            lastTextEditor = WeakReference(editor)
+                        }
+                    }
+                },
+            )
+        }
+        updateScopeNotice()
+        updateReferenceSummary()
+        render()
+    }
+
+    fun setLoading(message: String) {
+        placeholder = message
+        render()
+    }
+
+    fun setError(message: String) {
+        extractRun++
+        extractJob?.cancel()
+        stopRanking()
+        lastRequest = null
+        files = emptyList()
+        placeholder = message
+        updateScopeNotice()
+        render()
+    }
+
+    /** Shows [files]; cached match scores carry over to unchanged blocks when reference and query match. */
+    fun updateFiles(
+        files: List<CodeFile>,
+        scopeLabel: String? = null,
+        targetLines: IntRange? = null,
+        targetName: String? = null,
+        scopeNotice: String? = null,
+    ) {
+        this.scopeLabel = scopeLabel
+        this.explicitScopeNotice = scopeNotice
+        val request = Triple(files.map { Triple(it.path, it.absolutePath, it.text) }, targetLines, targetName)
+        if (request == lastRequest) {
+            updateScopeNotice()
+            updateStatus()
+            return
+        }
+        lastRequest = request
+        val run = ++extractRun
+        extractJob?.cancel()
+        if (rankJob?.isActive == true) {
+            stopRanking()
+            notice = "Stopped because the files changed. Match again to score the rest."
+        }
+        this.files = emptyList()
+        currentHit = null
+        orderedBy = emptyList()
+        failures.clear()
+        document.reset()
+
+        fun show(extraction: DeepTopicExtraction) {
+            if (rankJob?.isActive == true) stopRanking()
+            extractJob = null
+            this.files = heatFiles(extraction.units, minGapLines = if (targetLines != null) Int.MAX_VALUE else HEAT_MIN_GAP_LINES)
+            placeholder = if (this.files.isEmpty()) "No code to score." else null
+            currentHit = null
+            orderedBy = emptyList()
+            document.reset()
+            updateScopeNotice()
+            render()
+        }
+        if (project == null) {
+            show(
+                DeepTopicExtraction(files.flatMap { deepTopicExtraction(it, null, targetLines, targetName).units }, emptyMap(), emptySet()),
+            )
+            return
+        }
+        placeholder = "Extracting PSI symbols…"
+        updateScopeNotice()
+        render()
+        extractJob =
+            scope.value.launch {
+                try {
+                    val extraction = extractDeepTopicUnits(project, files, targetLines, targetName)
+                    withContext(Dispatchers.EDT) { if (run == extractRun) show(extraction) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Code match PSI extraction failed", e)
+                    withContext(Dispatchers.EDT) {
+                        if (run == extractRun) {
+                            lastRequest = null
+                            extractJob = null
+                            stopRanking()
+                            this@CodeMatchView.files = emptyList()
+                            placeholder = "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}"
+                            updateScopeNotice()
+                            render()
+                        }
+                    }
+                }
+            }
+    }
+
+    fun setReference(reference: CodeMatchReference?) {
+        pickedReference = reference
+        updatingReferenceText = true
+        try {
+            referenceCodeArea.text = reference?.code.orEmpty()
+            referenceCodeArea.caretPosition = 0
+        } finally {
+            updatingReferenceText = false
+        }
+        updateReferenceSummary()
+    }
+
+    internal fun currentReference(): CodeMatchReference? {
+        val text = referenceCodeArea.text
+        if (text.isBlank()) return null
+        val picked = pickedReference
+        return if (picked != null && picked.code == text) {
+            picked
+        } else {
+            CodeMatchReference(code = text)
+        }
+    }
+
+    fun stop() {
+        if (extractJob?.isActive == true) {
+            extractRun++
+            extractJob?.cancel()
+            lastRequest = null
+        }
+        if (rankJob?.isActive == true) {
+            stopRanking()
+            notice = "Stopped. Match again to score the rest."
+            updateStatus()
+        }
+    }
+
+    internal fun isRunning() = rankJob?.isActive == true
+
+    private fun showSymbolPicker() {
+        val blocks =
+            files
+                .flatMap { it.blocks }
+                .sortedWith(compareBy<HeatBlock> { it.kind == null }.thenBy { it.filePath }.thenBy { it.lines.first })
+        if (blocks.isEmpty()) {
+            notice = "No symbols or blocks loaded in the current scope."
+            updateStatus()
+            return
+        }
+        JBPopupFactory
+            .getInstance()
+            .createPopupChooserBuilder(blocks)
+            .setTitle("Pick symbol or block from current scope")
+            .setRenderer(
+                listCellRenderer<HeatBlock> {
+                    val loc =
+                        if (value.lines.first == value.lines.last) {
+                            "${value.filePath}:${value.lines.first}"
+                        } else {
+                            "${value.filePath}:${value.lines.first}-${value.lines.last}"
+                        }
+                    val kindPrefix = value.kind?.let { "${it.unit} · " }.orEmpty()
+                    text("${value.name} ($kindPrefix$loc)")
+                },
+            ).setNamerForFiltering { "${it.name} ${it.filePath}" }
+            .setItemChosenCallback { setReference(CodeMatchReference.fromBlock(it)) }
+            .createPopup()
+            .showUnderneathOf(pickSymbolButton)
+    }
+
+    private fun captureFromEditor() {
+        val proj = project ?: return
+        val captured = captureEditor(proj, lastTextEditor?.get())
+        if (captured == null) {
+            notice = "Open a text editor or select some code first."
+            updateStatus()
+            return
+        }
+        notice = null
+        setReference(captured)
+    }
+
+    private fun matchOrStop() {
+        if (isRunning()) {
+            stopRanking()
+            notice = "Stopped. Match again to score the rest."
+            updateStatus()
+            return
+        }
+        match(queryField.text)
+    }
+
+    /** Scores every block in scope against the current reference and [query]. */
+    internal fun match(query: String = queryField.text) {
+        if (extractJob?.isActive == true) {
+            notice = "Still loading files in scope…"
+            updateStatus()
+            return
+        }
+        val ref = currentReference()
+        if (ref == null) {
+            notice = "Pick a symbol or paste reference code first."
+            updateStatus()
+            return
+        }
+        val normalizedQuery = normalizeRankQuestion(query)
+        val effectiveQuery = effectiveMatchQuery(normalizedQuery)
+        val cacheKey = codeMatchCacheKey(ref, normalizedQuery)
+        stopRanking()
+        if (cacheKey != activeCacheKey) {
+            currentHit = null
+            orderedBy = emptyList()
+        }
+        activeCacheKey = cacheKey
+        activeReference = ref
+        activeQuery = effectiveQuery
+        failures.clear()
+        notice = null
+        if (queryField.text != normalizedQuery) queryField.text = normalizedQuery
+        val known = cache.scores(cacheKey)
+        val pending = files.flatMap { it.blocks }.distinctBy { it.id }.filter { it.id !in known }
+        if (pending.isEmpty()) {
+            render()
+            return
+        }
+        val run = ++rankRun
+
+        fun current() = run == rankRun
+        progress = 0 to pending.size
+        render()
+        rankJob =
+            scope.value.launch {
+                suspend fun score(reporter: RawProgressReporter?) {
+                    val decide = decisions()
+                    if (decide == null) {
+                        if (current()) notice = "The Decisions API is not configured. Set it up in Insight Chat settings."
+                        return
+                    }
+                    var done = 0
+                    CodeMatchRanker(decide).rank(ref, normalizedQuery, pending) { result ->
+                        currentCoroutineContext().ensureActive()
+                        withContext(Dispatchers.EDT) {
+                            cache.record(cacheKey, result.scores)
+                            if (!current()) return@withContext
+                            failures.putAll(result.failures)
+                            done += result.scores.size + result.failures.size
+                            reporter?.fraction(done.toDouble() / pending.size)
+                            reporter?.text("$done of ${pending.size} blocks scored")
+                            progress = done to pending.size
+                            applyScores()
+                        }
+                    }
+                }
+                try {
+                    if (project == null) {
+                        score(null)
+                    } else {
+                        withBackgroundProgress(
+                            project,
+                            "Matching code against reference",
+                            cancellable = true,
+                        ) { reportRawProgress { score(it) } }
+                    }
+                } catch (e: CancellationException) {
+                    withContext(NonCancellableEdt) { if (current()) notice = "Stopped. Match again to score the rest." }
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Code match scoring failed", e)
+                    withContext(Dispatchers.EDT) { if (current()) notice = "Scoring failed: ${e.message ?: e.javaClass.simpleName}" }
+                } finally {
+                    withContext(NonCancellableEdt) {
+                        if (current()) {
+                            rankJob = null
+                            progress = null
+                            render()
+                        }
+                    }
+                }
+            }
+        updateStatus()
+    }
+
+    private fun stopRanking() {
+        rankRun++
+        rankJob?.cancel()
+        rankJob = null
+        progress = null
+    }
+
+    private fun scores(): Map<String, Double> = activeCacheKey?.let(cache::scores).orEmpty()
+
+    private fun threshold() = thresholdSlider.value / 100.0
+
+    private fun heat() = HeatScores(scores(), failures.toMap(), threshold(), currentHit)
+
+    private fun updateThresholdHistogram(scores: Map<String, Double>) {
+        thresholdPanel.setScores(
+            if (shown) {
+                files.flatMap { it.blocks }.distinctBy { it.id }.mapNotNull { scores[it.id] }
+            } else {
+                emptyList()
+            },
+        )
+    }
+
+    private fun applyScores() {
+        val scores = scores()
+        updateThresholdHistogram(scores)
+        if (shown) document.applyScores(heat())
+        updateStatus()
+    }
+
+    internal fun jump(step: Int) {
+        val hits = heatHits(files, scores(), threshold())
+        if (hits.isEmpty()) {
+            notice = if (activeCacheKey == null) "Run Match first." else "No block reaches ${thresholdSlider.value}%."
+            updateStatus()
+            return
+        }
+        notice = null
+        val index = hits.indexOfFirst { it.key == currentHit }
+        val next = hits[if (index < 0) (if (step > 0) 0 else hits.lastIndex) else Math.floorMod(index + step, hits.size)]
+        document.focus(next)
+    }
+
+    internal fun currentExport(): Pair<List<HeatExportEntry>, HeatExportContext>? {
+        if (activeCacheKey == null) return null
+        val query = activeQuery ?: return null
+        val ref = activeReference
+        val entries = heatExportEntries(files, scores(), threshold())
+        return entries to
+            HeatExportContext(
+                query = query,
+                thresholdPercent = thresholdSlider.value,
+                totalBlocks = files.sumOf { it.blocks.size },
+                scopeLabel = scopeLabel,
+                title = "Code match",
+                referenceLabel = ref?.displaySummary(),
+            )
+    }
+
+    internal fun exportMenu(): JPopupMenu =
+        JPopupMenu().apply {
+            populateHeatmapExportMenu(
+                menu = this,
+                project = project,
+                scope = { scope.value },
+                isDisposed = { disposed },
+                exportProvider = {
+                    currentExport()
+                        ?: (emptyList<HeatExportEntry>() to HeatExportContext("", thresholdSlider.value, 0, title = "Code match"))
+                },
+            )
+        }
+
+    private fun updateScopeNotice() {
+        scopeNoticeLabel.text = codeMatchScopeNotice(scopeLabel, files.size, explicitScopeNotice)
+    }
+
+    private fun updateReferenceSummary() {
+        val ref = currentReference()
+        referenceLabel.text = ref?.displaySummary() ?: "No symbol or snippet picked yet"
+        clearReferenceButton.isEnabled = ref != null
+    }
+
+    private fun updateStatus() {
+        val extracting = extractJob?.isActive == true
+        matchButton.text = if (isRunning()) "Stop" else "Match"
+        val hasBlocks = !extracting && files.any { it.blocks.isNotEmpty() }
+        matchButton.isEnabled = isRunning() || hasBlocks
+        pickSymbolButton.isEnabled = hasBlocks
+        val parts = mutableListOf<String>()
+        scopeLabel?.takeIf { it.isNotBlank() }?.let { parts += it }
+        val total = files.sumOf { it.blocks.size }
+        progress?.let { (done, all) -> parts += "Scoring $done / $all…" }
+        val scores = scores()
+        val threshold = threshold()
+        val hits =
+            if (activeCacheKey != null && total > 0) {
+                files.sumOf { file -> file.blocks.count { (scores[it.id] ?: -1.0) >= threshold } }
+            } else {
+                0
+            }
+        exportButton.isEnabled = !extracting && hits > 0
+        if (activeCacheKey != null && total > 0) {
+            parts += "$hits of $total blocks ≥ ${thresholdSlider.value}%"
+            currentHit
+                ?.let { key -> heatHits(files, scores, threshold).indexOfFirst { it.key == key }.takeIf { it >= 0 } }
+                ?.let { parts += "hit ${it + 1}" }
+        } else if (total > 0) {
+            parts += "$total blocks"
+        }
+        if (failures.isNotEmpty()) parts += "${failures.size} failed (${failures.values.last().take(120)}); match again to retry"
+        notice?.let { parts += it }
+        statusLabel.text = parts.joinToString(" · ")
+    }
+
+    private fun render() {
+        body.removeAll()
+        val message = placeholder
+        shown = message == null && files.isNotEmpty()
+        val scores = scores()
+        if (!shown) {
+            body.add(
+                JBLabel(message ?: "No code to score.", SwingConstants.CENTER).apply {
+                    foreground = UIUtil.getContextHelpForeground()
+                },
+                BorderLayout.CENTER,
+            )
+        } else {
+            val ordered =
+                if (!sortCheckBox.isSelected) {
+                    files
+                } else if (orderedBy.isNotEmpty() && rankJob?.isActive == true) {
+                    files.sortedBy { orderedBy.indexOf(it.absolutePath) }
+                } else {
+                    heatFileOrder(files, scores).also { list -> orderedBy = list.map { it.absolutePath } }
+                }
+            if (ordered != document.files) document.setFiles(ordered)
+            document.applyScores(heat())
+            body.add(documentPane, BorderLayout.CENTER)
+            body.add(documentControls, BorderLayout.NORTH)
+        }
+        updateThresholdHistogram(scores)
+        updateStatus()
+        body.revalidate()
+        body.repaint()
+    }
+
+    override fun dispose() {
+        disposed = true
+        extractRun++
+        extractJob?.cancel()
+        stopRanking()
+        if (scope.isInitialized()) scope.value.cancel()
+        document.dispose()
+        keys.dispose()
+    }
+}
+
+/** Captures the current selection or caret line from the active, most recently active, or first open text editor. */
+internal fun captureActiveEditorReference(
+    project: Project,
+    preferredEditor: Editor? = null,
+): CodeMatchReference? {
+    val manager = FileEditorManager.getInstance(project)
+    val editor =
+        manager.selectedTextEditor
+            ?: preferredEditor?.takeIf { !it.isDisposed && manager.allEditors.any { fe -> (fe as? TextEditor)?.editor === it } }
+            ?: manager.allEditors.filterIsInstance<TextEditor>().firstOrNull()?.editor
+            ?: return null
+    val document = editor.document
+    val virtualFile = FileDocumentManager.getInstance().getFile(document)
+    val filePath = virtualFile?.let { ProjectPaths.relative(project, it.path) }
+    val selection = editor.selectionModel
+    if (selection.hasSelection()) {
+        val selected = selection.selectedText?.takeIf { it.isNotBlank() } ?: return null
+        val startLine = document.getLineNumber(selection.selectionStart) + 1
+        val endOffset = (selection.selectionEnd - 1).coerceAtLeast(selection.selectionStart)
+        val endLine = document.getLineNumber(endOffset) + 1
+        return CodeMatchReference(code = selected, label = "Selection", filePath = filePath, lines = startLine..endLine)
+    }
+    if (document.textLength == 0) return null
+    val lineIndex = document.getLineNumber(editor.caretModel.offset.coerceIn(0, document.textLength))
+    val start = document.getLineStartOffset(lineIndex)
+    val end = document.getLineEndOffset(lineIndex)
+    val lineText = document.getText(TextRange(start, end)).takeIf { it.isNotBlank() } ?: return null
+    val lineNumber = lineIndex + 1
+    return CodeMatchReference(code = lineText, label = "Line $lineNumber", filePath = filePath, lines = lineNumber..lineNumber)
+}
+
+/** EDT that still runs after cancellation, for the state a stopped run must reset. */
+private val NonCancellableEdt = kotlinx.coroutines.NonCancellable + Dispatchers.EDT
