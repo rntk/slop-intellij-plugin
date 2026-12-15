@@ -56,6 +56,14 @@ internal sealed interface CanvasTabKey {
 
     data object Words : CanvasTabKey
 
+    /** The Code Review Words subviews; the Words hub tile opens a screen with one tile per page. */
+    enum class CodeWordPage(
+        val label: String,
+    ) : CanvasTabKey {
+        WORDS("Words"),
+        CONSTRUCTS("Constructs"),
+    }
+
     sealed interface DiffWordPage : CanvasTabKey
 
     data object WordChanges : DiffWordPage

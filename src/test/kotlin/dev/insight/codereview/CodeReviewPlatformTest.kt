@@ -526,8 +526,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "fun alpha() = alpha\n")))
             tab.openWords()
-            assertEquals(dev.insight.review.CanvasTabKey.Words, tab.canvas.selectedKey)
-            assertEquals("Words", tab.canvas.pageTitle(dev.insight.review.CanvasTabKey.Words))
+            assertEquals(CanvasTabKey.CodeWordPage.WORDS, tab.canvas.selectedKey)
+            assertEquals("Words", tab.canvas.pageTitle(CanvasTabKey.CodeWordPage.WORDS))
 
             fun cloudWords() =
                 descendants(tab.canvas)
@@ -541,8 +541,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("2 distinct words", tileStats(tab, "view-words").first())
             assertEquals(setOf("fun", "alpha"), cloudWords())
             descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
-            assertFalse(tab.state.isShown(CanvasTabKey.Words))
-            assertFalse(dev.insight.review.CanvasTabKey.Words in tab.canvas.pageKeys)
+            assertFalse(tab.state.isShown(CanvasTabKey.CodeWordPage.WORDS))
+            assertFalse(CanvasTabKey.CodeWordPage.WORDS in tab.canvas.pageKeys)
         } finally {
             Disposer.dispose(tab)
         }
@@ -590,18 +590,53 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun testWordsTileOpensCategoryWithWordsAndConstructsTabs() {
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            tab.update(codeSnapshot(codeFile("src/a.kt", "fun alpha() {\n    if (true) return\n}\n")))
+            chooseView(tab, "Words")
+            val category = tab.categoryScreen(CanvasTabKey.Words)
+            assertTrue(manager.isFileOpen(category.file))
+            assertTrue(tab.state.visibleCodeWordPages.isEmpty())
+            assertEquals(listOf("Words", "Constructs"), category.tileGrid.tiles.map { it.title })
+
+            category.tileGrid.click(viewTileId(CanvasTabKey.CodeWordPage.CONSTRUCTS))
+            assertEquals(CanvasTabKey.CodeWordPage.CONSTRUCTS, tab.canvas.selectedKey)
+            assertEquals(setOf(CanvasTabKey.CodeWordPage.CONSTRUCTS), tab.state.visibleCodeWordPages)
+            val file = manager.openFiles.single { it.name == "Code Review: Constructs" }
+            val editor = manager.getEditors(file).single()
+            PlatformTestUtil.waitWithEventsDispatching("The constructs should be counted", {
+                descendants(editor.component).filterIsInstance<CodeWordCloud>().isNotEmpty()
+            }, 20)
+            assertTrue(descendants(editor.component).none { it.name == "words-view" })
+
+            category.tileGrid.click(viewTileId(CanvasTabKey.CodeWordPage.WORDS))
+            assertEquals(setOf(CanvasTabKey.CodeWordPage.WORDS, CanvasTabKey.CodeWordPage.CONSTRUCTS), tab.state.visibleCodeWordPages)
+            val wordsFile = manager.openFiles.single { it.name == "Code Review: Words" && it !== category.file }
+            PlatformTestUtil.waitWithEventsDispatching("The words should be counted", {
+                descendants(manager.getEditors(wordsFile).single().component).filterIsInstance<CodeWordCloud>().isNotEmpty()
+            }, 20)
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
     fun `test an initial construct count failure is shown in the header and body`() {
         val cards = CodeCanvasCards(open = {})
         try {
             val scope = WordScope("", true, 1, CodeReviewWorkspace.ALL_FILES)
             cards.words =
-                CodeWordsPage(
-                    scope = scope,
-                    scopes = listOf(scope),
-                    view = CodeWordView.CONSTRUCTS,
-                    count = CodeWordCountState.Failed("Test error"),
+                mapOf(
+                    CanvasTabKey.CodeWordPage.CONSTRUCTS to
+                        CodeWordsPage(
+                            scope = scope,
+                            scopes = listOf(scope),
+                            view = CodeWordView.CONSTRUCTS,
+                            count = CodeWordCountState.Failed("Test error"),
+                        ),
                 )
-            val card = cards.leadingCards().getValue(dev.insight.review.CanvasTabKey.Words)
+            val card = cards.leadingCards().getValue(CanvasTabKey.CodeWordPage.CONSTRUCTS)
             val labels = descendants(card).filterIsInstance<JLabel>().mapNotNull { it.text }
             assertTrue(labels.contains("Constructs · Count failed"))
             assertTrue(labels.contains("Could not count constructs: Test error"))

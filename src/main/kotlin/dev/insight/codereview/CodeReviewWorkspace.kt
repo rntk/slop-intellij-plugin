@@ -88,6 +88,7 @@ import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.ReviewChatScope
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTileStat
+import dev.insight.review.ui.ReviewViewCategory
 import dev.insight.review.ui.ReviewViewOption
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
@@ -187,12 +188,11 @@ internal class CodeReviewWorkspace(
     private val codeCards =
         CodeCanvasCards(
             open = { path -> openFile(path, null) },
-            removeWords = {
-                state.hide(CanvasTabKey.Words)
+            removeWords = { key ->
+                state.hide(key)
                 renderCanvas()
             },
             chooseWordScope = ::chooseWordScope,
-            chooseWordView = ::chooseWordView,
             openWallFile = { path, line -> openFile(path, line) },
             showAllFiles = { openCodeWall(state.snapshot.files, ALL_FILES) },
             wallChats = wallChats,
@@ -218,8 +218,7 @@ internal class CodeReviewWorkspace(
                 ),
         )
     private val wordsModel = CodeWordsModel(ALL_FILES)
-    private var wordsJob: Job? = null
-    private var wordView = CodeWordView.WORDS
+    private val wordsJobs = mutableMapOf<CodeWordView, Job>()
     private var semanticJob: Job? = null
     private var semanticCounting: List<CodeFile>? = null
     private var trendJob: Job? = null
@@ -374,7 +373,7 @@ internal class CodeReviewWorkspace(
             ReviewViewOption(
                 CanvasTabKey.Words,
                 "Words",
-                "Chart the most frequent words of the source in scope: larger words occur more often",
+                "Chart the most frequent words or source constructs in scope: larger ones occur more often",
             ) {
                 // Only a count that matches the current files and scope; counting is left to the Words page.
                 wordsModel
@@ -406,9 +405,19 @@ internal class CodeReviewWorkspace(
         return listOfNotNull(countStat(snapshot.files.size, "file"), skipped.takeIf { it > 0 }?.let { countStat(it, "skipped", "skipped") })
     }
 
+    override fun viewCategories(): List<ReviewViewCategory> =
+        super.viewCategories() + listOf(
+            ReviewViewCategory(
+                key = CanvasTabKey.Words,
+                title = "Words",
+                hint = "Chart the most frequent words or source constructs in scope",
+                subViews = CodeWordView.entries.map { view -> ReviewViewOption(view.page, view.label, view.hint) },
+            ),
+        )
+
     override fun openView(key: CanvasTabKey) {
         when (key) {
-            CanvasTabKey.Words -> openWords()
+            is CanvasTabKey.CodeWordPage -> openWords(key)
             is CanvasTabKey.MetricPage -> openMetrics(key)
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
             CanvasTabKey.Heatmap -> openCodeHeatmapFiles(project, "code-review", "Code review", state.snapshot.files)
@@ -675,7 +684,7 @@ internal class CodeReviewWorkspace(
             wallChats.stop()
             sourcePoints.clear()
         }
-        if (state.isShown(CanvasTabKey.Words)) countWords()
+        countWords()
         countSemantic()
         // The viewed file closes when it leaves the scope; an edit to it, or to code it reaches, is followed again.
         if (fileViewPath != null && fileViewPath !in state.snapshot.byPath) {
@@ -739,11 +748,11 @@ internal class CodeReviewWorkspace(
         }
 
     /** Counted from the snapshot by code, so the cloud needs no chat turn. */
-    fun openWords() {
-        state.show(CanvasTabKey.Words)
+    fun openWords(key: CanvasTabKey.CodeWordPage = CanvasTabKey.CodeWordPage.WORDS) {
+        state.show(key)
         countWords()
         renderCanvas()
-        showCanvas { canvas.focusWords() }
+        showCanvas { canvas.focusWords(key) }
     }
 
     /** Counted from the current snapshot by code, so the metrics card needs no chat turn. */
@@ -871,17 +880,24 @@ internal class CodeReviewWorkspace(
     }
 
     /**
-     * Counts the words of the selected scope in the current files in the background, unless they are already counted or being
-     * counted. A scope whose files are gone falls back to every file.
+     * Counts the selected scope for each Words subview on the canvas, unless it is already counted or being counted. A scope
+     * whose files are gone falls back to every file.
      */
     private fun countWords() {
         val files = state.snapshot.files
         wordsModel.updateFiles(files)
-        val previous = wordsModel.pending
-        val request = wordsModel.begin(files, wordsModel.scope, wordView)
-        if (previous !== wordsModel.pending) wordsJob?.cancel()
+        state.visibleCodeWordPages.forEach { countWords(files, it.toWordView()) }
+    }
+
+    private fun countWords(
+        files: List<CodeFile>,
+        view: CodeWordView,
+    ) {
+        val previous = wordsModel.pending(view)
+        val request = wordsModel.begin(files, wordsModel.scope, view)
+        if (previous !== wordsModel.pending(view)) wordsJobs.remove(view)?.cancel()
         if (request == null) return
-        wordsJob =
+        wordsJobs[view] =
             scope.launch {
                 try {
                     val words =
@@ -905,16 +921,8 @@ internal class CodeReviewWorkspace(
                 } finally {
                     wordsModel.abandon(request)
                 }
-                if (state.isShown(CanvasTabKey.Words)) renderCanvas()
+                if (view.page in state.visibleCodeWordPages) renderCanvas()
             }
-    }
-
-    /** Switches the Words page between the words and the constructs of the scope. */
-    internal fun chooseWordView(view: CodeWordView) {
-        if (view == wordView) return
-        wordView = view
-        countWords()
-        renderCanvas()
     }
 
     /** A pipeline run starts holding snapshot updates (EDT). */
@@ -1118,7 +1126,10 @@ internal class CodeReviewWorkspace(
     override fun renderCanvas() {
         val snapshot = summarySnapshot()
         codeCards.words =
-            if (state.isShown(CanvasTabKey.Words)) CodeWordsPage(wordsModel.count, wordsModel.scope, wordsModel.scopes, wordView) else null
+            state.visibleCodeWordPages.associateWith { page ->
+                val view = page.toWordView()
+                CodeWordsPage(wordsModel.count(view), wordsModel.scope, wordsModel.scopes, view)
+            }
         codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
         codeCards.deepTopicsPages = state.visibleDeepTopicsPages
         codeCards.deepTopicsFiles = state.snapshot.files
@@ -1285,7 +1296,7 @@ internal class CodeReviewWorkspace(
     override fun clearSnapshot() = state.update(CodeSnapshot.empty())
 
     override fun dispose() {
-        wordsJob?.cancel()
+        wordsJobs.values.forEach { it.cancel() }
         semanticJob?.cancel()
         trendJob?.cancel()
         holding = false

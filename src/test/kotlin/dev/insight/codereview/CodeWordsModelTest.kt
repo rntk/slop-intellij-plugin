@@ -21,22 +21,22 @@ class CodeWordsModelTest {
     fun `reuses all files counts independently for each view`() {
         val model = CodeWordsModel()
         val allWords = requireNotNull(model.begin(files, all, CodeWordView.WORDS))
-        assertTrue(model.count is CodeWordCountState.Counting)
+        assertTrue(model.count(CodeWordView.WORDS) is CodeWordCountState.Counting)
         assertNull(model.begin(files, all, CodeWordView.WORDS))
         model.complete(allWords, words)
 
         val allConstructs = requireNotNull(model.begin(files, all, CodeWordView.CONSTRUCTS))
         model.complete(allConstructs, constructs)
         assertNull(model.begin(files, all, CodeWordView.WORDS))
-        assertEquals(words, (model.count as CodeWordCountState.Ready).words)
+        assertEquals(words, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
 
         val scopedWords = requireNotNull(model.begin(files, src, CodeWordView.WORDS))
-        assertEquals(CodeWordCountState.Refreshing(words), model.count)
+        assertEquals(CodeWordCountState.Refreshing(words), model.count(CodeWordView.WORDS))
         model.complete(scopedWords, constructs)
         assertNull(model.begin(files, all, CodeWordView.WORDS))
-        assertEquals(words, (model.count as CodeWordCountState.Ready).words)
+        assertEquals(words, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
         assertNull(model.begin(files, all, CodeWordView.CONSTRUCTS))
-        assertEquals(constructs, (model.count as CodeWordCountState.Ready).words)
+        assertEquals(constructs, (model.count(CodeWordView.CONSTRUCTS) as CodeWordCountState.Ready).words)
     }
 
     @Test
@@ -46,9 +46,9 @@ class CodeWordsModelTest {
         val currentScope = requireNotNull(model.begin(files, src, CodeWordView.WORDS))
         model.complete(oldScope, words)
         model.fail(oldScope, "stale failure")
-        assertTrue(model.count is CodeWordCountState.Counting)
+        assertTrue(model.count(CodeWordView.WORDS) is CodeWordCountState.Counting)
         model.complete(currentScope, constructs)
-        assertEquals(constructs, (model.count as CodeWordCountState.Ready).words)
+        assertEquals(constructs, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
 
         val equalSnapshot = files.toList()
         assertEquals(files, equalSnapshot)
@@ -56,9 +56,25 @@ class CodeWordsModelTest {
         val currentSnapshot = requireNotNull(model.begin(equalSnapshot, src, CodeWordView.WORDS))
         model.complete(currentScope, words)
         model.fail(currentScope, "stale snapshot")
-        assertEquals(CodeWordCountState.Refreshing(constructs), model.count)
+        assertEquals(CodeWordCountState.Refreshing(constructs), model.count(CodeWordView.WORDS))
         model.complete(currentSnapshot, constructs)
-        assertEquals(constructs, (model.count as CodeWordCountState.Ready).words)
+        assertEquals(constructs, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
+    }
+
+    @Test
+    fun `counts each view on its own while sharing the scope`() {
+        val model = CodeWordsModel()
+        val wordsRequest = requireNotNull(model.begin(files, all, CodeWordView.WORDS))
+        val constructsRequest = requireNotNull(model.begin(files, all, CodeWordView.CONSTRUCTS))
+        assertTrue(model.pending(CodeWordView.WORDS) === wordsRequest)
+        assertTrue(model.pending(CodeWordView.CONSTRUCTS) === constructsRequest)
+
+        model.complete(constructsRequest, constructs)
+        assertTrue(model.count(CodeWordView.WORDS) is CodeWordCountState.Counting)
+        assertEquals(constructs, (model.count(CodeWordView.CONSTRUCTS) as CodeWordCountState.Ready).words)
+        assertTrue(model.pending(CodeWordView.WORDS) === wordsRequest)
+        model.complete(wordsRequest, words)
+        assertEquals(words, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
     }
 
     @Test
@@ -91,7 +107,7 @@ class CodeWordsModelTest {
         val second = requireNotNull(model.begin(files, src, CodeWordView.WORDS))
         model.complete(second, constructs)
         model.complete(first, words)
-        assertEquals(constructs, (model.count as CodeWordCountState.Ready).words)
+        assertEquals(constructs, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
         assertNull("the stale result was not cached for all files", model.countedWords(files, all))
         assertNotNull(model.begin(files, all, CodeWordView.WORDS))
     }
@@ -101,7 +117,7 @@ class CodeWordsModelTest {
         val model = CodeWordsModel()
         val failed = requireNotNull(model.begin(files, all, CodeWordView.WORDS))
         model.fail(failed, "count failed")
-        assertEquals("count failed", (model.count as CodeWordCountState.Failed).message)
+        assertEquals("count failed", (model.count(CodeWordView.WORDS) as CodeWordCountState.Failed).message)
 
         val abandoned = requireNotNull(model.begin(files, all, CodeWordView.WORDS))
         model.abandon(abandoned)
@@ -109,6 +125,6 @@ class CodeWordsModelTest {
         model.complete(abandoned, constructs)
         model.fail(failed, "old failure")
         model.complete(retry, words)
-        assertEquals(words, (model.count as CodeWordCountState.Ready).words)
+        assertEquals(words, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
     }
 }

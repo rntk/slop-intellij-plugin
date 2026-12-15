@@ -33,7 +33,6 @@ import dev.insight.review.ui.SnapshotCanvasCards
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryDiffView
 import dev.insight.review.ui.pillToolbarRow
-import dev.insight.review.ui.viewSelector
 import dev.insight.review.wall.WallChats
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.zoomScaled
@@ -70,11 +69,9 @@ internal data class CodeMetricCardActions(
  */
 internal class CodeCanvasCards(
     private val open: (String) -> Unit,
-    private val removeWords: () -> Unit = {},
+    private val removeWords: (CanvasTabKey.CodeWordPage) -> Unit = {},
     /** Counts the words of one file or directory of the scope. */
     private val chooseWordScope: (WordScope) -> Unit = {},
-    /** Switches the Words page between the words and the constructs of the scope. */
-    private val chooseWordView: (CodeWordView) -> Unit = {},
     /** Opens a wall block's file in the editor, at the double-clicked line when there is one. */
     private val openWallFile: (path: String, line: Int?) -> Unit = { _, _ -> },
     /** Shows every file of the scope on the wall. */
@@ -95,9 +92,8 @@ internal class CodeCanvasCards(
 
     internal constructor(
         open: (String) -> Unit,
-        removeWords: () -> Unit,
+        removeWords: (CanvasTabKey.CodeWordPage) -> Unit,
         chooseWordScope: (WordScope) -> Unit,
-        chooseWordView: (CodeWordView) -> Unit,
         openWallFile: (path: String, line: Int?) -> Unit,
         showAllFiles: () -> Unit,
         wallChats: WallChats?,
@@ -114,7 +110,6 @@ internal class CodeCanvasCards(
         open,
         removeWords,
         chooseWordScope,
-        chooseWordView,
         openWallFile,
         showAllFiles,
         wallChats,
@@ -130,7 +125,7 @@ internal class CodeCanvasCards(
         this.openDeepTopicsNode = openDeepTopicsNode
     }
 
-    var words: CodeWordsPage? = null
+    var words: Map<CanvasTabKey.CodeWordPage, CodeWordsPage> = emptyMap()
 
     var deepTopicsFiles: List<CodeFile> = emptyList()
     var deepTopicsPages: Set<CanvasTabKey.DeepTopicsPage> = emptySet()
@@ -196,8 +191,8 @@ internal class CodeCanvasCards(
         openOnWall = { files, title -> wallLinks?.openOnWall?.invoke(files, title) },
     )
 
-    /** Placing the words is slow, so the cloud is kept across rebuilds while its counts are the same. */
-    private var cloud: CodeWordCloud? = null
+    /** Placing the words is slow, so each page keeps its cloud across rebuilds while its counts are the same. */
+    private val clouds = mutableMapOf<CanvasTabKey.CodeWordPage, CodeWordCloud>()
 
     override fun attach(refresh: (CanvasTabKey) -> Unit) {
         this.refresh = refresh
@@ -214,15 +209,14 @@ internal class CodeCanvasCards(
     override fun syncReviewed() = Unit
 
     override fun update() {
-        if (cloud?.words !== words?.count?.words) cloud = null
+        clouds.entries.removeAll { (page, cloud) -> cloud.words !== words[page]?.count?.words }
         if (deepTopicsView.isInitialized()) deepTopicsView.value.retainPages(deepTopicsPages)
     }
 
     override fun leadingCards(): Map<CanvasTabKey, JPanel> =
         listOfNotNull(
             wall?.let { CanvasTabKey.Wall to wallCard(it) },
-            words?.let { CanvasTabKey.Words to wordsCard(it) },
-        ).toMap() + semantic?.let { result -> metricPages.associateWith { metricsCard.card(it, result, metricTrend) } }.orEmpty() +
+        ).toMap() + words.mapValues { (page, content) -> wordsCard(page, content) } + semantic?.let { result -> metricPages.associateWith { metricsCard.card(it, result, metricTrend) } }.orEmpty() +
             deepTopicsPages.associateWith(::deepTopicsCard)
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> = emptyMap()
@@ -233,7 +227,7 @@ internal class CodeCanvasCards(
     ): JPanel? =
         when (key) {
             is CanvasTabKey.DeepTopicsPage -> key.takeIf { it in deepTopicsPages }?.let(::deepTopicsCard)
-            CanvasTabKey.Words -> words?.let(::wordsCard)
+            is CanvasTabKey.CodeWordPage -> words[key]?.let { wordsCard(key, it) }
             is CanvasTabKey.MetricPage -> semantic?.takeIf { key in metricPages }?.let { metricsCard.card(key, it, metricTrend) }
             CanvasTabKey.Wall -> wall?.let(::wallCard)
             else -> null
@@ -241,7 +235,7 @@ internal class CodeCanvasCards(
 
     override fun title(key: CanvasTabKey): String? =
         when (key) {
-            CanvasTabKey.Words -> "Words"
+            is CanvasTabKey.CodeWordPage -> key.label
             CanvasTabKey.Wall -> ReviewVocabulary.CODE.wallName
             else -> null
         }
@@ -272,7 +266,10 @@ internal class CodeCanvasCards(
     }
 
     /** The most frequent words of the source in scope; a word opens its file, or a list of its files. */
-    private fun wordsCard(page: CodeWordsPage): JPanel {
+    private fun wordsCard(
+        key: CanvasTabKey.CodeWordPage,
+        page: CodeWordsPage,
+    ): JPanel {
         val width = scaled(WORDS_WIDTH)
         val count = page.count
         val words = count.words
@@ -311,21 +308,9 @@ internal class CodeCanvasCards(
                     pillToolbarRow(
                         listOf(wordScopeButton(page)),
                         listOf(
-                            viewSelector(
-                                "words-view",
-                                CodeWordView.entries,
-                                page.view,
-                                0,
-                                scaledFont(JBFont.small()),
-                                CodeWordView::label,
-                                CodeWordView::hint,
-                                chooseWordView,
-                            ),
-                        ),
-                        listOf(
                             InplaceButton(
-                                IconButton("Remove words", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { removeWords() }
+                                IconButton("Remove ${page.view.label}", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
+                            ) { removeWords(key) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         ),
                     ),
@@ -344,13 +329,13 @@ internal class CodeCanvasCards(
                         words == null -> status("Counting…")
                         words.words.isEmpty() -> status("No $item in the files in scope.")
                         else ->
-                            cloud?.takeIf { it.words === words }
+                            clouds[key]?.takeIf { it.words === words }
                                 ?: CodeWordCloud(
                                     words,
                                     width - scaled(2 * PADDING + 4),
                                     scaled(WORDS_HEIGHT),
                                     ::openWord,
-                                ).also { cloud = it }
+                                ).also { clouds[key] = it }
                     },
                     BorderLayout.CENTER,
                 )
@@ -411,14 +396,14 @@ internal class CodeCanvasCards(
     }
 
     override fun dispose() {
-        words = null
+        words = emptyMap()
         deepTopicsFiles = emptyList()
         deepTopicsPages = emptySet()
         wall = null
         semantic = null
         metricPages = emptySet()
         metricTrend = MetricTrendResult.Idle
-        cloud = null
+        clouds.clear()
     }
 
     private fun scaled(value: Int) = zoomScaled(value, 1.0)

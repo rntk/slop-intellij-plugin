@@ -41,7 +41,7 @@ internal class CodeWordCountRequest(
     ) = this.files === files && this.scope == scope && this.view == view
 }
 
-/** EDT-owned state. Each view keeps its last displayed count and its all-files count. */
+/** EDT-owned state. The scope is shared; each view keeps its own pending request, displayed count, and all-files count. */
 internal class CodeWordsModel(
     private val allFilesLabel: String = "All files in scope",
 ) {
@@ -52,10 +52,14 @@ internal class CodeWordsModel(
 
     private val last = mutableMapOf<CodeWordView, Result>()
     private val allFiles = mutableMapOf<CodeWordView, Result>()
-    var pending: CodeWordCountRequest? = null
-        private set
-    var count: CodeWordCountState = CodeWordCountState.Counting
-        private set
+    private val pendings = mutableMapOf<CodeWordView, CodeWordCountRequest>()
+    private val counts = mutableMapOf<CodeWordView, CodeWordCountState>()
+
+    /** The request counting [view] right now, if any. */
+    fun pending(view: CodeWordView): CodeWordCountRequest? = pendings[view]
+
+    /** What the page of [view] shows. */
+    fun count(view: CodeWordView): CodeWordCountState = counts[view] ?: CodeWordCountState.Counting
 
     private var scopesOf: List<CodeFile>? = null
     var scopes: List<WordScope> = listOf(WordScope("", true, 0, allFilesLabel))
@@ -98,40 +102,40 @@ internal class CodeWordsModel(
         scope: WordScope,
         view: CodeWordView,
     ): CodeWordCountRequest? {
-        if (pending?.matches(files, scope, view) == true) return null
+        if (pendings[view]?.matches(files, scope, view) == true) return null
         val cached = cached(files, scope, view)
         if (cached != null) {
-            pending = null
+            pendings.remove(view)
             last[view] = cached
-            count = CodeWordCountState.Ready(cached.words)
+            counts[view] = CodeWordCountState.Ready(cached.words)
             return null
         }
-        count = last[view]?.let { CodeWordCountState.Refreshing(it.words) } ?: CodeWordCountState.Counting
-        return CodeWordCountRequest(files, scope, view).also { pending = it }
+        counts[view] = last[view]?.let { CodeWordCountState.Refreshing(it.words) } ?: CodeWordCountState.Counting
+        return CodeWordCountRequest(files, scope, view).also { pendings[view] = it }
     }
 
     fun complete(
         request: CodeWordCountRequest,
         words: CodeWords,
     ) {
-        if (pending !== request) return
+        if (pendings[request.view] !== request) return
         val result = Result(request, words)
         last[request.view] = result
         if (request.scope.path.isEmpty()) allFiles[request.view] = result
-        count = CodeWordCountState.Ready(words)
-        pending = null
+        counts[request.view] = CodeWordCountState.Ready(words)
+        pendings.remove(request.view)
     }
 
     fun fail(
         request: CodeWordCountRequest,
         message: String,
     ) {
-        if (pending !== request) return
-        count = CodeWordCountState.Failed(message)
-        pending = null
+        if (pendings[request.view] !== request) return
+        counts[request.view] = CodeWordCountState.Failed(message)
+        pendings.remove(request.view)
     }
 
     fun abandon(request: CodeWordCountRequest) {
-        if (pending === request) pending = null
+        if (pendings[request.view] === request) pendings.remove(request.view)
     }
 }

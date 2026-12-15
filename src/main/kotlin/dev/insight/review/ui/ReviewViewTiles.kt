@@ -52,6 +52,7 @@ internal fun viewTileId(key: CanvasTabKey): String =
         CanvasTabKey.Atoms -> "view-atoms"
         CanvasTabKey.Wall -> "view-wall"
         CanvasTabKey.Words -> "view-words"
+        is CanvasTabKey.CodeWordPage -> "view-words-${key.name.lowercase(Locale.ROOT)}"
         CanvasTabKey.WordChanges -> "view-words-changes"
         CanvasTabKey.DiffOverview -> "view-words-overview"
         CanvasTabKey.WordConstructs -> "view-words-constructs"

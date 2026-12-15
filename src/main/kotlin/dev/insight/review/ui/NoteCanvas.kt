@@ -613,6 +613,7 @@ internal class NoteCanvas(
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
             CanvasTabKey.Words, CanvasTabKey.Metrics, CanvasTabKey.Moves -> key.toString()
             is CanvasTabKey.MetricPage -> key.title
+            is CanvasTabKey.CodeWordPage -> key.label
             CanvasTabKey.WordChanges -> "Word changes"
             CanvasTabKey.DiffOverview -> "Diff overview"
             CanvasTabKey.WordConstructs -> "Constructs"
@@ -1058,6 +1059,7 @@ internal class NoteCanvas(
                 is CanvasTabKey.DeepTopicsPage,
                 CanvasTabKey.Words,
                 is CanvasTabKey.DiffWordPage,
+                is CanvasTabKey.CodeWordPage,
                 is CanvasTabKey.MetricPage,
                 CanvasTabKey.Moves,
                 CanvasTabKey.Wall,

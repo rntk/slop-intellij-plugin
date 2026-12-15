@@ -6,15 +6,23 @@ import dev.insight.diff.FileMetrics
 import dev.insight.diff.Metric
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.SemanticMetrics
+import dev.insight.review.CanvasTabKey
 
-/** What the Words page counts: the words of the source, or its source constructs. */
+/** What a Words subview counts: the words of the source, or its source constructs. */
 internal enum class CodeWordView(
     val label: String,
     val hint: String,
+    val page: CanvasTabKey.CodeWordPage,
 ) {
-    WORDS("Words", "Chart the most frequent words of the source in scope"),
-    CONSTRUCTS("Constructs", "Chart the source constructs in scope (branches, loops, literals…); larger ones occur more often"),
+    WORDS("Words", "Chart the most frequent words of the source in scope", CanvasTabKey.CodeWordPage.WORDS),
+    CONSTRUCTS(
+        "Constructs",
+        "Chart the source constructs in scope (branches, loops, literals…); larger ones occur more often",
+        CanvasTabKey.CodeWordPage.CONSTRUCTS,
+    ),
 }
+
+internal fun CanvasTabKey.CodeWordPage.toWordView(): CodeWordView = CodeWordView.entries.first { it.page == this }
 
 /**
  * The constructs of whole files as [CodeWords]: each construct occurs as often as the files hold it. Files that were not
