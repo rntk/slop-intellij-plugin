@@ -119,6 +119,23 @@ internal class SourceTextView(
 
     val rowHeight: Int get() = lineHeight
 
+    /** Width in this view's pixels of the number gutter plus [columns] characters, the room a line that long needs. */
+    internal fun widthForColumns(columns: Int): Int = numberWidth + 4 * pad + columns * metrics.charWidth('0')
+
+    /** Each line's width in characters, tabs expanded, computed once. */
+    private val lineColumns: IntArray by lazy {
+        val source = text.orEmpty()
+        IntArray(lineStarts.size) { index ->
+            val end = if (index + 1 < lineStarts.size) lineStarts[index + 1] - 1 else source.length
+            var length = 0
+            for (at in lineStarts[index] until end) length += if (source[at] == '\t') 4 else 1
+            length
+        }
+    }
+
+    /** The width in characters that [percentile] (0..1) of the lines fit within, so a few outliers don't set it. */
+    internal fun columnsAtPercentile(percentile: Double): Int = percentileColumns(lineColumns, percentile)
+
     init {
         val source = text.orEmpty()
         val count = if (source.isEmpty()) 0 else source.count { it == '\n' } + if (source.endsWith('\n')) 0 else 1
@@ -337,4 +354,14 @@ internal class SourceTextView(
         const val MEASURED_LINES = 256
         private const val BAR_ALPHA = 90
     }
+}
+
+/** The line width in characters that [percentile] (0..1) of the lines fit within; 0 without lines. */
+internal fun percentileColumns(
+    columns: IntArray,
+    percentile: Double,
+): Int {
+    if (columns.isEmpty()) return 0
+    val sorted = columns.sortedArray()
+    return sorted[((sorted.size - 1) * percentile.coerceIn(0.0, 1.0)).roundToInt()]
 }

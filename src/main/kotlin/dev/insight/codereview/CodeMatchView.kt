@@ -20,6 +20,7 @@ import com.intellij.platform.util.progress.RawProgressReporter
 import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
+import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -28,10 +29,18 @@ import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.agent.ChatBackend
+import dev.insight.agent.ChatMessage
+import dev.insight.agent.ChatProfile
+import dev.insight.agent.ChatTool
+import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.findSourceFile
+import dev.insight.agent.projectContextTools
+import dev.insight.chat.ChatSession
 import dev.insight.core.ProjectPaths
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.configuredDecisions
+import dev.insight.llm.CompletionFn
 import dev.insight.review.errors.ErrorRankingCache
 import dev.insight.review.errors.normalizeRankQuestion
 import dev.insight.review.ui.CameraKeys
@@ -42,6 +51,10 @@ import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.SourceSyntaxHighlights
 import dev.insight.review.ui.ThresholdSliderPanel
 import dev.insight.review.ui.pillToolbarRow
+import dev.insight.review.wall.WallChatPanel
+import dev.insight.review.wall.WallChats
+import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredChatBudget
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -57,6 +70,7 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import javax.swing.BoxLayout
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
@@ -86,6 +100,8 @@ internal class CodeMatchView(
         }
     },
     private val captureEditor: (Project, Editor?) -> CodeMatchReference? = ::captureActiveEditorReference,
+    private val completion: suspend () -> CompletionFn? = { ChatSettings.getInstance().deferredCompletion() },
+    private val chatTools: () -> List<ChatTool> = { project?.let(::projectContextTools).orEmpty() },
 ) : Disposable {
     val component = JPanel(BorderLayout())
 
@@ -112,6 +128,11 @@ internal class CodeMatchView(
     private var shown = false
     private var disposed = false
     private var orderedBy: List<String> = emptyList()
+    private val chatTargets = ConcurrentHashMap<String, HeatChatTarget>()
+    private var wallChats: WallChats? = null
+    private var chatDock: CodeHeatmapChatDock? = null
+    private var chatSplit: OnePixelSplitter? = null
+    private var chatProportion: Float? = null
 
     private val scopeNoticeLabel =
         JBLabel(codeMatchScopeNotice(null, 0, null), AllIcons.General.Information, SwingConstants.LEFT).apply {
@@ -193,6 +214,17 @@ internal class CodeMatchView(
             icon = AllIcons.ToolbarDecorator.Export,
         ) { exportMenu().show(exportButton, 0, exportButton.height) }.apply { isEnabled = false }
 
+    internal val chatButton: PillButton =
+        PillButton(
+            "Chat",
+            "code-match-chat",
+            "Chat about the selected block or histogram bar (C)",
+            icon = AllIcons.Toolwindows.ToolWindowMessages,
+        ) { openSelectedChat() }.apply {
+            isVisible = project != null
+            isEnabled = false
+        }
+
     internal val thresholdSlider =
         JSlider(0, 100, DEFAULT_MATCH_THRESHOLD).apply {
             name = "code-match-threshold"
@@ -242,6 +274,7 @@ internal class CodeMatchView(
             project,
             syntaxHighlights,
             onUseAsReference = { block -> setReference(CodeMatchReference.fromBlock(block)) },
+            onChat = if (project != null) ::openChat else null,
             openBlock = { block -> openAt(block.filePath, block.absolutePath, block.lines.first) },
         ).apply {
             selected = { block ->
@@ -310,7 +343,7 @@ internal class CodeMatchView(
                                 icon = AllIcons.Actions.NextOccurence,
                             ) { jump(1) },
                         ),
-                        listOf(exportButton),
+                        listOf(exportButton, chatButton),
                     ),
                     BorderLayout.WEST,
                 )
@@ -351,6 +384,7 @@ internal class CodeMatchView(
                 listOf(
                     Triple("code-match-next", listOf("N")) { jump(1) },
                     Triple("code-match-previous", listOf("shift N")) { jump(-1) },
+                    Triple("code-match-chat", listOf("C")) { openSelectedChat() },
                 ),
             ).also { it.target = document }
         if (project != null) {
@@ -488,6 +522,7 @@ internal class CodeMatchView(
             notice = "Stopped. Match again to score the rest."
             updateStatus()
         }
+        wallChats?.stop()
     }
 
     internal fun isRunning() = rankJob?.isActive == true
@@ -648,7 +683,10 @@ internal class CodeMatchView(
 
     private fun threshold() = thresholdSlider.value / 100.0
 
-    private fun heat() = HeatScores(scores(), failures.toMap(), threshold(), currentHit)
+    private fun heat(): HeatScores {
+        val chatted = wallChats?.keys?.filter { wallChats?.hasConversation(it) == true }?.toSet().orEmpty()
+        return HeatScores(scores(), failures.toMap(), threshold(), currentHit, chatted, shownChatKey())
+    }
 
     private fun updateThresholdHistogram(scores: Map<String, Double>) {
         thresholdPanel.setScores(
@@ -663,6 +701,19 @@ internal class CodeMatchView(
     private fun applyScores() {
         val scores = scores()
         updateThresholdHistogram(scores)
+        if (isChatOpen()) {
+            shownChatKey()?.let { key ->
+                files
+                    .asSequence()
+                    .flatMap { it.blocks }
+                    .firstOrNull { it.key == key }
+                    ?.let(::buildChatTarget)
+                    ?.let { fresh ->
+                        chatTargets[key] = fresh
+                        chatDock?.refreshContext(fresh)
+                    }
+            }
+        }
         if (shown) document.applyScores(heat())
         updateStatus()
     }
@@ -755,6 +806,7 @@ internal class CodeMatchView(
                 0
             }
         exportButton.isEnabled = scopeModel.canExport(hits > 0)
+        chatButton.isEnabled = project != null && shown
         if (activeCacheKey != null && total > 0) {
             parts += "$hits of $total blocks ≥ ${thresholdSlider.value}%"
             currentHit
@@ -769,11 +821,17 @@ internal class CodeMatchView(
     }
 
     private fun render() {
+        val wasOpen = isChatOpen()
+        chatSplit?.let { split ->
+            if (wasOpen) chatProportion = split.proportion
+            split.secondComponent = null
+        }
         body.removeAll()
         val message = scopeModel.placeholder
         shown = message == null && files.isNotEmpty()
         val scores = scores()
         if (!shown) {
+            chatSplit = null
             body.add(
                 JBLabel(message ?: "No code to score.", SwingConstants.CENTER).apply {
                     foreground = UIUtil.getContextHelpForeground()
@@ -791,8 +849,20 @@ internal class CodeMatchView(
                 }
             if (ordered != document.files) document.setFiles(ordered)
             document.applyScores(heat())
-            body.add(documentPane, BorderLayout.CENTER)
-            body.add(documentControls, BorderLayout.NORTH)
+            val docContent =
+                JPanel(BorderLayout()).apply {
+                    add(documentControls, BorderLayout.NORTH)
+                    add(documentPane, BorderLayout.CENTER)
+                }
+            val split =
+                OnePixelSplitter(false, chatProportion ?: DEFAULT_CHAT_PROPORTION).apply {
+                    name = "code-match-chat-split"
+                    firstComponent = docContent
+                    setHonorComponentsMinimumSize(true)
+                    if (wasOpen) secondComponent = chatDock
+                }
+            chatSplit = split
+            body.add(split, BorderLayout.CENTER)
         }
         updateThresholdHistogram(scores)
         updateStatus()
@@ -800,8 +870,123 @@ internal class CodeMatchView(
         body.repaint()
     }
 
+    private fun buildChatTarget(block: HeatBlock): HeatChatTarget? {
+        val file = files.firstOrNull { it.absolutePath == block.absolutePath } ?: return null
+        val currentScores = scores()
+        return HeatChatTarget(
+            block = block,
+            file = file,
+            query = activeQuery,
+            score = currentScores[block.id],
+            failure = failures[block.id],
+            threshold = threshold(),
+            scopeLabel = scopeModel.scopeLabel,
+            scopeFileCount = files.size,
+            fileScores = currentScores,
+            reference = activeReference ?: currentReference(),
+        )
+    }
+
+    private fun ensureChats(): WallChats? {
+        val proj = project ?: return null
+        wallChats?.let { return it }
+        val chats =
+            WallChats(
+                proj,
+                scope.value,
+                backend = ::chatBackend,
+                welcome = { key -> chatTargets[key]?.let(::heatChatWelcome) ?: "Ask about this block." },
+                subject = { key -> chatTargets[key]?.block?.name ?: "match block" },
+            )
+        Disposer.register(this, chats)
+        val subscription = chats.subscribe { applyScores() }
+        Disposer.register(chats, subscription)
+        wallChats = chats
+        return chats
+    }
+
+    private fun chatBackend(key: String): ChatBackend =
+        object : ChatBackend {
+            override suspend fun reply(
+                messages: List<ChatMessage>,
+                onToolCall: suspend (ToolCallEvent) -> Unit,
+            ): String {
+                val target =
+                    withContext(Dispatchers.EDT) {
+                        val cached = chatTargets[key]
+                        val liveBlock = files.asSequence().flatMap { it.blocks }.firstOrNull { it.key == key }
+                        (liveBlock?.let(::buildChatTarget) ?: cached)?.also { chatTargets[key] = it }
+                    } ?: return "The selected block is no longer available."
+                val complete =
+                    completion()
+                        ?: return "No LLM model is configured. Set one up in Insight Chat settings."
+                val budget = configuredChatBudget(ChatProfile.FOCUSED)
+                return codeHeatmapChatBackend(target, complete, chatTools(), budget).reply(messages, onToolCall)
+            }
+        }
+
+    internal fun openChat(block: HeatBlock) {
+        if (project == null) return
+        val chats = ensureChats() ?: return
+        val target = buildChatTarget(block) ?: return
+        currentHit = block.key
+        chatTargets[block.key] = target
+        val dock =
+            chatDock ?: CodeHeatmapChatDock(
+                chats,
+                onClose = ::closeChat,
+                onReveal = { b -> document.focus(b) },
+                id = "code-match",
+            ).also {
+                Disposer.register(this, it)
+                chatDock = it
+            }
+        val split = chatSplit
+        if (split != null && split.secondComponent !== dock) {
+            split.secondComponent = dock
+            split.proportion = chatProportion ?: defaultChatProportion(split.width)
+        }
+        dock.show(target)
+        applyScores()
+    }
+
+    internal fun closeChat() {
+        if (!isChatOpen()) return
+        chatSplit?.let { split ->
+            chatProportion = split.proportion
+            split.secondComponent = null
+            split.revalidate()
+            split.repaint()
+        }
+        applyScores()
+    }
+
+    private fun openSelectedChat() {
+        if (project == null) return
+        val block = currentHit?.let { key -> files.asSequence().flatMap { it.blocks }.firstOrNull { it.key == key } }
+        if (block != null) {
+            if (isChatOpen() && chatDock?.currentKey == block.key) closeChat() else openChat(block)
+        } else {
+            notice = "Select a block or histogram bar first to chat about it."
+            updateStatus()
+        }
+    }
+
+    private fun defaultChatProportion(width: Int): Float =
+        if (width <= 0) DEFAULT_CHAT_PROPORTION else (1f - JBUI.scale(CodeHeatmapChatDock.WIDTH).toFloat() / width).coerceIn(0.4f, 0.85f)
+
+    internal fun isChatOpen(): Boolean = chatDock?.let { chatSplit?.secondComponent === it } == true
+
+    internal fun shownChatKey(): String? = chatDock?.currentKey?.takeIf { isChatOpen() }
+
+    internal fun chatWindow(): WallChatPanel? = if (isChatOpen()) chatDock?.activeWindow() else null
+
+    internal fun activeChatSession(): ChatSession? = shownChatKey()?.let { wallChats?.active(it) }
+
     override fun dispose() {
         disposed = true
+        chatSplit?.secondComponent = null
+        chatSplit = null
         scopeModel.abandon()
         extractJob?.cancel()
         extractJob = null
@@ -811,6 +996,8 @@ internal class CodeMatchView(
         keys.dispose()
     }
 }
+
+private const val DEFAULT_CHAT_PROPORTION = 0.68f
 
 /** Captures the current selection or caret line from the active, most recently active, or first open text editor. */
 internal fun captureActiveEditorReference(

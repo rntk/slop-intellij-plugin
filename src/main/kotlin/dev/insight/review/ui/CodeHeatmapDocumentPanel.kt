@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
@@ -48,6 +49,10 @@ internal data class HeatScores(
     val threshold: Double = 0.5,
     /** The block a jump or click selected, by [HeatBlock.key]; outlined until another one is. */
     val current: String? = null,
+    /** Blocks that have an existing chat conversation, by [HeatBlock.key]. */
+    val chatted: Set<String> = emptySet(),
+    /** The block whose chat is currently open in the dock, by [HeatBlock.key]. */
+    val activeChat: String? = null,
 )
 
 /**
@@ -64,6 +69,7 @@ constructor(
     private val project: Project?,
     private val syntaxHighlights: SourceSyntaxHighlights?,
     private val onUseAsReference: ((HeatBlock) -> Unit)? = null,
+    private val onChat: ((HeatBlock) -> Unit)? = null,
     private val openBlock: (HeatBlock) -> Unit,
 ) : CameraCanvas() {
     /** One file at 100%: its [section] (border, header band and code) and the source [view] inside it. */
@@ -72,7 +78,14 @@ constructor(
         val view: SourceTextView,
         val section: Rectangle,
         val codeTop: Int,
+        var scroll: Int = 0,
     ) {
+        /** The width of the code column inside the section's border. */
+        val viewport: Int get() = section.width - 2
+
+        /** How far the code runs past the column, in document pixels: what the file's horizontal scrollbar covers. */
+        val overflow: Int get() = (view.width - viewport).coerceAtLeast(0)
+
         fun lineTop(line: Int) = codeTop + view.lineTop(line)
 
         fun blockTop(block: HeatBlock) = lineTop(block.lines.first)
@@ -85,6 +98,20 @@ constructor(
     private var laid: List<Laid> = emptyList()
     private val views = HashMap<Pair<String, String>, SourceTextView>()
     private var documentSize = Dimension(0, 0)
+
+    /** Horizontal scroll per file path, kept across relayouts. */
+    private val scrolls = HashMap<String, Int>()
+
+    /** One file's horizontal scrollbar as painted in the last frame, in screen pixels. */
+    private class Scrollbar(
+        val item: Laid,
+        val track: Rectangle2D,
+        val thumb: Rectangle2D,
+    )
+
+    private val scrollbars = mutableListOf<Scrollbar>()
+    private var grabbed: Scrollbar? = null
+    private var grabOffset = 0.0
     private var railX = 0
     private val railWidth = JBUI.scale(RAIL_WIDTH)
     private val headerFont = JBFont.label().asBold().forReviewName()
@@ -99,6 +126,9 @@ constructor(
 
     /** The screen area sticky headers covered in the last frame, which takes clicks instead of the code beneath. */
     private val headerAreas = mutableListOf<Pair<Rectangle2D, HeatFile>>()
+
+    /** Inline chat buttons painted beside histogram bars in the last frame, in screen pixels. */
+    private val chatButtons = mutableListOf<Pair<Rectangle2D, HeatBlock>>()
 
     /** Called when a click or jump selects a block, so the host can remember it as the current one. */
     var selected: ((HeatBlock) -> Unit)? = null
@@ -195,6 +225,17 @@ constructor(
                 },
             )
         }
+        if (target is Target.Block && onChat != null) {
+            group.add(
+                object : DumbAwareAction(
+                    "Chat about this block",
+                    "Open a chat about this block with its score and code in context",
+                    AllIcons.Toolwindows.ToolWindowMessages,
+                ) {
+                    override fun actionPerformed(e: AnActionEvent) = onChat.invoke(target.block)
+                },
+            )
+        }
         if (target is Target.Block && onUseAsReference != null) {
             group.add(
                 object : DumbAwareAction("Use as match reference") {
@@ -264,16 +305,23 @@ constructor(
                         }
                     }.also { it.size = it.preferredSize }
             }
-        val codeWidth = (sized.maxOfOrNull { it.width } ?: 0) + 2
+        // One outlier line must not set the width of every file: the column fits nearly all lines, up to a cap, and wider files scroll.
+        val fitted = sized.maxOfOrNull { minOf(it.width, it.widthForColumns(it.columnsAtPercentile(FIT_PERCENTILE))) } ?: 0
+        val cap = sized.maxOfOrNull { it.widthForColumns(MAX_COLUMNS) } ?: 0
+        val codeWidth = minOf(fitted, cap) + 2
+        scrolls.keys.retainAll(files.map { it.absolutePath }.toSet())
         var y = pad
         laid =
             files.zip(sized).map { (file, view) ->
                 val section = Rectangle(pad, y, codeWidth, headerHeight + view.height + 2)
                 y += section.height + JBUI.scale(SECTION_GAP)
-                Laid(file, view, section, section.y + 1 + headerHeight)
+                Laid(file, view, section, section.y + 1 + headerHeight).also {
+                    it.scroll = (scrolls[file.absolutePath] ?: 0).coerceIn(0, it.overflow)
+                }
             }
         railX = pad + codeWidth + JBUI.scale(GAP)
-        documentSize = Dimension(railX + railWidth + pad, if (laid.isEmpty()) 0 else y - JBUI.scale(SECTION_GAP) + pad)
+        val chatGutter = if (onChat != null) JBUI.scale(CHAT_GUTTER) else 0
+        documentSize = Dimension(railX + railWidth + chatGutter + pad, if (laid.isEmpty()) 0 else y - JBUI.scale(SECTION_GAP) + pad)
         hovered = null
         applyScores(heat)
         contentChanged()
@@ -324,10 +372,16 @@ constructor(
 
     private fun headerAt(screen: Point2D): HeatFile? = headerAreas.firstOrNull { it.first.contains(screen) }?.second
 
+    private fun chatButtonAt(screen: Point2D): HeatBlock? = chatButtons.firstOrNull { it.first.contains(screen) }?.second
+
+    internal fun chatButtonBounds(block: HeatBlock): Rectangle2D? = chatButtons.firstOrNull { it.second === block }?.first
+
     private fun blockAt(document: Point2D): HeatBlock? {
         val item = laid.firstOrNull { document.y >= it.section.y && document.y < it.section.y + it.section.height } ?: return null
         val inCode = document.x >= item.section.x && document.x < item.section.x + item.section.width
-        val inRail = document.x >= railX && document.x < railX + railWidth
+        // The chat button sits right of the rail; its zone belongs to the block so the pointer can reach it without losing the hover.
+        val chatReach = if (onChat != null) JBUI.scale(CHAT_BUTTON_GAP + CHAT_BUTTON_SIZE) / camera.zoom else 0.0
+        val inRail = document.x >= railX && document.x < railX + railWidth + chatReach
         if (!inCode && !inRail) return null
         val line = item.view.lineAt((document.y - item.codeTop).toInt()) ?: return null
         return item.file.blockAt(line)
@@ -338,7 +392,7 @@ constructor(
         val document = camera.toDocument(screen)
         val item = laid.firstOrNull { document.y >= it.codeTop && document.y < it.section.y + it.section.height } ?: return null
         val row = item.view.lineAt((document.y - item.codeTop).toInt()) ?: return null
-        val column = item.view.columnAt(row, (document.x - item.section.x - 1).toInt()) ?: return null
+        val column = item.view.columnAt(row, (document.x - item.section.x - 1).toInt() + item.scroll) ?: return null
         return ReviewCodeLocation(item.file.filePath, item.file.text, row, column, item.file.absolutePath, SourceSide.CURRENT, null)
     }
 
@@ -347,7 +401,8 @@ constructor(
         screen: Point?,
     ) {
         val link = screen?.let { point -> links.any { it.first.contains(point) } } == true
-        val block = if (screen == null || document == null || headerAt(screen) != null) null else blockAt(document)
+        val chatHover = if (screen == null || headerAt(screen) != null) null else chatButtonAt(screen)
+        val block = if (screen == null || document == null || headerAt(screen) != null) null else (chatHover ?: blockAt(document))
         cursor = if (link || block != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
         if (block === hovered) return
         hovered = block
@@ -363,11 +418,17 @@ constructor(
             return
         }
         if (headerAt(screen) != null) return
+        chatButtonAt(screen)?.let { block ->
+            selected?.invoke(block)
+            onChat?.invoke(block)
+            return
+        }
         blockAt(document)?.let { focus(it, screen) }
     }
 
     override fun getToolTipText(event: MouseEvent): String? {
         headerAt(event.point)?.let { return if (links.any { it.first.contains(event.point) }) "Open ${it.filePath}" else it.filePath }
+        chatButtonAt(event.point)?.let { return "Chat about ${it.name}" }
         return blockAt(camera.toDocument(event.point))?.let(::describe)
     }
 
@@ -395,8 +456,8 @@ constructor(
             view.simplified = simplified
             val code = g.create() as Graphics2D
             try {
-                code.translate(section.x + 1, item.codeTop)
-                code.clip(Rectangle(0, 0, view.width, view.height))
+                code.clip(Rectangle(section.x + 1, item.codeTop, item.viewport, view.height))
+                code.translate(section.x + 1 - item.scroll, item.codeTop)
                 view.paintTo(code)
             } finally {
                 code.dispose()
@@ -456,6 +517,8 @@ constructor(
         UISettings.setupAntialiasing(g)
         links.clear()
         headerAreas.clear()
+        chatButtons.clear()
+        scrollbars.clear()
         val zoom = camera.zoom
         val scale = headerScale(zoom)
         val label = factsFont.deriveFont((factsFont.size2D * minOf(scale, 1.4)).toFloat())
@@ -464,7 +527,9 @@ constructor(
             val section = camera.toScreen(item.section)
             if (section.y > height || section.maxY < 0) continue
             paintBarLabels(g, item, label)
+            if (onChat != null) paintChatButtons(g, item)
             paintHeader(g, item, section, scale)
+            paintScrollbar(g, item, section, scale)
         }
         // Rulers go last so a sticky header never covers its rail's scale.
         for (item in laid) {
@@ -472,6 +537,73 @@ constructor(
             if (section.y > height || section.maxY < 0) continue
             paintRuler(g, section, scale, label, labelMetrics)
         }
+    }
+
+    /** A file's horizontal scrollbar, stuck to the bottom of the visible part of its section, only when its code runs wider. */
+    private fun paintScrollbar(
+        g: Graphics2D,
+        item: Laid,
+        section: Rectangle2D,
+        scale: Double,
+    ) {
+        if (item.overflow <= 0) return
+        val thickness = JBUI.scale(SCROLLBAR_HEIGHT).toDouble()
+        val bottom = minOf(section.maxY, height.toDouble()) - 1
+        if (bottom - thickness < section.y + headerHeight * scale) return
+        val track = Rectangle2D.Double(section.x + 1, bottom - thickness, section.width - 2, thickness)
+        val (offset, length) = scrollThumb(track.width, item.viewport, item.view.width, item.scroll, JBUI.scale(MIN_THUMB).toDouble())
+        val thumb = Rectangle2D.Double(track.x + offset, track.y, length, thickness)
+        val bar = Scrollbar(item, track, thumb)
+        scrollbars += bar
+        g.color = SCROLL_TRACK
+        g.fill(track)
+        g.color = if (bar.item === grabbed?.item) SCROLL_THUMB_ACTIVE else SCROLL_THUMB
+        g.fill(Rectangle2D.Double(thumb.x, thumb.y + 1, thumb.width, thumb.height - 2))
+    }
+
+    private fun scrollTo(
+        item: Laid,
+        value: Int,
+    ) {
+        val next = value.coerceIn(0, item.overflow)
+        if (next == item.scroll) return
+        item.scroll = next
+        scrolls[item.file.absolutePath] = next
+        repaint()
+    }
+
+    private fun dragThumb(screen: Point) {
+        val bar = grabbed ?: return
+        val room = bar.track.width - bar.thumb.width
+        if (room <= 0) return
+        val fraction = ((screen.x - grabOffset - bar.track.x) / room).coerceIn(0.0, 1.0)
+        scrollTo(bar.item, (fraction * bar.item.overflow).roundToInt())
+    }
+
+    override fun press(screen: Point): Boolean {
+        val bar = scrollbars.firstOrNull { it.track.contains(screen) } ?: return false
+        grabbed = bar
+        // Pressing the track outside the thumb centers the thumb on the pointer.
+        grabOffset = if (bar.thumb.contains(screen)) screen.x - bar.thumb.x else bar.thumb.width / 2
+        dragThumb(screen)
+        repaint()
+        return true
+    }
+
+    override fun drag(screen: Point) = dragThumb(screen)
+
+    override fun release() {
+        grabbed = null
+        repaint()
+    }
+
+    override fun scrollAt(
+        screen: Point,
+        amount: Double,
+    ): Boolean {
+        val item = laid.firstOrNull { it.overflow > 0 && camera.toScreen(it.section).contains(screen) } ?: return false
+        scrollTo(item, item.scroll + (amount / camera.zoom).roundToInt())
+        return true
     }
 
     private fun headerTop(
@@ -581,6 +713,53 @@ constructor(
         }
     }
 
+    /** Inline chat buttons beside histogram bars for hovered, selected, active, or previously chatted blocks. */
+    private fun paintChatButtons(
+        g: Graphics2D,
+        item: Laid,
+    ) {
+        val zoom = camera.zoom
+        val side = JBUI.scale(CHAT_BUTTON_SIZE).toDouble()
+        val x = (railX + railWidth - camera.x) * zoom + JBUI.scale(CHAT_BUTTON_GAP)
+        val icon = AllIcons.Toolwindows.ToolWindowMessages
+        val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
+        val arc = JBUI.scale(6).toDouble()
+        for (block in item.file.blocks) {
+            val active = block.key == heat.activeChat
+            val chatted = block.key in heat.chatted
+            val isHovered = block === hovered
+            val isCurrent = block.key == heat.current
+            if (!isHovered && !isCurrent && !active && !chatted) continue
+            val top = (item.blockTop(block) - camera.y) * zoom
+            val barHeight = (item.blockBottom(block) - item.blockTop(block)) * zoom
+            if (top > this.height || top + barHeight < 0) continue
+            val y =
+                if (barHeight >= side) {
+                    top + (barHeight - side) / 2.0
+                } else {
+                    top + (barHeight - side) / 2.0
+                }.coerceIn(top, maxOf(top, top + barHeight - side))
+            val rect = Rectangle2D.Double(x, y, side, side)
+            chatButtons += rect to block
+            if (active || isHovered) {
+                g.color = if (active) ColorUtil.withAlpha(link, 0.18) else JBUI.CurrentTheme.ActionButton.hoverBackground()
+                g.fill(java.awt.geom.RoundRectangle2D.Double(rect.x, rect.y, rect.width, rect.height, arc, arc))
+                if (active) {
+                    g.color = ColorUtil.withAlpha(link, 0.7)
+                    g.draw(java.awt.geom.RoundRectangle2D.Double(rect.x, rect.y, rect.width - 1, rect.height - 1, arc, arc))
+                }
+            }
+            val iconX = (rect.x + (side - icon.iconWidth) / 2.0).roundToInt()
+            val iconY = (rect.y + (side - icon.iconHeight) / 2.0).roundToInt()
+            icon.paintIcon(this, g, iconX, iconY)
+            if (chatted && !active) {
+                val dot = JBUI.scale(6).toDouble()
+                g.color = link
+                g.fill(java.awt.geom.Ellipse2D.Double(rect.maxX - dot, rect.y, dot, dot))
+            }
+        }
+    }
+
     private fun fileFacts(file: HeatFile): String =
         heatFileFacts(file.blocks.size, file.blocks.mapNotNull { heat.scores[it.id] }, heat.threshold)
 
@@ -596,9 +775,23 @@ constructor(
         private const val GAP = 10
         private const val SECTION_GAP = 18
         private const val RAIL_WIDTH = 150
+        private const val CHAT_GUTTER = 24
+        private const val CHAT_BUTTON_SIZE = 20
+        private const val CHAT_BUTTON_GAP = 4
         private const val RAIL_INSET = 0.08
         private const val TICK_COUNT = 5
         private const val BAND_ALPHA = 110
+
+        /** The code column fits this share of the lines, so a few very long ones scroll instead of widening every file. */
+        private const val FIT_PERCENTILE = 0.95
+
+        /** The code column never grows beyond this many characters; wider lines scroll. */
+        private const val MAX_COLUMNS = 140
+        private const val SCROLLBAR_HEIGHT = 8
+        private const val MIN_THUMB = 24
+        private val SCROLL_TRACK = JBColor(Color(0, 0, 0, 20), Color(255, 255, 255, 24))
+        private val SCROLL_THUMB = JBColor(Color(0, 0, 0, 90), Color(255, 255, 255, 100))
+        private val SCROLL_THUMB_ACTIVE = JBColor(Color(0, 0, 0, 150), Color(255, 255, 255, 160))
 
         /** Headers and labels shrink with the document only down to this scale, so they stay readable in an overview. */
         private const val HEADER_MIN_SCALE = 0.85
@@ -626,4 +819,21 @@ constructor(
 
         internal fun percent(value: Double) = heatPercent(value)
     }
+}
+
+/**
+ * A horizontal scrollbar thumb on a track of [track] pixels for a [viewport] over [content] scrolled by [scroll]: its offset
+ * and length, at least [minThumb] long. The thumb fills the track when everything fits.
+ */
+internal fun scrollThumb(
+    track: Double,
+    viewport: Int,
+    content: Int,
+    scroll: Int,
+    minThumb: Double,
+): Pair<Double, Double> {
+    if (content <= viewport || content <= 0) return 0.0 to track
+    val length = (track * viewport / content).coerceIn(minOf(minThumb, track), track)
+    val travel = (content - viewport).toDouble()
+    return (track - length) * (scroll / travel).coerceIn(0.0, 1.0) to length
 }

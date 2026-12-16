@@ -102,6 +102,7 @@ internal abstract class CameraCanvas(
     private var pointer: Point? = null
     private var pressed: Point? = null
     private var dragging = false
+    private var captured = false
     private val listeners = mutableListOf<() -> Unit>()
 
     /** The document's size in document pixels. */
@@ -128,6 +129,19 @@ internal abstract class CameraCanvas(
         document: Point2D.Double,
         screen: Point,
     ) {}
+
+    /** A left press at [screen]; return true to capture the gesture (for a scrollbar), so [drag] and [release] get it instead of a camera pan. */
+    protected open fun press(screen: Point): Boolean = false
+
+    protected open fun drag(screen: Point) {}
+
+    protected open fun release() {}
+
+    /** A shift-wheel scroll of [amount] screen pixels at [screen]; return true if content there took it instead of the camera. */
+    protected open fun scrollAt(
+        screen: Point,
+        amount: Double,
+    ): Boolean = false
 
     /** Handles a click on an interactive region before the canvas applies its usual click behavior. */
     protected open fun handleClick(event: MouseEvent): Boolean = false
@@ -168,11 +182,20 @@ internal abstract class CameraCanvas(
                 override fun mousePressed(e: MouseEvent) {
                     if (!SwingUtilities.isLeftMouseButton(e)) return
                     requestFocusInWindow()
+                    if (press(e.point)) {
+                        captured = true
+                        pressed = null
+                        return
+                    }
                     pressed = e.point
                     dragging = false
                 }
 
                 override fun mouseDragged(e: MouseEvent) {
+                    if (captured) {
+                        drag(e.point)
+                        return
+                    }
                     val start = pressed ?: return
                     if (!dragging && hypot((e.x - start.x).toDouble(), (e.y - start.y).toDouble()) < JBUI.scale(DRAG_SLOP)) return
                     if (!dragging) {
@@ -185,6 +208,11 @@ internal abstract class CameraCanvas(
                 }
 
                 override fun mouseReleased(e: MouseEvent) {
+                    if (captured && SwingUtilities.isLeftMouseButton(e)) {
+                        captured = false
+                        release()
+                        return
+                    }
                     if (!SwingUtilities.isLeftMouseButton(e) || pressed == null) return
                     val wasDragging = dragging
                     pressed = null
@@ -482,6 +510,10 @@ internal abstract class CameraCanvas(
             moveTo(zoomAround(camera, e.point, DeepTopicsZoom.clamp(camera.zoom * WHEEL_STEP.pow(-rotation))))
         } else {
             val amount = e.preciseWheelRotation * maxOf(e.scrollAmount, 1) * JBUI.scale(WHEEL_UNIT)
+            if (e.isShiftDown && scrollAt(e.point, amount)) {
+                e.consume()
+                return
+            }
             moveTo(if (e.isShiftDown) panBy(camera, amount, 0.0) else panBy(camera, 0.0, amount))
         }
         e.consume()

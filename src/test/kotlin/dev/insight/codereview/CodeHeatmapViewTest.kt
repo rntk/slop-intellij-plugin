@@ -1,16 +1,23 @@
 package dev.insight.codereview
 
+import com.google.gson.JsonObject
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.agent.ChatRole
+import dev.insight.agent.ChatTool
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
+import dev.insight.llm.Completion
+import dev.insight.llm.LlmRole
+import dev.insight.llm.LlmTool
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
+import java.awt.image.BufferedImage
 import javax.swing.JLabel
 
 @Suppress("ktlint:standard:function-naming")
@@ -188,5 +195,115 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         view.jump(1)
         val jumped = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-heatmap-status" }.text
         assertTrue(jumped, "hit 1" in jumped)
+    }
+
+    fun `test opening chat for scored block shows score and query and preserves history across close and reopen`() {
+        val seenSystemPrompts = mutableListOf<String>()
+        val fakeReadTool =
+            object : ChatTool {
+                override val definition = LlmTool("read_file", "Read lines", JsonObject())
+
+                override suspend fun call(arguments: JsonObject): String = "1 | retry()"
+            }
+        val view =
+            CodeHeatmapView(
+                project = project,
+                decisions = {
+                    { request ->
+                        val answers =
+                            request.questions.mapValues { (_, question) ->
+                                val code =
+                                    question.instructions.asJsonObject
+                                        .getAsJsonObject("block")["code"]
+                                        .asString
+                                DecisionAnswer.Noul(if ("retry" in code) 0.9 else 0.1)
+                            }
+                        DecisionResponse("jev", answers, DecisionUsage(1, 1))
+                    }
+                },
+                completion = {
+                    { request ->
+                        seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
+                        Completion("This block retries on failure, matching your query.")
+                    }
+                },
+                chatTools = { listOf(fakeReadTool) },
+            )
+        Disposer.register(testRootDisposable, view)
+        view.component.setSize(1000, 700)
+        view.updateFiles(
+            listOf(
+                codeFile("A.kt", "fun alpha() {\n    println(1)\n    println(2)\n}"),
+                codeFile("B.kt", "fun retryLoop() {\n    retryOnce()\n    retryTwice()\n}"),
+            ),
+        )
+        waitFor { view.files.isNotEmpty() }
+        view.ask("Where are retries?")
+        waitFor { !view.isRunning() }
+
+        val targetBlock = view.files.first { it.filePath == "B.kt" }.blocks.first()
+        view.openChat(targetBlock)
+        assertTrue(view.isChatOpen())
+        assertEquals(targetBlock.key, view.shownChatKey())
+
+        val scorePill =
+            descendants(view.component)
+                .filterIsInstance<JLabel>()
+                .single { it.name == "code-heatmap-chat-score" }
+        assertEquals("90%", scorePill.text)
+
+        val queryLabel =
+            descendants(view.component)
+                .filterIsInstance<JLabel>()
+                .single { it.name == "code-heatmap-chat-query" }
+        assertTrue(queryLabel.text.contains("Where are retries?"))
+
+        val window = view.chatWindow()!!
+        window.send("Why did this score 90%?")
+        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+
+        assertEquals(1, seenSystemPrompts.size)
+        assertTrue(seenSystemPrompts.single().contains("heatmap_query: Where are retries?"))
+        assertTrue(seenSystemPrompts.single().contains("relevance_score: 90%"))
+
+        view.closeChat()
+        assertFalse(view.isChatOpen())
+
+        view.openChat(targetBlock)
+        assertTrue(view.isChatOpen())
+        val reopenedSession = view.activeChatSession()!!
+        assertTrue(reopenedSession.messages.any { it.role == ChatRole.ASSISTANT && "retries on failure" in it.text })
+    }
+
+    fun `test clicking inline chat icon beside histogram bar opens chat for that block`() {
+        val code = (1..40).joinToString("\n") { "line $it" }
+        val block = HeatBlock("A.txt", "/root/A.txt", "target", null, 5..15, "target")
+        val files = listOf(HeatFile(block.filePath, block.absolutePath, code, listOf(block)))
+        val chatted = mutableListOf<HeatBlock>()
+        val canvas =
+            CodeHeatmapDocumentPanel(
+                null,
+                null,
+                onChat = { chatted += it },
+            ) {}.apply { animated = false }
+        try {
+            canvas.setSize(700, 600)
+            canvas.setFiles(files)
+            canvas.applyScores(HeatScores(scores = mapOf(block.id to 0.85), current = block.key))
+
+            val img = BufferedImage(700, 600, BufferedImage.TYPE_INT_ARGB)
+            val g2 = img.createGraphics()
+            try {
+                canvas.paint(g2)
+            } finally {
+                g2.dispose()
+            }
+
+            val buttonRect = canvas.chatButtonBounds(block)!!
+            click(canvas, buttonRect.centerX.toInt(), buttonRect.centerY.toInt())
+            assertEquals(listOf(block), chatted)
+        } finally {
+            canvas.dispose()
+        }
     }
 }

@@ -8,9 +8,12 @@ import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.agent.ChatRole
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
+import dev.insight.llm.Completion
+import dev.insight.llm.LlmRole
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.ThresholdSliderPanel
 import kotlinx.coroutines.CompletableDeferred
@@ -193,5 +196,50 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         view.fromEditorButton.doClick()
         assertSame(secondEditor, preferredSeen)
         assertEquals("Second.txt", view.currentReference()?.filePath)
+    }
+
+    fun `test chat about a matched block pins the reference and query and keeps history`() {
+        val seenSystemPrompts = mutableListOf<String>()
+        val view =
+            CodeMatchView(
+                project = project,
+                decisions = {
+                    { request ->
+                        val answers = request.questions.keys.associateWith { DecisionAnswer.Noul(0.9) }
+                        DecisionResponse("jev", answers, DecisionUsage(1, 1))
+                    }
+                },
+                completion = {
+                    { request ->
+                        seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
+                        Completion("It retries like the reference.")
+                    }
+                },
+                chatTools = { emptyList() },
+            )
+        Disposer.register(testRootDisposable, view)
+        view.component.setSize(1000, 700)
+        view.updateFiles(listOf(codeFile("B.kt", "fun retryLoop() {\n    retryOnce()\n}")))
+        waitFor { view.files.isNotEmpty() }
+        view.setReference(CodeMatchReference("retryWithBackoff()", label = "retryWithBackoff", filePath = "Retry.kt", lines = 1..1))
+        view.match("Same retry pattern?")
+        waitFor { !view.isRunning() }
+
+        val block = view.files.single().blocks.first()
+        view.openChat(block)
+        assertTrue(view.isChatOpen())
+        assertEquals(block.key, view.shownChatKey())
+        view.chatWindow()!!.send("Why does this match?")
+        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+
+        val prompt = seenSystemPrompts.single()
+        assertTrue(prompt, "match_reference: retryWithBackoff · Retry.kt:1" in prompt)
+        assertTrue(prompt, "heatmap_query: Same retry pattern?" in prompt)
+        assertTrue(prompt, "relevance_score: 90%" in prompt)
+
+        view.closeChat()
+        assertFalse(view.isChatOpen())
+        view.openChat(block)
+        assertTrue(view.activeChatSession()!!.messages.any { it.role == ChatRole.ASSISTANT })
     }
 }
