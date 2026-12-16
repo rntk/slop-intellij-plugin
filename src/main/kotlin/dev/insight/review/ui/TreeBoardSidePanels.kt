@@ -98,7 +98,6 @@ internal class TreeBoardSummaryPanel(
             name = "charts-tree-summary-reset-position"
             toolTipText = "Reset summary card to default position"
             accessibleContext.accessibleName = toolTipText
-            isFocusable = false
             isBorderPainted = false
             isContentAreaFilled = false
             isOpaque = false
@@ -113,7 +112,6 @@ internal class TreeBoardSummaryPanel(
             name = "charts-tree-summary-close"
             toolTipText = "Hide summary card"
             accessibleContext.accessibleName = toolTipText
-            isFocusable = false
             isBorderPainted = false
             isContentAreaFilled = false
             isOpaque = false

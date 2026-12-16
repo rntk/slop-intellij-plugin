@@ -710,6 +710,7 @@ internal class ChartsCanvasCard(
                 val minHeight = if (previewFiles.isNotEmpty() || detail != null) scaled(MIN_PREVIEW_HEIGHT) else 0
                 preferredSize = Dimension(width, minOf(maxOf(body.preferredSize.height, minHeight), scaled(MAX_HEIGHT)))
                 verticalScrollBar.unitIncrement = scaled(16)
+                horizontalScrollBar.unitIncrement = scaled(16)
                 if (lines) {
                     val restore = view.linesScroll
                     verticalScrollBar.addAdjustmentListener { if (currentCards[chartType] === card) view.linesScroll = it.value }
@@ -787,7 +788,7 @@ internal class ChartsCanvasCard(
         }
         currentCards[chartType] = card
         if (tabs != null) currentMetricTabs[chartType] = tabs else currentMetricTabs.remove(chartType)
-        val focusTarget: JComponent? = lineChart ?: circleChart ?: treeBoard
+        val focusTarget: JComponent? = lineChart ?: circleChart ?: body.components.filterIsInstance<RadarChartPanel>().firstOrNull() ?: treeBoard
         if (focusTarget != null && focusedCharts.remove(chartType)) {
             SwingUtilities.invokeLater { if (currentCards[chartType] === card) focusTarget.requestFocusInWindow() }
         }

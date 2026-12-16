@@ -43,6 +43,9 @@ import dev.insight.review.wall.wallSegments
 import dev.insight.review.wrapSummaryText
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.paintFocusRing
+import dev.insight.ui.useCtrlTabTraversal
 import dev.insight.ui.contrastTextOn
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
@@ -271,9 +274,16 @@ internal class WalkCanvas(
     init {
         isOpaque = true
         isFocusable = true
-        focusTraversalKeysEnabled = false
+        useCtrlTabTraversal()
         name = "walkthrough-canvas"
         accessibleAs("Walkthrough canvas", "No walkthrough shown")
+        addFocusListener(
+            object : java.awt.event.FocusAdapter() {
+                override fun focusGained(e: java.awt.event.FocusEvent) = repaint()
+
+                override fun focusLost(e: java.awt.event.FocusEvent) = repaint()
+            },
+        )
         loadFonts()
         ToolTipManager.sharedInstance().registerComponent(this)
         val mouse =
@@ -715,6 +725,11 @@ internal class WalkCanvas(
         if (board.focused == cardId) return
         board.focused = cardId
         actions.focusChanged(board.focused)
+        val cards = board.cards
+        val idx = cards.indexOfFirst { it.id == cardId }
+        val card = cards.getOrNull(idx)
+        val label = card?.let { walkthrough.hunk(it.ref)?.let(::walkHunkTitle) ?: walkthrough.step(it.ref)?.title ?: it.id }
+        accessibleContext.accessibleDescription = itemAnnouncement("Walkthrough canvas", label, idx, cards.size)
         repaint()
     }
 
@@ -795,15 +810,25 @@ internal class WalkCanvas(
             )
         }
         bind("walk-escape", "ESCAPE") { focus(null) }
-        bind("walk-zoom-reset", "typed 0") { zoomTo(1.0) }
-        bind("walk-zoom-in", "typed +", "typed =") { zoomTo(zoom * KEY_ZOOM) }
-        bind("walk-zoom-out", "typed -") { zoomTo(zoom / KEY_ZOOM) }
-        bind("walk-fit", "typed f") { fit() }
+        bind("walk-zoom-reset", "typed 0", "ctrl 0", "ctrl NUMPAD0", "meta 0", "meta NUMPAD0") { zoomTo(1.0) }
+        bind(
+            "walk-zoom-in",
+            "typed +",
+            "typed =",
+            "ctrl EQUALS",
+            "ctrl PLUS",
+            "ctrl ADD",
+            "meta EQUALS",
+            "meta PLUS",
+            "meta ADD",
+        ) { zoomTo(zoom * KEY_ZOOM) }
+        bind("walk-zoom-out", "typed -", "ctrl MINUS", "ctrl SUBTRACT", "meta MINUS", "meta SUBTRACT") { zoomTo(zoom / KEY_ZOOM) }
+        bind("walk-fit", "typed f", "typed F") { fit() }
         bind("walk-next", "TAB") { step(forward = true) }
         bind("walk-previous", "shift TAB") { step(forward = false) }
         bind("walk-open-linked", "ENTER") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::openAllLinked) }
         installContextKeys(this, ::focusedCardBounds, ::showFocusedContext, ::showFocusedContext)
-        bind("walk-summary", "typed s") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::toggleSummary) }
+        bind("walk-summary", "typed s", "typed S") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::toggleSummary) }
         val step = { JBUI.scale(48) / zoom }
 
         fun page(vertical: Boolean): Double = walkPageDistance(if (vertical) height else width, zoom, step())
@@ -1262,6 +1287,9 @@ internal class WalkCanvas(
                 }
             }
             requestHighlights(toHighlight)
+            if (hasFocus() && board.focused == null) {
+                paintFocusRing(g2, this, 4)
+            }
         } finally {
             g2.dispose()
         }

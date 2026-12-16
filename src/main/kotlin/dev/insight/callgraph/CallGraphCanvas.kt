@@ -17,6 +17,8 @@ import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.ui.accent
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.paintFocusRing
+import dev.insight.ui.useCtrlTabTraversal
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -30,6 +32,8 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.ActionEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.Area
@@ -42,6 +46,8 @@ import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JViewport
 import javax.swing.KeyStroke
+import javax.swing.Scrollable
+import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.ToolTipManager
 import kotlin.math.atan2
@@ -72,7 +78,7 @@ class CallGraphCanvas(
     private val onOpen: (Int) -> Unit,
     private val popup: ((Int) -> JPopupMenu?)? = null,
     private val menuOnClick: Boolean = false,
-) : JPanel() {
+) : JPanel(), Scrollable {
     private var graph: CallGraph? = null
     private var weights: Map<CallGraphEdge, Int> = emptyMap()
     private var layout: GraphLayout? = null
@@ -195,7 +201,15 @@ class CallGraphCanvas(
 
     init {
         isFocusable = true
+        useCtrlTabTraversal()
         accessibleAs("Call graph", "No call graph shown")
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) = repaint()
+
+                override fun focusLost(e: FocusEvent) = repaint()
+            },
+        )
         ToolTipManager.sharedInstance().registerComponent(this)
         val mouse =
             object : MouseAdapter() {
@@ -244,6 +258,7 @@ class CallGraphCanvas(
             event.consume()
         }
         getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"), "open")
+        getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("SPACE"), "open")
         actionMap.put(
             "open",
             object : AbstractAction() {
@@ -252,6 +267,64 @@ class CallGraphCanvas(
                 }
             },
         )
+        fun bind(
+            strokes: List<String>,
+            id: String,
+            action: () -> Unit,
+        ) {
+            strokes.forEach { getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(it), id) }
+            actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent?) = action()
+                },
+            )
+        }
+        bind(listOf("ESCAPE"), "clear-selection") { select(null) }
+        bind(listOf("TAB"), "next-node") { stepNode(forward = true) }
+        bind(listOf("shift TAB"), "prev-node") { stepNode(forward = false) }
+        bind(listOf("PAGE_UP"), "page-up") {
+            val view = viewport ?: return@bind
+            val step = (view.extentSize.height - JBUI.scale(40)).coerceAtLeast(JBUI.scale(40))
+            moveViewport(Point(view.viewPosition.x, view.viewPosition.y - step))
+        }
+        bind(listOf("PAGE_DOWN"), "page-down") {
+            val view = viewport ?: return@bind
+            val step = (view.extentSize.height - JBUI.scale(40)).coerceAtLeast(JBUI.scale(40))
+            moveViewport(Point(view.viewPosition.x, view.viewPosition.y + step))
+        }
+        bind(listOf("shift PAGE_UP"), "page-left") {
+            val view = viewport ?: return@bind
+            val step = (view.extentSize.width - JBUI.scale(40)).coerceAtLeast(JBUI.scale(40))
+            moveViewport(Point(view.viewPosition.x - step, view.viewPosition.y))
+        }
+        bind(listOf("shift PAGE_DOWN"), "page-right") {
+            val view = viewport ?: return@bind
+            val step = (view.extentSize.width - JBUI.scale(40)).coerceAtLeast(JBUI.scale(40))
+            moveViewport(Point(view.viewPosition.x + step, view.viewPosition.y))
+        }
+        bind(listOf("HOME"), "scroll-top") {
+            val view = viewport ?: return@bind
+            moveViewport(Point(view.viewPosition.x, 0))
+        }
+        bind(listOf("END"), "scroll-bottom") {
+            val view = viewport ?: return@bind
+            moveViewport(Point(view.viewPosition.x, preferredSize.height - view.extentSize.height))
+        }
+        bind(listOf("ctrl HOME", "meta HOME"), "scroll-start") { moveViewport(Point(0, 0)) }
+        bind(listOf("ctrl END", "meta END"), "scroll-end") {
+            val view = viewport ?: return@bind
+            moveViewport(Point(preferredSize.width - view.extentSize.width, preferredSize.height - view.extentSize.height))
+        }
+        bind(listOf("ctrl EQUALS", "ctrl PLUS", "ctrl ADD", "meta EQUALS", "meta PLUS", "meta ADD", "typed +", "typed ="), "zoom-in") {
+            zoomAt(zoom * 1.15)
+        }
+        bind(listOf("ctrl MINUS", "ctrl SUBTRACT", "meta MINUS", "meta SUBTRACT", "typed -"), "zoom-out") {
+            zoomAt(zoom / 1.15)
+        }
+        bind(listOf("ctrl 0", "ctrl NUMPAD0", "meta 0", "meta NUMPAD0", "typed 0"), "zoom-reset") {
+            zoomAt(1.0)
+        }
         for ((key, delta) in mapOf(
             "LEFT" to Point(-1, 0),
             "RIGHT" to Point(1, 0),
@@ -359,6 +432,47 @@ class CallGraphCanvas(
             ?.firstOrNull { it.value.contains(point.x / zoom, point.y / zoom) }
             ?.key
 
+    private fun stepNode(forward: Boolean) {
+        val boxes = layout?.boxes ?: return
+        val ordered =
+            boxes.entries
+                .sortedWith(compareBy<Map.Entry<Int, Rectangle>> { it.value.x }.thenBy { it.value.y })
+                .map { it.key }
+        if (ordered.isEmpty()) return
+        val idx = ordered.indexOf(selected)
+        val next =
+            when {
+                idx < 0 -> if (forward) ordered.first() else ordered.last()
+                forward -> ordered[(idx + 1).mod(ordered.size)]
+                else -> ordered[(idx - 1).mod(ordered.size)]
+            }
+        select(next)
+        reveal(next)
+    }
+
+    override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+
+    override fun getScrollableUnitIncrement(
+        visibleRect: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int = JBUI.scale(40)
+
+    override fun getScrollableBlockIncrement(
+        visibleRect: Rectangle,
+        orientation: Int,
+        direction: Int,
+    ): Int =
+        if (orientation == SwingConstants.VERTICAL) {
+            (visibleRect.height - JBUI.scale(40)).coerceAtLeast(JBUI.scale(40))
+        } else {
+            (visibleRect.width - JBUI.scale(40)).coerceAtLeast(JBUI.scale(40))
+        }
+
+    override fun getScrollableTracksViewportWidth(): Boolean = false
+
+    override fun getScrollableTracksViewportHeight(): Boolean = false
+
     override fun getPreferredSize(): Dimension = scaledSize(layout?.size, zoom)
 
     override fun getToolTipText(event: MouseEvent): String? {
@@ -457,6 +571,15 @@ class CallGraphCanvas(
                 drawLegend(overlay, decorations.legend)
             } finally {
                 overlay.dispose()
+            }
+        }
+        if (hasFocus() && selected == null) {
+            val area = visibleRect
+            val ringGraphics = g.create(area.x, area.y, area.width, area.height)
+            try {
+                paintFocusRing(ringGraphics, this, 4)
+            } finally {
+                ringGraphics.dispose()
             }
         }
     }

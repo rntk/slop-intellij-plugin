@@ -5,6 +5,7 @@ import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.review.RadarAxis
 import dev.insight.review.RadarChart
 import dev.insight.review.RadarSeries
@@ -12,6 +13,11 @@ import dev.insight.review.ScopedRadar
 import dev.insight.review.radarRingValue
 import dev.insight.review.radarScale
 import dev.insight.review.radarValueText
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.itemNavigation
+import dev.insight.ui.paintFocusRing
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BasicStroke
@@ -53,7 +59,7 @@ internal class RadarChartPanel private constructor(
     private val axisMenu: ((RadarAxis) -> JPopupMenu?)?,
     private val selectSeries: (RadarSeries?) -> Unit,
     private val scoped: ScopedRadar?,
-) : JComponent() {
+) : AccessibleCanvas() {
     constructor(
         chart: RadarChart,
         availableWidth: Int,
@@ -91,6 +97,16 @@ internal class RadarChartPanel private constructor(
         get() = axes.maxOfOrNull { axis -> shownSeries.maxOf { value(axis, it) } } ?: 0L
     private var hovered: Int? = null
     private var hoveredSeries: RadarSeries? = null
+    private var keyboardIndex: Int = -1
+
+    private val legendItems: List<RadarSeries>
+        get() = if (chart.series.size > 1) chart.series else emptyList()
+
+    private val itemCount: Int
+        get() = axes.size + legendItems.size
+
+    private val overview: String
+        get() = "${axes.size} ${if (axes.size == 1) "spoke" else "spokes"}, ${chart.series.size} series"
 
     init {
         name = "radar-chart"
@@ -98,6 +114,63 @@ internal class RadarChartPanel private constructor(
         val side = availableWidth.coerceIn(scaled(MIN_SIZE), scaled(MAX_SIZE))
         preferredSize = Dimension(availableWidth.coerceAtLeast(side), side)
         toolTipText = ""
+        accessibleAs("Radar chart", overview)
+        itemNavigation(
+            count = { itemCount },
+            current = { keyboardIndex },
+            moveTo = { index ->
+                keyboardIndex = index
+                if (index in axes.indices) {
+                    hovered = index
+                    hoveredSeries = null
+                    val axis = axes[index]
+                    accessibleContext.accessibleDescription =
+                        itemAnnouncement(overview, "${axis.label}, ${axisValueText(axis)}", index, itemCount)
+                } else {
+                    val series = legendItems.getOrNull(index - axes.size)
+                    hovered = null
+                    hoveredSeries = series
+                    accessibleContext.accessibleDescription =
+                        itemAnnouncement(overview, series?.let { seriesLabel(it) }, index, itemCount)
+                }
+                repaint()
+            },
+            activate = { index ->
+                if (index in axes.indices) {
+                    axes[index].path?.let(openFile)
+                } else {
+                    val series = legendItems.getOrNull(index - axes.size) ?: return@itemNavigation
+                    this@RadarChartPanel.selectedSeries = if (this@RadarChartPanel.selectedSeries == series) null else series
+                    selectSeries(this@RadarChartPanel.selectedSeries)
+                    repaint()
+                }
+            },
+        )
+        installContextKeys(
+            this,
+            focusedBounds = {
+                val idx = hovered
+                if (idx != null && idx in axes.indices) {
+                    val (px, py) = point(idx, 1.0)
+                    val box = scaled(24)
+                    Rectangle(px.toInt() - box / 2, py.toInt() - box / 2, box, box)
+                } else {
+                    hoveredSeries?.let { s -> legendBounds().firstOrNull { it.first == s }?.second }
+                }
+            },
+            showMenu = { at ->
+                val idx = hovered ?: return@installContextKeys
+                val axis = axes.getOrNull(idx) ?: return@installContextKeys
+                val point = at.getPoint(this)
+                axisMenu?.invoke(axis)?.takeIf { it.componentCount > 0 }?.show(this, point.x, point.y)
+            },
+            showPicker = { at ->
+                val idx = hovered ?: return@installContextKeys
+                val axis = axes.getOrNull(idx) ?: return@installContextKeys
+                val point = at.getPoint(this)
+                axisMenu?.invoke(axis)?.takeIf { it.componentCount > 0 }?.show(this, point.x, point.y)
+            },
+        )
         val mouse =
             object : MouseAdapter() {
                 override fun mouseMoved(e: MouseEvent) {
@@ -253,6 +326,7 @@ internal class RadarChartPanel private constructor(
             for (series in shownSeries) paintSeries(g, series)
             paintLabels(g)
             paintLegend(g)
+            if (hasFocus()) paintFocusRing(g, this, 6)
         } finally {
             g.dispose()
         }

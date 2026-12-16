@@ -86,6 +86,8 @@ import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
+import dev.insight.ui.showFocusRing
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -1864,6 +1866,7 @@ internal class ErrorChatsTab(
                                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                                 border = JBUI.Borders.empty(1, 4)
                                 keyboardReachable()
+                                showFocusRing()
                                 addActionListener {
                                     if (case.id in fullFileSourceIds) fullFileSourceIds.remove(case.id) else fullFileSourceIds.add(case.id)
                                     renderBody(answer, failures[case.id], case.id in runningIds, case.id in pendingIds)
@@ -1987,6 +1990,7 @@ internal class ErrorChatsTab(
                     g2.dispose()
                 }
             }
+            if (hasFocus()) paintFocusRing(g, this, 6)
         }
     }
 
@@ -2029,6 +2033,7 @@ internal class ErrorChatsTab(
             isBorderPainted = false
             preferredSize = JBUI.size(22, 22)
             keyboardReachable()
+            showFocusRing()
             addActionListener { action() }
         }
 

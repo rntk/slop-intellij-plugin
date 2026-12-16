@@ -42,6 +42,7 @@ import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.SourceSyntaxHighlights
 import dev.insight.review.ui.ThresholdSliderPanel
 import dev.insight.review.ui.pillToolbarRow
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +151,7 @@ internal class CodeMatchView(
     internal val referenceCodeArea =
         JBTextArea(4, 40).apply {
             name = "code-match-reference-code"
+            accessibleAs("Reference code snippet")
             font = Font(Font.MONOSPACED, Font.PLAIN, JBFont.small().size)
             emptyText.text = "Paste or pick a symbol/code snippet to match against the current scope…"
             lineWrap = false
@@ -169,6 +171,7 @@ internal class CodeMatchView(
     internal val queryField =
         JBTextField().apply {
             name = "code-match-query"
+            accessibleAs("Match query")
             emptyText.text = "How should code match? e.g. Uses the same retry pattern, or handles the same error (optional)"
             toolTipText = "Arbitrary query describing how candidate blocks should match the reference code"
             addActionListener { matchOrStop() }

@@ -617,7 +617,14 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     .getActionForKeyStroke(javax.swing.KeyStroke.getKeyStroke(stroke))!!
                     .actionPerformed(java.awt.event.ActionEvent(surface, 0, null))
             assertTrue(surface.isFocusable)
-            assertFalse(surface.focusTraversalKeysEnabled)
+            assertFalse(
+                java.awt.AWTKeyStroke.getAWTKeyStroke("TAB") in
+                    surface.getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS),
+            )
+            assertTrue(
+                java.awt.AWTKeyStroke.getAWTKeyStroke("ctrl TAB") in
+                    surface.getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS),
+            )
             assertEquals(
                 "zoom-in",
                 surface.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(javax.swing.KeyStroke.getKeyStroke("ctrl EQUALS")),

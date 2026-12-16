@@ -7,14 +7,19 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.chat.containWheel
+import dev.insight.ui.accessibleAs
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Point
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.AbstractAction
 import javax.swing.BoxLayout
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.KeyStroke
 import javax.swing.ScrollPaneConstants
 
 /**
@@ -45,12 +50,21 @@ internal class WallLinkSitesPanel(
             border = JBUI.Borders.empty()
             isOpaque = false
             viewport.isOpaque = false
+            verticalScrollBar.unitIncrement = JBUI.scale(16)
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
             containWheel()
         }
 
     init {
         name = "$idPrefix-link-sites:${sites.path}"
+        accessibleAs("Link sites")
+        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "wall-link-sites-hide")
+        actionMap.put(
+            "wall-link-sites-hide",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent) = onHide()
+            },
+        )
         isOpaque = true
         background = JBColor.namedColor("ToolTip.background", UIUtil.getToolTipBackground())
         border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border()), JBUI.Borders.empty(4, 8))

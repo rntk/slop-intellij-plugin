@@ -18,6 +18,7 @@ import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import java.awt.BorderLayout
@@ -122,6 +123,7 @@ internal class CanvasChatView(
                 lineWrap = true
                 wrapStyleWord = true
                 font = UIUtil.getLabelFont()
+                accessibleAs("Chat message")
                 emptyText.text = placeholder
                 toolTipText = "Enter sends · Shift+Enter adds a line. ${CANVAS_WELCOME_TOOLS.trim()}"
                 border = BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(JBColor.border()), JBUI.Borders.empty(4, 6))

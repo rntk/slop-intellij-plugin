@@ -357,11 +357,11 @@ internal class TreeBoardPanel(
             }.apply {
                 name = "charts-tree-rail-level"
                 font = JBFont.small()
-                isFocusable = false
                 isEnabled = railVisible
                 selectedIndex =
                     if (railLevel == null || railLevel >= model.depth - 1) options.lastIndex else railLevel.coerceIn(0, model.depth - 2)
                 toolTipText = "Show ${model.mode.plural} up to the selected depth"
+                accessibleContext.accessibleName = "${model.mode.plural} depth level"
                 addActionListener {
                     val nextLevel = if (selectedIndex >= model.depth - 1) null else selectedIndex
                     if (nextLevel != railLevel) railLevelChanged(nextLevel)
@@ -432,9 +432,9 @@ internal class TreeBoardPanel(
         JButton("Show all").apply {
             name = "charts-tree-exit-focus"
             toolTipText = "Exit focus mode and show the full tree (Esc)"
+            accessibleContext.accessibleName = "Show all"
             font = JBFont.small().asBold()
             foreground = accentColor
-            isFocusable = false
             isOpaque = false
             isContentAreaFilled = false
             isBorderPainted = false
@@ -1623,19 +1623,29 @@ internal class TreeBoardPanel(
         fun bind(
             key: Int,
             id: String,
+            modifiers: Int = 0,
             action: () -> Unit,
         ) {
-            val stroke = KeyStroke.getKeyStroke(key, 0)
+            val stroke = KeyStroke.getKeyStroke(key, modifiers)
             getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(stroke, id)
             actionMap.put(
                 id,
                 object : AbstractAction() {
-                    // Keys typed in the preview's editor belong to it, not to the tree.
-                    override fun isEnabled() = !sourcePreview.hasFocus() && !connectionPreview.hasFocus()
+                    // Keys typed in toolbar controls, summary panel, or previews belong to them, not to the tree.
+                    override fun isEnabled(): Boolean {
+                        if (sourcePreview.hasFocus() || connectionPreview.hasFocus()) return false
+                        val owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return true
+                        return owner === this@TreeBoardPanel || owner === canvas
+                    }
 
                     override fun actionPerformed(e: ActionEvent) = action()
                 },
             )
+        }
+        fun panHorizontally(dx: Double) {
+            viewport.panX += dx
+            notifyViewportChanged()
+            canvas.repaint()
         }
         bind(KeyEvent.VK_UP, "charts-tree-up") { moveCursor(cursorIndex - 1) }
         bind(KeyEvent.VK_DOWN, "charts-tree-down") { moveCursor(cursorIndex + 1) }
@@ -1643,6 +1653,18 @@ internal class TreeBoardPanel(
         bind(KeyEvent.VK_END, "charts-tree-end") { moveCursor(board.nodes.lastIndex) }
         bind(KeyEvent.VK_PAGE_UP, "charts-tree-page-up") { moveCursor(cursorIndex - PAGE_ROWS) }
         bind(KeyEvent.VK_PAGE_DOWN, "charts-tree-page-down") { moveCursor(cursorIndex + PAGE_ROWS) }
+        bind(KeyEvent.VK_LEFT, "charts-tree-pan-left", java.awt.event.InputEvent.SHIFT_DOWN_MASK) {
+            panHorizontally(JBUI.scale(48).toDouble())
+        }
+        bind(KeyEvent.VK_RIGHT, "charts-tree-pan-right", java.awt.event.InputEvent.SHIFT_DOWN_MASK) {
+            panHorizontally(-JBUI.scale(48).toDouble())
+        }
+        bind(KeyEvent.VK_PAGE_UP, "charts-tree-pan-page-left", java.awt.event.InputEvent.SHIFT_DOWN_MASK) {
+            panHorizontally((canvas.width * 0.8).coerceAtLeast(JBUI.scale(80).toDouble()))
+        }
+        bind(KeyEvent.VK_PAGE_DOWN, "charts-tree-pan-page-right", java.awt.event.InputEvent.SHIFT_DOWN_MASK) {
+            panHorizontally(-(canvas.width * 0.8).coerceAtLeast(JBUI.scale(80).toDouble()))
+        }
         bind(KeyEvent.VK_LEFT, "charts-tree-left") {
             val node = board.nodes.getOrNull(cursorIndex) ?: return@bind
             if (node.collapsible && !node.collapsed) {
@@ -1704,6 +1726,15 @@ internal class TreeBoardPanel(
         bind(KeyEvent.VK_SUBTRACT, "charts-tree-zoom-sub") { zoomTo(viewport.zoom / TreeBoardViewport.ZOOM_STEP) }
         bind(KeyEvent.VK_0, "charts-tree-zoom-reset") { resetView() }
         bind(KeyEvent.VK_NUMPAD0, "charts-tree-zoom-reset-num") { resetView() }
+        for (mod in listOf(java.awt.event.InputEvent.CTRL_DOWN_MASK, java.awt.event.InputEvent.META_DOWN_MASK)) {
+            bind(KeyEvent.VK_EQUALS, "charts-tree-zoom-eq-$mod", mod) { zoomTo(viewport.zoom * TreeBoardViewport.ZOOM_STEP) }
+            bind(KeyEvent.VK_PLUS, "charts-tree-zoom-plus-$mod", mod) { zoomTo(viewport.zoom * TreeBoardViewport.ZOOM_STEP) }
+            bind(KeyEvent.VK_ADD, "charts-tree-zoom-add-$mod", mod) { zoomTo(viewport.zoom * TreeBoardViewport.ZOOM_STEP) }
+            bind(KeyEvent.VK_MINUS, "charts-tree-zoom-minus-$mod", mod) { zoomTo(viewport.zoom / TreeBoardViewport.ZOOM_STEP) }
+            bind(KeyEvent.VK_SUBTRACT, "charts-tree-zoom-sub-$mod", mod) { zoomTo(viewport.zoom / TreeBoardViewport.ZOOM_STEP) }
+            bind(KeyEvent.VK_0, "charts-tree-zoom-reset-$mod", mod) { resetView() }
+            bind(KeyEvent.VK_NUMPAD0, "charts-tree-zoom-reset-num-$mod", mod) { resetView() }
+        }
         bind(KeyEvent.VK_P, "charts-tree-preview") {
             board.nodes.getOrNull(cursorIndex)?.let { togglePreview(it.entry.path) }
         }

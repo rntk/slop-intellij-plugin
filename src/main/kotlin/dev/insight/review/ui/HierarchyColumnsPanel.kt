@@ -24,17 +24,22 @@ import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Font
+import java.awt.Rectangle
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.accessibility.AccessibleContext
 import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
 import javax.accessibility.AccessibleStateSet
+import javax.swing.AbstractAction
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JTextArea
+import javax.swing.KeyStroke
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.border.Border
@@ -296,6 +301,7 @@ internal abstract class HierarchyColumnsPanel(
             if (select == null) return@apply
             // The card itself is a Tab stop that Enter or Space selects, as a click does; children cover most of it, so each forwards clicks.
             onLeftClick { select() }
+            installCardNavigation(this)
             accessibleContext?.let { context ->
                 context.accessibleName = title
                 context.accessibleDescription = (if (active) "Selected. " else "") + tooltip
@@ -320,6 +326,62 @@ internal abstract class HierarchyColumnsPanel(
             }
             components.forEach(::attach)
         }
+
+    private fun installCardNavigation(card: JComponent) {
+        fun bind(
+            key: Int,
+            id: String,
+            action: () -> Unit,
+        ) {
+            card.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+            card.actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent) = action()
+                },
+            )
+        }
+        fun columnCards(): List<JComponent> =
+            (card.parent as? Container)?.components?.filterIsInstance<JComponent>()?.filter { it.isFocusable }.orEmpty()
+        fun focusCard(target: JComponent?) {
+            target ?: return
+            target.requestFocusInWindow()
+            target.scrollRectToVisible(Rectangle(0, 0, target.width.coerceAtLeast(1), target.height.coerceAtLeast(1)))
+        }
+        fun stepColumn(delta: Int) {
+            val column = card.parent ?: return
+            val columns = (column.parent as? Container)?.components?.toList().orEmpty()
+            val colIdx = columns.indexOf(column)
+            if (colIdx < 0) return
+            var nextCol = colIdx + delta
+            while (nextCol in columns.indices) {
+                val target =
+                    (columns[nextCol] as? Container)
+                        ?.components
+                        ?.filterIsInstance<JComponent>()
+                        ?.firstOrNull { it.isFocusable }
+                if (target != null) {
+                    focusCard(target)
+                    return
+                }
+                nextCol += delta
+            }
+        }
+        bind(KeyEvent.VK_UP, "hierarchy-card-up") {
+            val cards = columnCards()
+            val idx = cards.indexOf(card)
+            if (idx > 0) focusCard(cards[idx - 1])
+        }
+        bind(KeyEvent.VK_DOWN, "hierarchy-card-down") {
+            val cards = columnCards()
+            val idx = cards.indexOf(card)
+            if (idx >= 0 && idx + 1 < cards.size) focusCard(cards[idx + 1])
+        }
+        bind(KeyEvent.VK_HOME, "hierarchy-card-home") { focusCard(columnCards().firstOrNull()) }
+        bind(KeyEvent.VK_END, "hierarchy-card-end") { focusCard(columnCards().lastOrNull()) }
+        bind(KeyEvent.VK_LEFT, "hierarchy-card-left") { stepColumn(-1) }
+        bind(KeyEvent.VK_RIGHT, "hierarchy-card-right") { stepColumn(1) }
+    }
 
     /** Folding hides a node's children to the right, so the arrows point along the hierarchy as in the article view. */
     protected fun toggle(
@@ -454,6 +516,7 @@ internal abstract class HierarchyColumnsPanel(
             if (select == null) return@apply
             // A Tab stop that Enter or Space selects, as a click on the card does.
             onLeftClick { select() }
+            installCardNavigation(this)
             accessibleContext?.let { context ->
                 context.accessibleName = title
                 context.accessibleDescription = (if (active) "Selected. " else "") + tooltip

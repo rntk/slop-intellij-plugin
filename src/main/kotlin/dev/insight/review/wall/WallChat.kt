@@ -25,6 +25,7 @@ import dev.insight.chat.containWheel
 import dev.insight.chat.isScrollAtBottom
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CoroutineScope
@@ -272,6 +273,7 @@ internal class WallChatPanel(
     private val scroll =
         JBScrollPane(transcript).apply {
             containWheel()
+            verticalScrollBar.unitIncrement = JBUI.scale(16)
             border = JBUI.Borders.customLine(JBColor.border(), 1, 0, 1, 0)
             horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
             isOpaque = false
@@ -280,6 +282,7 @@ internal class WallChatPanel(
     val input =
         JBTextArea(3, 0).apply {
             name = "$id-chat-input"
+            accessibleAs("Chat message")
             lineWrap = true
             wrapStyleWord = true
             font = UIUtil.getLabelFont()
@@ -394,14 +397,14 @@ internal class WallChatPanel(
         stop.addActionListener { chats.active(path).stop() }
         input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"), "wall-chat-send")
         input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("shift ENTER"), "insert-break")
-        input.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ESCAPE"), "wall-chat-hide")
+        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("ESCAPE"), "wall-chat-hide")
         input.actionMap.put(
             "wall-chat-send",
             object : AbstractAction() {
                 override fun actionPerformed(e: ActionEvent?) = submit()
             },
         )
-        input.actionMap.put(
+        actionMap.put(
             "wall-chat-hide",
             object : AbstractAction() {
                 override fun actionPerformed(e: ActionEvent?) = onClose()

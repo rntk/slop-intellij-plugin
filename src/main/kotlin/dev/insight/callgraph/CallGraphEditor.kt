@@ -33,6 +33,7 @@ import dev.insight.context.installContextKeys
 import dev.insight.context.showElementContext
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
+import dev.insight.ui.accessibleAs
 import dev.insight.core.runCatchingReported
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphResult
@@ -142,7 +143,7 @@ private class CallGraphPanel(
     private val project: Project,
     private var root: SmartPsiElementPointer<PsiElement>,
 ) : JPanel(BorderLayout(0, JBUI.scale(12))) {
-    val direction = ComboBox(CallDirection.entries.toTypedArray())
+    val direction = ComboBox(CallDirection.entries.toTypedArray()).apply { accessibleAs("Call graph direction") }
     private val depth = ComboBox(arrayOf(1, 2, 3, 4, 5)).apply { selectedItem = 2 }
     private val libraries = JBCheckBox("Library calls")
     private val refresh = JButton("Refresh")
@@ -161,7 +162,7 @@ private class CallGraphPanel(
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
                         add(direction)
-                        add(JLabel("Depth"))
+                        add(JLabel("Depth").apply { labelFor = depth })
                         add(depth)
                         add(libraries)
                         add(refresh)

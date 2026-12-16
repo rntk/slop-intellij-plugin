@@ -12,6 +12,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.agent.ChatRole
 import dev.insight.ui.FocusRingBorder
 import dev.insight.ui.keyboardReachable
+import dev.insight.ui.showFocusRing
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
@@ -282,6 +283,7 @@ internal fun createCopyMessageButton(
         isBorderPainted = false
         preferredSize = JBUI.size(20, 20)
         keyboardReachable()
+        showFocusRing()
         var resetTimer: Timer? = null
         addActionListener {
             CopyPasteManager.getInstance().setContents(StringSelection(rawMarkdown))

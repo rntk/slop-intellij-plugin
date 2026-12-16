@@ -19,12 +19,17 @@ import dev.insight.agent.traceLineRanges
 import dev.insight.agent.traceLines
 import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.showFocusRing
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.GridLayout
 import java.awt.Point
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.AbstractAction
 import javax.swing.AbstractCellEditor
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -32,6 +37,7 @@ import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JTable
+import javax.swing.KeyStroke
 import javax.swing.ListSelectionModel
 import javax.swing.table.DefaultTableModel
 import javax.swing.table.TableCellEditor
@@ -53,7 +59,7 @@ internal class FileTracePanel(
     private var traces = emptyList<FileTrace>()
     private var rows = emptyList<Row>()
     private var updating = false
-    private val turns = ComboBox<String>()
+    private val turns = ComboBox<String>().apply { accessibleAs("Conversation turn") }
     private val status = JBLabel()
     private val model =
         object : DefaultTableModel(arrayOf("File", "Version", "Read", "Lines read"), 0) {
@@ -74,6 +80,7 @@ internal class FileTracePanel(
                 }
             }
         }.apply {
+            accessibleAs("Referenced files")
             selectionModel.selectionMode = ListSelectionModel.SINGLE_SELECTION
             autoCreateRowSorter = true
             preferredScrollableViewportSize = JBUI.size(360, 160)
@@ -100,7 +107,7 @@ internal class FileTracePanel(
     init {
         add(
             JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                add(JLabel("Turn"), BorderLayout.WEST)
+                add(JLabel("Turn").apply { labelFor = turns }, BorderLayout.WEST)
                 add(turns, BorderLayout.CENTER)
             },
             BorderLayout.NORTH,
@@ -121,6 +128,19 @@ internal class FileTracePanel(
             focusedBounds = { table.selectedRow.takeIf { it >= 0 }?.let { table.getCellRect(it, 0, false) } },
             showMenu = { at -> table.selectedRow.takeIf { it >= 0 }?.let { showContextMenu(it, null, table, at.point) } },
             showPicker = { at -> table.selectedRow.takeIf { it >= 0 }?.let { showContext(it, null, table, at.point) } },
+        )
+        table.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "file-trace-open-range")
+        table.actionMap.put(
+            "file-trace-open-range",
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent) {
+                    val viewRow = table.selectedRow
+                    if (viewRow < 0) return
+                    val row = rows.getOrNull(table.convertRowIndexToModel(viewRow)) ?: return
+                    val range = row.lines.firstOrNull() ?: return
+                    openRange(row.document, range.lines)
+                }
+            },
         )
         turns.addActionListener { if (!updating) renderFiles() }
         render(emptyList())
@@ -318,6 +338,20 @@ internal class FileTracePanel(
                             )
                             toolTipText = "Open ${row.document.key.path}:${range.label} (${row.document.key.kind.lowercase()})"
                             isFocusable = true
+                            showFocusRing()
+                            for (key in listOf(KeyEvent.VK_ENTER, KeyEvent.VK_SPACE)) {
+                                val id = "file-trace-link-$key"
+                                getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+                                actionMap.put(
+                                    id,
+                                    object : AbstractAction() {
+                                        override fun actionPerformed(e: ActionEvent) {
+                                            cancelCellEditing()
+                                            openRange(row.document, range.lines)
+                                        }
+                                    },
+                                )
+                            }
                         },
                     )
                 }

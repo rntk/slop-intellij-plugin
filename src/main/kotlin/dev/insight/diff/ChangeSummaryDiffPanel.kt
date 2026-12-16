@@ -32,6 +32,7 @@ import dev.insight.review.ui.summaryNodeTitle
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.wallPinsSummary
 import dev.insight.ui.FirstSizeSplitter
+import dev.insight.ui.useCtrlTabTraversal
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.AWTKeyStroke
@@ -98,7 +99,7 @@ internal class ChangeSummaryDiffPanel(
             background = UIUtil.getListBackground()
             isFocusable = true
             accessibleContext.accessibleName = "Diff files"
-            disableTabTraversal(this)
+            useCtrlTabTraversal()
         }
     private val heading =
         JPanel(BorderLayout()).apply {
@@ -322,7 +323,7 @@ internal class ChangeSummaryDiffPanel(
             border = null
             isFocusable = true
             accessibleContext.accessibleName = "Diff content"
-            disableTabTraversal(this)
+            useCtrlTabTraversal()
             viewport.scrollMode = JViewport.SIMPLE_SCROLL_MODE
             verticalScrollBar.unitIncrement = scaled(24)
             horizontalScrollBar.unitIncrement = scaled(24)
@@ -454,6 +455,7 @@ internal class ChangeSummaryDiffPanel(
         FirstSizeSplitter(
             JBScrollPane(treeRows).apply {
                 name = "summary-diff-tree-scroll"
+                verticalScrollBar.unitIncrement = scaled(16)
                 minimumSize = Dimension(scaled(120), 0)
             },
             content,
@@ -1106,17 +1108,6 @@ internal class ChangeSummaryDiffPanel(
             object : AbstractAction() {
                 override fun actionPerformed(e: ActionEvent?) = action()
             },
-        )
-    }
-
-    private fun disableTabTraversal(component: JComponent) {
-        component.setFocusTraversalKeys(
-            KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
-            setOf(AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK)),
-        )
-        component.setFocusTraversalKeys(
-            KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS,
-            setOf(AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK or InputEvent.SHIFT_DOWN_MASK)),
         )
     }
 

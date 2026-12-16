@@ -17,6 +17,8 @@ import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
@@ -80,6 +82,11 @@ internal class HierarchyPreviewPanel(
                 if (child is Container) child.components.forEach(::attach)
             }
             attach(component)
+            component.addFocusListener(
+                object : FocusAdapter() {
+                    override fun focusGained(e: FocusEvent) = showFiles(files)
+                },
+            )
         }
         val sources =
             chart.previewScopes.values

@@ -5,6 +5,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.actionSystem.Shortcut
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.awt.RelativePoint
 import java.awt.Point
@@ -36,11 +37,11 @@ internal fun installContextKeys(
                 ?: Point(component.width / 2, component.height / 2)
         return RelativePoint(component, point)
     }
+    val actionManager = if (ApplicationManager.getApplication() != null) ActionManager.getInstance() else null
     if (showMenu != null) {
         val menuShortcuts =
-            ActionManager
-                .getInstance()
-                .getAction("ShowPopupMenu")
+            actionManager
+                ?.getAction("ShowPopupMenu")
                 ?.shortcutSet
                 ?.shortcuts
                 .orEmpty()
@@ -50,9 +51,8 @@ internal fun installContextKeys(
     }
     if (showPicker != null) {
         val pickerShortcuts =
-            ActionManager
-                .getInstance()
-                .getAction(PICK_CONTEXT_ACTION_ID)
+            actionManager
+                ?.getAction(PICK_CONTEXT_ACTION_ID)
                 ?.shortcutSet
                 ?.shortcuts
                 .orEmpty()

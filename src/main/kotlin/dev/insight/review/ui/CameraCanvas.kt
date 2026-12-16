@@ -13,6 +13,8 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.codereview.DeepTopicsKey
 import dev.insight.codereview.DeepTopicsZoom
+import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.paintFocusRing
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -27,6 +29,8 @@ import java.awt.RenderingHints
 import java.awt.event.ActionEvent
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
@@ -34,9 +38,15 @@ import java.awt.geom.Point2D
 import java.awt.geom.Rectangle2D
 import java.awt.geom.RoundRectangle2D
 import javax.swing.AbstractAction
+import javax.swing.AbstractButton
+import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.JSlider
+import javax.swing.JTable
+import javax.swing.JTree
 import javax.swing.KeyStroke
 import javax.swing.MenuSelectionManager
 import javax.swing.SwingConstants
@@ -76,7 +86,7 @@ internal class CameraMemory {
  */
 internal abstract class CameraCanvas(
     private val memory: CameraMemory = CameraMemory(),
-) : JComponent() {
+) : AccessibleCanvas() {
     var camera = memory.camera ?: DocumentCamera(DeepTopicsZoom.INITIAL, 0.0, 0.0)
         private set
 
@@ -146,6 +156,13 @@ internal abstract class CameraCanvas(
         isFocusable = true
         background = UIUtil.getPanelBackground()
         ToolTipManager.sharedInstance().registerComponent(this)
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) = repaint()
+
+                override fun focusLost(e: FocusEvent) = repaint()
+            },
+        )
         val mouse =
             object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) {
@@ -495,6 +512,7 @@ internal abstract class CameraCanvas(
             }
             paintScreen(g2)
             paintPulse(g2)
+            if (hasFocus()) paintFocusRing(g2, this, 4)
         } finally {
             g2.dispose()
         }
@@ -745,7 +763,17 @@ internal class CameraKeys(
         if (!canvas.isShowing || !SwingUtilities.isDescendingFrom(canvas, host)) return false
         if (MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()) return false
         val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return false
-        return owner !is JTextComponent && SwingUtilities.isDescendingFrom(owner, host)
+        if (owner is JTextComponent ||
+            owner is JSlider ||
+            owner is JComboBox<*> ||
+            owner is JList<*> ||
+            owner is JTree ||
+            owner is JTable ||
+            owner is AbstractButton
+        ) {
+            return false
+        }
+        return owner === canvas || owner === host || SwingUtilities.isDescendingFrom(owner, canvas)
     }
 
     private fun bind(

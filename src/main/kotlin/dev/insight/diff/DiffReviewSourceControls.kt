@@ -55,6 +55,10 @@ internal class DiffReviewSourceControls(
         }
 
     init {
+        listOf(base, target).forEach { combo ->
+            val field = combo.editor.editorComponent as? javax.swing.JTextField
+            if (field != null) field.addActionListener { applyButton.doClick() } else combo.editor.addActionListener { applyButton.doClick() }
+        }
         val labels = listOf(JLabel("Diff"), repositoryLabel, baseLabel, targetLabel)
         val fields = listOf(mode, repository, base, target)
         // Keep the field column stable when repository/ref rows are hidden.

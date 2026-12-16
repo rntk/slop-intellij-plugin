@@ -33,8 +33,10 @@ import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChatText
 import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.WallLine
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.paintFocusRing
+import dev.insight.ui.showFocusRing
 import kotlinx.coroutines.CoroutineScope
 import java.awt.BorderLayout
 import java.awt.Cursor
@@ -43,9 +45,12 @@ import java.awt.FlowLayout
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.RenderingHints
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.AbstractAction
 import javax.swing.BoxLayout
 import javax.swing.DefaultListModel
 import javax.swing.JButton
@@ -56,6 +61,7 @@ import javax.swing.JList
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
+import javax.swing.KeyStroke
 import javax.swing.ListSelectionModel
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
@@ -223,6 +229,7 @@ internal class WalkthroughPage(
     internal val runSelector =
         ComboBox<WalkRunChoice>().apply {
             name = "walkthrough-run"
+            accessibleAs("Walkthrough run")
             toolTipText = "Show the walkthrough of the whole change or of one picked part (Walkthrough in the context picker)"
             isVisible = false
             addActionListener { if (!fillingRuns) (selectedItem as? WalkRunChoice)?.let { actions.selectRun(it.key) } }
@@ -237,6 +244,7 @@ internal class WalkthroughPage(
     private val focusField =
         JBTextField(18).apply {
             name = "walkthrough-focus"
+            accessibleAs("Walkthrough focus")
             emptyText.text = "Optional focus, e.g. error handling"
             toolTipText = "What the assistant should pay most attention to"
         }
@@ -266,6 +274,7 @@ internal class WalkthroughPage(
     internal val list =
         JBList(listModel).apply {
             name = "walkthrough-steps"
+            accessibleAs("Walkthrough steps")
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             cellRenderer = RowRenderer()
             emptyText.text = "No changes match"
@@ -301,6 +310,30 @@ internal class WalkthroughPage(
             showMenu = { at -> contextOfSelectedRow(at, viaMenu = true) },
             showPicker = { at -> contextOfSelectedRow(at, viaMenu = false) },
         )
+        fun bindList(
+            key: Int,
+            id: String,
+            action: () -> Unit,
+        ) {
+            list.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+            list.actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: java.awt.event.ActionEvent) = action()
+                },
+            )
+        }
+        bindList(KeyEvent.VK_ENTER, "walkthrough-list-activate-enter") { list.selectedValue?.let(::activate) }
+        bindList(KeyEvent.VK_SPACE, "walkthrough-list-activate-space") { list.selectedValue?.let(::activate) }
+        bindList(KeyEvent.VK_LEFT, "walkthrough-list-collapse") {
+            val row = list.selectedValue as? WalkListRow.Group ?: return@bindList
+            if (row.expanded) activate(row)
+        }
+        bindList(KeyEvent.VK_RIGHT, "walkthrough-list-expand") {
+            val row = list.selectedValue as? WalkListRow.Group ?: return@bindList
+            if (!row.expanded) activate(row)
+        }
+        focusField.addActionListener { if (build.isEnabled) build.doClick() }
     }
 
     /** The hunk a list row stands for: a hunk's own, or the root hunk of a step's group; none for the pending group. */
@@ -394,12 +427,25 @@ internal class WalkthroughPage(
         JLabel("100%").apply {
             font = JBFont.small()
             toolTipText = "Reset zoom (0)"
+            accessibleAs("Zoom level", "Press Enter or Space to reset zoom to 100%")
+            keyboardReachable()
+            showFocusRing()
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             addMouseListener(
                 object : MouseAdapter() {
                     override fun mouseClicked(e: MouseEvent) = canvas.zoomTo(1.0)
                 },
             )
+            for (key in listOf(KeyEvent.VK_ENTER, KeyEvent.VK_SPACE)) {
+                val id = "walkthrough-zoom-reset-$key"
+                getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+                actionMap.put(
+                    id,
+                    object : AbstractAction() {
+                        override fun actionPerformed(e: java.awt.event.ActionEvent) = canvas.zoomTo(1.0)
+                    },
+                )
+            }
         }
 
     val card: JPanel =
@@ -457,7 +503,7 @@ internal class WalkthroughPage(
             add(
                 JPanel(BorderLayout()).apply {
                     border = JBUI.Borders.empty(4)
-                    add(JLabel("Show: "), BorderLayout.WEST)
+                    add(JLabel("Show: ").apply { labelFor = filter }, BorderLayout.WEST)
                     add(filter, BorderLayout.CENTER)
                 },
                 BorderLayout.NORTH,
@@ -594,6 +640,9 @@ internal class WalkthroughPage(
     ) = JLabel(text).apply {
         font = JBFont.small()
         toolTipText = tooltip
+        accessibleAs(text, tooltip)
+        keyboardReachable()
+        showFocusRing()
         foreground = UIUtil.getLabelForeground()
         border = JBUI.Borders.empty(0, 4)
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -602,6 +651,16 @@ internal class WalkthroughPage(
                 override fun mouseClicked(e: MouseEvent) = run()
             },
         )
+        for (key in listOf(KeyEvent.VK_ENTER, KeyEvent.VK_SPACE)) {
+            val id = "walkthrough-small-$text-$key"
+            getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+            actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: java.awt.event.ActionEvent) = run()
+                },
+            )
+        }
     }
 
     /** Shows [content] in place: the canvas keeps its cards, pan and zoom, and the list its selection and expanded steps. */
@@ -822,6 +881,25 @@ internal class WalkthroughPage(
                     foreground = if (card.id == focused) UIUtil.getLabelForeground() else JBUI.CurrentTheme.Link.Foreground.ENABLED
                     cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                     toolTipText = content.walkthrough.hunk(card.ref)?.let { "${walkHunkTitle(it)} · ${walkHunkPlace(it)}" }
+                    accessibleAs(this.text, toolTipText)
+                    keyboardReachable()
+                    showFocusRing()
+                    for (key in listOf(KeyEvent.VK_ENTER, KeyEvent.VK_SPACE)) {
+                        val id = "walkthrough-crumb-open-$key"
+                        getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+                        actionMap.put(
+                            id,
+                            object : AbstractAction() {
+                                override fun actionPerformed(e: java.awt.event.ActionEvent) = canvas.reveal(card.id)
+                            },
+                        )
+                    }
+                    installContextKeys(
+                        this,
+                        focusedBounds = { Rectangle(0, 0, width, height) },
+                        showMenu = { at -> showContextMenu(this, at.getPoint(this), crumbHunk(card)) },
+                        showPicker = { at -> showContextMenu(this, at.getPoint(this), crumbHunk(card)) },
+                    )
                     addMouseListener(
                         object : MouseAdapter() {
                             override fun mouseClicked(e: MouseEvent) {

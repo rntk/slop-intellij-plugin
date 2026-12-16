@@ -116,6 +116,16 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
         assertEquals(mixed, ran.single().second.candidates)
         press(picker.scopes, "HOME")
         assertSame(mixed.first(), picker.selectedContext)
+        press(picker.scopes, "END")
+        assertSame(summary, picker.selectedContext)
+        press(picker.scopes, "PAGE_UP")
+        assertTrue(picker.scopes.selectedValue is PickerRow.Scope)
+        press(picker.scopes, "PAGE_DOWN")
+        assertSame(summary, picker.selectedContext)
+        press(picker.filter.textEditor, "END")
+        assertTrue(picker.actions.selectedValue is PickerRow.Item)
+        press(picker.filter.textEditor, "HOME")
+        assertTrue(picker.actions.selectedValue is PickerRow.Item)
     }
 
     fun testScopeChangeRefiltersActionsAndPreview() {

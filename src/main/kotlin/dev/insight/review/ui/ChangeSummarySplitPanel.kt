@@ -7,11 +7,17 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.ui.FirstSizeSplitter
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
 import dev.insight.ui.pixelBorder
+import dev.insight.ui.showFocusRing
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BasicStroke
@@ -31,10 +37,15 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.Toolkit
+import java.awt.event.ActionEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.geom.RoundRectangle2D
+import javax.swing.AbstractAction
 import javax.swing.AbstractButton
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -42,6 +53,7 @@ import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
 import javax.swing.JToggleButton
+import javax.swing.KeyStroke
 import javax.swing.ScrollPaneConstants
 import javax.swing.Scrollable
 import javax.swing.SwingUtilities
@@ -76,7 +88,22 @@ internal class ChangeSummarySplitPanel(
     private val trace = state.resultTrace
     private val matches = trace?.related.orEmpty().associateBy { it.identity }
     private val best = trace?.best?.identity
+    private class RowEntry(
+        val node: SummaryNode,
+        val left: SplitRow,
+        val right: SplitRow,
+        val branch: Boolean,
+        val open: Boolean,
+        val parentIndex: Int?,
+        val activate: () -> Unit,
+        val navigate: (() -> Unit)?,
+        val summaryClick: (() -> Unit)?,
+    )
+
     private val pairs = mutableListOf<Pair<SplitRow, SplitRow>>()
+    private val rowEntries = mutableListOf<RowEntry>()
+    private var focusedIndex = -1
+    private var summaryScrollPane: JScrollPane? = null
     private val treeRows = SplitColumn("summary-split-tree")
     private val summaryRows = SplitColumn("summary-split-summaries", state.softWrap)
 
@@ -88,7 +115,7 @@ internal class ChangeSummarySplitPanel(
         when {
             summaries.total == 0 -> message(vocabulary.noFiles)
             !state.shows(tree.root, summaries) -> message(state.emptyFilterMessage())
-            else -> addNode(tree.root, 0)
+            else -> addNode(tree.root, 0, null)
         }
         treeRows.rows += pairs.map { it.first }
         summaryRows.rows += pairs.map { it.second }
@@ -96,6 +123,8 @@ internal class ChangeSummarySplitPanel(
             treeRows.add(left.apply { trackHover() })
             summaryRows.add(right.apply { trackHover() })
         }
+        focusedIndex = rowEntries.indexOfFirst { it.node.identity == state.selected }
+        installTreeKeyboardSupport()
     }
 
     /** Both horizontal bars reserve the same height, keeping the two vertical viewports exactly aligned. */
@@ -107,6 +136,7 @@ internal class ChangeSummarySplitPanel(
         rememberTreeWidth: (Int) -> Unit,
         rememberTreeScrollX: (Int) -> Unit,
     ): FirstSizeSplitter {
+        summaryScrollPane = summaryScroll
         summaryScroll.name = "summary-split-summary-scroll"
         summaryScroll.horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS
         summaryScroll.minimumSize = Dimension(scaled(180), 0)
@@ -206,16 +236,19 @@ internal class ChangeSummarySplitPanel(
     private fun addNode(
         node: SummaryNode,
         depth: Int,
+        parentIndex: Int?,
     ) {
-        pairs += row(node, depth)
+        val currentIndex = rowEntries.size
+        pairs += row(node, depth, parentIndex)
         if (!isFolderBranch(node) || !state.isOpen(node, summaries)) return
         val children = tree.shownChildren(node).filter { state.shows(it, summaries) }
-        for (child in children) addNode(child, depth + 1)
+        for (child in children) addNode(child, depth + 1, currentIndex)
     }
 
     private fun row(
         node: SummaryNode,
         depth: Int,
+        parentIndex: Int?,
     ): Pair<SplitRow, SplitRow> {
         val branch = isFolderBranch(node)
         val isDirectory = node.kind == SummaryKind.DIRECTORY
@@ -298,7 +331,11 @@ internal class ChangeSummarySplitPanel(
                         null
                     }
                 // A bare checkbox keeps the column narrow; its tooltip says what it marks.
-                val review = actions.review?.control(node, font(JBFont.small()))?.apply { (this as? AbstractButton)?.text = null }
+                val review =
+                    actions.review?.control(node, font(JBFont.small()))?.apply {
+                        (this as? AbstractButton)?.text = null
+                        accessibleContext?.accessibleName = "Reviewed"
+                    }
                 if (badge != null || summaryToggle != null || review != null) {
                     add(
                         JPanel(FlowLayout(FlowLayout.RIGHT, scaled(4), 0)).apply {
@@ -422,7 +459,141 @@ internal class ChangeSummarySplitPanel(
             }
         left.partner = right
         right.partner = left
+        rowEntries +=
+            RowEntry(
+                node = node,
+                left = left,
+                right = right,
+                branch = branch,
+                open = open,
+                parentIndex = parentIndex,
+                activate = activate,
+                navigate = navigate,
+                summaryClick = if (showSummary && summary != null) ({ summaryClick(1) }) else null,
+            )
         return left to right
+    }
+
+    private fun installTreeKeyboardSupport() {
+        treeRows.isFocusable = true
+        treeRows.accessibleAs("Summary files", "Summary file tree")
+        treeRows.addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    if (focusedIndex !in rowEntries.indices && rowEntries.isNotEmpty()) {
+                        moveFocus(0, reveal = false)
+                    } else {
+                        repaintFocusedRow()
+                    }
+                }
+
+                override fun focusLost(e: FocusEvent) = repaintFocusedRow()
+            },
+        )
+        fun bind(
+            key: Int,
+            id: String,
+            action: () -> Unit,
+        ) {
+            treeRows.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+            treeRows.actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent) = action()
+                },
+            )
+        }
+        fun pageRows(): Int {
+            val viewportHeight = summaryScrollPane?.viewport?.extentSize?.height ?: return 10
+            val avgRow = (treeRows.height / rowEntries.size.coerceAtLeast(1)).coerceAtLeast(scaled(24))
+            return (viewportHeight / avgRow).coerceAtLeast(1)
+        }
+        bind(KeyEvent.VK_UP, "split-up") { moveFocus(focusedIndex - 1) }
+        bind(KeyEvent.VK_KP_UP, "split-kp-up") { moveFocus(focusedIndex - 1) }
+        bind(KeyEvent.VK_DOWN, "split-down") { moveFocus(focusedIndex + 1) }
+        bind(KeyEvent.VK_KP_DOWN, "split-kp-down") { moveFocus(focusedIndex + 1) }
+        bind(KeyEvent.VK_PAGE_UP, "split-page-up") { moveFocus(focusedIndex - pageRows()) }
+        bind(KeyEvent.VK_PAGE_DOWN, "split-page-down") { moveFocus(focusedIndex + pageRows()) }
+        bind(KeyEvent.VK_HOME, "split-home") { moveFocus(0) }
+        bind(KeyEvent.VK_END, "split-end") { moveFocus(rowEntries.lastIndex) }
+        bind(KeyEvent.VK_LEFT, "split-left") { stepLeft() }
+        bind(KeyEvent.VK_KP_LEFT, "split-kp-left") { stepLeft() }
+        bind(KeyEvent.VK_RIGHT, "split-right") { stepRight() }
+        bind(KeyEvent.VK_KP_RIGHT, "split-kp-right") { stepRight() }
+        bind(KeyEvent.VK_SPACE, "split-space") {
+            val entry = rowEntries.getOrNull(focusedIndex) ?: return@bind
+            if (entry.branch) entry.activate() else (entry.summaryClick ?: entry.activate)()
+        }
+        bind(KeyEvent.VK_ENTER, "split-enter") {
+            val entry = rowEntries.getOrNull(focusedIndex) ?: return@bind
+            (entry.navigate ?: entry.activate)()
+        }
+        installContextKeys(
+            treeRows,
+            focusedBounds = { rowEntries.getOrNull(focusedIndex)?.left?.bounds },
+            showMenu = { at ->
+                val entry = rowEntries.getOrNull(focusedIndex) ?: return@installContextKeys
+                val point = at.getPoint(treeRows)
+                menu(entry.node).show(treeRows, point.x, point.y)
+            },
+            showPicker = { at ->
+                val entry = rowEntries.getOrNull(focusedIndex) ?: return@installContextKeys
+                menu(entry.node).pickContext(treeRows, at)
+            },
+        )
+    }
+
+    private fun stepLeft() {
+        val entry = rowEntries.getOrNull(focusedIndex) ?: return
+        if (entry.branch && entry.open) {
+            entry.activate()
+        } else {
+            entry.parentIndex?.let { moveFocus(it) }
+        }
+    }
+
+    private fun stepRight() {
+        val entry = rowEntries.getOrNull(focusedIndex) ?: return
+        if (entry.branch && !entry.open) {
+            entry.activate()
+        } else if (rowEntries.getOrNull(focusedIndex + 1)?.parentIndex == focusedIndex) {
+            moveFocus(focusedIndex + 1)
+        }
+    }
+
+    private fun moveFocus(
+        index: Int,
+        reveal: Boolean = true,
+    ) {
+        if (rowEntries.isEmpty()) return
+        val next = index.coerceIn(0, rowEntries.lastIndex)
+        val previous = focusedIndex
+        focusedIndex = next
+        rowEntries.getOrNull(previous)?.let {
+            it.left.repaint()
+            it.right.repaint()
+        }
+        val entry = rowEntries[next]
+        entry.left.repaint()
+        entry.right.repaint()
+        treeRows.accessibleContext.accessibleDescription =
+            itemAnnouncement("Summary file tree", summaryNodeTitle(entry.node, tree), next, rowEntries.size)
+        if (reveal) {
+            val scroll = summaryScrollPane ?: SwingUtilities.getAncestorOfClass(JScrollPane::class.java, summaryRows) as? JScrollPane
+            val bounds = entry.right.bounds
+            if (scroll != null && bounds.height > 0) {
+                summaryRows.scrollRectToVisible(Rectangle(scroll.viewport.viewPosition.x, bounds.y, 1, bounds.height))
+            } else {
+                entry.left.scrollRectToVisible(Rectangle(0, 0, entry.left.width.coerceAtLeast(1), entry.left.height.coerceAtLeast(1)))
+            }
+        }
+    }
+
+    private fun repaintFocusedRow() {
+        rowEntries.getOrNull(focusedIndex)?.let {
+            it.left.repaint()
+            it.right.repaint()
+        }
     }
 
     private fun directorySummaryToggle(
@@ -435,8 +606,10 @@ internal class ChangeSummarySplitPanel(
             init {
                 name = "summary-dir-toggle:$identity"
                 toolTipText = if (active) "Hide directory summary" else "Show directory summary"
+                accessibleAs(toolTipText)
                 font = font(if (active) JBFont.small().asBold() else JBFont.small())
-                isFocusable = false
+                keyboardReachable()
+                showFocusRing()
                 isOpaque = false
                 isContentAreaFilled = false
                 isBorderPainted = false
@@ -560,6 +733,13 @@ internal class ChangeSummarySplitPanel(
                     mark = null
                     paintBackground()
                 }
+            }
+        }
+
+        override fun paintComponent(g: Graphics) {
+            super.paintComponent(g)
+            if (treeRows.hasFocus() && rowEntries.getOrNull(focusedIndex)?.let { it.left === this || it.right === this } == true) {
+                paintFocusRing(g, this, 4)
             }
         }
 

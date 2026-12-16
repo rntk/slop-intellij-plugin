@@ -162,6 +162,7 @@ internal class ContextPicker(
         SearchTextField(false).apply {
             name = "insight-context-filter"
             textEditor.emptyText.text = InsightBundle.message("context.picker.filter")
+            textEditor.accessibleContext.accessibleName = "Filter actions"
             textEditor.focusTraversalKeysEnabled = false
         }
 
@@ -518,13 +519,42 @@ internal class ContextPicker(
         if (index in 0 until model.size) selectRow(index)
     }
 
+    private fun JBList<PickerRow>.selectEdge(first: Boolean) {
+        val range = if (first) (0 until model.size) else (model.size - 1 downTo 0)
+        range.firstOrNull { model.getElementAt(it).selectable }?.let { selectRow(it) }
+    }
+
+    private fun JBList<PickerRow>.movePage(direction: Int) {
+        if (model.size == 0) return
+        val step = visibleRowCount.coerceAtLeast(1)
+        var target =
+            if (selectedIndex < 0) {
+                if (direction > 0) 0 else model.size - 1
+            } else {
+                (selectedIndex + direction * step).coerceIn(0, model.size - 1)
+            }
+        while (target in 0 until model.size && !model.getElementAt(target).selectable) {
+            target += direction
+        }
+        if (target !in 0 until model.size) {
+            target =
+                if (direction > 0) {
+                    (model.size - 1 downTo 0).firstOrNull { model.getElementAt(it).selectable } ?: return
+                } else {
+                    (0 until model.size).firstOrNull { model.getElementAt(it).selectable } ?: return
+                }
+        }
+        selectRow(target)
+    }
+
     private fun installKeys() {
         for (list in listOf(scopes, actions)) {
             list.bindKey("UP") { list.moveSelection(-1) }
             list.bindKey("DOWN") { list.moveSelection(1) }
-            list.bindKey("HOME") {
-                (0 until list.model.size).firstOrNull { list.model.getElementAt(it).selectable }?.let { list.selectRow(it) }
-            }
+            list.bindKey("PAGE_UP") { list.movePage(-1) }
+            list.bindKey("PAGE_DOWN") { list.movePage(1) }
+            list.bindKey("HOME") { list.selectEdge(first = true) }
+            list.bindKey("END") { list.selectEdge(first = false) }
         }
         scopes.bindKey("TAB") { focusActions() }
         scopes.bindKey("RIGHT") { focusActions() }
@@ -536,6 +566,10 @@ internal class ContextPicker(
         filter.textEditor.apply {
             bindKey("UP") { this@ContextPicker.actions.moveSelection(-1) }
             bindKey("DOWN") { this@ContextPicker.actions.moveSelection(1) }
+            bindKey("PAGE_UP") { this@ContextPicker.actions.movePage(-1) }
+            bindKey("PAGE_DOWN") { this@ContextPicker.actions.movePage(1) }
+            bindKey("HOME") { this@ContextPicker.actions.selectEdge(first = true) }
+            bindKey("END") { this@ContextPicker.actions.selectEdge(first = false) }
             bindKey("ENTER") { runSelected() }
             bindKey("TAB") { focusScopes() }
             bindKey("shift TAB") { focusScopes() }

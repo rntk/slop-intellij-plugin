@@ -6,11 +6,13 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.review.LineChartMetric
 import dev.insight.review.PackedCircle
 import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.packCircles
+import dev.insight.ui.itemAnnouncement
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -19,8 +21,11 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.ActionEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -161,6 +166,38 @@ internal class CircleChartPanel(
             BorderLayout.CENTER,
         )
         installKeys()
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    if (canvas.current == null) canvas.step(1)
+                    repaint()
+                    canvas.repaint()
+                }
+
+                override fun focusLost(e: FocusEvent) {
+                    repaint()
+                    canvas.repaint()
+                }
+            },
+        )
+        installContextKeys(
+            this,
+            focusedBounds = {
+                canvas.current?.let { c ->
+                    canvas.centreOf(c.entry.path)?.let { p -> Rectangle(p.x - 12, p.y - 12, 24, 24) }
+                }
+            },
+            showMenu = { at ->
+                val entry = (canvas.current ?: packed)?.entry ?: return@installContextKeys
+                val point = at.getPoint(canvas)
+                contextMenu?.invoke(entry)?.show(canvas, point.x, point.y)
+            },
+            showPicker = { at ->
+                val entry = (canvas.current ?: packed)?.entry ?: return@installContextKeys
+                val point = at.getPoint(canvas)
+                contextMenu?.invoke(entry)?.show(canvas, point.x, point.y)
+            },
+        )
     }
 
     /** Walks into a folder or opens a file; the shown directory walks up within the chart's scope. */
@@ -193,7 +230,12 @@ internal class CircleChartPanel(
         bind(KeyEvent.VK_DOWN, "charts-circles-next-down") { canvas.step(1) }
         bind(KeyEvent.VK_LEFT, "charts-circles-previous") { canvas.step(-1) }
         bind(KeyEvent.VK_UP, "charts-circles-previous-up") { canvas.step(-1) }
+        bind(KeyEvent.VK_PAGE_DOWN, "charts-circles-page-next") { canvas.step(5) }
+        bind(KeyEvent.VK_PAGE_UP, "charts-circles-page-previous") { canvas.step(-5) }
+        bind(KeyEvent.VK_HOME, "charts-circles-first") { canvas.selectEdge(first = true) }
+        bind(KeyEvent.VK_END, "charts-circles-last") { canvas.selectEdge(first = false) }
         bind(KeyEvent.VK_ENTER, "charts-circles-activate") { canvas.current?.let(::activate) }
+        bind(KeyEvent.VK_SPACE, "charts-circles-activate-space") { canvas.current?.let(::activate) }
         bind(KeyEvent.VK_BACK_SPACE, "charts-circles-parent") { up() }
         bind(KeyEvent.VK_ESCAPE, "charts-circles-parent-escape") { up() }
     }
@@ -243,7 +285,23 @@ internal class CircleChartPanel(
         private fun hover(circle: PackedCircle?) {
             if (circle === current) return
             current = circle
+            val top = packed?.let { if (it.entry.directory) it.children else listOf(it) }.orEmpty()
+            val idx = top.indexOfFirst { it === circle }
+            val overview = "${metric.label} circles"
+            this@CircleChartPanel.accessibleContext.accessibleDescription =
+                itemAnnouncement(
+                    overview,
+                    circle?.entry?.let { "${it.label}, ${valueText(it.value)}" },
+                    idx,
+                    top.size,
+                )
             repaint()
+        }
+
+        fun selectEdge(first: Boolean) {
+            val top = packed?.let { if (it.entry.directory) it.children else listOf(it) }.orEmpty()
+            if (top.isEmpty()) return
+            hover(if (first) top.first() else top.last())
         }
 
         /** Moves the keyboard pick among the shown directory's entries. */

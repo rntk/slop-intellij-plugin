@@ -559,4 +559,29 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             Disposer.dispose(canvas)
         }
     }
+
+    fun testListAndCanvasSupportKeyboardActivationAndCtrlTabTraversal() {
+        val page = WalkthroughPage(null, null, WalkthroughActions())
+        try {
+            page.card.setSize(1400, 900)
+            page.show(WalkthroughContent(WalkedFixture.finished, files, built = true))
+            val firstGroup = page.listRows().first() as WalkListRow.Group
+            assertFalse(firstGroup.expanded)
+            page.list.selectedIndex = 0
+            val event = java.awt.event.ActionEvent(page.list, 0, null)
+            page.list.actionMap.get("walkthrough-list-expand").actionPerformed(event)
+            assertTrue((page.listRows().first() as WalkListRow.Group).expanded)
+            page.list.actionMap.get("walkthrough-list-collapse").actionPerformed(event)
+            assertFalse((page.listRows().first() as WalkListRow.Group).expanded)
+            page.list.actionMap.get("walkthrough-list-activate-enter").actionPerformed(event)
+            assertTrue(page.canvas.board.cards.isNotEmpty())
+            assertTrue(
+                page.canvas.getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS).isNotEmpty(),
+            )
+            assertNotNull(page.canvas.getActionForKeyStroke(KeyStroke.getKeyStroke("typed F")))
+            assertNotNull(page.canvas.getActionForKeyStroke(KeyStroke.getKeyStroke("typed S")))
+        } finally {
+            Disposer.dispose(page)
+        }
+    }
 }

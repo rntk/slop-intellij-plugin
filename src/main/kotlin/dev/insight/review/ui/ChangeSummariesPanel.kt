@@ -6,9 +6,13 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import dev.insight.ui.FocusRingBorder
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -19,15 +23,24 @@ import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
+import java.awt.Rectangle
+import java.awt.event.ActionEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.AbstractAction
 import javax.swing.AbstractButton
 import javax.swing.BorderFactory
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JViewport
+import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
+import javax.swing.border.Border
 
 /**
  * The summary tree in two reading modes that share one entry style.
@@ -68,6 +81,20 @@ internal class ChangeSummariesPanel(
     private var rows = 0
     private var skipped = 0
 
+    private class RenderedRow(
+        val panel: JPanel,
+        val node: SummaryNode,
+        val open: Boolean,
+        val toggle: (() -> Unit)?,
+        val activate: () -> Unit,
+        val drill: (() -> Unit)?,
+        val hoverActions: SummaryHoverActions,
+        val baseBorder: Border,
+    )
+
+    private val renderedRows = mutableListOf<RenderedRow>()
+    private var focusedIndex = -1
+
     /**
      * An entry as it shows: [node] itself, or a file standing in for [via], the folder that holds only it and so repeats
      * its summary.
@@ -88,8 +115,11 @@ internal class ChangeSummariesPanel(
 
     init {
         isOpaque = false
+        isFocusable = true
+        accessibleAs("Summaries", "Summary entries")
         add(
             text(summariesStatus(card, vocabulary.noFiles), cardWidth, font(JBFont.small()), help).apply {
+                isFocusable = false
                 border = pad(bottom = scaled(8))
             },
         )
@@ -101,6 +131,7 @@ internal class ChangeSummariesPanel(
         if (skipped > 0) {
             add(
                 text("+$skipped more — fold or pick a level", cardWidth, italic(JBFont.small()), help).apply {
+                    isFocusable = false
                     name = "more"
                     border = pad(scaled(4), scaled(TOGGLE), scaled(4), 0)
                 },
@@ -116,8 +147,13 @@ internal class ChangeSummariesPanel(
                 cardWidth,
                 font(JBFont.small()),
                 help,
-            ).apply { border = pad(top = scaled(10)) },
+            ).apply {
+                isFocusable = false
+                border = pad(top = scaled(10))
+            },
         )
+        focusedIndex = renderedRows.indexOfFirst { it.node.identity == state.selected }
+        installKeyboardSupport()
     }
 
     private fun noMatches() = text(state.emptyFilterMessage(), cardWidth, italic(JBFont.label()), help).apply { name = "no-matches" }
@@ -429,7 +465,132 @@ internal class ChangeSummariesPanel(
             // Components that already listen (summary text, links, the review mark) also keep the actions shown.
             val listening = descendantsOfComponent(this).filter { it.mouseListeners.isNotEmpty() }
             installHoverReveal(this, header.actions, targets + listening)
+            renderedRows +=
+                RenderedRow(
+                    panel = this,
+                    node = node,
+                    open = open,
+                    toggle = toggle,
+                    activate = activate,
+                    drill = drill,
+                    hoverActions = header.actions,
+                    baseBorder = border,
+                )
         }
+    }
+
+    private fun installKeyboardSupport() {
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    if (focusedIndex !in renderedRows.indices && renderedRows.isNotEmpty()) {
+                        moveFocus(0, reveal = false)
+                    } else {
+                        updateRowFocusVisual(focusedIndex, focused = true)
+                    }
+                }
+
+                override fun focusLost(e: FocusEvent) = updateRowFocusVisual(focusedIndex, focused = false)
+            },
+        )
+        fun bind(
+            key: Int,
+            id: String,
+            action: () -> Unit,
+        ) {
+            getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
+            actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent) = action()
+                },
+            )
+        }
+        fun pageRows(): Int {
+            val viewport = SwingUtilities.getAncestorOfClass(JViewport::class.java, this) as? JViewport ?: return 5
+            val avg = (height / renderedRows.size.coerceAtLeast(1)).coerceAtLeast(scaled(32))
+            return (viewport.extentSize.height / avg).coerceAtLeast(1)
+        }
+        bind(KeyEvent.VK_UP, "summaries-up") { moveFocus(focusedIndex - 1) }
+        bind(KeyEvent.VK_KP_UP, "summaries-kp-up") { moveFocus(focusedIndex - 1) }
+        bind(KeyEvent.VK_DOWN, "summaries-down") { moveFocus(focusedIndex + 1) }
+        bind(KeyEvent.VK_KP_DOWN, "summaries-kp-down") { moveFocus(focusedIndex + 1) }
+        bind(KeyEvent.VK_PAGE_UP, "summaries-page-up") { moveFocus(focusedIndex - pageRows()) }
+        bind(KeyEvent.VK_PAGE_DOWN, "summaries-page-down") { moveFocus(focusedIndex + pageRows()) }
+        bind(KeyEvent.VK_HOME, "summaries-home") { moveFocus(0) }
+        bind(KeyEvent.VK_END, "summaries-end") { moveFocus(renderedRows.lastIndex) }
+        bind(KeyEvent.VK_LEFT, "summaries-left") {
+            val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
+            if (row.toggle != null && row.open) row.toggle.invoke()
+        }
+        bind(KeyEvent.VK_KP_LEFT, "summaries-kp-left") {
+            val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
+            if (row.toggle != null && row.open) row.toggle.invoke()
+        }
+        bind(KeyEvent.VK_RIGHT, "summaries-right") {
+            val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
+            if (row.toggle != null && !row.open) row.toggle.invoke() else row.drill?.invoke()
+        }
+        bind(KeyEvent.VK_KP_RIGHT, "summaries-kp-right") {
+            val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
+            if (row.toggle != null && !row.open) row.toggle.invoke() else row.drill?.invoke()
+        }
+        bind(KeyEvent.VK_SPACE, "summaries-space") {
+            val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
+            row.toggle?.invoke() ?: row.activate()
+        }
+        bind(KeyEvent.VK_ENTER, "summaries-enter") {
+            val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
+            (row.drill ?: row.activate)()
+        }
+        installContextKeys(
+            this,
+            focusedBounds = {
+                val row = renderedRows.getOrNull(focusedIndex) ?: return@installContextKeys null
+                SwingUtilities.convertRectangle(row.panel.parent ?: this, row.panel.bounds, this)
+            },
+            showMenu = { at ->
+                val row = renderedRows.getOrNull(focusedIndex) ?: return@installContextKeys
+                val menu = row.panel.componentPopupMenu ?: return@installContextKeys
+                val point = at.getPoint(this)
+                menu.show(this, point.x, point.y)
+            },
+            showPicker = { at ->
+                val row = renderedRows.getOrNull(focusedIndex) ?: return@installContextKeys
+                row.panel.componentPopupMenu?.pickContext(this, at)
+            },
+        )
+    }
+
+    private fun moveFocus(
+        index: Int,
+        reveal: Boolean = true,
+    ) {
+        if (renderedRows.isEmpty()) return
+        val next = index.coerceIn(0, renderedRows.lastIndex)
+        val previous = focusedIndex
+        focusedIndex = next
+        if (previous in renderedRows.indices && previous != next) {
+            updateRowFocusVisual(previous, focused = false)
+        }
+        updateRowFocusVisual(next, focused = hasFocus())
+        val row = renderedRows[next]
+        accessibleContext.accessibleDescription =
+            itemAnnouncement("Summary entries", summaryNodeTitle(row.node, tree), next, renderedRows.size)
+        if (reveal) {
+            val bounds = SwingUtilities.convertRectangle(row.panel.parent ?: this, row.panel.bounds, this)
+            scrollRectToVisible(bounds)
+        }
+    }
+
+    private fun updateRowFocusVisual(
+        index: Int,
+        focused: Boolean,
+    ) {
+        val row = renderedRows.getOrNull(index) ?: return
+        row.panel.border = if (focused) FocusRingBorder(row.baseBorder) else row.baseBorder
+        row.hoverActions.reveal(focused)
+        row.panel.repaint()
     }
 
     private val missing get() = if (card.running) "summarizing…" else "no summary yet"
@@ -553,6 +714,7 @@ internal class ChangeSummariesPanel(
                 add(hover)
                 actions.review?.control(node, font(JBFont.small()))?.let { box ->
                     (box as? AbstractButton)?.text = null
+                    box.accessibleContext?.accessibleName = "Reviewed"
                     add(box)
                 }
                 listOfNotNull(node.identity, entry.via?.identity).firstNotNullOfOrNull(matches::get)?.let { match ->

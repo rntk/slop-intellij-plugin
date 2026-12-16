@@ -4,18 +4,37 @@ import com.intellij.ide.ui.UISettings
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.JBUI.CurrentTheme
+import java.awt.AWTKeyStroke
 import java.awt.BasicStroke
 import java.awt.Component
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.KeyboardFocusManager
 import java.awt.RenderingHints
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.awt.geom.RoundRectangle2D
 import javax.accessibility.AccessibleContext
 import javax.accessibility.AccessibleRole
 import javax.swing.JComponent
 import javax.swing.border.Border
+
+/**
+ * Keeps Ctrl+Tab / Ctrl+Shift+Tab focus traversal while letting the component handle plain Tab / Shift+Tab itself.
+ */
+internal fun <T : JComponent> T.useCtrlTabTraversal(): T =
+    apply {
+        setFocusTraversalKeys(
+            KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
+            setOf(AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK)),
+        )
+        setFocusTraversalKeys(
+            KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS,
+            setOf(AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK or InputEvent.SHIFT_DOWN_MASK)),
+        )
+    }
 
 /**
  * Makes a custom-drawn control reachable with Tab and operable from the keyboard without changing mouse behaviour:

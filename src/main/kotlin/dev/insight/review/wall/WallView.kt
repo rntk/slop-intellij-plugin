@@ -55,6 +55,7 @@ import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.uiCoroutineScope
+import dev.insight.ui.useCtrlTabTraversal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -2734,8 +2735,8 @@ internal class WallView(
             accessibleAs("Code wall", "No files shown")
             layout = null
             isFocusable = true
-            // Tab and Shift+Tab step through blocks rather than leaving the wall.
-            focusTraversalKeysEnabled = false
+            // Tab and Shift+Tab step through blocks rather than leaving the wall, while Ctrl+Tab traverses out.
+            useCtrlTabTraversal()
             val pan = Pan(this) { SwingUtilities.isLeftMouseButton(it) || SwingUtilities.isMiddleMouseButton(it) }
             addMouseListener(pan)
             addMouseMotionListener(pan)
@@ -2845,12 +2846,14 @@ internal class WallView(
             views.firstOrNull { it.block.path == activePath }?.repaint()
         }
 
-        /** Whether the keyboard is in an editable field or a chat panel, rather than on the wall or its read-only summaries. */
+        /** Whether the keyboard is in an editable field, a chat/link-sites panel, or a child button/link, rather than the wall itself. */
         private fun typing(): Boolean {
-            val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-            return owner is JTextComponent &&
-                SwingUtilities.isDescendingFrom(owner, this) &&
-                (owner.isEditable || SwingUtilities.getAncestorOfClass(WallChatPanel::class.java, owner) != null)
+            val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return false
+            if (!SwingUtilities.isDescendingFrom(owner, this)) return false
+            if (owner is javax.swing.AbstractButton) return true
+            if (SwingUtilities.getAncestorOfClass(WallChatPanel::class.java, owner) != null) return true
+            if (SwingUtilities.getAncestorOfClass(WallLinkSitesPanel::class.java, owner) != null) return true
+            return owner is JTextComponent && owner.isEditable
         }
 
         override fun doLayout() {
@@ -2916,6 +2919,15 @@ internal class WallView(
         }
 
         override fun paintComponent(g: Graphics) {
+            if (hasFocus() && (views.isEmpty() || activePath == null)) {
+                val area = visibleRect
+                val ring = g.create(area.x, area.y, area.width, area.height)
+                try {
+                    paintFocusRing(ring, this, 4)
+                } finally {
+                    ring.dispose()
+                }
+            }
             if (views.isNotEmpty()) return
             val g2 = g.create() as Graphics2D
             try {

@@ -48,6 +48,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.defaultScopeIndex
+import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.core.openInEditor
 import dev.insight.core.withCountProgress
@@ -62,14 +63,18 @@ import dev.insight.ui.CanvasZoomAnchor
 import dev.insight.ui.ComponentMouseEvents
 import dev.insight.ui.FloatingPanel
 import dev.insight.ui.UiMotion
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
+import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.layoutZoomContent
 import dev.insight.ui.openSourceChain
+import dev.insight.ui.paintFocusRing
 import dev.insight.ui.popupAction
 import dev.insight.ui.showActionPopup
 import dev.insight.ui.showCardSearch
+import dev.insight.ui.useCtrlTabTraversal
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import kotlinx.coroutines.CancellationException
@@ -99,6 +104,8 @@ import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.awt.event.HierarchyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -392,6 +399,14 @@ internal class CanvasSessionPanel(
             if (event.changeFlags and HierarchyEvent.PARENT_CHANGED.toLong() != 0L) updatePanGlassPane()
         }
         content.isFocusable = true
+        content.accessibleAs("Canvas")
+        content.addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) = content.repaint()
+
+                override fun focusLost(e: FocusEvent) = content.repaint()
+            },
+        )
         content.add(selectionButton)
         content.addMouseWheelListener(::wheel)
         scroll.viewport.addChangeListener {
@@ -410,10 +425,28 @@ internal class CanvasSessionPanel(
         listOf(scroll.horizontalScrollBar, scroll.verticalScrollBar).forEach { bar ->
             bar.addAdjustmentListener { if (it.valueIsAdjusting) stopGlides() }
         }
-        // Children inherit these empty traversal keys, so Tab reaches the canvas's own bindings.
-        content.setFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, emptySet())
-        content.setFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, emptySet())
+        // Children inherit Ctrl+Tab traversal keys, so plain Tab cycles canvas cards while Ctrl+Tab leaves the canvas.
+        content.useCtrlTabTraversal()
         installKeys()
+        installContextKeys(
+            content,
+            focusedBounds = {
+                val id = focusedId ?: return@installContextKeys null
+                views[id]?.bounds?.intersection(scroll.viewport.viewRect)?.takeIf { !it.isEmpty }
+            },
+            showMenu = { at ->
+                val id = focusedId ?: return@installContextKeys
+                val actions = views[id]?.menuActions() ?: return@installContextKeys
+                val point = at.getPoint(content)
+                canvasActionMenu(actions).show(content, point.x, point.y)
+            },
+            showPicker = { at ->
+                val id = focusedId ?: return@installContextKeys
+                val actions = views[id]?.menuActions() ?: return@installContextKeys
+                val point = at.getPoint(content)
+                canvasActionMenu(actions).show(content, point.x, point.y)
+            },
+        )
         // Off inside the file's and cards' source, so the shortcut falls through to the IDE's Find there.
         object : DumbAwareAction() {
             override fun actionPerformed(e: AnActionEvent) = openCardSearch()
@@ -1181,20 +1214,26 @@ internal class CanvasSessionPanel(
                 val found = controller.findUsages(target)
                 showStatus(if (found.usages.isEmpty()) "No project usages found for $name." else "")
                 if (found.usages.isEmpty()) return@launch
+                val files = canvasUsageFiles(found.usages)
+                val choices =
+                    listOfNotNull(usagesOpenAllText(files)?.let { UsageChoice.All(it) }) + files.map { UsageChoice.File(it) }
                 JBPopupFactory
                     .getInstance()
-                    .createPopupChooserBuilder(canvasUsageFiles(found.usages))
+                    .createPopupChooserBuilder(choices)
                     .setTitle("Usages of ${found.targetName}")
                     .setRenderer(
-                        labelListCellRenderer { file: CanvasUsageFile ->
-                            "${file.fileName} (${file.usages.size}) · ${file.detail}" +
-                                file.directory
-                                    .takeIf { it.isNotEmpty() }
-                                    ?.let { " · $it" }
-                                    .orEmpty()
+                        labelListCellRenderer { choice: UsageChoice ->
+                            when (choice) {
+                                is UsageChoice.All -> choice.label
+                                is UsageChoice.File -> choice.file.let { "${it.fileName} (${it.usages.size}) · ${usageFileDetail(it)}" }
+                            }
                         },
-                    ).setItemChosenCallback { file -> openUsageFileAt(pane.owner, link.range, file, found.targetName) }
-                    .createPopup()
+                    ).setItemChosenCallback { choice ->
+                        when (choice) {
+                            is UsageChoice.All -> openUsageFilesAt(pane.owner, link.range, files, found.targetName)
+                            is UsageChoice.File -> openUsageFileAt(pane.owner, link.range, choice.file, found.targetName)
+                        }
+                    }.createPopup()
                     .show(RelativePoint(event))
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
@@ -1206,12 +1245,31 @@ internal class CanvasSessionPanel(
             }
         }
 
+    /** A row of the usages popup: one file, or every file at once. */
+    private sealed interface UsageChoice {
+        data class All(
+            val label: String,
+        ) : UsageChoice
+
+        data class File(
+            val file: CanvasUsageFile,
+        ) : UsageChoice
+    }
+
     override fun openUsageFile(
         cardId: String,
         file: CanvasUsageFile,
         targetName: String,
     ) {
         openUsageFileAt(cardId, controller.usageAnchor(cardId), file, targetName)
+    }
+
+    override fun openUsageFiles(
+        cardId: String,
+        files: List<CanvasUsageFile>,
+        targetName: String,
+    ) {
+        openUsageFilesAt(cardId, controller.usageAnchor(cardId), files, targetName)
     }
 
     /**
@@ -1223,30 +1281,50 @@ internal class CanvasSessionPanel(
         range: IntRange,
         file: CanvasUsageFile,
         targetName: String,
+    ): Job = openUsageFilesAt(parentId, range, listOf(file), targetName)
+
+    /**
+     * Opens a card of each whole file of [files] of usages of [targetName] from [range] of [parentId]'s source, one after
+     * another, and lists its usage sites on it; then reveals the first card at its first site. A file that cannot be
+     * opened is reported and skipped.
+     */
+    internal fun openUsageFilesAt(
+        parentId: String,
+        range: IntRange,
+        files: List<CanvasUsageFile>,
+        targetName: String,
     ): Job =
         scope.launch(Dispatchers.EDT) {
             val start = range.first
             val end = maxOf(range.first, range.last + 1)
-            val name = file.fileName
-            showStatus("Opening $name…")
-            try {
-                val found = controller.findFileSuspending(file.filePath) ?: error("Cannot find ${file.path}.")
-                val card = controller.openFile(parentId, start, end, found)
-                val sites = file.sites(targetName)
-                model.setUsages(card.id, sites)
-                if (card.id !in views) ensureCardLoaded(card.id)
-                showStatus("")
-                content.validate()
-                reveal(card.id)
-                sites.sites.firstOrNull()?.let { revealLine(card.id, it.line) }
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Unable to open canvas usage $name", e)
-                showStatus(
-                    "Could not open $name: " +
-                        (e.message ?: e.javaClass.simpleName),
-                )
+            val opened = mutableListOf<Pair<String, CardUsages>>()
+            val failures = mutableListOf<String>()
+            for (file in files) {
+                val name = file.fileName
+                val progress = if (files.size > 1) " (${opened.size + failures.size + 1}/${files.size})" else ""
+                showStatus("Opening $name$progress…")
+                try {
+                    val found = controller.findFileSuspending(file.filePath) ?: error("Cannot find ${file.path}.")
+                    val card = controller.openFile(parentId, start, end, found)
+                    val sites = file.sites(targetName)
+                    model.setUsages(card.id, sites)
+                    if (card.id !in views) ensureCardLoaded(card.id)
+                    opened += card.id to sites
+                } catch (e: Throwable) {
+                    if (e is CancellationException || e is ControlFlowException) throw e
+                    LOG.warn("Unable to open canvas usage $name", e)
+                    failures += "$name: ${e.message ?: e.javaClass.simpleName}"
+                }
             }
+            showStatus(if (failures.isEmpty()) "" else "Could not open ${failures.joinToString("; ")}")
+            if (opened.isEmpty()) return@launch
+            content.validate()
+            opened.drop(1).forEach { (id, sites) ->
+                sites.sites.firstOrNull()?.let { site -> views[id]?.sourcePane?.scrollToLine(site.line) }
+            }
+            val (firstId, firstSites) = opened.first()
+            reveal(firstId)
+            firstSites.sites.firstOrNull()?.let { revealLine(firstId, it.line) }
         }
 
     override fun navigate(
@@ -1453,6 +1531,10 @@ internal class CanvasSessionPanel(
                 view.focused = true
             }
         }
+        val cards = model.cards
+        val idx = cards.indexOfFirst { it.id == focusedId }
+        content.accessibleContext.accessibleDescription =
+            itemAnnouncement("Canvas", cards.getOrNull(idx)?.title, idx, cards.size)
         content.repaint()
     }
 
@@ -2593,6 +2675,15 @@ internal class CanvasSessionPanel(
                 }
             } finally {
                 g2.dispose()
+            }
+            if (hasFocus() && !cardFocused) {
+                val area = visibleRect
+                val ring = g.create(area.x, area.y, area.width, area.height)
+                try {
+                    paintFocusRing(ring, this, 4)
+                } finally {
+                    ring.dispose()
+                }
             }
         }
 

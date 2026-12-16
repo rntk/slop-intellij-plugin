@@ -14,6 +14,9 @@ import dev.insight.InsightBundle
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.ui.CardChrome
 import dev.insight.ui.RoundedCardBorder
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.showFocusRing
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomUnscaled
 import kotlinx.coroutines.CoroutineScope
@@ -86,6 +89,13 @@ internal interface CanvasCardHost {
     fun openUsageFile(
         cardId: String,
         file: CanvasUsageFile,
+        targetName: String,
+    )
+
+    /** Opens every one of [files] from [cardId]'s usage list at once, each listing its usage sites of [targetName]. */
+    fun openUsageFiles(
+        cardId: String,
+        files: List<CanvasUsageFile>,
         targetName: String,
     )
 
@@ -842,6 +852,9 @@ internal class CanvasCardView(
             isOpaque = true
             background = UIUtil.getEditorPaneBackground()
             border = BorderFactory.createLineBorder(CANVAS_CARD_BORDER)
+            keyboardReachable()
+            showFocusRing()
+            accessibleAs("Paused source", "Press Enter or Space to load source")
             add(
                 host.zoomFont(
                     JLabel("Source paused off-screen — click to view", SwingConstants.CENTER).apply {
@@ -857,6 +870,16 @@ internal class CanvasCardView(
                     }
                 },
             )
+            for (key in listOf(java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.VK_SPACE)) {
+                val id = "canvas-materialize-source-$key"
+                getInputMap(WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke(key, 0), id)
+                actionMap.put(
+                    id,
+                    object : javax.swing.AbstractAction() {
+                        override fun actionPerformed(e: java.awt.event.ActionEvent) = materializeSource()
+                    },
+                )
+            }
             addMouseWheelListener(host.sourceListener::wheel)
         }
 
@@ -922,6 +945,7 @@ internal class CanvasCardView(
             return
         }
         val found = result.getOrThrow()
+        val files = canvasUsageFiles(found.usages)
         usages.add(
             JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
                 isOpaque = false
@@ -930,10 +954,20 @@ internal class CanvasCardView(
                         JLabel(usagesHeadline(found)).apply { foreground = UIUtil.getContextHelpForeground() },
                     ),
                 )
+                usagesOpenAllText(files)?.let { text ->
+                    add(
+                        host.zoomFont(
+                            ActionLink(text) { host.openUsageFiles(id, files, found.targetName) }.apply {
+                                name = "canvas-open-all-usages"
+                                toolTipText = "Open a card for each file, with its usage sites listed on the card"
+                            },
+                        ),
+                    )
+                }
                 add(host.zoomFont(ActionLink("Hide") { showUsages() }.apply { name = "canvas-hide-usages" }))
             },
         )
-        canvasUsageFiles(found.usages).forEach { file ->
+        files.forEach { file ->
             usages.add(
                 JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
                     name = "canvas-usage-file"

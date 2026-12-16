@@ -11,6 +11,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,7 @@ internal class ChatFilePicker(
     private val model = DefaultListModel<String>()
     private val results =
         JBList(model).apply {
+            accessibleAs("Matching files")
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             visibleRowCount = 5
             emptyText.text = "Type a file name or path"
@@ -97,8 +99,28 @@ internal class ChatFilePicker(
             bind(component, "ESCAPE", "closeFiles") { close() }
             bind(component, "ENTER", "insertFile") { insertSelected() }
         }
+        bind(results, "SPACE", "insertFileSpace") { insertSelected() }
         bind(query, "DOWN", "nextFile") { moveSelection(1) }
         bind(query, "UP", "previousFile") { moveSelection(-1) }
+        bind(query, "PAGE_DOWN", "pageDownFile") {
+            moveSelection(results.visibleRowCount.coerceAtLeast(1))
+        }
+        bind(query, "PAGE_UP", "pageUpFile") {
+            moveSelection(-results.visibleRowCount.coerceAtLeast(1))
+        }
+        bind(query, "HOME", "firstFile") {
+            if (!model.isEmpty) {
+                results.selectedIndex = 0
+                results.ensureIndexIsVisible(0)
+            }
+        }
+        bind(query, "END", "lastFile") {
+            if (!model.isEmpty) {
+                val last = model.size() - 1
+                results.selectedIndex = last
+                results.ensureIndexIsVisible(last)
+            }
+        }
         results.addMouseListener(
             object : MouseAdapter() {
                 override fun mouseClicked(e: MouseEvent) {

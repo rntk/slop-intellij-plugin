@@ -72,6 +72,7 @@ import dev.insight.review.renderPlainTextReport
 import dev.insight.ui.onThemeChange
 import dev.insight.ui.runOnEdtWithWriteIntent
 import dev.insight.ui.uiCoroutineScope
+import dev.insight.context.installContextKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,6 +88,7 @@ import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.KeyboardFocusManager
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
@@ -953,6 +955,47 @@ internal class ReportViewerCanvasCard(
             }
         }
 
+        fun buildContextMenu(
+            point: Point,
+            link: ReportLink?,
+        ): JPopupMenu? {
+            val selection = ReportTextSelection.capture(pane)
+            val menu = JPopupMenu()
+            if (selection != null) {
+                if (project != null) {
+                    menu.add(
+                        JMenuItem("Context…").apply {
+                            name = "report-selection-action:Context"
+                            addActionListener { showSelectionContext(selection, point) }
+                        },
+                    )
+                }
+                val sourceExcerpt = selectionSource(selection)
+                menu.add(
+                    JMenuItem(InsightBundle.message("context.action.report.copySource")).apply {
+                        name = "report-selection-action:CopySource"
+                        isEnabled = sourceExcerpt != null
+                        addActionListener {
+                            if (isCurrentReport() && sourceExcerpt != null) {
+                                CopyPasteManager.getInstance().setContents(StringSelection(sourceExcerpt))
+                            }
+                        }
+                    },
+                )
+                menu.add(
+                    JMenuItem(InsightBundle.message("context.action.report.delete")).apply {
+                        name = "report-selection-action:Delete"
+                        addActionListener { deleteSelection(selection) }
+                    },
+                )
+            }
+            if (link != null && link.kind != ReportTargetKind.EXTERNAL_URL && project != null) {
+                if (menu.componentCount > 0) menu.addSeparator()
+                addLinkContextItems(menu, link, pane, point, content, hasSelection = selection != null)
+            }
+            return menu.takeIf { it.componentCount > 0 }
+        }
+
         pane.addMouseListener(
             object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) = maybeShowPopup(e)
@@ -962,43 +1005,32 @@ internal class ReportViewerCanvasCard(
                 private fun maybeShowPopup(e: MouseEvent) {
                     if (!e.isPopupTrigger) return
                     val link = linkAtPoint(pane, e.point, rendered.links)
-                    val selection = ReportTextSelection.capture(pane)
-                    val menu = JPopupMenu()
-                    if (selection != null) {
-                        if (project != null) {
-                            menu.add(
-                                JMenuItem("Context…").apply {
-                                    name = "report-selection-action:Context"
-                                    addActionListener { showSelectionContext(selection, e.point) }
-                                },
-                            )
-                        }
-                        val sourceExcerpt = selectionSource(selection)
-                        menu.add(
-                            JMenuItem(InsightBundle.message("context.action.report.copySource")).apply {
-                                name = "report-selection-action:CopySource"
-                                isEnabled = sourceExcerpt != null
-                                addActionListener {
-                                    if (isCurrentReport() && sourceExcerpt != null) {
-                                        CopyPasteManager.getInstance().setContents(StringSelection(sourceExcerpt))
-                                    }
-                                }
-                            },
-                        )
-                        menu.add(
-                            JMenuItem(InsightBundle.message("context.action.report.delete")).apply {
-                                name = "report-selection-action:Delete"
-                                addActionListener { deleteSelection(selection) }
-                            },
-                        )
-                    }
-                    if (link != null && link.kind != ReportTargetKind.EXTERNAL_URL && project != null) {
-                        if (menu.componentCount > 0) menu.addSeparator()
-                        addLinkContextItems(menu, link, pane, e.point, content, hasSelection = selection != null)
-                    }
-                    if (menu.componentCount == 0) return
+                    val menu = buildContextMenu(e.point, link) ?: return
                     menu.show(pane, e.x, e.y)
                     e.consume()
+                }
+            },
+        )
+        installContextKeys(
+            pane,
+            focusedBounds = {
+                pane
+                    .modelToView2D(pane.caretPosition.coerceIn(0, pane.document.length))
+                    ?.let { Rectangle(it.x.toInt(), it.y.toInt(), 1, it.height.toInt().coerceAtLeast(16)) }
+            },
+            showMenu = { at ->
+                val point = at.getPoint(pane)
+                val link = hoveredLink ?: linkAtOffset(pane, pane.caretPosition, rendered.links)
+                buildContextMenu(point, link)?.show(pane, point.x, point.y)
+            },
+            showPicker = { at ->
+                val point = at.getPoint(pane)
+                val selection = ReportTextSelection.capture(pane)
+                if (selection != null) {
+                    showSelectionContext(selection, point)
+                } else {
+                    val link = hoveredLink ?: linkAtOffset(pane, pane.caretPosition, rendered.links) ?: return@installContextKeys
+                    triggerContextPicker(link, pane, point, content)
                 }
             },
         )

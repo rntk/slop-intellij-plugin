@@ -25,11 +25,13 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
+import dev.insight.context.installContextKeys
 import dev.insight.settings.ChatSettingsConfigurable
 import dev.insight.storage.StorageDeleteResult
 import dev.insight.storage.StoredDataItem
 import dev.insight.storage.formatStorageDeleteFailures
 import dev.insight.storage.summarizeStorage
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
@@ -134,6 +136,7 @@ internal class StorageDataPanel(
     internal val filterField =
         JBTextField().apply {
             name = "storage-filter"
+            accessibleAs("Filter stored items")
             emptyText.text = InsightBundle.message("storage.filter.empty.text")
             toolTipText = InsightBundle.message("storage.filter.tooltip")
             document.addDocumentListener(
@@ -146,6 +149,7 @@ internal class StorageDataPanel(
     internal val categoryCombo =
         ComboBox(DefaultComboBoxModel(StorageFilterCategory.entries.toTypedArray())).apply {
             name = "storage-category"
+            accessibleAs("Filter category")
             toolTipText = InsightBundle.message("storage.category.tooltip")
             addActionListener { applyFilter() }
         }
@@ -180,6 +184,7 @@ internal class StorageDataPanel(
     internal val table =
         JBTable(tableModel).apply {
             name = "storage-table"
+            accessibleAs("Stored data items")
             selectionModel.selectionMode = ListSelectionModel.MULTIPLE_INTERVAL_SELECTION
             setShowGrid(false)
             rowSorter = TableRowSorter(tableModel)
@@ -220,6 +225,18 @@ internal class StorageDataPanel(
                     }
                 },
             )
+            installContextKeys(
+                this,
+                focusedBounds = { selectedRow.takeIf { it >= 0 }?.let { getCellRect(it, 0, false) } },
+                showMenu = { at ->
+                    val pt = at.getPoint(this)
+                    showContextMenuAt(pt.x, pt.y)
+                },
+                showPicker = { at ->
+                    val pt = at.getPoint(this)
+                    showContextMenuAt(pt.x, pt.y)
+                },
+            )
         }
 
     private val detailTitle =
@@ -238,12 +255,17 @@ internal class StorageDataPanel(
     internal val detailText =
         JBTextArea().apply {
             name = "storage-detail-text"
+            accessibleAs("Item details")
             isEditable = false
             lineWrap = true
             wrapStyleWord = true
             font = JBFont.regular()
             border = JBUI.Borders.empty(6)
         }
+
+    init {
+        detailTitle.labelFor = detailText
+    }
 
     internal val deleteSelectedButton =
         JButton().apply {
@@ -433,6 +455,13 @@ internal class StorageDataPanel(
     private fun showContextMenu(e: MouseEvent) {
         val row = table.rowAtPoint(e.point)
         if (row >= 0 && !table.isRowSelected(row)) table.setRowSelectionInterval(row, row)
+        showContextMenuAt(e.x, e.y)
+    }
+
+    private fun showContextMenuAt(
+        x: Int,
+        y: Int,
+    ) {
         val details = selectionDetails(selectedItems())
         val menu = JPopupMenu()
         if (details.canDelete && !busy) menu.add(JMenuItem(details.deleteText).apply { addActionListener { deleteSelected() } })
@@ -448,7 +477,7 @@ internal class StorageDataPanel(
                 },
             )
         }
-        if (menu.componentCount > 0) menu.show(table, e.x, e.y)
+        if (menu.componentCount > 0) menu.show(table, x, y)
     }
 
     private fun buildHeader(): JComponent =

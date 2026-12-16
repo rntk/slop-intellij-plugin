@@ -12,12 +12,16 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Dimension
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.AbstractAction
 import javax.swing.DefaultListModel
 import javax.swing.JComponent
 import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.KeyStroke
 import javax.swing.ListSelectionModel
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
@@ -33,11 +37,13 @@ internal fun <K> showCardSearch(
     val search =
         SearchTextField(false).apply {
             textEditor.emptyText.text = "Find a card by name, file or text"
+            textEditor.accessibleAs("Filter cards")
             toolTipText = "Fuzzy search: camel humps (\"CSP\"), word starts and parts of names · ↑↓ select · Enter shows the card"
         }
     val listModel = DefaultListModel<CardCandidate<K>>()
     val list =
         JBList(listModel).apply {
+            accessibleAs("Matching cards")
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             cellRenderer =
                 object : ColoredListCellRenderer<CardCandidate<K>>() {
@@ -91,6 +97,16 @@ internal fun <K> showCardSearch(
     )
     search.textEditor.addActionListener { chooseSelected() }
     ScrollingUtil.installActions(list, search.textEditor)
+    for (key in listOf(KeyEvent.VK_ENTER, KeyEvent.VK_SPACE)) {
+        val actionId = "insight.cardSearch.choose.$key"
+        list.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), actionId)
+        list.actionMap.put(
+            actionId,
+            object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent) = chooseSelected()
+            },
+        )
+    }
     list.addMouseListener(
         object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {

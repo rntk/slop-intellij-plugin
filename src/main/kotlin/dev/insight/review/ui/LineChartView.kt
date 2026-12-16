@@ -11,12 +11,15 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.context.installContextKeys
 import dev.insight.review.LineChartMetric
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewSource
 import dev.insight.review.dotLeader
+import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.showFocusRing
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
@@ -198,6 +201,22 @@ internal class LineChartPanel(
         add(list, BorderLayout.CENTER)
         rebuildRows(cursorPath)
         installKeys()
+        installContextKeys(
+            this,
+            focusedBounds = { rowComponents.getOrNull(current)?.bounds },
+            showMenu = { at ->
+                val row = rows.getOrNull(current) ?: return@installContextKeys
+                val menu = contextMenu?.invoke(row.entry) ?: return@installContextKeys
+                val point = at.getPoint(this)
+                menu.show(this, point.x, point.y)
+            },
+            showPicker = { at ->
+                val row = rows.getOrNull(current) ?: return@installContextKeys
+                val menu = contextMenu?.invoke(row.entry) ?: return@installContextKeys
+                val point = at.getPoint(this)
+                menu.show(this, point.x, point.y)
+            },
+        )
         addFocusListener(
             object : FocusAdapter() {
                 override fun focusGained(e: FocusEvent) = repaintRow(current)
@@ -234,6 +253,9 @@ internal class LineChartPanel(
         repaintRow(previous)
         repaintRow(next)
         if (reveal) rowComponents[next].let { it.scrollRectToVisible(java.awt.Rectangle(0, 0, it.width, it.height)) }
+        val entry = rows[next].entry
+        accessibleContext.accessibleDescription =
+            itemAnnouncement("${metric.label} chart", "${entry.label}, ${valueText(entry.value)}", next, rows.size)
         cursorChanged(cursorPath)
     }
 
@@ -642,6 +664,7 @@ internal class LineChartPanel(
             maximumSize = size
             isBorderPainted = false
             isFocusPainted = false
+            showFocusRing()
             isContentAreaFilled = active
             isRolloverEnabled = true
             if (active) background = UIUtil.getListSelectionBackground(true)

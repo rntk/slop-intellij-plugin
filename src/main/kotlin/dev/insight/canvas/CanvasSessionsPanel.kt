@@ -10,6 +10,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.ScrollingUtil
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBList
@@ -20,6 +21,7 @@ import dev.insight.callgraph.CallGraphService
 import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.core.ProjectPaths
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CancellationException
@@ -54,11 +56,13 @@ internal class CanvasSessionsPanel(
     internal val search =
         SearchTextField(false).apply {
             textEditor.emptyText.text = "Filter by file name"
+            textEditor.accessibleAs("Filter canvas sessions")
             toolTipText = "Fuzzy search by root file name"
         }
     private val listModel = DefaultListModel<CanvasSessionEntry>()
     private val list =
         JBList(listModel).apply {
+            accessibleAs("Canvas sessions")
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             cellRenderer =
                 labelListCellRenderer<CanvasSessionEntry> { entry ->
@@ -110,6 +114,7 @@ internal class CanvasSessionsPanel(
             },
         )
         search.textEditor.addActionListener { openSelected() }
+        ScrollingUtil.installActions(list, search.textEditor)
         list.addListSelectionListener {
             open.isEnabled = list.selectedValue != null && !opening
             delete.isEnabled = list.selectedValue != null
