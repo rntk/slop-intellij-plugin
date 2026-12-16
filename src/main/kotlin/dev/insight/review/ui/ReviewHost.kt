@@ -61,6 +61,7 @@ internal class ReviewHost<T : ReviewWorkspace<*, *>>(
         hub.showReview(review)
         review.onOpenSource = { start?.open(true) }
         review.onOpenChat = ::showChat
+        review.onOpenHub = { if (!disposed) hub.open(true) }
         review.onChatChanged = ::showReviewChat
         review.onOverviewChanged = { text -> if (!disposed) hub.showOverview(text) }
         showReviewChat()

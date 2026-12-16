@@ -13,6 +13,7 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.ui.UIUtil
 import dev.insight.codereview.DeepTopicsView
 import dev.insight.review.ui.LineChartPanel
+import dev.insight.review.ui.ReviewTileGrid
 import dev.insight.review.ui.findReportViewerFocusTarget
 import dev.insight.review.wall.WallView
 import java.awt.BorderLayout
@@ -31,6 +32,9 @@ internal interface ReviewCanvasOwner {
 
     /** The canvas editor was selected. */
     fun canvasSelected()
+
+    /** Optional preferred focus target inside [canvas] when the editor gains focus. */
+    val preferredFocusedComponent: JComponent? get() = null
 }
 
 /** The review owns its canvas; closing this editor only detaches the view. */
@@ -84,7 +88,9 @@ internal class ReviewCanvasEditor(
 
     internal fun attachCanvas() {
         val canvas = file.review.canvas
-        canvas.isFocusable = true
+        if (file.review.preferredFocusedComponent == null) {
+            canvas.isFocusable = true
+        }
         canvas.isVisible = true
         if (canvas.parent !== panel) {
             val previous = canvas.parent
@@ -112,10 +118,12 @@ internal class ReviewCanvasEditor(
             generateSequence<Component>(component) { it.parent }
                 .takeWhile { it !== canvas }
                 .all { it.isVisible }
-        return UIUtil.findComponentOfType(canvas, LineChartPanel::class.java)?.takeIf(::visibleWithinCanvas)
+        return file.review.preferredFocusedComponent?.takeIf { it.isFocusable && visibleWithinCanvas(it) }
+            ?: UIUtil.findComponentOfType(canvas, LineChartPanel::class.java)?.takeIf(::visibleWithinCanvas)
             ?: UIUtil.findComponentOfType(canvas, WallView.Surface::class.java)?.takeIf(::visibleWithinCanvas)
             ?: UIUtil.findComponentOfType(canvas, DeepTopicsView.Card::class.java)?.takeIf(::visibleWithinCanvas)
             ?: findReportViewerFocusTarget(canvas)?.takeIf(::visibleWithinCanvas)
+            ?: UIUtil.findComponentOfType(canvas, ReviewTileGrid::class.java)?.preferredFocusTarget()?.takeIf(::visibleWithinCanvas)
             ?: canvas
     }
 

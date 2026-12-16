@@ -140,6 +140,9 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     /** What the chat tile does: show the chat in the tool window. */
     var onOpenChat: () -> Unit = {}
 
+    /** Opens the review hub, e.g. when returning from a subcategory screen. */
+    var onOpenHub: () -> Unit = {}
+
     /** Told when the chat is focused anew, so the side panel can update its title. */
     var onChatChanged: () -> Unit = {}
 
@@ -411,6 +414,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             selectedCanvasKey = { canvas.selectedKey },
             onOpenView = ::openView,
             onSelectCategory = { key -> tileGrid.setSelected(viewTileId(key)) },
+            onBackToHub = { onOpenHub() },
             viewsProvider = { views },
         )
 
@@ -428,6 +432,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                     }
                 } +
                 ReviewTile(CHAT_TILE, "Open chat", vocabulary.chatHint) { onOpenChat() },
+            accessibleName = "${vocabulary.canvasTitle} views",
         ).apply { setSelected(viewTileId(views.first().key)) }
     }
 

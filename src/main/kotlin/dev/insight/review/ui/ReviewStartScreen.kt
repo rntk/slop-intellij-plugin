@@ -242,7 +242,9 @@ internal class ReviewStartScreen(
                     BorderLayout.CENTER,
                 )
             },
-        )
+        ).apply {
+            accessibleContext.accessibleName = wording.heading
+        }
 
     init {
         launcher.attach(side, this, openReportViewer)
@@ -316,6 +318,7 @@ private open class StartSection(
 ) : JPanel(BorderLayout(0, JBUI.scale(4))) {
     init {
         isOpaque = false
+        getAccessibleContext().accessibleName = "Step $step: $title"
         border = JBUI.Borders.empty(4, 8, 6, 8)
         add(titleRow(StepBadge(step), JLabel(title).apply { font = JBFont.label().asBold() }, hint = hint), BorderLayout.NORTH)
         add(content.also(::clearPanelBackgrounds), BorderLayout.CENTER)

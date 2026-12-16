@@ -2,6 +2,9 @@ package dev.insight.settings
 
 import com.intellij.openapi.application.PathManager
 import dev.insight.InsightBundle
+import dev.insight.decisions.DecisionBackend
+import dev.insight.decisions.GOOGLE_DECISIONS_ENDPOINT
+import dev.insight.settings.ChatSettings.Companion.GOOGLE_DECISIONS_CREDENTIAL
 import dev.insight.storage.StorageContext
 import dev.insight.storage.StorageContributor
 import dev.insight.storage.StorageDelete
@@ -32,6 +35,7 @@ internal class ChatSettingsStorageContributor : StorageContributor {
             val models: List<ModelSnapshot>,
             val defaultLabel: String?,
             val decisionsUrl: String,
+            val decisionsBackend: DecisionBackend,
             val llmLimit: Int,
             val decisionsLimit: Int,
             val record: Boolean,
@@ -53,6 +57,7 @@ internal class ChatSettingsStorageContributor : StorageContributor {
                     },
                     state.defaultModel?.label,
                     state.decisionsUrl.orEmpty(),
+                    state.decisionsBackend,
                     state.maxConcurrentLlmRequests,
                     state.maxConcurrentDecisionRequests,
                     settings.recordApiTraffic,
@@ -65,6 +70,10 @@ internal class ChatSettingsStorageContributor : StorageContributor {
 
         fun saved(value: Boolean) = InsightBundle.message(if (value) "storage.chat.key.saved" else "storage.chat.key.not.set")
 
+        val googleDecisions = snapshot.decisionsBackend.googleModel != null
+        val decisionsUrl =
+            if (googleDecisions) GOOGLE_DECISIONS_ENDPOINT else snapshot.decisionsUrl.ifBlank { InsightBundle.message("storage.chat.default") }
+        val decisionsKey = if (googleDecisions) settings.apiKey(GOOGLE_DECISIONS_CREDENTIAL) else settings.decisionsApiKey
         val overview =
             StoredDataItem(
                 id = "ide:chat-settings",
@@ -84,11 +93,12 @@ internal class ChatSettingsStorageContributor : StorageContributor {
                         configStats?.let { formatByteSize(it.bytes) } ?: "-",
                         snapshot.models.size,
                         snapshot.defaultLabel ?: InsightBundle.message("storage.chat.none"),
-                        snapshot.decisionsUrl.ifBlank { InsightBundle.message("storage.chat.default") },
-                        saved(settings.decisionsApiKey != null),
+                        decisionsUrl,
+                        saved(decisionsKey != null),
                         snapshot.llmLimit,
                         snapshot.decisionsLimit,
                         snapshot.record.toString(),
+                        snapshot.decisionsBackend.settingsLabel,
                     ),
                 delete = null,
             )

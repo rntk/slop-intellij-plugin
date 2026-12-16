@@ -71,7 +71,7 @@ internal class ReviewToolsSection(
         )
 
     /** The tool tiles of the full section; internal for tests. */
-    internal val grid by lazy { ReviewTileGrid(tiles) }
+    internal val grid by lazy { ReviewTileGrid(tiles, accessibleName = "Tools") }
 
     val component: JComponent = if (compact) bar() else section()
 

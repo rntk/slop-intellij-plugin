@@ -61,6 +61,8 @@ internal class ReviewLauncher(
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
         JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+            isFocusable = false
+            accessibleContext.accessibleName = "Review Start"
             border = JBUI.Borders.empty(4, 6)
             add(splitter, BorderLayout.CENTER)
             add(tools.component, BorderLayout.SOUTH)
@@ -75,6 +77,8 @@ internal class ReviewLauncher(
                 override val canvas: JComponent get() = page
                 override val isDisposed: Boolean get() = disposed
                 override val canvasTitle: String = "Review"
+                override val preferredFocusedComponent: JComponent?
+                    get() = columns[Side.DIFF]?.continueButton ?: columns[Side.CODE]?.continueButton
 
                 override fun canvasSelected() = Unit
             },

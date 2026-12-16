@@ -5,6 +5,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import java.io.IOException
 
 /** A successful HTTP response did not match the requested decision contract. */
@@ -13,15 +14,19 @@ class DecisionProtocolException(
 ) : IOException(message)
 
 internal object DecisionJson {
-    fun encode(request: DecisionRequest): String {
-        require(request.model.isNotBlank()) { "Model must not be blank" }
+    fun encode(
+        request: DecisionRequest,
+        googleModel: String? = null,
+    ): String {
+        val google = googleModel != null
+        val model = googleModel ?: request.model
+        require(model.isNotBlank()) { "Model must not be blank" }
         require(request.questions.isNotEmpty()) { "At least one question is required" }
-        description(request.state)
+        require(!google || request.questions.size <= 1000) { "Google Decisions accepts up to 1,000 questions" }
         val questions = JsonObject()
         request.questions.forEach { (id, question) ->
             require(id.isNotBlank()) { "Question IDs must not be blank" }
-            description(question.instructions)
-            val json = JsonObject().apply { add("instructions", question.instructions) }
+            val json = JsonObject().apply { add("instructions", description(question.instructions, google)) }
             when (question) {
                 is DecisionQuestion.Noul -> {
                     json.addProperty("type", "noul")
@@ -30,35 +35,43 @@ internal object DecisionJson {
                             "criteria",
                             JsonObject().apply {
                                 criteria.forEach { (key, value) ->
-                                    description(value)
-                                    add(key.toString(), value)
+                                    val field = if (google) "${key}_description" else key.toString()
+                                    add(field, description(value, google))
                                 }
                             },
                         )
                     }
                 }
                 is DecisionQuestion.Choice -> {
-                    require(question.criteria.size in 1..255) { "Choice requires 1–255 options" }
+                    val minimum = if (google) 2 else 1
+                    require(question.criteria.size in minimum..255) { "Choice requires $minimum–255 options" }
                     json.addProperty("type", "choice")
                     json.add(
                         "criteria",
                         JsonObject().apply {
                             question.criteria.forEach { (key, value) ->
-                                if (value != null && !value.isJsonNull) description(value)
-                                add(key, value ?: JsonNull.INSTANCE)
+                                val optionDescription =
+                                    if (value == null || value.isJsonNull) {
+                                        if (google) JsonPrimitive("") else JsonNull.INSTANCE
+                                    } else {
+                                        description(value, google)
+                                    }
+                                add(key, optionDescription)
                             }
                         },
                     )
                 }
                 is DecisionQuestion.Score -> {
-                    require(question.criteria.size in 2..10) { "Score requires 2–10 levels" }
+                    val maximum = if (google) 255 else 10
+                    require(question.criteria.size in 2..maximum) { "Score requires 2–$maximum levels" }
                     json.addProperty("type", "score")
                     json.add(
                         "criteria",
                         JsonArray().apply {
                             question.criteria.forEach {
-                                description(it)
-                                add(it)
+                                    val level = description(it, google)
+                                    require(!google || level.asString.isNotEmpty()) { "Score levels must not be empty" }
+                                    add(level)
                             }
                         },
                     )
@@ -68,8 +81,8 @@ internal object DecisionJson {
         }
         return JsonObject()
             .apply {
-                add("state", request.state)
-                addProperty("model", request.model)
+                add(if (google) "input" else "state", description(request.state, google))
+                addProperty("model", model)
                 add("questions", questions)
             }.toString()
     }
@@ -77,6 +90,7 @@ internal object DecisionJson {
     fun decode(
         body: String,
         questions: Map<String, DecisionQuestion>,
+        googleModel: String? = null,
     ): DecisionResponse =
         try {
             val root = JsonParser.parseString(body).asJsonObject
@@ -88,7 +102,10 @@ internal object DecisionJson {
                     when (question) {
                         is DecisionQuestion.Noul -> {
                             require(answer.string("type") == "noul") { "Answer type mismatch" }
-                            DecisionAnswer.Noul(answer.probability("noul"))
+                            DecisionAnswer.Noul(
+                                answer.probability("noul"),
+                                googleModel?.let { answer.probability("confidence") },
+                            )
                         }
                         is DecisionQuestion.Choice -> {
                             require(answer.string("type") == "choice") { "Answer type mismatch" }
@@ -115,16 +132,25 @@ internal object DecisionJson {
                     }
                 }
             val usage = root.getAsJsonObject("usage")
-            DecisionResponse(root.string("model"), parsed, DecisionUsage(usage.tokens("input_tokens"), usage.tokens("output_tokens")))
+            val tokensPrefix = if (googleModel == null) "" else "total_"
+            DecisionResponse(
+                googleModel ?: root.string("model"),
+                parsed,
+                DecisionUsage(usage.tokens("${tokensPrefix}input_tokens"), usage.tokens("${tokensPrefix}output_tokens")),
+            )
         } catch (_: RuntimeException) {
             // Do not include response content: it may contain source text or credentials.
             throw DecisionProtocolException("Invalid decisions API response")
         }
 
-    private fun description(value: JsonElement) {
+    private fun description(
+        value: JsonElement,
+        asText: Boolean,
+    ): JsonElement {
         require(value.isJsonObject || value.isJsonArray || (value.isJsonPrimitive && value.asJsonPrimitive.isString)) {
             "State and descriptions must be JSON strings, objects, or arrays"
         }
+        return if (asText && !value.isJsonPrimitive) JsonPrimitive(value.toString()) else value
     }
 
     private fun JsonObject.string(key: String): String {

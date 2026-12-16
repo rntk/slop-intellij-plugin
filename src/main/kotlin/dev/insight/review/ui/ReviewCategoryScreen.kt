@@ -16,9 +16,14 @@ import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.openReviewCanvas
 import java.awt.BorderLayout
+import java.awt.event.ActionEvent
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
+import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.KeyStroke
 import javax.swing.ScrollPaneConstants
 
 /**
@@ -31,6 +36,7 @@ internal class ReviewCategoryScreen(
     val category: ReviewViewOption,
     onOpenView: (CanvasTabKey) -> Unit,
     private val onSelected: () -> Unit = {},
+    private val onBackToHub: () -> Unit = {},
 ) : Disposable {
     private val options = requireNotNull(category.subViews) { "${category.key} is not a category" }
     private var disposed = false
@@ -43,11 +49,14 @@ internal class ReviewCategoryScreen(
                     onOpenView(option.key)
                 }
             },
+            accessibleName = "${category.label} views",
         )
     }
 
     internal val page: JComponent =
         JPanel(BorderLayout()).apply {
+            isFocusable = false
+            accessibleContext.accessibleName = category.label
             border = JBUI.Borders.empty(20, 28)
             add(
                 JPanel(VerticalLayout(JBUI.scale(10))).apply {
@@ -80,6 +89,17 @@ internal class ReviewCategoryScreen(
                 },
                 BorderLayout.CENTER,
             )
+            val backActionKey = "review-category-back-to-hub"
+            getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).apply {
+                put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), backActionKey)
+                put(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK), backActionKey)
+            }
+            actionMap.put(
+                backActionKey,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent?) = onBackToHub()
+                },
+            )
         }
 
     val file =
@@ -88,6 +108,7 @@ internal class ReviewCategoryScreen(
                 override val canvas: JComponent get() = page
                 override val isDisposed: Boolean get() = disposed
                 override val canvasTitle: String = vocabulary.canvasTitle
+                override val preferredFocusedComponent: JComponent? get() = tileGrid.preferredFocusTarget()
 
                 override fun canvasSelected() {
                     if (!disposed) onSelected()
@@ -138,6 +159,7 @@ internal class ReviewCategoryRegistry(
     private val selectedCanvasKey: () -> CanvasTabKey?,
     private val onOpenView: (CanvasTabKey) -> Unit,
     private val onSelectCategory: (CanvasTabKey) -> Unit,
+    private val onBackToHub: () -> Unit = {},
     viewsProvider: () -> List<ReviewViewOption>,
 ) {
     private val categories: List<ReviewViewOption> by lazy { viewsProvider().filter { it.subViews != null } }
@@ -163,6 +185,7 @@ internal class ReviewCategoryRegistry(
                 category = category,
                 onOpenView = onOpenView,
                 onSelected = { onSelectCategory(category.key) },
+                onBackToHub = onBackToHub,
             ).also { created ->
                 if (!isDisposed()) Disposer.register(parentDisposable, created)
                 val (enabled, reason) = enabledState()

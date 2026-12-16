@@ -24,6 +24,7 @@ import dev.insight.core.ApiRequestLimits
 import dev.insight.core.ApiTrafficLog
 import dev.insight.core.http.apiUri
 import dev.insight.decisions.DEFAULT_DECISIONS_URL
+import dev.insight.decisions.DecisionBackend
 import dev.insight.decisions.DecisionsClient
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmClient
@@ -35,6 +36,14 @@ import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+
+internal val DecisionBackend.settingsLabel: String
+    get() =
+        when (this) {
+            DecisionBackend.SYSTEM_ONE -> InsightBundle.message("settings.decisions.backend.system.one")
+            DecisionBackend.GEMINI_DECISION_2 -> InsightBundle.message("settings.decisions.backend.gemini.2")
+            DecisionBackend.GEMINI_DECISION_1 -> InsightBundle.message("settings.decisions.backend.gemini.1")
+        }
 
 /**
  * Shared by chat and background analyses. Settings hold any number of named [ModelState]s, several of one provider included,
@@ -64,6 +73,7 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
 
         /** Server address; blank uses [DEFAULT_DECISIONS_URL]. */
         var decisionsUrl by string("")
+        var decisionsBackend by enum(DecisionBackend.SYSTEM_ONE)
         var decisionsContextWindowTokens by property(0)
 
         /** Legacy per-provider options, read only to migrate them into [models]. */
@@ -231,15 +241,20 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
     fun createDecisionsClient(
         requestTimeout: Duration = Duration.ofSeconds(120),
         maxRetries: Int = 4,
-    ): DecisionsClient =
-        decisionsClient(
-            state.decisionsUrl.orEmpty(),
-            decisionsApiKey,
+    ): DecisionsClient {
+        val current = state
+        val backend = current.decisionsBackend
+        val key = if (backend.googleModel == null) decisionsApiKey else apiKey(GOOGLE_DECISIONS_CREDENTIAL)
+        return decisionsClient(
+            current.decisionsUrl.orEmpty(),
+            key,
             requestTimeout,
             maxRetries,
             ApiLogs.decisions,
-            state.decisionsContextWindowTokens,
+            current.decisionsContextWindowTokens,
+            backend,
         )
+    }
 
     @Volatile
     private var apiTrafficRecordingEnabled = false
@@ -349,6 +364,7 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
     companion object {
         /** The options file the settings are stored in. */
         internal const val STORAGE_FILE = "insight-chat.xml"
+        internal const val GOOGLE_DECISIONS_CREDENTIAL = "Google Decisions API key"
 
         private fun credentials(name: String) = CredentialAttributes(generateServiceName("Insight Workbench", name))
 
@@ -368,8 +384,20 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
             maxRetries: Int = 4,
             traffic: ApiTrafficLog? = null,
             contextWindowTokens: Int = 0,
+            backend: DecisionBackend = DecisionBackend.SYSTEM_ONE,
         ): DecisionsClient {
             val key = apiKey?.trim()?.ifEmpty { null }
+            if (backend.googleModel != null) {
+                requireNotNull(key) { InsightBundle.message("settings.decisions.google.key.required") }
+                return DecisionsClient(
+                    key,
+                    requestTimeout = requestTimeout,
+                    maxRetries = maxRetries,
+                    traffic = traffic,
+                    contextWindowTokens = contextWindowTokens,
+                    backend = backend,
+                )
+            }
             val trimmed = url.trim().ifEmpty { DEFAULT_DECISIONS_URL }
             val baseUrl = if ("://" in trimmed) trimmed else "http://$trimmed"
             val endpoint = apiUri(baseUrl, "/systemone")

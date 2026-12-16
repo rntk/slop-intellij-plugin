@@ -45,6 +45,7 @@ sealed interface DecisionQuestion {
 sealed interface DecisionAnswer {
     data class Noul(
         val noul: Double,
+        val confidence: Double? = null,
     ) : DecisionAnswer
 
     data class Choice(

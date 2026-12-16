@@ -147,6 +147,52 @@ class DecisionsClientTest {
         assertFalse(encoded.getAsJsonObject("noul").has("criteria"))
     }
 
+    @Test fun `Google sends a mixed batch and restores workflow question IDs`() =
+        runBlocking {
+            val received = CompletableDeferred<Pair<Map<String, List<String>>, String>>()
+            server.createContext("/v1beta/decisions") { exchange ->
+                received.complete(exchange.requestHeaders.toMap() to exchange.requestBody.bufferedReader().use { it.readText() })
+                val bytes =
+                    """{
+                        "answers":{
+                            "q0":{"type":"noul","noul":1.0,"confidence":1.0},
+                            "q1":{"type":"choice","choice":"billing","probabilities":{"billing":0.8,"tech":0.2},"confidence":0.8},
+                            "q2":{"type":"score","score":0.6,"legend":{"0":"Low","1":"High"},
+                                  "probabilities":{"0":0.4,"1":0.6},"confidence":0.6}
+                        },
+                        "usage":{"total_input_tokens":120,"total_output_tokens":0,"total_tokens":120}
+                    }""".toByteArray()
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            val client =
+                DecisionsClient(
+                    "google-key",
+                    "$baseUrl/v1beta/decisions",
+                    maxRetries = 0,
+                    backend = DecisionBackend.GEMINI_DECISION_2,
+                )
+            val state = JsonParser.parseString("""{"text":"Payment failed"}""")
+            val workflowQuestions = questions.mapKeys { (id, _) -> "h1.$id" }
+            val result = client.evaluate(DecisionRequest(state, workflowQuestions))
+            val (headers, body) = received.await()
+            assertEquals(listOf("google-key"), headers.entries.single { it.key.equals("x-goog-api-key", true) }.value)
+            assertFalse(headers.keys.any { it.equals("Authorization", true) })
+            val json = JsonParser.parseString(body).asJsonObject
+            assertEquals(state.toString(), json["input"].asString)
+            assertFalse(json.has("state"))
+            assertEquals("gemini-decision-2", json["model"].asString)
+            val sent = json.getAsJsonObject("questions")
+            assertEquals(setOf("q0", "q1", "q2"), sent.keySet())
+            assertEquals("Time sensitive", sent.getAsJsonObject("q0").getAsJsonObject("criteria")["true_description"].asString)
+            assertEquals("", sent.getAsJsonObject("q1").getAsJsonObject("criteria")["billing"].asString)
+            assertEquals("High", sent.getAsJsonObject("q2").getAsJsonArray("criteria")[1].asString)
+            assertEquals("gemini-decision-2", result.model)
+            assertEquals(workflowQuestions.keys, result.answers.keys)
+            assertEquals(DecisionAnswer.Noul(1.0, 1.0), result.answers["h1.urgent"])
+            assertEquals(DecisionUsage(120, 0), result.usage)
+        }
+
     @Test fun `invalid requests fail before network work`() =
         runBlocking {
             val invalid =

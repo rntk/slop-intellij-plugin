@@ -96,12 +96,16 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
     fun testHubOverviewUsesEightyPercentOfHeaderWidth() {
         val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, {})
         try {
+            val overviewRow = hub.overview.parent
+            val header = overviewRow.parent
+            assertFalse(overviewRow.isVisible)
             hub.showOverview("A summary of the changes. ".repeat(80))
-            val header = hub.overview.parent
+            assertTrue(overviewRow.isVisible)
             for (pageWidth in listOf(1500, 400, 1000)) {
                 hub.page.setSize(JBUI.scale(pageWidth), JBUI.scale(600))
                 hub.page.doLayout()
                 header.doLayout()
+                overviewRow.doLayout()
                 hub.overview.doLayout()
                 val viewport = hub.overview.viewport
                 viewport.doLayout()
@@ -110,6 +114,8 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 assertTrue(viewport.width > 0)
                 assertEquals(viewport.width, viewport.view.width)
             }
+            hub.showOverview(null)
+            assertFalse(overviewRow.isVisible)
         } finally {
             Disposer.dispose(hub)
         }

@@ -1,6 +1,7 @@
 package dev.insight.settings
 
 import dev.insight.InsightBundle
+import dev.insight.decisions.DecisionBackend
 import dev.insight.llm.DEFAULT_OUTPUT_TOKENS
 import dev.insight.llm.LlmConfiguration
 import dev.insight.llm.LlmProvider
@@ -32,6 +33,8 @@ internal data class ChatSettingsDraft(
     val decisionsApiKey: String,
     val defaultModelId: String,
     val models: List<ModelDraft>,
+    val decisionsBackend: DecisionBackend = DecisionBackend.SYSTEM_ONE,
+    val googleDecisionsApiKey: String = "",
 )
 
 private fun intError(
@@ -50,8 +53,11 @@ internal fun decisionsContextError(text: String): String? =
 internal fun decisionsPairError(
     url: String,
     apiKey: String,
+    backend: DecisionBackend = DecisionBackend.SYSTEM_ONE,
 ): String? =
-    runCatching { ChatSettings.decisionsClient(url, apiKey.trim()) }.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+    runCatching { ChatSettings.decisionsClient(url, apiKey, backend = backend) }
+        .exceptionOrNull()
+        ?.let { it.message ?: it.javaClass.simpleName }
 
 internal fun providerContextError(
     provider: LlmProvider,
@@ -125,7 +131,8 @@ internal fun validateChatSettings(draft: ChatSettingsDraft): List<String> =
         decisionsContextError(
             draft.decisionsContextWindowTokens,
         )?.let { add(InsightBundle.message("settings.validation.decisions.prefix", it)) }
-        decisionsPairError(draft.decisionsUrl, draft.decisionsApiKey)?.let {
+        val key = if (draft.decisionsBackend.googleModel == null) draft.decisionsApiKey else draft.googleDecisionsApiKey
+        decisionsPairError(draft.decisionsUrl, key, draft.decisionsBackend)?.let {
             add(InsightBundle.message("settings.validation.decisions.prefix", it))
         }
         if (draft.models.isEmpty()) {

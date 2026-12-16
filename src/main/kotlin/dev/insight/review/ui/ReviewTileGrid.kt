@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import com.intellij.ide.ui.UISettings
 import com.intellij.ui.JBColor
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -21,6 +22,12 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.RoundRectangle2D
+import javax.accessibility.Accessible
+import javax.accessibility.AccessibleAction
+import javax.accessibility.AccessibleContext
+import javax.accessibility.AccessibleRole
+import javax.accessibility.AccessibleState
+import javax.accessibility.AccessibleStateSet
 import javax.swing.AbstractAction
 import javax.swing.BorderFactory
 import javax.swing.Box
@@ -61,6 +68,7 @@ internal class ReviewTile(
  */
 internal class ReviewTileGrid(
     tiles: List<ReviewTile>,
+    accessibleName: String? = null,
 ) : JPanel(TileGridLayout()),
     Scrollable {
     /** The tiles in order; each tile component has name "review-tile-<id>" (for tests) and accessibleName = title. */
@@ -73,11 +81,23 @@ internal class ReviewTileGrid(
     var selectedId: String? = null
         private set
 
+    var focusedId: String? = null
+        private set
+
+    var onMovePastTop: ((centerX: Int) -> Boolean)? = null
+    var onMovePastBottom: ((centerX: Int) -> Boolean)? = null
+
     init {
         isOpaque = false
+        if (accessibleName != null) {
+            getAccessibleContext().accessibleName = accessibleName
+        }
         val byId = LinkedHashMap<String, TileCard>()
-        for (tile in this.tiles) {
-            val card = TileCard(tile, ::moveFocusFrom)
+        val total = this.tiles.size
+        for ((index, tile) in this.tiles.withIndex()) {
+            val card = TileCard(tile, index, total, ::moveFocusFrom) { focused ->
+                focusedId = focused.tile.id
+            }
             byId[tile.id] = card
             add(card)
         }
@@ -85,51 +105,110 @@ internal class ReviewTileGrid(
         tileComponents = byId
     }
 
+    private fun navigableCards(): List<TileCard> = cards.values.filter { it.tileEnabled && it.isVisible }
+
+    fun preferredFocusTarget(): JComponent? {
+        val enabled = navigableCards()
+        if (enabled.isEmpty()) return null
+        return focusedId?.let { id -> enabled.firstOrNull { it.tile.id == id } }
+            ?: selectedId?.let { id -> enabled.firstOrNull { it.tile.id == id } }
+            ?: enabled.first()
+    }
+
+    fun focusTile(id: String): Boolean {
+        val card = cards[id]?.takeIf { it.tileEnabled && it.isVisible } ?: return false
+        focusCard(card)
+        return true
+    }
+
+    fun focusPreferred(): Boolean {
+        val target = preferredFocusTarget() as? TileCard ?: return false
+        focusCard(target)
+        return true
+    }
+
+    fun focusColumnNearest(
+        centerX: Int,
+        fromTop: Boolean,
+    ): Boolean {
+        val rows = rowsOf(navigableCards())
+        if (rows.isEmpty()) return false
+        val targetRow = if (fromTop) rows.first() else rows.last()
+        val card = targetRow.minByOrNull { abs((it.x + it.width / 2) - centerX) } ?: return false
+        focusCard(card)
+        return true
+    }
+
+    private fun focusCard(card: TileCard) {
+        focusedId = card.tile.id
+        card.scrollIntoView()
+        card.requestFocusInWindow()
+        card.repaint()
+    }
+
+    private fun rowsOf(enabled: List<TileCard>): List<List<TileCard>> =
+        enabled
+            .groupBy { it.y }
+            .toSortedMap()
+            .values
+            .map { row -> row.sortedBy { it.x } }
+
     private fun moveFocusFrom(
         source: TileCard,
         keyCode: Int,
     ) {
-        val enabled = cards.values.filter { it.tileEnabled && it.isVisible }
+        val enabled = navigableCards()
         if (enabled.isEmpty()) return
-        val next =
-            when (keyCode) {
-                KeyEvent.VK_HOME -> enabled.first()
-                KeyEvent.VK_END -> enabled.last()
-                KeyEvent.VK_LEFT -> {
-                    val idx = enabled.indexOf(source)
-                    if (idx > 0) enabled[idx - 1] else enabled.last()
-                }
-                KeyEvent.VK_RIGHT -> {
-                    val idx = enabled.indexOf(source)
-                    if (idx >= 0 && idx + 1 < enabled.size) enabled[idx + 1] else enabled.first()
-                }
-                KeyEvent.VK_UP, KeyEvent.VK_DOWN -> nearestInRowDirection(source, enabled, down = keyCode == KeyEvent.VK_DOWN)
-                else -> null
+        val sourceCenterX = source.x + source.width / 2
+        when (keyCode) {
+            KeyEvent.VK_HOME -> focusCard(enabled.first())
+            KeyEvent.VK_END -> focusCard(enabled.last())
+            KeyEvent.VK_LEFT -> {
+                val idx = enabled.indexOf(source)
+                val next = if (idx > 0) enabled[idx - 1] else enabled.last()
+                focusCard(next)
             }
-        next?.requestFocusInWindow()
-    }
-
-    private fun nearestInRowDirection(
-        source: TileCard,
-        enabled: List<TileCard>,
-        down: Boolean,
-    ): TileCard? {
-        val cx = source.x + source.width / 2
-        val cy = source.y + source.height / 2
-        val candidates =
-            enabled.filter { card ->
-                if (card === source) {
-                    false
-                } else if (down) {
-                    card.y > source.y + source.height / 2
+            KeyEvent.VK_RIGHT -> {
+                val idx = enabled.indexOf(source)
+                val next = if (idx >= 0 && idx + 1 < enabled.size) enabled[idx + 1] else enabled.first()
+                focusCard(next)
+            }
+            KeyEvent.VK_UP, KeyEvent.VK_DOWN -> {
+                val rows = rowsOf(enabled)
+                val rowIdx = rows.indexOfFirst { row -> source in row }
+                if (rowIdx < 0) {
+                    focusCard(enabled.first())
+                    return
+                }
+                val targetRowIdx = if (keyCode == KeyEvent.VK_DOWN) rowIdx + 1 else rowIdx - 1
+                if (targetRowIdx in rows.indices) {
+                    val next = rows[targetRowIdx].minByOrNull { abs((it.x + it.width / 2) - sourceCenterX) }
+                    if (next != null) focusCard(next)
+                } else if (keyCode == KeyEvent.VK_UP) {
+                    onMovePastTop?.invoke(sourceCenterX)
                 } else {
-                    card.y + card.height / 2 < source.y
+                    onMovePastBottom?.invoke(sourceCenterX)
                 }
             }
-        return candidates.minByOrNull { card ->
-            val dy = abs((card.y + card.height / 2) - cy)
-            val dx = abs((card.x + card.width / 2) - cx)
-            dy * 2 + dx
+            KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN -> {
+                val rows = rowsOf(enabled)
+                val rowIdx = rows.indexOfFirst { row -> source in row }
+                if (rowIdx < 0) {
+                    focusCard(enabled.first())
+                    return
+                }
+                val rowStep =
+                    ((parent as? JViewport)?.height ?: height)
+                        .let { vh -> max(1, vh / max(1, source.height + JBUI.scale(TILE_GAP))) }
+                val targetRowIdx =
+                    if (keyCode == KeyEvent.VK_PAGE_DOWN) {
+                        min(rows.lastIndex, rowIdx + rowStep)
+                    } else {
+                        max(0, rowIdx - rowStep)
+                    }
+                val next = rows[targetRowIdx].minByOrNull { abs((it.x + it.width / 2) - sourceCenterX) }
+                if (next != null) focusCard(next)
+            }
         }
     }
 
@@ -151,7 +230,20 @@ internal class ReviewTileGrid(
         reason: String? = null,
     ) {
         val card = cards[id] ?: return
+        val wasFocused = focusedId == id || card.isFocusOwner
+        val hadFocusOwner = card.isFocusOwner
+        val allCards = cards.values.toList()
+        val cardIdx = allCards.indexOf(card)
         card.setTileEnabled(enabled, reason)
+        if (!enabled && wasFocused) {
+            val fallback =
+                allCards.drop(cardIdx + 1).firstOrNull { it.tileEnabled && it.isVisible }
+                    ?: allCards.take(cardIdx).lastOrNull { it.tileEnabled && it.isVisible }
+            focusedId = fallback?.tile?.id
+            if (hadFocusOwner && fallback != null) {
+                focusCard(fallback)
+            }
+        }
         repaint()
     }
 
@@ -277,8 +369,11 @@ private class PassThroughTextArea : JTextArea() {
 }
 
 private class TileCard(
-    private val tile: ReviewTile,
+    val tile: ReviewTile,
+    private val index: Int,
+    private val total: Int,
     private val onMoveFocus: (TileCard, Int) -> Unit,
+    private val onFocused: (TileCard) -> Unit,
 ) : JPanel(null) {
     var tileEnabled: Boolean = true
         private set
@@ -333,7 +428,7 @@ private class TileCard(
 
     init {
         name = "review-tile-${tile.id}"
-        (this as javax.accessibility.Accessible).accessibleContext.accessibleName = tile.title
+        getAccessibleContext().accessibleName = tile.title
         isOpaque = false
         isFocusable = true
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -359,7 +454,12 @@ private class TileCard(
                 }
 
                 override fun mousePressed(e: MouseEvent) {
-                    pressed = tileEnabled && SwingUtilities.isLeftMouseButton(e)
+                    if (tileEnabled && SwingUtilities.isLeftMouseButton(e)) {
+                        requestFocusInWindow()
+                        pressed = true
+                    } else {
+                        pressed = false
+                    }
                     repaint()
                 }
 
@@ -373,7 +473,11 @@ private class TileCard(
         addMouseListener(mouse)
         addFocusListener(
             object : FocusAdapter() {
-                override fun focusGained(e: FocusEvent) = repaint()
+                override fun focusGained(e: FocusEvent) {
+                    onFocused(this@TileCard)
+                    scrollIntoView()
+                    repaint()
+                }
 
                 override fun focusLost(e: FocusEvent) = repaint()
             },
@@ -385,7 +489,18 @@ private class TileCard(
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "activate-tile")
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "activate-tile")
         actionMap.put("activate-tile", activateAction)
-        for (keyCode in listOf(KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_HOME, KeyEvent.VK_END)) {
+        for (
+            keyCode in listOf(
+                KeyEvent.VK_LEFT,
+                KeyEvent.VK_RIGHT,
+                KeyEvent.VK_UP,
+                KeyEvent.VK_DOWN,
+                KeyEvent.VK_HOME,
+                KeyEvent.VK_END,
+                KeyEvent.VK_PAGE_UP,
+                KeyEvent.VK_PAGE_DOWN,
+            )
+        ) {
             val actionKey = "move-tile-$keyCode"
             inputMap.put(KeyStroke.getKeyStroke(keyCode, 0), actionKey)
             actionMap.put(
@@ -395,6 +510,55 @@ private class TileCard(
                 },
             )
         }
+    }
+
+    fun scrollIntoView() {
+        val parentComp = parent as? JComponent ?: return
+        if (width <= 0 || height <= 0) return
+        val margin = JBUI.scale(8)
+        val rx = max(0, x - margin)
+        val ry = max(0, y - margin)
+        val rw = min(parentComp.width - rx, width + 2 * margin)
+        val rh = min(parentComp.height - ry, height + 2 * margin)
+        if (rw > 0 && rh > 0) {
+            parentComp.scrollRectToVisible(Rectangle(rx, ry, rw, rh))
+        }
+    }
+
+    override fun getAccessibleContext(): AccessibleContext {
+        if (accessibleContext == null) {
+            accessibleContext =
+                object : AccessibleJPanel(), AccessibleAction {
+                    override fun getAccessibleRole(): AccessibleRole = AccessibleRole.PUSH_BUTTON
+
+                    override fun getAccessibleStateSet(): AccessibleStateSet {
+                        val states = super.getAccessibleStateSet()
+                        if (selected) states.add(AccessibleState.SELECTED)
+                        if (tileEnabled) {
+                            states.add(AccessibleState.ENABLED)
+                            states.add(AccessibleState.FOCUSABLE)
+                        } else {
+                            states.remove(AccessibleState.ENABLED)
+                            states.remove(AccessibleState.FOCUSABLE)
+                        }
+                        return states
+                    }
+
+                    override fun getAccessibleAction(): AccessibleAction = this
+
+                    override fun getAccessibleActionCount(): Int = 1
+
+                    override fun getAccessibleActionDescription(i: Int): String? =
+                        if (i == 0) "Open ${tile.title}" else null
+
+                    override fun doAccessibleAction(i: Int): Boolean {
+                        if (i != 0 || !tileEnabled) return false
+                        activate()
+                        return true
+                    }
+                }
+        }
+        return accessibleContext
     }
 
     override fun removeNotify() {
@@ -410,6 +574,7 @@ private class TileCard(
         enabled: Boolean,
         reason: String?,
     ) {
+        val wasEnabled = tileEnabled
         tileEnabled = enabled
         disabledReason = reason?.takeIf { it.isNotBlank() }
         if (!enabled) {
@@ -425,6 +590,13 @@ private class TileCard(
         cursor = Cursor.getPredefinedCursor(if (enabled) Cursor.HAND_CURSOR else Cursor.DEFAULT_CURSOR)
         toolTipText = if (enabled) tile.hint else reason ?: tile.hint
         updateAccessibleDescription()
+        if (wasEnabled != enabled) {
+            getAccessibleContext().firePropertyChange(
+                AccessibleContext.ACCESSIBLE_STATE_PROPERTY,
+                if (wasEnabled) AccessibleState.ENABLED else null,
+                if (enabled) AccessibleState.ENABLED else null,
+            )
+        }
         revalidate()
         repaint()
     }
@@ -432,6 +604,11 @@ private class TileCard(
     fun setTileSelected(value: Boolean) {
         if (selected == value) return
         selected = value
+        getAccessibleContext().firePropertyChange(
+            AccessibleContext.ACCESSIBLE_STATE_PROPERTY,
+            if (value) null else AccessibleState.SELECTED,
+            if (value) AccessibleState.SELECTED else null,
+        )
         repaint()
     }
 
@@ -453,7 +630,8 @@ private class TileCard(
         val parts = mutableListOf(tile.hint)
         if (!tileEnabled && disabledReason != null) parts += disabledReason!!
         if (currentStats.isNotEmpty()) parts += currentStats.joinToString(", ") { "${it.value} ${it.label}" }
-        (this as javax.accessibility.Accessible).accessibleContext.accessibleDescription = parts.joinToString(". ")
+        parts += "${index + 1} of $total"
+        (this as Accessible).accessibleContext.accessibleDescription = parts.joinToString(". ")
     }
 
     private fun statView(stat: ReviewTileStat): JComponent {
@@ -572,14 +750,21 @@ private class TileCard(
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
             val arc = JBUI.scale(12).toFloat()
-            val bg = UiMotion.lerpColor(TILE_BACKGROUND, HOVER_BACKGROUND, hoverProgress)
+            val focused = isFocusOwner && tileEnabled
+            val fillProgress = max(hoverProgress, if (focused) 0.7f else 0f)
+            val bg = UiMotion.lerpColor(TILE_BACKGROUND, HOVER_BACKGROUND, fillProgress)
             g2.color = if (pressed && tileEnabled) JBUI.CurrentTheme.ActionButton.pressedBackground() else bg
             g2.fill(RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), arc, arc))
 
-            val borderWidth = if (selected) 2f else 1f
+            val borderWidth =
+                when {
+                    focused -> JBUIScale.scale(2f)
+                    selected -> JBUIScale.scale(1.5f)
+                    else -> JBUIScale.scale(1f)
+                }
             g2.color =
                 when {
-                    selected -> JBUI.CurrentTheme.Focus.focusColor()
+                    focused || selected -> JBUI.CurrentTheme.Focus.focusColor()
                     hovered && tileEnabled -> UiMotion.lerpColor(JBColor.border(), JBUI.CurrentTheme.Focus.focusColor(), 0.35f)
                     else -> JBColor.border()
                 }
@@ -594,10 +779,10 @@ private class TileCard(
                     arc,
                 ),
             )
-            if (isFocusOwner && tileEnabled) {
-                val inset = JBUI.scale(3).toFloat()
+            if (focused && selected) {
+                val inset = JBUI.scale(4).toFloat()
                 g2.color = JBUI.CurrentTheme.Focus.focusColor()
-                g2.stroke = BasicStroke(1f)
+                g2.stroke = BasicStroke(JBUIScale.scale(1.5f))
                 g2.draw(
                     RoundRectangle2D.Float(inset, inset, width - 2 * inset, height - 2 * inset, arc - inset, arc - inset),
                 )

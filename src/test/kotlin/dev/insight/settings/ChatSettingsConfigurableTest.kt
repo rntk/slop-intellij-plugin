@@ -5,15 +5,19 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.core.ApiRequestLimits
+import dev.insight.decisions.DecisionBackend
 import dev.insight.llm.LlmProvider
+import dev.insight.settings.ChatSettings.Companion.GOOGLE_DECISIONS_CREDENTIAL
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import org.junit.Assert.assertThrows
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.KeyEvent
+import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JPasswordField
 import javax.swing.JTextField
@@ -55,6 +59,7 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         originalState = settings.state
         originalDecisionsKey = settings.decisionsApiKey
         listOf("local", "cloud").forEach { remember("Model $it API key") }
+        remember(GOOGLE_DECISIONS_CREDENTIAL)
         settings.loadState(
             ChatSettings.State().apply {
                 modelList =
@@ -68,6 +73,7 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         settings.setApiKey("Model local API key", "local-key")
         settings.setApiKey("Model cloud API key", "cloud-key")
         settings.decisionsApiKey = null
+        settings.setApiKey(GOOGLE_DECISIONS_CREDENTIAL, null)
         configurable = ChatSettingsConfigurable()
         panel = configurable.createComponent() as DialogPanel
         configurable.reset()
@@ -183,6 +189,34 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         key.text = ""
         configurable.apply()
         assertNull(settings.decisionsApiKey)
+    }
+
+    fun `test Google Decisions backend and credential can be applied and reset independently`() {
+        val backend = descendants().filterIsInstance<JLabel>().single { it.text == "Backend:" }.labelFor as JComboBox<*>
+        val googleKey = labeledField("Gemini API key:") as JPasswordField
+        val systemOneKey = labeledField("API key:") as JPasswordField
+        assertEquals(DecisionBackend.SYSTEM_ONE, backend.selectedItem)
+        systemOneKey.text = "system-one-key"
+        configurable.apply()
+
+        backend.selectedItem = DecisionBackend.GEMINI_DECISION_2
+        assertTrue(configurable.isModified)
+        assertFalse(panel.validateAll().isEmpty())
+        assertThrows(ConfigurationException::class.java) { configurable.apply() }
+        assertEquals(DecisionBackend.SYSTEM_ONE, settings.state.decisionsBackend)
+        googleKey.text = "gemini-key"
+        configurable.reset()
+        assertEquals(DecisionBackend.SYSTEM_ONE, backend.selectedItem)
+        assertEquals("", String(googleKey.password))
+
+        backend.selectedItem = DecisionBackend.GEMINI_DECISION_1
+        googleKey.text = " gemini-key "
+        assertTrue(panel.validateAll().isEmpty())
+        configurable.apply()
+        assertEquals(DecisionBackend.GEMINI_DECISION_1, settings.state.decisionsBackend)
+        assertEquals("gemini-key", settings.apiKey(GOOGLE_DECISIONS_CREDENTIAL))
+        assertEquals("system-one-key", settings.decisionsApiKey)
+        assertFalse(configurable.isModified)
     }
 
     fun `test concurrency limits validate and participate in Apply and Reset`() {

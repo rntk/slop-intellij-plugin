@@ -39,6 +39,7 @@ internal class ReviewHubScreen(
 
     /** Holds the review's scope line and tiles; see [showReview]. */
     private val reviewHost = JPanel(BorderLayout())
+    private var reviewTileGrid: ReviewTileGrid? = null
 
     /** The Tools section below the tiles; the Start page shows one too. */
     private val tools = ReviewToolsSection(project, this, openReportViewer)
@@ -68,7 +69,7 @@ internal class ReviewHubScreen(
             overview.preferredSize = Dimension(overview.preferredSize.width, h)
             if (elapsed >= 1.0) {
                 stopOverviewTimer()
-                if (overviewToHeight == 0) overview.isVisible = false
+                if (overviewToHeight == 0) overviewRow.isVisible = false
             }
             page.revalidate()
             page.repaint()
@@ -82,13 +83,28 @@ internal class ReviewHubScreen(
     internal val overview =
         JBScrollPane(overviewText).apply {
             name = "review-hub-summary"
+            accessibleContext.accessibleName = "Review summary"
+            overviewText.accessibleContext.accessibleName = "Review summary"
             border = CardChrome.cardBorder(focused = false)
             background = CardChrome.ELEVATED_BACKGROUND
             isOpaque = true
             viewport.isOpaque = false
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
             preferredSize = JBUI.size(100, 92)
+        }
+
+    private val overviewRow =
+        object : JPanel(null) {
+            override fun getPreferredSize(): Dimension = overview.preferredSize
+
+            override fun doLayout() {
+                overview.setBounds(0, 0, (width * 0.8).roundToInt(), height)
+            }
+        }.apply {
+            isFocusable = false
+            isOpaque = false
             isVisible = false
+            add(overview)
         }
 
     /** Shows [text], the review's ready summary of the whole source; null or blank hides it. */
@@ -103,17 +119,17 @@ internal class ReviewHubScreen(
         if (UiMotion.isReducedMotionEnabled() || !page.isShowing) {
             stopOverviewTimer()
             overview.preferredSize = Dimension(overview.preferredSize.width, overviewTargetHeight)
-            if (overview.isVisible != wantVisible) {
-                overview.isVisible = wantVisible
+            if (overviewRow.isVisible != wantVisible) {
+                overviewRow.isVisible = wantVisible
                 page.revalidate()
                 page.repaint()
             }
             return
         }
-        if (overview.isVisible == wantVisible && !overviewTimer.isRunning) return
-        if (wantVisible && !overview.isVisible) {
+        if (overviewRow.isVisible == wantVisible && !overviewTimer.isRunning) return
+        if (wantVisible && !overviewRow.isVisible) {
             overview.preferredSize = Dimension(overview.preferredSize.width, 0)
-            overview.isVisible = true
+            overviewRow.isVisible = true
         }
         overviewFromHeight = overview.preferredSize.height
         overviewToHeight = targetH
@@ -127,16 +143,11 @@ internal class ReviewHubScreen(
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
         JPanel(BorderLayout()).apply {
+            isFocusable = false
+            accessibleContext.accessibleName = vocabulary.hubHeading
             border = JBUI.Borders.empty(20, 28)
             add(
-                object : JPanel(VerticalLayout(JBUI.scale(10))) {
-                    override fun doLayout() {
-                        super.doLayout()
-                        if (overview.isVisible) {
-                            overview.setSize((overview.width * 0.8).roundToInt(), overview.height)
-                        }
-                    }
-                }.apply {
+                JPanel(VerticalLayout(10)).apply {
                     border = JBUI.Borders.emptyBottom(12)
                     add(JLabel(vocabulary.hubHeading).apply { font = JBFont.label().asBold().biggerOn(4f) })
                     add(
@@ -151,7 +162,7 @@ internal class ReviewHubScreen(
                             foreground = UIUtil.getContextHelpForeground()
                         },
                     )
-                    add(overview)
+                    add(overviewRow)
                 },
                 BorderLayout.NORTH,
             )
@@ -165,6 +176,8 @@ internal class ReviewHubScreen(
                 override val canvas: JComponent get() = page
                 override val isDisposed: Boolean get() = disposed
                 override val canvasTitle: String = vocabulary.canvasTitle
+                override val preferredFocusedComponent: JComponent?
+                    get() = reviewTileGrid?.preferredFocusTarget() ?: toolsGrid.preferredFocusTarget()
 
                 override fun canvasSelected() = Unit
             },
@@ -172,8 +185,12 @@ internal class ReviewHubScreen(
 
     /** Puts the review's controls, [review], on the page; a component has one parent, so the panel hands it over once. */
     fun showReview(review: JComponent) {
+        reviewTileGrid?.onMovePastBottom = null
         reviewHost.removeAll()
         reviewHost.add(review, BorderLayout.CENTER)
+        reviewTileGrid = UIUtil.findComponentOfType(review, ReviewTileGrid::class.java)
+        reviewTileGrid?.onMovePastBottom = { centerX -> toolsGrid.focusColumnNearest(centerX, fromTop = true) }
+        toolsGrid.onMovePastTop = { centerX -> reviewTileGrid?.focusColumnNearest(centerX, fromTop = false) ?: false }
         reviewHost.revalidate()
         reviewHost.repaint()
     }
