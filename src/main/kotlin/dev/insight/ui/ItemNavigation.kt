@@ -11,7 +11,7 @@ import javax.swing.JComponent
 import javax.swing.KeyStroke
 
 /** How a key moves the current item of a chart. */
-internal enum class ItemStep { PREVIOUS, NEXT, FIRST, LAST }
+internal enum class ItemStep { PREVIOUS, NEXT, PAGE_PREVIOUS, PAGE_NEXT, FIRST, LAST }
 
 /**
  * The index after [step] among [count] items, [current] being -1 when none is current. It stops at the ends rather than
@@ -21,13 +21,16 @@ internal fun stepIndex(
     current: Int,
     count: Int,
     step: ItemStep,
+    pageSize: Int = 5,
 ): Int =
     when {
         count <= 0 -> -1
         step == ItemStep.FIRST -> 0
         step == ItemStep.LAST -> count - 1
-        current !in 0 until count -> if (step == ItemStep.NEXT) 0 else count - 1
+        current !in 0 until count -> if (step == ItemStep.NEXT || step == ItemStep.PAGE_NEXT) 0 else count - 1
         step == ItemStep.NEXT -> minOf(current + 1, count - 1)
+        step == ItemStep.PAGE_NEXT -> minOf(current + pageSize.coerceAtLeast(1), count - 1)
+        step == ItemStep.PAGE_PREVIOUS -> maxOf(current - pageSize.coerceAtLeast(1), 0)
         else -> maxOf(current - 1, 0)
     }
 
@@ -50,6 +53,14 @@ internal fun <T : JComponent> T.itemNavigation(
     count: () -> Int,
     current: () -> Int,
     moveTo: (Int) -> Unit,
+    activate: (Int) -> Unit,
+): T = itemNavigation(count, current, moveTo, { 5 }, activate)
+
+internal fun <T : JComponent> T.itemNavigation(
+    count: () -> Int,
+    current: () -> Int,
+    moveTo: (Int) -> Unit,
+    pageSize: () -> Int,
     activate: (Int) -> Unit,
 ): T =
     apply {
@@ -77,7 +88,7 @@ internal fun <T : JComponent> T.itemNavigation(
         }
 
         fun step(step: ItemStep) {
-            stepIndex(current(), count(), step).takeIf { it >= 0 }?.let(moveTo)
+            stepIndex(current(), count(), step, pageSize()).takeIf { it >= 0 }?.let(moveTo)
         }
 
         fun activateCurrent() {
@@ -87,6 +98,8 @@ internal fun <T : JComponent> T.itemNavigation(
         bind(KeyEvent.VK_UP, "insight.item.previous") { step(ItemStep.PREVIOUS) }
         bind(KeyEvent.VK_RIGHT, "insight.item.next") { step(ItemStep.NEXT) }
         bind(KeyEvent.VK_DOWN, "insight.item.next") { step(ItemStep.NEXT) }
+        bind(KeyEvent.VK_PAGE_UP, "insight.item.pagePrevious") { step(ItemStep.PAGE_PREVIOUS) }
+        bind(KeyEvent.VK_PAGE_DOWN, "insight.item.pageNext") { step(ItemStep.PAGE_NEXT) }
         bind(KeyEvent.VK_HOME, "insight.item.first") { step(ItemStep.FIRST) }
         bind(KeyEvent.VK_END, "insight.item.last") { step(ItemStep.LAST) }
         bind(KeyEvent.VK_ENTER, "insight.item.activate") { activateCurrent() }

@@ -1357,6 +1357,56 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         }
     }
 
+    fun testOpenAllUsagesOpensACardForEveryFile() {
+        val file = myFixture.configureByText("Api.java", "class Api { static void work() {} }")
+        myFixture.addFileToProject("Client.java", "class Client {\n    void run() {\n        Api.work();\n    }\n}")
+        myFixture.addFileToProject("Other.java", "class Other {\n    void go() {\n        Api.work();\n    }\n}")
+        val services =
+            CanvasSessionServices(null, {
+                { Completion("Leaf symbol.", finishReason = FinishReason.COMPLETE) }
+            }, summaryTools = { emptyList() }) { _, _ ->
+                error("No chat requested")
+            }
+        val session = CanvasSession.new("Api.java")
+        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+        try {
+            panel.setSize(1400, 900)
+            PlatformTestUtil.waitWithEventsDispatching("The root file should load", { panel.ready }, 30)
+            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "work")
+            val openWork = panel.openSymbol(CANVAS_ROOT, link, target)
+            PlatformTestUtil.waitWithEventsDispatching("The work card should open", { openWork.isCompleted }, 30)
+            val workCard =
+                panel.model.cards
+                    .drop(1)
+                    .single()
+            val workView = panel.cardViews.getValue(workCard.id)
+
+            fun descendants(container: Container): List<java.awt.Component> =
+                container.components.flatMap {
+                    listOf(it) + if (it is Container) descendants(it) else emptyList()
+                }
+
+            fun openAll() =
+                descendants(workView).filterIsInstance<com.intellij.ui.components.ActionLink>().firstOrNull {
+                    it.name == "canvas-open-all-usages"
+                }
+
+            workView.menuActions().single { it.name == "canvas-find-usages" }.run()
+            PlatformTestUtil.waitWithEventsDispatching("Open all should appear for two files", { openAll() != null }, 30)
+            assertEquals("Open all 2 files", openAll()!!.text)
+
+            openAll()!!.doClick()
+            PlatformTestUtil.waitWithEventsDispatching("Both file cards should open with their usage sites", {
+                panel.model.cards.count { it.usages != null } == 2
+            }, 30)
+            val fileCards = panel.model.cards.filter { it.usages != null }
+            assertTrue(fileCards.all { it.parentId == workCard.id && it.wholeFile })
+            assertEquals(setOf("Client.java", "Other.java"), fileCards.map { it.filePath.substringAfterLast('/') }.toSet())
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
     fun testDeclaredNamesLeadUpToCallersWhoseCallsLeadBackDown() {
         val file = myFixture.configureByText("Api.java", "interface Shape {}\nclass Api implements Shape {\n    void work() {}\n}")
         myFixture.addFileToProject("Client.java", "class Client { Shape shape; void run() { new Api().work(); } }")

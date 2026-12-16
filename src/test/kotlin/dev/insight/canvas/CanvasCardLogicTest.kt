@@ -38,6 +38,13 @@ class CanvasCardLogicTest {
         assertEquals("1 use in run", usageFileDetail(top))
     }
 
+    @Test fun `open all is offered only for more than one file`() {
+        val a = CanvasUsageFile("/p/A.kt", "A.kt", listOf(usage("run", "A.kt")))
+        val b = CanvasUsageFile("/p/B.kt", "B.kt", listOf(usage("run", "B.kt")))
+        assertEquals(null, usagesOpenAllText(listOf(a)))
+        assertEquals("Open all 2 files", usagesOpenAllText(listOf(a, b)))
+    }
+
     @Test fun `hibernated anchor is spread evenly over the body`() {
         val text = "a\nb\nc\nd"
         assertEquals(100 + 12, hibernatedAnchorY(text, 10, 10, 100, 100))

@@ -16,6 +16,9 @@ internal fun usagesFailureText(failure: Throwable) = "Unable to find usages: ${f
 /** The heading of a finished usage search. */
 internal fun usagesHeadline(found: CanvasUsageSearch) = if (found.usages.isEmpty()) "No project usages found." else canvasUsedByTitle(found)
 
+/** The label of the link that opens every file of a usage search at once; null when there is only one file to open. */
+internal fun usagesOpenAllText(files: List<CanvasUsageFile>) = if (files.size > 1) "Open all ${files.size} files" else null
+
 internal fun usagesTruncatedText(found: CanvasUsageSearch) = "More usages exist; showing ${found.usages.size} sites."
 
 /** What a file's row says besides its name: its counts, then its directory when it has one. */

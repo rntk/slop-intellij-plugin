@@ -185,7 +185,7 @@ val canvasHelpHtml =
     source, so a chain can follow the code as far as you like; an arrow links each card to where it was opened.
     Each card and the file keep their commands in the <b>⋯</b> menu (also on right-click): <b>Find usages</b> on a
     symbol card (or in the right-click menu on any symbol) searches the project for callers and
-    other references and opens them as connected cards.<br><br>
+    other references and opens them as connected cards; <b>Open all</b> opens every file found at once.<br><br>
     Ask in the input at the bottom of each card. Each card has independent chat tabs: <b>+</b> beside Chat (or
     <b>New chat</b> in the menu) starts another conversation; switch tabs to return to
     its history and draft. All tabs use the chain from the file down to the card as context, and can open cards on the
