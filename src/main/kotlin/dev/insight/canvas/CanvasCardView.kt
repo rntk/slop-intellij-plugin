@@ -133,6 +133,11 @@ internal val CANVAS_CARD_BORDER = JBColor(Color(0xA4, 0xAA, 0xB6), Color(0x6A, 0
 /** The canvas behind the cards, a shade apart from the panel background the cards are drawn on. */
 internal val CANVAS_BACKGROUND = JBColor(Color(0xE9, 0xEB, 0xEF), Color(0x1A, 0x1B, 0x1E))
 
+/** Soft 1px hairline separating sections inside a card. */
+internal val CANVAS_SECTION_DIVIDER = JBColor(Color(0xE4, 0xE7, 0xEC), Color(0x2F, 0x31, 0x36))
+
+private const val SECONDARY_MIN_ZOOM = 0.75
+
 /** A card's width at zoom 1: the default of the cards opened on the canvas. */
 internal const val CARD_WIDTH = 1030
 
@@ -173,7 +178,7 @@ internal class CanvasCardView(
     private val host: CanvasCardHost,
     initial: CanvasCard,
     materializeSource: Boolean = true,
-) : JPanel(StackLayout { zoomScaled(4, host.zoom) }),
+) : JPanel(StackLayout { zoomScaled(13, host.zoom) }),
     Disposable {
     var appearance = 1f
     private val isRoot = initial.kind == CardKind.ROOT
@@ -186,6 +191,21 @@ internal class CanvasCardView(
 
     /** Whether the reader is dragging one of the card's edges. */
     val resizing: Boolean get() = resize.active
+
+    override fun paintComponent(g: Graphics) {
+        super.paintComponent(g)
+        val visible = components.filter { it.isVisible }
+        if (visible.size <= 1) return
+        val borderStroke = if (focused || highlighted) scaled(2) else scaled(1)
+        val x1 = borderStroke
+        val x2 = width - borderStroke - 1
+        if (x2 <= x1) return
+        g.color = CANVAS_SECTION_DIVIDER
+        for ((prev, next) in visible.zipWithNext()) {
+            val y = prev.y + prev.height + (next.y - (prev.y + prev.height)) / 2
+            g.drawLine(x1, y, x2, y)
+        }
+    }
 
     override fun paint(g: Graphics) {
         val copy = g.create() as Graphics2D
@@ -251,7 +271,6 @@ internal class CanvasCardView(
             repaint()
         }
 
-    private val metaLabel = host.zoomFont(JLabel().apply { foreground = UIUtil.getContextHelpForeground() })
     private val notice =
         host.zoomFont(
             wrappedText(source?.notice.orEmpty()).apply {
@@ -259,16 +278,10 @@ internal class CanvasCardView(
                 isVisible = !source?.notice.isNullOrBlank()
             },
         )
-    private val meta =
-        JPanel(StackLayout { scaled(2) }).apply {
-            isOpaque = false
-            add(metaLabel)
-            add(notice)
-        }
 
     private val summaryText = host.linkedSummaryText(initial.id)
     internal val summaryStatus = host.zoomFont(JLabel().apply { foreground = UIUtil.getContextHelpForeground() })
-    private val summaryRetry = host.zoomFont(ActionLink("Summarize") { requestSummary() })
+    private val summaryRetry = host.zoomFont(ActionLink("Summarize") { requestSummary() }, JBUI.Fonts.smallFont())
     private val workflows =
         CanvasCardWorkflows(
             id,
@@ -285,18 +298,14 @@ internal class CanvasCardView(
             id,
             CardSection.SUMMARY,
             "Summary",
-            JPanel(StackLayout { scaled(2) }).apply {
+            JPanel(StackLayout { scaled(4) }).apply {
                 isOpaque = false
                 add(summaryText)
                 add(summaryStatus)
-                add(
-                    JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                        isOpaque = false
-                        add(summaryRetry)
-                    },
-                )
             },
-        )
+        ).apply {
+            addTrailingToHeader(summaryRetry)
+        }
 
     private val usageSitesBody =
         JPanel(StackLayout { scaled(2) }).apply {
@@ -307,12 +316,13 @@ internal class CanvasCardView(
     private val usageSites =
         CanvasFoldSection(host, id, CardSection.USAGES, "Usages", usageSitesBody).apply {
             isVisible = false
-            addToHeader(
+            addTrailingToHeader(
                 host.zoomFont(
                     ActionLink("Clear") { host.model.setUsages(id, null) }.apply {
                         name = "canvas-clear-usage-sites"
                         toolTipText = "Remove this list of usage sites from the card"
                     },
+                    JBUI.Fonts.smallFont(),
                 ),
             )
         }
@@ -366,7 +376,6 @@ internal class CanvasCardView(
     internal val header =
         CanvasCardHeader(
             host,
-            id,
             titleLabel,
             openedByLabel,
             ::menuActions,
@@ -385,7 +394,7 @@ internal class CanvasCardView(
         background = UIUtil.getPanelBackground()
         name = if (isRoot) "canvas-root" else "canvas-card-$id"
         add(header)
-        add(meta)
+        add(notice)
         add(summary)
         add(usageSites)
         add(sourceSection)
@@ -407,9 +416,8 @@ internal class CanvasCardView(
         val labelFont = UIUtil.getLabelFont()
         host.zoomFont(titleLabel, labelFont.deriveFont(Font.BOLD))
         host.zoomFont(openedByLabel, JBUI.Fonts.smallFont().deriveFont(Font.BOLD))
-        host.zoomFont(metaLabel, labelFont)
         host.zoomFont(summaryStatus, labelFont)
-        metaLabel.foreground = UIUtil.getContextHelpForeground()
+        host.zoomFont(summaryRetry, JBUI.Fonts.smallFont())
         summaryStatus.foreground = if (card.summaryError != null && !workflows.summarizing) NOTICE else UIUtil.getContextHelpForeground()
         updateBorder()
         revalidate()
@@ -596,15 +604,12 @@ internal class CanvasCardView(
             sourceBody.add(CanvasImagePreview(next.attachment.imageBase64) { host.zoom })
         }
         rendered = true
+        val shown = if (next.wholeFile && fresh != null) next.copy(text = fresh.text, textTruncated = false) else next
         titleLabel.text = next.title
+        titleLabel.secondaryText = canvasHeaderSecondary(shown)
         openedByLabel.isVisible = next.openedBy == CardOpenedBy.LLM
         titleLabel.icon = icon(next)
-        titleLabel.toolTipText = "${canvasKindLabel(next)} ${next.title}"
-        val shown = if (next.wholeFile && fresh != null) next.copy(text = fresh.text, textTruncated = false) else next
-        metaLabel.text = "${canvasKindLabel(next)} · ${canvasCardMeta(shown)}"
-        metaLabel.toolTipText = metaLabel.text
-        meta.isVisible = CardSection.META !in next.folded
-        header.metaToggle.text = canvasFoldGlyph(CardSection.META !in next.folded)
+        titleLabel.toolTipText = "${canvasKindLabel(next)} · ${canvasCardMeta(shown)}"
         source?.let { shown -> sourcePane?.showGapSummaries(shown.shownGapSummaries(next.gapSummaries)) }
         showUsageSites(next.usages)
         listOf(summary, usageSites, sourceSection, history).forEach { it.fold(it.section in next.folded) }
@@ -630,7 +635,7 @@ internal class CanvasCardView(
                 next.summary != null -> "Summarize again"
                 else -> "Summarize"
             }
-        summaryRetry.parent?.isVisible = !pending && summarizedText().isNotBlank()
+        summaryRetry.isVisible = !pending && summarizedText().isNotBlank()
         revalidate()
         repaint()
         host.cardResized()
@@ -1103,6 +1108,7 @@ internal class CanvasCardView(
 
     /** Sizes beyond fonts, at the current zoom. */
     fun applyZoom() {
+        titleLabel.showSecondary = host.zoom >= SECONDARY_MIN_ZOOM
         updateBorder()
         sourcePane?.applyZoom(host.zoom)
         diffPane?.applyZoom(host.zoom)
@@ -1118,6 +1124,8 @@ internal class CanvasCardView(
                 else -> CANVAS_CARD_BORDER
             }
         val line = if (emphasized) scaled(2) else scaled(1)
+        val padY = scaled(8) + scaled(2) - line
+        val padX = scaled(10) + scaled(2) - line
         // Reserve the highlight width without thickening the normal outline.
         border =
             BorderFactory.createCompoundBorder(
@@ -1126,7 +1134,7 @@ internal class CanvasCardView(
                     arc = scaled(CardChrome.CORNER_ARC).coerceAtLeast(4),
                     strokeWidth = line,
                 ),
-                pixel(scaled(8) + scaled(2) - line),
+                pixel(padY, padX),
             )
     }
 
@@ -1186,7 +1194,10 @@ internal class CanvasCardView(
         val ACCENT = JBColor(Color(76, 112, 220), Color(110, 150, 240))
 
         @Suppress("UseDPIAwareBorders")
-        fun pixel(value: Int) = javax.swing.border.EmptyBorder(value, value, value, value)
+        fun pixel(
+            vertical: Int,
+            horizontal: Int = vertical,
+        ) = javax.swing.border.EmptyBorder(vertical, horizontal, vertical, horizontal)
 
         fun kindIcon(card: CanvasCard): Icon =
             if (card.kind ==

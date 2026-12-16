@@ -75,6 +75,22 @@ fun canvasCardMeta(card: CanvasCard): String {
     return "$what · $where"
 }
 
+/**
+ * Compact secondary text shown inline beside the card's title in its header:
+ * directory path for files/attachments (without repeating the filename), or container and location for symbols.
+ */
+fun canvasHeaderSecondary(card: CanvasCard): String {
+    if (card.kind == CardKind.ROOT || card.wholeFile || card.kind == CardKind.ATTACHMENT) {
+        return card.filePath.substringBeforeLast('/', "")
+    }
+    if (card.kind == CardKind.SELECTION || card.symbol == null) {
+        return if (card.filePath.isEmpty()) "" else card.location
+    }
+    val container = card.symbol.container.takeIf { it.isNotBlank() }?.let { "in $it" }
+    val where = if (card.filePath.isEmpty()) "no source" else card.location
+    return listOfNotNull(container, where).joinToString(" · ")
+}
+
 /** The header of a card's source section: `Source · 12 lines`, `Selected text · 3 lines`, with `(cut)` when truncated. */
 fun canvasSourceTitle(card: CanvasCard): String {
     if (card.isDirectoryRoot) return "Files"

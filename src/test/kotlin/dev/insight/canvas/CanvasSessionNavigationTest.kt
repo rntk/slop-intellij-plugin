@@ -444,7 +444,7 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             val editor = cards.first().sourcePane!!.editor
             val target = editor.contentComponent
             val pressed = javax.swing.SwingUtilities.convertPoint(target, Point(20, 20), panel.canvas)
-            viewport.viewPosition = Point(pressed.x - 300, pressed.y - 300)
+            viewport.viewPosition = Point(maxOf(0, pressed.x - 300), maxOf(0, pressed.y - 300))
             val start = viewport.viewPosition
             val screen = javax.swing.SwingUtilities.convertPoint(target, Point(20, 20), root)
 

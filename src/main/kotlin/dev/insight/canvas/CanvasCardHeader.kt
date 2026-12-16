@@ -56,25 +56,22 @@ internal fun canvasGlyphButton(
         ).let { label -> label.onLeftClick { action(label) } }
 
 /**
- * Card header with a meta toggle, [title], optional [badge], action menu and optional close button.
+ * Card header with [title], optional [badge], action menu and optional close button.
  * Commands live in the menu to preserve title width at any zoom.
  */
 internal class CanvasCardHeader(
     host: CanvasCardHost,
-    cardId: String,
     title: CanvasTitleLabel,
     badge: JComponent?,
     private val actions: () -> List<CanvasCardAction>,
     closeTooltip: String? = null,
     onClose: (() -> Unit)? = null,
 ) : JPanel(BorderLayout(JBUI.scale(6), 0)) {
-    val metaToggle = canvasFoldToggle(host, cardId, CardSection.META)
     val menuButton = canvasGlyphButton(host, "⋯", "More actions", "canvas-card-menu") { showMenu(it) }
     val closeButton = onClose?.let { close -> canvasGlyphButton(host, "×", closeTooltip ?: "Close", "canvas-close-card") { close() } }
 
     init {
         isOpaque = false
-        add(metaToggle, BorderLayout.WEST)
         add(
             JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                 isOpaque = false

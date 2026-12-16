@@ -842,14 +842,14 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 assertTrue(section.body.isVisible)
             }
             assertEquals(0, calls.get())
-            val summaryBody = sections(opened).first().body
+            val summarySection = sections(opened).first()
 
             fun links(container: Container): List<com.intellij.ui.components.ActionLink> =
                 container.components.flatMap {
                     (if (it is com.intellij.ui.components.ActionLink) listOf(it) else emptyList()) +
                         (if (it is Container) links(it) else emptyList())
                 }
-            links(summaryBody).single { it.text == "Summarize" }.doClick()
+            links(summarySection).single { it.text == "Summarize" }.doClick()
             PlatformTestUtil.waitWithEventsDispatching(
                 "The requested summary should arrive",
                 { opened.model.session.root.summary != null },

@@ -102,4 +102,22 @@ class CanvasCardTextTest {
         )
         assertTrue(canvasSessionLabel(CanvasSessionEntry("a", "src/Main.kt", "Main.kt", 0, 3), Locale.US, utc).contains("3 cards"))
     }
+
+    @Test
+    fun `header secondary text shows directory for files and compact location for symbols`() {
+        val rootNested = canvasRootCard("src/main/kotlin/Main.kt")
+        val rootTop = canvasRootCard("Main.kt")
+        val wholeFile = symbol.copy(wholeFile = true)
+        val attachment = CanvasCard("a1", "root", CardKind.ATTACHMENT, CardAnchor(0, 0, 0), null, "docs/notes.md", 0, "hi")
+        assertEquals("src/main/kotlin", canvasHeaderSecondary(rootNested))
+        assertEquals("", canvasHeaderSecondary(rootTop))
+        assertEquals("src", canvasHeaderSecondary(wholeFile))
+        assertEquals("docs", canvasHeaderSecondary(attachment))
+        assertEquals("in Store · src/Store.kt:10-12", canvasHeaderSecondary(symbol))
+        assertEquals(
+            "no source",
+            canvasHeaderSecondary(symbol.copy(filePath = "", text = "", symbol = symbol.symbol!!.copy(container = ""))),
+        )
+        assertEquals("src/Store.kt:11", canvasHeaderSecondary(selection))
+    }
 }

@@ -3,6 +3,8 @@ package dev.insight.canvas
 import com.intellij.util.ui.JBUI
 import dev.insight.ui.zoomed
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Font
@@ -28,5 +30,19 @@ class CanvasZoomComponentsTest {
         val half = title.fittedFont(full / 2).size2D
         assertTrue(half < readable && half >= base.size2D * 0.25f)
         assertEquals(base.size2D * 0.25f, title.fittedFont(5).size2D, 0.01f)
+    }
+
+    @Test fun `secondary header text hides when zoomed out or when width is too tight for the title`() {
+        val base = Font(Font.DIALOG, Font.BOLD, JBUI.scale(14))
+        val title =
+            CanvasTitleLabel("Example.kt", null).apply {
+                font = base.zoomed(1.0)
+                secondaryText = "src/main/kotlin/dev/insight/example"
+            }
+        val titleWidth = title.getFontMetrics(title.font).stringWidth(title.text)
+        assertNotNull(title.secondaryShown(titleWidth + JBUI.scale(160)))
+        assertNull(title.secondaryShown(titleWidth + JBUI.scale(10)))
+        title.showSecondary = false
+        assertNull(title.secondaryShown(titleWidth + JBUI.scale(400)))
     }
 }

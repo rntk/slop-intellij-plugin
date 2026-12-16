@@ -32,6 +32,7 @@ import java.awt.RenderingHints
 import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
 import javax.swing.BorderFactory
+import javax.swing.Box
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -395,20 +396,33 @@ internal open class CanvasFoldSection(
     val section: CardSection,
     title: String,
     val body: JComponent,
-) : JPanel(StackLayout { zoomScaled(4, host.zoom) }) {
+) : JPanel(StackLayout { zoomScaled(5, host.zoom) }) {
     private val toggle = canvasFoldToggle(host, cardId, section)
     val title: JLabel =
         host.zoomFont(
             JLabel(title).apply { foreground = UIUtil.getContextHelpForeground() },
-            UIUtil.getLabelFont().deriveFont(Font.BOLD),
+            JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
         )
 
-    /** The toggle and title, in one row. */
-    protected val header =
-        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+    private val leadingHeader =
+        JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
             add(toggle)
+            add(Box.createHorizontalStrut(JBUI.scale(4)))
             add(this@CanvasFoldSection.title.onLeftClick { titleClicked() })
+        }
+    private val trailingHeader =
+        JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+            isOpaque = false
+            isVisible = false
+        }
+
+    /** The toggle and title on the left, with optional trailing actions on the right. */
+    protected val header: JPanel =
+        JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            isOpaque = false
+            add(leadingHeader, BorderLayout.WEST)
+            add(trailingHeader, BorderLayout.EAST)
         }
 
     init {
@@ -417,9 +431,16 @@ internal open class CanvasFoldSection(
         add(body)
     }
 
-    /** Adds [component] after the title, e.g. a small action for this part. */
+    /** Adds [component] after the title, e.g. a secondary tab or inline button. */
     fun addToHeader(component: JComponent) {
-        header.add(component)
+        leadingHeader.add(Box.createHorizontalStrut(JBUI.scale(6)))
+        leadingHeader.add(component)
+    }
+
+    /** Adds [component] to the trailing (right) side of the section header, e.g. a subtle action link. */
+    fun addTrailingToHeader(component: JComponent) {
+        trailingHeader.add(component)
+        trailingHeader.isVisible = true
     }
 
     protected open fun titleClicked() {
@@ -451,7 +472,7 @@ internal class CanvasSourceSection(
     ) {
     val diffTab: JLabel =
         host
-            .zoomFont(JLabel().apply { isVisible = false }, UIUtil.getLabelFont().deriveFont(Font.BOLD))
+            .zoomFont(JLabel().apply { isVisible = false }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD))
             .onLeftClick { if (showsDiff) host.model.toggleFolded(cardId, section) else select(diff = true) }
     private var diff: JComponent? = null
 
@@ -460,7 +481,7 @@ internal class CanvasSourceSection(
         private set
 
     init {
-        header.add(diffTab)
+        addToHeader(diffTab)
         showTab()
     }
 
@@ -542,9 +563,11 @@ internal fun canvasFoldToggle(
     host
         .zoomFont(
             JLabel(canvasFoldGlyph(true)).apply {
+                foreground = UIUtil.getContextHelpForeground()
                 toolTipText = "Fold or unfold"
                 name = "canvas-fold-${section.name.lowercase()}"
             },
+            JBUI.Fonts.smallFont(),
         ).onLeftClick { host.model.toggleFolded(cardId, section) }
 
 internal fun canvasFoldGlyph(open: Boolean) = if (open) "▾" else "▸"
