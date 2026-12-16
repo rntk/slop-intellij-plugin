@@ -634,19 +634,29 @@ constructor(
         val centerY = area.y + area.height / 2
         icon.paintIcon(this, g, x.roundToInt(), (centerY - icon.iconHeight / 2.0).roundToInt())
         x += icon.iconWidth + JBUI.scale(6) * scale
-        val pathFont = headerFont.deriveFont((headerFont.size2D * scale).toFloat())
-        val pathMetrics = g.getFontMetrics(pathFont)
-        val baseline = (centerY + (pathMetrics.ascent - pathMetrics.descent) / 2.0).toFloat()
-        g.font = pathFont
+        val nameFont = headerFont.deriveFont((headerFont.size2D * scale).toFloat())
+        val nameMetrics = g.getFontMetrics(nameFont)
+        val nameBaseline = (centerY + (nameMetrics.ascent - nameMetrics.descent) / 2.0).toFloat()
+        g.font = nameFont
         g.color = JBUI.CurrentTheme.Link.Foreground.ENABLED
-        g.drawString(item.file.filePath, x.toFloat(), baseline)
-        val pathWidth = pathMetrics.stringWidth(item.file.filePath)
-        links += Rectangle2D.Double(x, area.y, pathWidth.toDouble(), area.height).createIntersection(area) to item.file
-        x += pathWidth + JBUI.scale(8) * scale
-        val facts = factsFont.deriveFont((factsFont.size2D * scale).toFloat())
-        g.font = facts
+        g.drawString(name, x.toFloat(), nameBaseline)
+        val nameWidth = nameMetrics.stringWidth(name)
+        links += Rectangle2D.Double(x, area.y, nameWidth.toDouble(), area.height).createIntersection(area) to item.file
+        x += nameWidth + JBUI.scale(8) * scale
+        // The folder and facts are secondary: smaller and muted beside the name.
+        val small = factsFont.deriveFont((factsFont.size2D * scale).toFloat())
+        val smallMetrics = g.getFontMetrics(small)
+        val baseline = (centerY + (smallMetrics.ascent - smallMetrics.descent) / 2.0).toFloat()
+        val details =
+            listOfNotNull(
+                item.file.filePath
+                    .substringBeforeLast('/', "")
+                    .takeIf { it.isNotEmpty() },
+                fileFacts(item.file),
+            ).joinToString(" · ")
+        g.font = small
         g.color = UIUtil.getContextHelpForeground()
-        g.drawString(fileFacts(item.file), x.toFloat(), baseline)
+        g.drawString(details, x.toFloat(), baseline)
         g.clip = clip
     }
 
