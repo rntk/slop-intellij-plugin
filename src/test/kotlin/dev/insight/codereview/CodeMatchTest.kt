@@ -59,19 +59,15 @@ class CodeMatchTest {
     }
 
     @Test
-    fun `scope notice states scoped search clearly`() {
+    fun `scope notice is short and tooltip explains scoped search`() {
+        assertEquals("Diff review · 3 files", codeMatchScopeNotice("Diff review", 3))
+        assertEquals("Diff review · 1 file", codeMatchScopeNotice("Diff review", 1))
+        assertEquals("Current scope", codeMatchScopeNotice(null, 0))
         assertEquals(
-            "Scoped search: searches only the 3 files in Diff review, not the whole project.",
-            codeMatchScopeNotice("Diff review", 3),
+            "Scoped search: changed files in this diff only, not the whole project.",
+            codeMatchScopeTooltip("Scoped search: changed files in this diff only, not the whole project."),
         )
-        assertEquals(
-            "Scoped search: changed files in this diff only, not the whole project. (2 files)",
-            codeMatchScopeNotice("Diff review", 2, "Scoped search: changed files in this diff only, not the whole project."),
-        )
-        assertEquals(
-            "Scoped search: searches only the files in the current scope, not the whole project.",
-            codeMatchScopeNotice(null, 0),
-        )
+        assertTrue("not the whole project" in codeMatchScopeTooltip())
     }
 
     @Test

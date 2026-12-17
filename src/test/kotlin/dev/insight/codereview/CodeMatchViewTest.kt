@@ -67,7 +67,7 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         waitFor { view.files.size == 2 }
 
         val scopeLabel = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-match-scope" }.text
-        assertTrue(scopeLabel, "Scoped search:" in scopeLabel && "2 files" in scopeLabel)
+        assertEquals("Diff review · 2 files", scopeLabel)
 
         val ref = CodeMatchReference("retryWithBackoff()", label = "retryWithBackoff", filePath = "Retry.kt", lines = 1..1)
         view.setReference(ref)
@@ -241,5 +241,31 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         assertFalse(view.isChatOpen())
         view.openChat(block)
         assertTrue(view.activeChatSession()!!.messages.any { it.role == ChatRole.ASSISTANT })
+    }
+
+    fun `test focus sets the picked reference and scrolls to its file once the scope is shown`() {
+        val view = CodeMatchView(null, decisions = { null })
+        Disposer.register(testRootDisposable, view)
+        view.setLoading("Loading…")
+        val reference = CodeMatchReference("line 30", label = "Line 30", filePath = "B.txt", lines = 30..30)
+        view.focus(CodeMatchFocus("B.txt", "/root/B.txt", 30..30, reference = reference))
+        assertEquals(reference, view.currentReference())
+
+        val panel = view.document
+        panel.setSize(600, 200)
+        view.updateFiles(
+            listOf(
+                codeFile("A.txt", (1..40).joinToString("\n") { "alpha $it" }),
+                codeFile("B.txt", (1..40).joinToString("\n") { "line $it" }),
+            ),
+        )
+        waitFor { view.files.size == 2 }
+        val target = panel.fileBounds("/root/B.txt", 30..30)!!
+        assertTrue("${panel.camera} should show $target", panel.camera.y > 0.0)
+
+        view.focus(CodeMatchFocus("C.txt", "/root/C.txt"))
+        val status = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-match-status" }.text
+        assertTrue(status, "C.txt is not in this Code match scope." in status)
+        assertEquals(reference, view.currentReference())
     }
 }

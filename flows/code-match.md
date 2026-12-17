@@ -2,12 +2,12 @@
 
 Code match lets a reader pick a symbol or piece of code plus an arbitrary query and score blocks in the current scope against it using the Decisions API, displaying the results over the source as a heatmap with a histogram rail.
 
-Code match is a **scoped search** — it searches only the files in the current scope, not the whole project:
+Code match is a **scoped search** — it searches only the files in the current scope:
 - In **Diff Review**, it searches only the changed files in the diff.
 - In **Code Review**, it searches all files in the current review scope.
-- From the explore context actions for a directory, file, or symbol, it searches that target.
+- From the [context picker](context-picker.md), it searches the review's scope when a review covers the picked code, and the whole project otherwise. The picked code is what to match, not the scope.
 
-It opens from the **Heatmap** category in the [review shell](review-shell.md) hubs (via the **Code match** subview tile) and from the explore context actions.
+It opens from the **Heatmap** category in the [review shell](review-shell.md) hubs (via the **Code match** subview tile) and from the context picker. Opened from the picker, it scrolls to the picked code and uses a picked symbol, line, selection, or hunk as the reference.
 
 Readers can pick a symbol or block from the current scope, capture the current editor selection or line, or paste/edit any snippet, add an arbitrary query, adjust the relevance threshold, jump between matching blocks, use any block as the next match reference, open a docked chat for any symbol/block or histogram bar (with the reference, query, relevance percentage, block code, and read-only project tools in context), and export matching locations.
 

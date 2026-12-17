@@ -35,6 +35,7 @@ internal class CanvasDiffPane(
     val rows: List<CanvasDiffRow>,
     /** Offers the Context picker at [at] for the 1-based new-side file line, null when the diff has none. */
     private val openContext: (line: Int?, at: RelativePoint) -> Unit = { _, _ -> },
+    private val searchSelection: ((String, RelativePoint) -> Unit)? = null,
     wheel: (MouseWheelEvent) -> Unit,
 ) : JPanel(BorderLayout()),
     Disposable {
@@ -125,6 +126,13 @@ internal class CanvasDiffPane(
                 addActionListener { selected?.let { CopyPasteManager.getInstance().setContents(StringSelection(it)) } }
             },
         )
+        if (!selected.isNullOrBlank() && searchSelection != null) {
+            menu.add(
+                JMenuItem(InsightBundle.message("canvas.selection.search")).apply {
+                    addActionListener { searchSelection.invoke(selected, at) }
+                },
+            )
+        }
         menu.show(at.component, at.point.x, at.point.y)
     }
 

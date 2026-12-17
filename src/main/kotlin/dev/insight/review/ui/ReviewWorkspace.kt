@@ -275,10 +275,20 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         add(ReviewDestination.WORDS, CanvasTabKey.Words)
         add(ReviewDestination.METRICS, CanvasTabKey.Metrics)
         add(ReviewDestination.MOVES, CanvasTabKey.Moves)
+        if (views.any { view -> view.subViews.orEmpty().any { it.key == CanvasTabKey.HeatmapPage.MATCH } }) {
+            val paths = state.snapshotFiles.mapTo(hashSetOf()) { it.path }
+            destinations[ReviewDestination.CODE_MATCH] =
+                ScopedReviewDestination({ context -> context.files.any { it in paths } }) { context ->
+                    if (!disposed && !state.refreshing) openCodeMatch(context)
+                }
+        }
         // The Report viewer is a hub tool rather than one of the review's views, but it still opens on the review canvas.
         destinations[ReviewDestination.REPORT_VIEWER] = { if (!disposed && !state.refreshing) openReportViewer() }
         return destinations
     }
+
+    /** Opens the review's Code match, scrolled to the picked [context] with its code as the reference when it has some. */
+    protected open fun openCodeMatch(context: CodeContext?) = openView(CanvasTabKey.HeatmapPage.MATCH)
 
     /** The stats of the source tile, read from values in memory like those of the views; see [ReviewViewOption.stats]. */
     protected open fun sourceStats(): List<ReviewTileStat> = emptyList()

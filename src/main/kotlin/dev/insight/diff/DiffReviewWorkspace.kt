@@ -33,6 +33,7 @@ import dev.insight.chat.showProjectSource
 import dev.insight.codereview.CONFIRM_REQUESTS
 import dev.insight.codereview.CodeFile
 import dev.insight.codereview.openCodeHeatmapFiles
+import dev.insight.codereview.codeMatchFocus
 import dev.insight.codereview.openCodeMatchFiles
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
@@ -490,17 +491,20 @@ internal class DiffReviewWorkspace(
             CanvasTabKey.Walkthrough -> openWalkthrough()
             CanvasTabKey.Wall -> openDiffsWall(state.snapshot.files, ALL_CHANGES)
             CanvasTabKey.HeatmapPage.HEATMAP -> openCodeHeatmapFiles(project, "diff-review", "Diff review", state.deepTopicsEvidence.files)
-            CanvasTabKey.HeatmapPage.MATCH ->
-                openCodeMatchFiles(
-                    project,
-                    "diff-review",
-                    "Diff review",
-                    state.deepTopicsEvidence.files,
-                    "Scoped search: changed files in this diff only, not the whole project.",
-                )
+            CanvasTabKey.HeatmapPage.MATCH -> openCodeMatch(null)
             else -> super.openView(key)
         }
     }
+
+    override fun openCodeMatch(context: CodeContext?) =
+        openCodeMatchFiles(
+            project,
+            "diff-review",
+            "Diff review",
+            state.deepTopicsEvidence.files,
+            "Scoped search: changed files in this diff only, not the whole project.",
+            focus = context?.let(::codeMatchFocus),
+        )
 
     override val session =
         ChatSession(

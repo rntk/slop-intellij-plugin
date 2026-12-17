@@ -359,6 +359,7 @@ internal class CanvasSessionPanel(
 
     /** Running gap summaries by card id. */
     private val gapJobs = HashMap<String, Job>()
+    private var selectionSearch: Job? = null
 
     /** The trail from the root file to the current card, as its crumbs read: the file name, then each card's title. */
     internal val trailTitles: List<String> get() = presentation.trail.mapNotNull { model.card(it)?.title }
@@ -1170,6 +1171,23 @@ internal class CanvasSessionPanel(
                 } else if (cardView?.canFindUsages == true) {
                     add(popupAction("Find usages") { cardView.showUsages() })
                 }
+                if (selected != null) {
+                    add(
+                        popupAction(InsightBundle.message("canvas.selection.search")) {
+                            val doc = pane.editor.document
+                            val first = pane.source.firstLine
+                            val lines = (first + doc.getLineNumber(selected.first))..(first + doc.getLineNumber(selected.last))
+                            searchSelection(
+                                cardId,
+                                pane.source.text.substring(selected.first, selected.last + 1),
+                                RelativePoint(event),
+                                pane.source,
+                                selected,
+                                lines,
+                            )
+                        },
+                    )
+                }
                 add(popupAction("Open card for selection", enabled = selected != null) { openSelection(pane) })
                 add(
                     popupAction("Copy", enabled = selected != null) {
@@ -1179,6 +1197,72 @@ internal class CanvasSessionPanel(
                 )
             }
         showActionPopup(CONTEXT_MENU_PLACE, group, event.component, event.x, event.y)
+    }
+
+    override fun searchDiffSelection(
+        cardId: String,
+        text: String,
+        at: RelativePoint,
+    ) = searchSelection(cardId, text, at)
+
+    private fun searchSelection(
+        cardId: String,
+        text: String,
+        at: RelativePoint,
+        source: CanvasSource? = null,
+        range: IntRange? = null,
+        lines: IntRange? = null,
+    ) {
+        selectionSearch?.cancel()
+        selectionSearch =
+            scope.launch(Dispatchers.EDT) {
+                try {
+                    val sandbox = ProjectSandbox(project)
+                    val matches =
+                        withBackgroundProgress(project, InsightBundle.message("canvas.selection.search.progress")) {
+                            findCanvasSelectionMatches(sandbox, text, source?.file, lines)
+                        }
+                    if (!ready || model.card(cardId) == null || !at.component.isShowing) return@launch
+                    if (matches.isEmpty()) {
+                        showStatus(InsightBundle.message("canvas.selection.search.empty"))
+                        return@launch
+                    }
+                    showStatus("")
+                    val popup =
+                        JBPopupFactory
+                            .getInstance()
+                            .createPopupChooserBuilder(matches)
+                            .setTitle(InsightBundle.message("canvas.selection.search.title"))
+                            .setNamerForFiltering { it.path }
+                            .setRenderer(
+                                labelListCellRenderer { match: CanvasSearchMatch ->
+                                    match.line?.let { "${match.path}:${it + 1}  ·  ${match.preview}" } ?: match.path
+                                },
+                            ).setItemChosenCallback { match ->
+                                if (!ready || model.card(cardId) == null) return@setItemChosenCallback
+                                if (!match.file.isValid) {
+                                    showStatus(InsightBundle.message("canvas.selection.search.missing", match.path))
+                                    return@setItemChosenCallback
+                                }
+                                showTextTarget(cardId, canvasPath(match.file.path), match.line, match.path, match.column) { parentId ->
+                                    check(match.file.isValid) { InsightBundle.message("canvas.selection.search.missing", match.path) }
+                                    val (start, end) =
+                                        if (range != null && controller.source(parentId) === source) {
+                                            range.first to range.last + 1
+                                        } else {
+                                            textAnchor(parentId, text.trim())
+                                        }
+                                    controller.openOrAttachFile(parentId, start, end, match.file)
+                                }
+                            }.createPopup()
+                    Disposer.register(this@CanvasSessionPanel, popup)
+                    popup.show(at)
+                } catch (e: Exception) {
+                    if (e is CancellationException || e is ControlFlowException) throw e
+                    LOG.warn("Unable to search for canvas selection", e)
+                    showStatus(InsightBundle.message("canvas.selection.search.failed"))
+                }
+            }
     }
 
     private fun findLinkUsages(

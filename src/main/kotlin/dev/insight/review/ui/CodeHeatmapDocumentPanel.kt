@@ -35,6 +35,8 @@ import java.awt.Graphics2D
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.Line2D
@@ -135,9 +137,23 @@ constructor(
 
     override val contentSize: Dimension get() = documentSize
 
+    /** A [reveal] asked for before the panel had a size, shown once it gets one. */
+    private var pendingReveal: Rectangle? = null
+
     init {
         name = "code-heatmap-document"
         installContext()
+        addComponentListener(
+            object : ComponentAdapter() {
+                override fun componentResized(e: ComponentEvent) {
+                    if (width <= 0 || height <= 0) return
+                    pendingReveal?.let {
+                        pendingReveal = null
+                        focusOn(it, null)
+                    }
+                }
+            },
+        )
     }
 
     /** What a context menu or the Context picker is opened for: a file's header, or a block taken as a unit. */
@@ -362,6 +378,41 @@ constructor(
         val bounds = blockBounds(block) ?: return
         selected?.invoke(block)
         focusOn(bounds, anchor)
+    }
+
+    /**
+     * The file at [absolutePath] in document pixels: its [lines] (clamped to the file), else its header and first lines;
+     * null when the file isn't shown.
+     */
+    fun fileBounds(
+        absolutePath: String,
+        lines: IntRange? = null,
+    ): Rectangle? {
+        val item = laid.firstOrNull { it.file.absolutePath == absolutePath } ?: return null
+        val count = item.view.lineCount
+        if (lines == null || count == 0) {
+            val height = headerHeight + minOf(item.view.height, item.view.rowHeight * REVEAL_FILE_LINES) + 1
+            return Rectangle(item.section.x, item.section.y, item.section.width, height)
+        }
+        val first = lines.first.coerceIn(1, count)
+        val last = lines.last.coerceIn(first, count)
+        val top = item.lineTop(first)
+        return Rectangle(item.section.x, top, item.section.width, item.lineTop(last) + item.view.rowHeight - top)
+    }
+
+    /** Scrolls to [lines] of the file at [absolutePath], or to its top, once the panel has a size; false when the file isn't shown. */
+    fun reveal(
+        absolutePath: String,
+        lines: IntRange? = null,
+    ): Boolean {
+        val bounds = fileBounds(absolutePath, lines) ?: return false
+        if (width <= 0 || height <= 0) {
+            pendingReveal = bounds
+        } else {
+            pendingReveal = null
+            focusOn(bounds, null)
+        }
+        return true
     }
 
     override fun stickyInset(zoom: Double): Double = headerHeight * headerScale(zoom)
@@ -782,6 +833,7 @@ constructor(
 
     companion object {
         private const val PAD = 12
+        private const val REVEAL_FILE_LINES = 12
         private const val GAP = 10
         private const val SECTION_GAP = 18
         private const val RAIL_WIDTH = 150

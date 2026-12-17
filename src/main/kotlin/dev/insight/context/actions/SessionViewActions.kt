@@ -89,3 +89,15 @@ internal class SessionMetricsAction : SessionViewAction(ReviewDestination.METRIC
 internal class SessionMovesAction : SessionViewAction(ReviewDestination.MOVES, "context.action.review.moves", 70)
 
 internal class SessionReportViewerAction : SessionViewAction(ReviewDestination.REPORT_VIEWER, "context.action.review.report_viewer", 90)
+
+/** The review's Code match, scrolled to the picked context with its symbol, line, or selection as the reference when it has one. */
+internal class SessionCodeMatchAction : SessionViewAction(ReviewDestination.CODE_MATCH, "context.action.review.code_match", 33) {
+    override fun perform(request: ContextRequest) {
+        val destination = request.reviewCodeMatch() ?: return super.perform(request)
+        if (request.context.kind != ContextScopeKind.SUMMARY && destination.covers(request.context)) {
+            destination.open(request.context)
+        } else {
+            destination()
+        }
+    }
+}

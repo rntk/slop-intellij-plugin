@@ -4,8 +4,12 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.components.JBTextArea
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeFile
+import dev.insight.codereview.CodeMatchEditor
+import dev.insight.codereview.CodeMatchFile
+import dev.insight.codereview.CodeMatchSource
 import dev.insight.codereview.DeepTopicsFile
 import dev.insight.codereview.DeepTopicsTarget
 import dev.insight.context.CodeContext
@@ -559,4 +563,47 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val beforeReq = request(beforePick, ContextScopeKind.FILE_DIFF)
         assertFalse(deepTopics.isAvailable(beforeReq))
     }
+
+    fun testCodeMatchOpensTheReviewScopeAtTheContextWhenTheReviewCoversIt() {
+        val line = request(pick(), ContextScopeKind.LINE)
+        val explore = action("explore.codeMatch")
+        val review = action("review.code_match")
+        assertTrue(explore.isAvailable(line))
+        assertFalse(review.isAvailable(line))
+        val opened = mutableListOf<CodeContext?>()
+        val covered = setOf(line.context.path!!)
+        val destination = ScopedReviewDestination({ context -> context.files.any { it in covered } }) { opened += it }
+        val data = ContextData().put(ContextKeys.REVIEW_DESTINATIONS, mapOf(ReviewDestination.CODE_MATCH to destination))
+        val request = ContextRequest(project, line.context, line.candidates, line.origin, data, null)
+        assertFalse(explore.isAvailable(request))
+        assertTrue(review.isAvailable(request))
+        review.perform(request)
+        assertEquals(listOf<CodeContext?>(line.context), opened)
+        val elsewhere = line.context.copy(path = "other/File.java", files = listOf("other/File.java"))
+        val outside = ContextRequest(project, elsewhere, listOf(elsewhere), line.origin, data, null)
+        review.perform(outside)
+        assertEquals(listOf(line.context, null), opened)
+    }
+
+    fun testCodeMatchSearchesTheProjectWithThePickedCodeAsTheReference() {
+        val symbol = request(pick(), ContextScopeKind.SYMBOL, "render")
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            action("explore.codeMatch").perform(symbol)
+            val opened = manager.openFiles.filterIsInstance<CodeMatchFile>().single()
+            val target = (opened.source as CodeMatchSource.Target).target as DeepTopicsTarget.Directory
+            assertEquals("", target.path)
+            // The light test editor manager opens a text editor, so build the Code match editor the provider would.
+            val editor = CodeMatchEditor(project, opened).also { Disposer.register(testRootDisposable, it) }
+            val areas = descendants(editor.component).filterIsInstance<JBTextArea>()
+            val area = areas.singleOrNull { it.name == "code-match-reference-code" }
+            assertNotNull("${editor.javaClass.name}: ${areas.map { it.name }}", area)
+            assertEquals(symbol.context.text, area!!.text)
+        } finally {
+            manager.openFiles.filterIsInstance<CodeMatchFile>().forEach(manager::closeFile)
+        }
+    }
+
+    private fun descendants(component: java.awt.Component): List<java.awt.Component> =
+        listOf(component) + if (component is java.awt.Container) component.components.flatMap(::descendants) else emptyList()
 }

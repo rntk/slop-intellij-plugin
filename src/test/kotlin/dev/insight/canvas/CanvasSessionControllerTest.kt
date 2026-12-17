@@ -10,6 +10,7 @@ import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolCallEvent
 import dev.insight.llm.Completion
 import dev.insight.llm.FinishReason
@@ -70,6 +71,37 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
     ): CanvasCard {
         val (link, target) = link(source(parentId)!!, name)
         return runInCanvasBackground { openSymbol(parentId, link.range.first, link.range.last + 1, target) }
+    }
+
+    fun testSelectionSearchFindsFilesAndSourceAndOpensAnAttachmentFromTheSelection() {
+        val file = myFixture.addFileToProject("Reader.java", "class Reader { String name = \"sample-config.txt\"; }")
+        val target = myFixture.addFileToProject("docs/sample-config.txt", "Sample configuration")
+        val mention = myFixture.addFileToProject("docs/guide.md", "Guide\nUse SAMPLE-CONFIG.TXT here.")
+        val canvas = controller(file, sessionFile(file).session)
+        val sandbox = ProjectSandbox(project) { file.virtualFile.parent }
+
+        val matches =
+            runInCanvasBackground {
+                canvas.loadRoot()
+                findCanvasSelectionMatches(sandbox, "sample-config.txt", file.virtualFile, 0..0)
+            }
+
+        assertEquals(target.virtualFile, matches.first().file)
+        assertNull(matches.first().line)
+        val occurrence = matches.single { it.line != null }
+        assertEquals(mention.virtualFile, occurrence.file)
+        assertEquals(1, occurrence.line)
+        assertEquals(4, occurrence.column)
+        val fuzzy = runInCanvasBackground { findCanvasSelectionMatches(sandbox, "samcon", null, null) }
+        assertTrue(fuzzy.any { it.file == target.virtualFile && it.line == null })
+
+        val start = canvas.source(CANVAS_ROOT)!!.text.indexOf("sample-config.txt")
+        val end = start + "sample-config.txt".length
+        val card = runInCanvasBackground { canvas.openOrAttachFile(CANVAS_ROOT, start, end, matches.first().file) }
+        assertEquals(CardKind.ATTACHMENT, card.kind)
+        assertEquals(CANVAS_ROOT, card.parentId)
+        assertEquals(CardAnchor(start, end, 0), card.anchor)
+        assertEquals("Sample configuration", canvas.source(card.id)?.text)
     }
 
     fun testSourceIsAvailableToListenersRegisteredBeforeTheController() {

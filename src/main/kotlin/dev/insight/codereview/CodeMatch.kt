@@ -88,25 +88,20 @@ internal fun codeMatchCacheKey(
     query: String,
 ): String = "${reference.id}\u0000${effectiveMatchQuery(query)}"
 
+/** Short scope chip text for the controls row, e.g. "Diff review · 3 files". */
 internal fun codeMatchScopeNotice(
     scopeLabel: String?,
     fileCount: Int,
-    explicitNotice: String? = null,
 ): String {
-    val filesPart =
-        if (fileCount > 0) {
-            "$fileCount ${if (fileCount == 1) "file" else "files"}"
-        } else {
-            null
-        }
-    if (!explicitNotice.isNullOrBlank()) {
-        return if (filesPart != null) "$explicitNotice ($filesPart)" else explicitNotice
-    }
-    if (!scopeLabel.isNullOrBlank() && filesPart != null) {
-        return "Scoped search: searches only the $filesPart in $scopeLabel, not the whole project."
-    }
-    return "Scoped search: searches only the files in the current scope, not the whole project."
+    val name = scopeLabel?.takeIf { it.isNotBlank() } ?: "Current scope"
+    if (fileCount <= 0) return name
+    return "$name · $fileCount ${if (fileCount == 1) "file" else "files"}"
 }
+
+/** Full explanation of the scoped search, shown as the scope chip's tooltip. */
+internal fun codeMatchScopeTooltip(explicitNotice: String? = null): String =
+    explicitNotice?.takeIf { it.isNotBlank() }
+        ?: "Scoped search: searches only the files in the current scope, not the whole project."
 
 /**
  * Scores candidate [HeatBlock]s against a [CodeMatchReference] and an optional user [query] using one Noul per block,

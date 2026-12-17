@@ -128,6 +128,9 @@ internal class CodeMatchView(
     private var shown = false
     private var disposed = false
     private var orderedBy: List<String> = emptyList()
+
+    /** Where to scroll once the files in scope are shown; see [focus]. */
+    private var pendingFocus: CodeMatchFocus? = null
     private val chatTargets = ConcurrentHashMap<String, HeatChatTarget>()
     private var wallChats: WallChats? = null
     private var chatDock: CodeHeatmapChatDock? = null
@@ -135,8 +138,9 @@ internal class CodeMatchView(
     private var chatProportion: Float? = null
 
     private val scopeNoticeLabel =
-        JBLabel(codeMatchScopeNotice(null, 0, null), AllIcons.General.Information, SwingConstants.LEFT).apply {
+        JBLabel(codeMatchScopeNotice(null, 0), AllIcons.General.Information, SwingConstants.LEFT).apply {
             name = "code-match-scope"
+            toolTipText = codeMatchScopeTooltip()
             font = JBFont.small()
             foreground = UIUtil.getContextHelpForeground()
         }
@@ -347,19 +351,19 @@ internal class CodeMatchView(
                     ),
                     BorderLayout.WEST,
                 )
-                add(statusLabel, BorderLayout.CENTER)
+                add(
+                    JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                        isOpaque = false
+                        add(scopeNoticeLabel, BorderLayout.WEST)
+                        add(statusLabel, BorderLayout.CENTER)
+                    },
+                    BorderLayout.CENTER,
+                )
             }
         val header =
             JPanel().apply {
                 layout = BoxLayout(this, BoxLayout.Y_AXIS)
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 10, 6, 8))
-                add(
-                    JPanel(BorderLayout()).apply {
-                        isOpaque = false
-                        border = JBUI.Borders.emptyBottom(4)
-                        add(scopeNoticeLabel, BorderLayout.CENTER)
-                    },
-                )
                 add(
                     JPanel(BorderLayout()).apply {
                         isOpaque = false
@@ -432,6 +436,7 @@ internal class CodeMatchView(
         if (request == null) {
             updateScopeNotice()
             updateStatus()
+            applyPendingFocus()
             return
         }
         extractJob?.cancel()
@@ -454,6 +459,7 @@ internal class CodeMatchView(
             document.reset()
             updateScopeNotice()
             render()
+            applyPendingFocus()
         }
         updateScopeNotice()
         render()
@@ -499,6 +505,29 @@ internal class CodeMatchView(
             updatingReferenceText = false
         }
         if (currentReference() != previous) referenceChanged()
+    }
+
+    /** Puts the reference of [focus], if any, in the reference field and scrolls to its file once the files in scope are shown. */
+    fun focus(focus: CodeMatchFocus) {
+        focus.reference?.let { reference ->
+            notice = null
+            setReference(reference)
+        }
+        pendingFocus = focus
+        applyPendingFocus()
+    }
+
+    private fun applyPendingFocus() {
+        val focus = pendingFocus ?: return
+        if (scopeModel.isLoading || !shown) return
+        pendingFocus = null
+        val file = codeMatchFocusFile(files, focus)
+        if (file == null) {
+            notice = "${focus.path ?: "The picked code"} is not in this Code match scope."
+            updateStatus()
+            return
+        }
+        document.reveal(file.absolutePath, focus.lines?.takeIf { focus.absolutePath == file.absolutePath || focus.path == file.filePath })
     }
 
     internal fun currentReference(): CodeMatchReference? {
@@ -763,7 +792,8 @@ internal class CodeMatchView(
         }
 
     private fun updateScopeNotice() {
-        scopeNoticeLabel.text = codeMatchScopeNotice(scopeModel.scopeLabel, files.size, scopeModel.scopeNotice)
+        scopeNoticeLabel.text = codeMatchScopeNotice(scopeModel.scopeLabel, files.size)
+        scopeNoticeLabel.toolTipText = codeMatchScopeTooltip(scopeModel.scopeNotice)
     }
 
     private fun updateReferenceSummary() {

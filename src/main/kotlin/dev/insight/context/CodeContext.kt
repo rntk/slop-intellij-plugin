@@ -119,6 +119,7 @@ enum class ReviewDestination {
     MOVES,
     WALKTHROUGH,
     REPORT_VIEWER,
+    CODE_MATCH,
 }
 
 /**

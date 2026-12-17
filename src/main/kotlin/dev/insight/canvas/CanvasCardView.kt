@@ -83,6 +83,12 @@ internal interface CanvasCardHost {
         line: Int? = null,
     )
 
+    fun searchDiffSelection(
+        cardId: String,
+        text: String,
+        at: RelativePoint,
+    )
+
     fun attachFile(cardId: String)
 
     /** Opens the whole [file] from [cardId]'s usage list, listing its usage sites of [targetName] on that card. */
@@ -652,6 +658,7 @@ internal class CanvasCardView(
                     card.filePath,
                     it,
                     openContext = { line, at -> host.openFileContext(id, this, at, line = line?.minus(1)) },
+                    searchSelection = { text, at -> host.searchDiffSelection(id, text, at) },
                     wheel = host.sourceListener::wheel,
                 )
             }

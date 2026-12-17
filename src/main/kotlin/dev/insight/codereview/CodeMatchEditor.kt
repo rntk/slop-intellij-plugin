@@ -27,6 +27,8 @@ import javax.swing.JComponent
 
 private val LOG = logger<CodeMatchEditor>()
 
+private const val PROJECT_SCOPE_NOTICE = "Project search: every source file in the project."
+
 /** What a Code match tab shows: a picked directory, file, or symbol, or the files of a review's scope. */
 sealed interface CodeMatchSource {
     val displayName: String
@@ -52,6 +54,11 @@ class CodeMatchFile(
 ) : LightVirtualFile("Code Match: ${source.displayName}") {
     constructor(target: DeepTopicsTarget) : this(CodeMatchSource.Target(target))
 
+    /** Where the next editor shown for this file scrolls, and the reference it picks; taken once. */
+    @Volatile internal var focus: CodeMatchFocus? = null
+
+    internal fun takeFocus(): CodeMatchFocus? = focus.also { focus = null }
+
     init {
         isWritable = false
         putUserData(FileEditorManagerKeys.FORBID_PREVIEW_TAB, true)
@@ -59,30 +66,44 @@ class CodeMatchFile(
     }
 }
 
+/** Opens Code match for [target]. */
 fun openCodeMatch(
     project: Project,
     target: DeepTopicsTarget,
+) = openCodeMatch(project, target, null)
+
+/** Opens Code match for [target]; [focus] scrolls to the picked code and can set the reference. */
+internal fun openCodeMatch(
+    project: Project,
+    target: DeepTopicsTarget,
+    focus: CodeMatchFocus?,
 ) {
     val manager = FileEditorManager.getInstance(project)
     val source = CodeMatchSource.Target(target)
     val existing = manager.openFiles.filterIsInstance<CodeMatchFile>().firstOrNull { it.source == source }
-    (existing ?: CodeMatchFile(source)).openInEditor(project)
+    (existing ?: CodeMatchFile(source)).also { it.focus = focus }.openInEditor(project)
     if (existing != null) manager.getEditors(existing).filterIsInstance<CodeMatchEditor>().forEach { it.reload() }
 }
 
-/** Opens Code match for a review's [files] in the tab named [displayName]; [key] tells the reviews apart. */
-fun openCodeMatchFiles(
+/**
+ * Opens Code match for a review's [files] in the tab named [displayName]; [key] tells the reviews apart. [focus] scrolls to
+ * the picked code and can set the reference.
+ */
+internal fun openCodeMatchFiles(
     project: Project,
     key: String,
     displayName: String,
     files: List<CodeFile>,
     scopeNotice: String? = null,
+    focus: CodeMatchFocus? = null,
 ) {
     val manager = FileEditorManager.getInstance(project)
     val existing =
         manager.openFiles.filterIsInstance<CodeMatchFile>().firstOrNull { (it.source as? CodeMatchSource.ReviewFiles)?.key == key }
     (existing?.source as? CodeMatchSource.ReviewFiles)?.files = files
-    (existing ?: CodeMatchFile(CodeMatchSource.ReviewFiles(key, displayName, files, scopeNotice))).openInEditor(project)
+    (existing ?: CodeMatchFile(CodeMatchSource.ReviewFiles(key, displayName, files, scopeNotice)))
+        .also { it.focus = focus }
+        .openInEditor(project)
     if (existing != null) manager.getEditors(existing).filterIsInstance<CodeMatchEditor>().forEach { it.reload() }
 }
 
@@ -118,11 +139,17 @@ internal class CodeMatchEditor(
 
     init {
         loadTarget()
+        applyFocus()
     }
 
     /** Reads the target's source again; unchanged blocks keep their cached scores. */
     internal fun reload() {
         if (loaded) loadTarget()
+        applyFocus()
+    }
+
+    private fun applyFocus() {
+        file.takeFocus()?.let(view::focus)
     }
 
     private fun loadTarget() {
@@ -144,7 +171,13 @@ internal class CodeMatchEditor(
                             is CodeTargetLoad.Missing -> view.setError(load.message)
                             is CodeTargetLoad.Loaded -> {
                                 load.snapshot?.let { snapshot = it }
-                                view.updateFiles(load.files, target.displayName, load.targetLines, load.targetName)
+                                view.updateFiles(
+                                    load.files,
+                                    target.displayName,
+                                    load.targetLines,
+                                    load.targetName,
+                                    PROJECT_SCOPE_NOTICE.takeIf { target is DeepTopicsTarget.Directory && target.path.isEmpty() },
+                                )
                             }
                         }
                     }

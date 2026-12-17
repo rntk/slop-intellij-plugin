@@ -5,12 +5,14 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import dev.insight.InsightBundle
+import dev.insight.agent.codeScopeRoots
 import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.openCallGraph
 import dev.insight.canvas.openCanvasSession
 import dev.insight.codereview.DeepTopicsTarget
 import dev.insight.codereview.ScopedReviewOpener
 import dev.insight.codereview.ScopedReviewView
+import dev.insight.codereview.codeMatchFocus
 import dev.insight.codereview.findCodeScopeFile
 import dev.insight.codereview.loadDirectorySnapshot
 import dev.insight.codereview.loadFilesSnapshot
@@ -255,12 +257,35 @@ internal class OpenCodeHeatmapContextAction : CodeTargetContextAction(::openCode
     override val order = 56
 }
 
-/** Opens Code match for the picked directory, file, or symbol/class. */
-internal class OpenCodeMatchContextAction : CodeTargetContextAction(::openCodeMatch) {
+/**
+ * Opens Code match over the whole project, scrolled to the picked directory, file, symbol, line, selection, or hunk; the code of
+ * a picked symbol, line, selection, or hunk becomes the reference. Hidden where the review's own Code match covers the context.
+ */
+internal class OpenCodeMatchContextAction : ContextAction {
     override val id = "explore.codeMatch"
     override val title get() = InsightBundle.message("context.action.code.match")
+    override val group = "Explore"
     override val order = 56
+
+    override fun isAvailable(request: ContextRequest) =
+        canOpenCodeMatch(request.facts()) && request.reviewCodeMatch()?.covers(request.context) != true
+
+    override fun perform(request: ContextRequest) {
+        val context = request.context
+        val project = request.project
+        val root =
+            codeScopeRoots(project).firstOrNull()
+                ?: return report(project, InsightBundle.message("context.action.missing.file", context.location()))
+        // The picked code is only the reference and scroll target; the search covers the whole project.
+        val file = if (context.kind == ContextScopeKind.DIRECTORY) null else request.sourceFile()
+        val focus = codeMatchFocus(file?.let { context.copy(path = context.path ?: it.name, absolutePath = it.path) } ?: context)
+        openCodeMatch(project, DeepTopicsTarget.Directory("", root.path, project.name), focus)
+    }
 }
+
+/** The review's Code match when the host's review has one: whole, or scrolled to a picked context it covers. */
+internal fun ContextRequest.reviewCodeMatch() =
+    data[ContextKeys.REVIEW_DESTINATIONS]?.get(ReviewDestination.CODE_MATCH) as? ScopedReviewDestination
 
 /** Opens Atoms for the picked directory, file, or non-patch multi-file scope when no scoped review destination covers it. */
 internal class OpenAtomsContextAction : ContextAction {

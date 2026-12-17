@@ -96,6 +96,20 @@ internal fun canOpenCodeTarget(f: ContextFacts) =
         else -> false
     }
 
+/** Code match searches the picked directory or file, or the file of a picked symbol, line, selection, or hunk. */
+internal fun canOpenCodeMatch(f: ContextFacts) =
+    when (f.kind) {
+        ContextScopeKind.DIRECTORY -> f.hasFile
+        ContextScopeKind.FILE,
+        ContextScopeKind.FILE_DIFF,
+        ContextScopeKind.SYMBOL,
+        ContextScopeKind.LINE,
+        ContextScopeKind.SELECTION,
+        ContextScopeKind.HUNK,
+        -> f.onDisk
+        else -> false
+    }
+
 internal fun canOpenScopedCodeView(f: ContextFacts) =
     when (f.kind) {
         ContextScopeKind.DIRECTORY -> f.hasFile

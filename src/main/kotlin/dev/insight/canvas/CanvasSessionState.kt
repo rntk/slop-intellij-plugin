@@ -430,6 +430,7 @@ class CanvasSessionModel(
         text: String,
         attachment: CanvasAttachment,
         truncated: Boolean = false,
+        anchor: CardAnchor? = null,
         prepare: (CanvasCard) -> Unit = {},
     ): CanvasCard {
         val parent = requireNotNull(card(parentId)) { "Unknown parent card $parentId" }
@@ -440,7 +441,7 @@ class CanvasSessionModel(
                 ids(),
                 parentId,
                 CardKind.ATTACHMENT,
-                CardAnchor(0, 0, parent.firstLine),
+                anchor ?: CardAnchor(0, 0, parent.firstLine),
                 null,
                 filePath,
                 0,

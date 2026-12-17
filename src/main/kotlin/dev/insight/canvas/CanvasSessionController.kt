@@ -591,6 +591,7 @@ internal class CanvasSessionController(
     suspend fun attachFile(
         parentId: String,
         file: VirtualFile,
+        anchor: CardAnchor? = null,
     ): CanvasCard {
         require(!file.isDirectory) { "Choose a file, not a directory." }
         // Unsaved editor text wins, as in directoryAttachment; the stream path keeps its size bound for everything else.
@@ -613,7 +614,7 @@ internal class CanvasSessionController(
         val path = relative(file.path).orEmpty()
         val shown = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
         return withContext(Dispatchers.EDT) {
-            model.attach(parentId, path, content.text, content.attachment, content.truncated) { sources[it.id] = shown }
+            model.attach(parentId, path, content.text, content.attachment, content.truncated, anchor) { sources[it.id] = shown }
         }
     }
 
@@ -667,7 +668,9 @@ internal class CanvasSessionController(
         file: VirtualFile,
     ): CanvasCard {
         val schematic = if (file.fileType.isBinary) null else withContext(Dispatchers.Default) { exploration.fileSchematic(file) }
-        return if (schematic != null) openFile(parentId, start, end, file, built = schematic) else attachFile(parentId, file)
+        if (schematic != null) return openFile(parentId, start, end, file, built = schematic)
+        val parent = source(parentId) ?: error("The card to open from is not shown.")
+        return attachFile(parentId, file, cardAnchor(parent.text, start, end, parent.firstLine))
     }
 
     /** The resolved symbols named [name] (without parameters) declared in [file], once the file is in the graph. */

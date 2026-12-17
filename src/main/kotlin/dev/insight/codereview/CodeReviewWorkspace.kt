@@ -31,6 +31,7 @@ import dev.insight.chat.ChatPanel
 import dev.insight.chat.ChatSession
 import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
+import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.core.ProjectPaths
@@ -402,17 +403,20 @@ internal class CodeReviewWorkspace(
             is CanvasTabKey.MetricPage -> openMetrics(key)
             CanvasTabKey.Wall -> openCodeWall(state.snapshot.files, ALL_FILES)
             CanvasTabKey.HeatmapPage.HEATMAP -> openCodeHeatmapFiles(project, "code-review", "Code review", state.snapshot.files)
-            CanvasTabKey.HeatmapPage.MATCH ->
-                openCodeMatchFiles(
-                    project,
-                    "code-review",
-                    "Code review",
-                    state.snapshot.files,
-                    "Scoped search: files in the current Code Review scope only, not the whole project.",
-                )
+            CanvasTabKey.HeatmapPage.MATCH -> openCodeMatch(null)
             else -> super.openView(key)
         }
     }
+
+    override fun openCodeMatch(context: CodeContext?) =
+        openCodeMatchFiles(
+            project,
+            "code-review",
+            "Code review",
+            state.snapshot.files,
+            "Scoped search: files in the current Code Review scope only, not the whole project.",
+            focus = context?.let(::codeMatchFocus),
+        )
 
     override val session =
         ChatSession(
