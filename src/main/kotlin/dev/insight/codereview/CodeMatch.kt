@@ -81,6 +81,19 @@ internal data class CodeMatchReference(
     }
 }
 
+/**
+ * Whether [block] is the picked [reference] itself: the same file and overlapping lines. Scoring it would compare the
+ * code to itself, so callers skip it before requesting scores. A reference without a file or lines (pasted code) never matches.
+ */
+internal fun isReferenceBlock(
+    reference: CodeMatchReference,
+    block: HeatBlock,
+): Boolean {
+    val lines = reference.lines ?: return false
+    if (reference.filePath.isNullOrBlank() || reference.filePath != block.filePath) return false
+    return lines.first <= block.lines.last && block.lines.first <= lines.last
+}
+
 internal fun effectiveMatchQuery(query: String): String = normalizeRankQuestion(query).ifEmpty { DEFAULT_MATCH_QUERY }
 
 internal fun codeMatchCacheKey(

@@ -637,7 +637,12 @@ internal class CodeMatchView(
         notice = null
         if (queryField.text != normalizedQuery) queryField.text = normalizedQuery
         val known = cache.scores(cacheKey)
-        val pending = files.flatMap { it.blocks }.distinctBy { it.id }.filter { it.id !in known }
+        val pending =
+            files
+                .flatMap { it.blocks }
+                .filterNot { isReferenceBlock(ref, it) }
+                .distinctBy { it.id }
+                .filter { it.id !in known }
         if (pending.isEmpty()) {
             render()
             return

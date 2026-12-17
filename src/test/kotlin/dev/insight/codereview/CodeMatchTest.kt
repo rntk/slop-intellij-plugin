@@ -11,6 +11,7 @@ import dev.insight.review.errors.RankBatchResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -202,5 +203,30 @@ class CodeMatchTest {
         assertEquals(cancellation.message, thrown.message)
         assertEquals(listOf(2, 1), attempts)
         assertTrue(results.isEmpty())
+    }
+
+    private fun heatBlock(
+        file: String,
+        lines: IntRange,
+    ) = HeatBlock(file, "/root/$file", "fn", RadarSymbolKind.FUNCTION, lines, "code")
+
+    @Test
+    fun `reference block is the same file with overlapping lines`() {
+        val reference = CodeMatchReference(code = "code", filePath = "A.kt", lines = 10..20)
+
+        assertTrue(isReferenceBlock(reference, heatBlock("A.kt", 10..20)))
+        assertTrue(isReferenceBlock(reference, heatBlock("A.kt", 20..30)))
+        assertTrue(isReferenceBlock(reference, heatBlock("A.kt", 1..48)))
+        assertFalse(isReferenceBlock(reference, heatBlock("A.kt", 21..30)))
+        assertFalse(isReferenceBlock(reference, heatBlock("B.kt", 10..20)))
+    }
+
+    @Test
+    fun `pasted reference without file or lines matches no block`() {
+        val block = heatBlock("A.kt", 1..10)
+
+        assertFalse(isReferenceBlock(CodeMatchReference(code = "code"), block))
+        assertFalse(isReferenceBlock(CodeMatchReference(code = "code", filePath = "A.kt"), block))
+        assertFalse(isReferenceBlock(CodeMatchReference(code = "code", lines = 1..10), block))
     }
 }
