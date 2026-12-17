@@ -1,25 +1,34 @@
 # Insight Workbench
 
-A Kotlin plugin for JetBrains IDEs that combines interactive codebase visualization, flow and call analysis, diff review, and LLM-assisted exploration using native IDE and Swing components.
+A Kotlin plugin for JetBrains IDEs that combines interactive codebase visualization, call analysis, diff review, and LLM-assisted exploration using native IDE and Swing components.
 
 ## Overview
 
-- **Call Graphs**: Multi-language static analysis and interactive views for exploring symbol relationships, call hierarchies, and side-by-side source flows.
-- **Diff Review**: Canvas-based workspace for reviewing working-tree or historical VCS changes with scoped tabs, flow mapping, and source-grounded annotations.
-- **Code Review**: Canvas-based workspace for understanding the code in the project or a folder, with chat tools, summaries from the whole scope down to each file and the parts of large files, and topics.
-- **LLM Chat & Tooling**: Configurable local and hosted LLM integration equipped with read-only project tools for codebase Q&A and guided chart navigation.
-- **Storage & Data**: Settings → Tools → Insight Storage & Data (or Tools → Insight Workbench → Manage Stored Data…) lists the caches, API logs, saved sessions, preferences, and settings Insight keeps for this project, the IDE, and other projects, and deletes or cleans them on confirmation.
-- **Utilities**: Standalone API clients for structured evaluation.
+Two review flows share one shell (single tool window, Start page, per-review hub of views) and one canvas:
 
-Code analysis supports Java, Kotlin, Python, Go, Rust, JavaScript and TypeScript when the corresponding IDE language plugin is installed. Rust support uses the JetBrains Rust plugin (`com.jetbrains.rust`), including functions, methods, trait declarations, structs, enums, fields, bindings, imports and call sites.
+- **Code Review**: understand a project or folder through hierarchical, source-linked [summaries](flows/summaries.md), topics, [deep topics](flows/deep-topics.md) (declaration level), [atoms](flows/atoms.md), metrics, and syntax constructs.
+- **Diff Review**: review a working-tree or historical VCS comparison with change groups, a step-by-step [walkthrough](flows/diff-walkthrough.md), [diffs wall](flows/diffs-wall.md), [word changes](flows/diff-words.md), and [moved code](flows/diff-moves.md).
+- **Views**: Summaries (Split, Outline, Explorer, Tree), File tree (Hierarchy, Tree, Document), Charts (metrics, Circles, Radar), Topics, Words, Metrics (complexity, Git trend), and Heatmap ([code heatmap](flows/code-heatmap.md), [code match](flows/code-match.md)) for free-form relevance queries.
+- **Call Graphs**: static caller/callee views and side-by-side [source call chains](flows/callgraph.md).
+- **Canvas Sessions**: explore code as connected cards with a chat per card; layouts and conversations are saved and reopenable ([details](flows/canvas-session.md)).
+- **Chat**: read-only, tool-using assistant per review or card; tools run through a project sandbox, the context window is budgeted, and models can be switched mid-conversation ([details](flows/chats.md)).
+- **Tools & Data**: [report viewer](flows/report-viewer.md), [API traffic logs](flows/api-logs.md), and [stored data management](flows/data-management.md) (Settings → Tools → Insight Storage & Data).
+
+Review state is saved per source snapshot; analyses run as background LLM pipelines started from the views, not from chat. Brief per-feature notes live in [`flows/`](flows/).
+
+Analysis supports Java, Kotlin, Python, Go, Rust (JetBrains Rust plugin), JavaScript and TypeScript, when the IDE's language plugin is installed.
+
+## Tech
+
+- Kotlin, Java 21, Gradle; IntelliJ Platform plugin built against IU 2025.2.4 (`sinceBuild` 252, open-ended range); native IDE and Swing UI.
+- LLM access: any number of named models (endpoint, model ID, key, context window) with a default for background jobs; keys stay in the IDE password safe.
+- Decisions API (yes/no, choice, score judgments) with TypeSafe System One or Google Gemini backends.
+- Request concurrency limits for LLM and Decisions are shared IDE-wide; input is estimated at ~4 chars/token and over-budget requests fail locally.
+- Workflows take injected completion/decision ports, so they are testable without the IDE.
+
+Configure models and limits in Settings → Tools → Insight Chat.
 
 ## Build & Run
-
-Settings → Tools → Insight Chat includes separate maximum concurrent request limits for the LLM and Decisions APIs. Each limit is shared across jobs and projects in the IDE. Excess requests wait without blocking the UI, and applying a new limit also affects existing clients. Individual jobs may use fewer requests than the configured maximum.
-
-Settings list any number of named LLM models, several of one provider included (for example a fast and a deep model of the same API), each with its own endpoint, model ID, API key, and options. The **Default model** serves background analyses and new chats; every chat can switch models from the model picker by its input and continue the same conversation, and each reply is labeled with the model that wrote it.
-
-Each model also has a **Context window (tokens)** setting; the Decisions API has its own input limit. Set it to the capacity supported by your selected model and server. LLM windows include input and output, with the requested output budget reserved first. The plugin estimates input at four serialized characters per token; server tokenization and limits remain authoritative. Zero preserves existing budgets. Changes apply to new chats and jobs. Chat evicts older context as needed; requests that still exceed the configured estimate fail locally with an explanation.
 
 For local builds, set `JAVA_HOME` (and the IDE's Gradle JVM setting) to a patched JDK 21, such as Eclipse Temurin 21.0.13.1+2 or a later JDK 21 update. The Gradle toolchain selects Java 21 by major version.
 
@@ -50,12 +59,9 @@ For containerized builds and checks without a local toolchain, use the Docker he
 
 Both helpers accept `lint` to check Kotlin style, `format` to apply fixes in place, and `coverage` to run tests and generate Kover reports. Lint is opt-in while existing style violations are addressed.
 
-`coverage` and `check` write HTML to `build/reports/kover/html/index.html` and XML to `build/reports/kover/report.xml`. Coverage runs report the current results without a minimum threshold. `./docker.sh export` also copies the coverage reports into `docker-artifacts/reports/`.
-
 ## Entry Points
 
-- [`build.gradle.kts`](build.gradle.kts) — Build configuration, target platform settings, and Gradle tasks.
-- [`docker.sh`](docker.sh) — Containerized build, test, and artifact export workflow.
-- [`flows/code-review.md`](flows/code-review.md) — High-level overview of Code Review.
-- [`flows/canvas-session.md`](flows/canvas-session.md) — High-level overview of Canvas sessions: walking the code graph with a chat per card.
-- `META-INF/plugin.xml` (under `src/main/resources/`) — Plugin descriptor registering tool windows, actions, settings, and language extensions.
+- [`build.gradle.kts`](build.gradle.kts) — build configuration and target platform.
+- [`docker.sh`](docker.sh) — containerized build, test, and artifact export.
+- [`flows/`](flows/) — brief per-feature overviews with code entry points.
+- `src/main/resources/META-INF/plugin.xml` — tool windows, actions, settings, language extensions.
