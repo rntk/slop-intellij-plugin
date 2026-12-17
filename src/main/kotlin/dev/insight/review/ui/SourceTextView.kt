@@ -114,6 +114,12 @@ internal class SourceTextView(
         return ReviewCodeNavigation.columnAt(line(index), x - numberWidth - 3 * pad, metrics::stringWidth)
     }
 
+    /** The horizontal pixel at a zero-based character offset, using the same tab width as painting. */
+    internal fun xAtColumn(line: Int, column: Int): Int {
+        val prefix = line(line - firstLine).take(column).replace("\t", "    ")
+        return numberWidth + 3 * pad + metrics.stringWidth(prefix)
+    }
+
     /** The top of [line]'s row, in this view's pixels; rows are [rowHeight] tall. */
     fun lineTop(line: Int): Int = pad + (line - firstLine) * lineHeight
 

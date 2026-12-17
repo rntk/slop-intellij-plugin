@@ -53,7 +53,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Dimension
-import java.awt.FlowLayout
 import java.util.concurrent.ConcurrentHashMap
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
@@ -196,12 +195,7 @@ internal class CodeHeatmapView(
         }
     private val documentPane = document.withScrollbars()
     private val keys: CameraKeys
-    private val documentControls =
-        JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
-            isOpaque = false
-            border = JBUI.Borders.empty(2, 8)
-            add(document.controls())
-        }
+    private val documentControls = document.boardControls()
 
     init {
         val queryRow =
@@ -253,6 +247,7 @@ internal class CodeHeatmapView(
                     Triple("code-heatmap-next", listOf("N")) { jump(1) },
                     Triple("code-heatmap-previous", listOf("shift N")) { jump(-1) },
                     Triple("code-heatmap-chat", listOf("C")) { openSelectedChat() },
+                    Triple("code-heatmap-find", listOf("ctrl F", "meta F"), document::openBoardSearch),
                 ),
             ).also { it.target = document }
         render()
@@ -563,6 +558,7 @@ internal class CodeHeatmapView(
         shown = message == null && files.isNotEmpty()
         val scores = scores()
         if (!shown) {
+            document.closeBoardSearch()
             chatSplit = null
             body.add(
                 JBLabel(message ?: "No code to score.", SwingConstants.CENTER).apply {

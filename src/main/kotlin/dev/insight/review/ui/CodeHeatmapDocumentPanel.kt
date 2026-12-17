@@ -8,6 +8,8 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.JBPopup
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
@@ -17,7 +19,9 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.HeatBlock
+import dev.insight.codereview.HeatBoardHit
 import dev.insight.codereview.HeatFile
+import dev.insight.codereview.searchHeatBoard
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextScopeKind
@@ -26,7 +30,13 @@ import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
+import dev.insight.ui.SearchPopupItem
+import dev.insight.ui.SearchPopupText
+import dev.insight.ui.showSearchPopup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.awt.BasicStroke
+import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
@@ -42,6 +52,8 @@ import java.awt.event.MouseEvent
 import java.awt.geom.Line2D
 import java.awt.geom.Point2D
 import java.awt.geom.Rectangle2D
+import javax.swing.JPanel
+import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 
 /** What the heatmap knows about each block: scores and failures by [HeatBlock.id], and the threshold that marks a hit. */
@@ -122,6 +134,14 @@ constructor(
         maxOf(getFontMetrics(headerFont).height + JBUI.scale(8), JBUI.scale(24), getFontMetrics(factsFont).height + JBUI.scale(10))
     private var hovered: HeatBlock? = null
     private var heat = HeatScores()
+    private var boardSearch: JBPopup? = null
+    private val findButton =
+        PillButton(
+            InsightBundle.message("heat.board.find"),
+            "heat-board-find",
+            InsightBundle.message("heat.board.find.tooltip"),
+            icon = AllIcons.Actions.Find,
+        ) { openBoardSearch() }
 
     /** Header links drawn in the last frame, in screen pixels, with the file each opens. */
     private val links = mutableListOf<Pair<Rectangle2D, HeatFile>>()
@@ -307,6 +327,7 @@ constructor(
 
     /** Shows [files], keeping the camera where it is. Views are reused for unchanged files, so highlighting carries over. */
     fun setFiles(files: List<HeatFile>) {
+        closeBoardSearch()
         this.files = files
         val pad = JBUI.scale(PAD)
         val wanted = files.map { it.absolutePath to it.text }.toSet()
@@ -413,6 +434,76 @@ constructor(
             focusOn(bounds, null)
         }
         return true
+    }
+
+    fun boardControls(): JPanel =
+        JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(2, 8)
+            add(findButton, BorderLayout.WEST)
+            add(controls(), BorderLayout.EAST)
+        }
+
+    fun openBoardSearch() {
+        if (!findButton.isShowing || files.isEmpty() || boardSearch != null) return
+        val snapshot = files
+        val popup =
+            showSearchPopup(
+                findButton,
+                SearchPopupText(
+                    title = InsightBundle.message("heat.board.find.title"),
+                    placeholder = InsightBundle.message("heat.board.find.placeholder"),
+                    resultsLabel = InsightBundle.message("heat.board.find.results"),
+                    noResults = InsightBundle.message("heat.board.find.empty"),
+                    tooltip = InsightBundle.message("heat.board.find.keys"),
+                    searching = InsightBundle.message("heat.board.find.searching"),
+                ),
+                listHeight = 216,
+                find = { query ->
+                    withContext(Dispatchers.Default) {
+                        searchHeatBoard(snapshot, query).map { hit ->
+                            val path = hit.file.filePath
+                            val folder = path.substringBeforeLast('/', "")
+                            val location = hit.line?.let { "${path.substringAfterLast('/')}:$it" }.orEmpty()
+                            val detail = listOf(location, folder).filter { it.isNotEmpty() }.joinToString(" · ")
+                            SearchPopupItem(hit, hit.name, detail)
+                        }
+                    }
+                },
+            ) { hit ->
+                if (isShowing && files === snapshot) {
+                    revealSearchHit(hit)
+                    SwingUtilities.invokeLater { if (isShowing) requestFocusInWindow() }
+                }
+            }
+        boardSearch = popup
+        Disposer.register(popup) { boardSearch = null }
+    }
+
+    fun closeBoardSearch() {
+        boardSearch?.cancel()
+    }
+
+    private fun revealSearchHit(hit: HeatBoardHit) {
+        val line = hit.line
+        val column = hit.column
+        if (line == null || column == null) {
+            reveal(hit.file.absolutePath, line?.let { it..it })
+            return
+        }
+        val item = laid.firstOrNull { it.file === hit.file } ?: return
+        val x = item.view.xAtColumn(line, column)
+        if (x !in item.scroll until item.scroll + item.viewport) scrollTo(item, x - item.viewport / 3)
+        val left = (x - item.scroll - JBUI.scale(16)).coerceIn(0, item.viewport - 1)
+        focusOn(
+            Rectangle(item.section.x + 1 + left, item.lineTop(line), minOf(JBUI.scale(120), item.viewport - left), item.view.rowHeight),
+            null,
+        )
+    }
+
+    override fun dispose() {
+        closeBoardSearch()
+        super.dispose()
     }
 
     override fun stickyInset(zoom: Double): Double = headerHeight * headerScale(zoom)

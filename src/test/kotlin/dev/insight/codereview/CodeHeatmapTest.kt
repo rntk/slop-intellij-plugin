@@ -50,6 +50,34 @@ class CodeHeatmapTest {
     }
 
     @Test
+    fun `board search prefers file paths and finds the exact line outside scored blocks`() =
+        runBlocking {
+            val path = "network/RetryPolicy.kt"
+            val file = heatFiles(listOf(atom("retry", 1..1, path, "fun retry() {}\n\tlog(\"attempt failed\")"))).single()
+            val other = HeatFile("Notes.txt", "/root/Notes.txt", "network/RetryPolicy.kt", emptyList())
+            val files = listOf(other, file)
+
+            assertEquals(HeatBoardHit(file, "RetryPolicy.kt"), searchHeatBoard(files, "network\\RetryPolicy.kt").first())
+            val code = searchHeatBoard(files, "attempt failed").single()
+            assertEquals(file, code.file)
+            assertEquals(2, code.line)
+            assertEquals(6, code.column)
+        }
+
+    @Test
+    fun `board search matches camel humps in symbols and source identifiers`() =
+        runBlocking {
+            val source = "fun retryWithBackoff() {}\n    scheduleNextAttempt()"
+            val file = heatFiles(listOf(atom("Retry.retryWithBackoff", 1..1, source = source))).single()
+
+            assertEquals(HeatBoardHit(file, "Retry.retryWithBackoff", 1), searchHeatBoard(listOf(file), "RWB").first())
+            val code = searchHeatBoard(listOf(file), "SNA").single()
+            assertEquals(2, code.line)
+            assertEquals(4, code.column)
+            assertTrue(searchHeatBoard(listOf(file), "doesNotExist").isEmpty())
+        }
+
+    @Test
     fun `long declarations split into windows and a short tail joins the last one`() {
         assertEquals(listOf(1..32, 33..70), heatWindows(1..70, maxLines = 48, window = 32))
         assertEquals(listOf(1..32, 33..64, 65..90), heatWindows(1..90, maxLines = 48, window = 32))

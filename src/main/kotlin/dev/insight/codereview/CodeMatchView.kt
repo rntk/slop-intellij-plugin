@@ -67,7 +67,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Dimension
-import java.awt.FlowLayout
 import java.awt.Font
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -288,12 +287,7 @@ internal class CodeMatchView(
         }
     private val documentPane = document.withScrollbars()
     private val keys: CameraKeys
-    private val documentControls =
-        JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
-            isOpaque = false
-            border = JBUI.Borders.empty(2, 8)
-            add(document.controls())
-        }
+    private val documentControls = document.boardControls()
 
     init {
         val referenceHeaderRow =
@@ -389,6 +383,7 @@ internal class CodeMatchView(
                     Triple("code-match-next", listOf("N")) { jump(1) },
                     Triple("code-match-previous", listOf("shift N")) { jump(-1) },
                     Triple("code-match-chat", listOf("C")) { openSelectedChat() },
+                    Triple("code-match-find", listOf("ctrl F", "meta F"), document::openBoardSearch),
                 ),
             ).also { it.target = document }
         if (project != null) {
@@ -866,6 +861,7 @@ internal class CodeMatchView(
         shown = message == null && files.isNotEmpty()
         val scores = scores()
         if (!shown) {
+            document.closeBoardSearch()
             chatSplit = null
             body.add(
                 JBLabel(message ?: "No code to score.", SwingConstants.CENTER).apply {
