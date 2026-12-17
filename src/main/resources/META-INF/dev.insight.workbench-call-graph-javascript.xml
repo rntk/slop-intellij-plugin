@@ -1,6 +1,6 @@
 <idea-plugin>
     <extensions defaultExtensionNs="dev.insight">
         <callGraphLanguageSupport implementation="dev.insight.callgraph.javascript.JavaScriptCallGraphSupport"/>
-        <errorHandlingLanguageSupport implementation="dev.insight.review.errors.javascript.JavaScriptErrorHandlingSupport"/>
+        <constructLanguageSupport implementation="dev.insight.review.constructs.javascript.JavaScriptConstructSupport"/>
     </extensions>
 </idea-plugin>

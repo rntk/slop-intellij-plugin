@@ -254,32 +254,32 @@ internal class NoteCanvas(
         )
     internal val chartsView get() = chartsCardBuilder.view
     private val reportViewer: ReportViewerCard? get() = state.reportViewer
-    private val errorHandling: ErrorHandlingCard? get() = state.errorHandling
+    private val constructs: ConstructsCard? get() = state.constructs
 
     /** What the Report viewer's close button does: take the page off the canvas. */
     internal var onRemoveReportViewer: () -> Unit = {}
 
     /** What the Constructs close button does: take the page off the canvas. */
-    internal var onRemoveErrorHandling: () -> Unit = {}
+    internal var onRemoveConstructs: () -> Unit = {}
 
     /** Opens a file at a 1-based line from the Constructs page. */
-    internal var onOpenErrorHandlingFile: (String, Int) -> Unit = { _, _ -> }
+    internal var onOpenConstructFile: (String, Int) -> Unit = { _, _ -> }
 
     /** Called when a report finishes rendering or clears, so tile stats can refresh. */
     internal var onReportViewerChanged: () -> Unit = {}
-    private val errorHandlingView =
+    private val constructsView =
         lazy {
-            ErrorHandlingPage(
+            ConstructsPage(
                 project = project,
-                onClose = { onRemoveErrorHandling() },
-                onOpenInEditor = { path, line -> onOpenErrorHandlingFile(path, line) },
+                onClose = { onRemoveConstructs() },
+                onOpenInEditor = { path, line -> onOpenConstructFile(path, line) },
                 openOnCanvas = summaryActions.openOnCanvas,
                 openOnWall = summaryActions.openOnWall,
                 reviewDestinations = { reviewDestinations() },
                 summaryActions = summaryActions.contextSummaryActions,
             ).also { Disposer.register(this, it) }
         }
-    private val errorHandlingPage by errorHandlingView
+    private val constructsPage by constructsView
     private val reportViewerCardBuilder =
         ReportViewerCanvasCard(
             vocabulary,
@@ -421,7 +421,7 @@ internal class NoteCanvas(
                 extension?.leadingCards().orEmpty() +
                 summaryCards +
                 listOfNotNull(
-                    errorHandling?.let { CanvasTabKey.ErrorHandling to errorHandlingCard(it) },
+                    constructs?.let { CanvasTabKey.Constructs to constructsCard(it) },
                     reportViewer?.let { CanvasTabKey.ReportViewer to reportViewerCardBuilder.card(it) },
                 ).toMap() +
                 chartCards +
@@ -491,7 +491,7 @@ internal class NoteCanvas(
     fun highlight(paths: Set<String>) {
         highlighted = paths
         cards.forEach { (key, card) ->
-            if (card !is TreeChartCard && card !is ErrorHandlingPage.Card && card !is dev.insight.codereview.DeepTopicsView.Card) {
+            if (card !is TreeChartCard && card !is ConstructsPage.Card && card !is dev.insight.codereview.DeepTopicsView.Card) {
                 card.border = cardBorder(key == focused || (key as? ReviewNoteKey)?.paths.orEmpty().any { it in paths })
             }
         }
@@ -511,8 +511,8 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.Atoms)
     }
 
-    internal fun focusErrorHandling() {
-        focusCard(CanvasTabKey.ErrorHandling)
+    internal fun focusConstructs() {
+        focusCard(CanvasTabKey.Constructs)
     }
 
     internal fun focusReportViewer() {
@@ -579,7 +579,7 @@ internal class NoteCanvas(
             is CanvasTabKey.GroupingPage -> "Grouping · ${key.mode.label}"
             is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> summariesCardBuilder.title(key)
             is CanvasTabKey.ChartPage -> key.toChartType().label(vocabulary == ReviewVocabulary.DIFF)
-            CanvasTabKey.ErrorHandling -> "Constructs"
+            CanvasTabKey.Constructs -> "Constructs"
             CanvasTabKey.ReportViewer -> "Report viewer"
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
             CanvasTabKey.Moves -> key.toString()
@@ -626,7 +626,7 @@ internal class NoteCanvas(
                 private fun fillsViewport() =
                     components.firstOrNull().let {
                         it is TreeChartCard ||
-                            it is ErrorHandlingPage.Card ||
+                            it is ConstructsPage.Card ||
                             it is dev.insight.codereview.DeepTopicsView.Card ||
                             (it as? JComponent)?.getClientProperty(FILLS_VIEWPORT) == true
                     }
@@ -939,18 +939,18 @@ internal class NoteCanvas(
         }
     }
 
-    private fun errorHandlingCard(content: ErrorHandlingCard): JPanel = errorHandlingPage.card.also { errorHandlingPage.show(content) }
+    private fun constructsCard(content: ConstructsCard): JPanel = constructsPage.card.also { constructsPage.show(content) }
 
     /** Follows the latest construct scan results without rebuilding the other canvas pages. */
-    fun updateErrorHandling(content: ErrorHandlingCard?) {
-        if ((content == null) != (errorHandling == null) || (content != null && cards[CanvasTabKey.ErrorHandling] == null)) {
-            showNotes(state.copy(errorHandling = content))
+    fun updateConstructs(content: ConstructsCard?) {
+        if ((content == null) != (constructs == null) || (content != null && cards[CanvasTabKey.Constructs] == null)) {
+            showNotes(state.copy(constructs = content))
             return
         }
-        val previous = errorHandling
+        val previous = constructs
         if (content == previous) return
-        state = state.copy(errorHandling = content)
-        if (content != null) errorHandlingPage.show(content)
+        state = state.copy(constructs = content)
+        if (content != null) constructsPage.show(content)
     }
 
     /**
@@ -1042,7 +1042,7 @@ internal class NoteCanvas(
                 is CanvasTabKey.GroupingPage -> grouping?.let { topicViewCard(key, it) }
                 is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> null
                 is CanvasTabKey.ChartPage -> charts?.let { chartsCardBuilder.card(it, key.toChartType()) }
-                CanvasTabKey.ErrorHandling -> errorHandling?.let(::errorHandlingCard)
+                CanvasTabKey.Constructs -> constructs?.let(::constructsCard)
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
                 is CanvasTabKey.CategoryKey, is CanvasTabKey.HeatmapPage -> null

@@ -17,5 +17,5 @@ internal data class CanvasState(
     val atoms: AtomsContent? = null,
     val charts: ChartsCard? = null,
     val reportViewer: ReportViewerCard? = null,
-    val errorHandling: ErrorHandlingCard? = null,
+    val constructs: ConstructsCard? = null,
 )

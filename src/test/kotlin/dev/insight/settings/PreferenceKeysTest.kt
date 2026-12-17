@@ -23,7 +23,7 @@ class PreferenceKeysTest {
         listOf(ReviewVocabulary.DIFF, ReviewVocabulary.CODE).forEach {
             assertTrue(PreferenceKeys.startPipelines(it.canvasTitle) in project)
         }
-        assertTrue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS in project)
+        assertTrue(PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS in project)
         val application = PreferenceKeys.allApplicationPreferences().map { it.key }
         listOf(DIFFS_WALL_LABELS, CODE_WALL_LABELS).forEach { assertTrue(PreferenceKeys.wallMode(it.id) in application) }
     }

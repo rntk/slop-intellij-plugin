@@ -7,7 +7,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.chat.LlmChatBackend
 import dev.insight.llm.CompletionFn
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.errors.extractSnippet
+import dev.insight.review.constructs.extractSnippet
 import dev.insight.review.ui.heatPercent
 import dev.insight.review.wall.WallChatText
 import java.util.Locale

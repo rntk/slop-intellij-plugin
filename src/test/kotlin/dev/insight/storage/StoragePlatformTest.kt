@@ -89,7 +89,7 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             markStore.set("scope-1", listOf("src/A.kt"), true)
 
             val props = PropertiesComponent.getInstance(project)
-            props.setValue(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS, "test/")
+            props.setValue(PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS, "test/")
 
             val manager = IdeStoredDataManager(project)
             val scanned = manager.scan()
@@ -99,7 +99,7 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             assertTrue(cacheItem!!.isCleanableCache)
 
             assertTrue(scanned.any { it.id == "current:reviewed-marks" })
-            assertTrue(scanned.any { it.id == "current:pref:${PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS}" })
+            assertTrue(scanned.any { it.id == "current:pref:${PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS}" })
             assertTrue(scanned.any { it.id == "ide:chat-settings" })
 
             val targetsToDelete =
@@ -108,7 +108,7 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
                         setOf(
                             "current:review-cache",
                             "current:reviewed-marks",
-                            "current:pref:${PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS}",
+                            "current:pref:${PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS}",
                         )
                 }
             val deleteResult = manager.deleteItems(targetsToDelete)
@@ -116,7 +116,7 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             assertTrue(deleteResult.failures.isEmpty())
 
             assertEquals(ReviewedMarkStore.Summary(0, 0), markStore.summary())
-            assertFalse(props.isValueSet(PreferenceKeys.ERROR_HANDLING_IGNORE_PATTERNS))
+            assertFalse(props.isValueSet(PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS))
 
             // Clearing ReviewDiskCache must keep already-loaded slots writable without throwing IllegalStateException.
             reviewCache.results("slot-1", save = true) { entries ->

@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
 import dev.insight.agent.SourceSide
-import dev.insight.review.errors.ErrorHandlingSide
+import dev.insight.review.constructs.ConstructSide
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -19,12 +19,12 @@ class ContextPickerLogicTest {
     }
 
     @Test fun `non patch sources read the current side`() {
-        assertEquals(SourceSide.CURRENT, errorOccurrenceSourceSide(false, ErrorHandlingSide.BEFORE, hasAfter = false))
+        assertEquals(SourceSide.CURRENT, errorOccurrenceSourceSide(false, ConstructSide.BEFORE, hasAfter = false))
     }
 
     @Test fun `patches read before when the occurrence or the patch lacks an after side`() {
-        assertEquals(SourceSide.BEFORE, errorOccurrenceSourceSide(true, ErrorHandlingSide.BEFORE, hasAfter = true))
-        assertEquals(SourceSide.BEFORE, errorOccurrenceSourceSide(true, ErrorHandlingSide.AFTER, hasAfter = false))
-        assertEquals(SourceSide.AFTER, errorOccurrenceSourceSide(true, ErrorHandlingSide.AFTER, hasAfter = true))
+        assertEquals(SourceSide.BEFORE, errorOccurrenceSourceSide(true, ConstructSide.BEFORE, hasAfter = true))
+        assertEquals(SourceSide.BEFORE, errorOccurrenceSourceSide(true, ConstructSide.AFTER, hasAfter = false))
+        assertEquals(SourceSide.AFTER, errorOccurrenceSourceSide(true, ConstructSide.AFTER, hasAfter = true))
     }
 }

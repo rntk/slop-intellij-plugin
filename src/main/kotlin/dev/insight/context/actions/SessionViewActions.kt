@@ -76,7 +76,7 @@ internal class ScopedAtomsAction : ContextAction {
 
 internal class SessionChartsAction : SessionViewAction(ReviewDestination.CHARTS, "context.action.review.charts", 31)
 
-internal class SessionErrorsAction : SessionViewAction(ReviewDestination.ERROR_HANDLING, "context.action.review.errors", 32)
+internal class SessionConstructsAction : SessionViewAction(ReviewDestination.CONSTRUCTS, "context.action.review.constructs", 32)
 
 internal class SessionWalkthroughAction : SessionViewAction(ReviewDestination.WALKTHROUGH, "context.action.review.walkthrough", 80)
 

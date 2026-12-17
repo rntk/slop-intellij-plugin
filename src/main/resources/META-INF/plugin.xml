@@ -39,8 +39,8 @@
     <extensionPoints>
         <extensionPoint qualifiedName="dev.insight.callGraphLanguageSupport"
                         interface="dev.insight.callgraph.CallGraphLanguageSupport" dynamic="true"/>
-        <extensionPoint qualifiedName="dev.insight.errorHandlingLanguageSupport"
-                        interface="dev.insight.review.errors.ErrorHandlingLanguageSupport" dynamic="true"/>
+        <extensionPoint qualifiedName="dev.insight.constructLanguageSupport"
+                        interface="dev.insight.review.constructs.ConstructLanguageSupport" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.contextAction"
                         interface="dev.insight.context.ContextAction" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.reviewDiffProvider"
@@ -117,7 +117,7 @@
         <contextAction implementation="dev.insight.context.actions.SessionAtomsAction"/>
         <contextAction implementation="dev.insight.context.actions.ScopedAtomsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionChartsAction"/>
-        <contextAction implementation="dev.insight.context.actions.SessionErrorsAction"/>
+        <contextAction implementation="dev.insight.context.actions.SessionConstructsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionWalkthroughAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionWordsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionDiffOverviewAction"/>
@@ -134,7 +134,7 @@
         <contextAction implementation="dev.insight.context.actions.OpenCodeHeatmapContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCodeMatchContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenAtomsContextAction"/>
-        <contextAction implementation="dev.insight.context.actions.OpenErrorHandlingContextAction"/>
+        <contextAction implementation="dev.insight.context.actions.OpenConstructsContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeFileDiffContextAction"/>
         <contextAction implementation="dev.insight.context.actions.SummarizeDirectoryContextAction"/>

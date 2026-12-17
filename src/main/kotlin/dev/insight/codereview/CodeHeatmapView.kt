@@ -28,8 +28,8 @@ import dev.insight.chat.ChatSession
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
-import dev.insight.review.errors.ErrorRankingCache
-import dev.insight.review.errors.normalizeRankQuestion
+import dev.insight.review.constructs.ConstructRankingCache
+import dev.insight.review.constructs.normalizeRankQuestion
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores
@@ -87,7 +87,7 @@ internal class CodeHeatmapView(
 
     private val scope = lazy { uiCoroutineScope(project) }
     private val syntaxHighlights = SourceSyntaxHighlights(project).also { Disposer.register(this, it) }
-    private val cache = ErrorRankingCache()
+    private val cache = ConstructRankingCache()
     private var extractJob: Job? = null
     private var rankJob: Job? = null
     private var rankRun = 0

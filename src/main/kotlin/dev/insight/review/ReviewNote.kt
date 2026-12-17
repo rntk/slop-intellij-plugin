@@ -150,7 +150,7 @@ internal sealed interface CanvasTabKey {
     data object ReportViewer : CanvasTabKey
 
     /** Deterministic PSI scan of code constructs (error handling, control flow, resources, concurrency, comments) across files in scope. */
-    data object ErrorHandling : CanvasTabKey
+    data object Constructs : CanvasTabKey
 
     data object FileView : CanvasTabKey
 

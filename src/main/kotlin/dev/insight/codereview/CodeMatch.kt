@@ -8,8 +8,8 @@ import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.review.RadarSymbolKind
-import dev.insight.review.errors.RankBatchResult
-import dev.insight.review.errors.normalizeRankQuestion
+import dev.insight.review.constructs.RankBatchResult
+import dev.insight.review.constructs.normalizeRankQuestion
 import dev.insight.review.reviewFingerprint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async

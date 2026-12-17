@@ -196,7 +196,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(files, review.state.snapshot.files)
             review.openDeepTopics()
             assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Deep topics · Hierarchy") })
-            review.openErrorHandling()
+            review.openConstructs()
             assertTrue(manager.openFiles.any { it is ReviewCanvasFile && it.name.endsWith("Constructs") })
             review.openAtoms()
             val atomsFile = manager.openFiles.single { it is ReviewCanvasFile && it.name.endsWith("Atoms") }

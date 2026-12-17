@@ -20,8 +20,8 @@ import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.errors.ErrorHandlingSide
-import dev.insight.review.errors.ErrorSiteSource
+import dev.insight.review.constructs.ConstructSide
+import dev.insight.review.constructs.ConstructSiteSource
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -880,10 +880,10 @@ internal abstract class DocumentColumnsPanel(
     private fun defaultBody(file: ReviewSource): JComponent =
         when (file) {
             is PatchSource -> PatchView(file.patch, 0, 1.0).apply { enableNavigation(project, file) }
-            is ErrorSiteSource -> {
+            is ConstructSiteSource -> {
                 val side =
                     if (file.sourceFile is PatchSource) {
-                        if (file.range.side == ErrorHandlingSide.BEFORE) SourceSide.BEFORE else SourceSide.AFTER
+                        if (file.range.side == ConstructSide.BEFORE) SourceSide.BEFORE else SourceSide.AFTER
                     } else {
                         SourceSide.CURRENT
                     }

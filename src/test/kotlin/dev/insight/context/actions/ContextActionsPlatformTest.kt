@@ -82,7 +82,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                     "explore.codeHeatmap",
                     "explore.codeMatch",
                     "explore.atoms",
-                    "explore.errorHandling",
+                    "explore.constructs",
                     "explore.summarizeFile",
                     "explore.summarizeFileDiff",
                     "explore.summarizeDirectory",
@@ -460,7 +460,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertTrue("explore.topics" in fileIds)
         assertTrue("explore.deepTopics" in fileIds)
         assertTrue("explore.atoms" in fileIds)
-        assertTrue("explore.errorHandling" in fileIds)
+        assertTrue("explore.constructs" in fileIds)
 
         val dir = directoryScope("src", listOf(CodeFile("src/A.java", "/repo/src/A.java", "text")))
         val dirIds =
@@ -472,7 +472,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertTrue("explore.topics" in dirIds)
         assertTrue("explore.deepTopics" in dirIds)
         assertTrue("explore.atoms" in dirIds)
-        assertTrue("explore.errorHandling" in dirIds)
+        assertTrue("explore.constructs" in dirIds)
 
         val nonPatchChange =
             CodeContext(
@@ -495,7 +495,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertTrue("explore.topics" in changeIds)
         assertTrue("explore.deepTopics" in changeIds)
         assertTrue("explore.atoms" in changeIds)
-        assertTrue("explore.errorHandling" in changeIds)
+        assertTrue("explore.constructs" in changeIds)
         assertFalse("explore.codeHeatmap" in changeIds)
 
         val patchChange = nonPatchChange.copy(isPatch = true)
@@ -508,7 +508,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertFalse("explore.topics" in patchIds)
         assertFalse("explore.deepTopics" in patchIds)
         assertFalse("explore.atoms" in patchIds)
-        assertFalse("explore.errorHandling" in patchIds)
+        assertFalse("explore.constructs" in patchIds)
 
         val lineIds =
             ContextActionRegistry
@@ -519,7 +519,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertFalse("explore.topics" in lineIds)
         assertFalse("explore.deepTopics" in lineIds)
         assertFalse("explore.atoms" in lineIds)
-        assertFalse("explore.errorHandling" in lineIds)
+        assertFalse("explore.constructs" in lineIds)
 
         val coveredData =
             ContextData().put(
@@ -535,7 +535,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         assertTrue("review.atoms.scope" in coveredIds)
         assertFalse("explore.atoms" in coveredIds)
         assertTrue("explore.topics" in coveredIds)
-        assertTrue("explore.errorHandling" in coveredIds)
+        assertTrue("explore.constructs" in coveredIds)
     }
 
     fun testDeepTopicsOpensDiffFileItselfFromFileDiffScope() {

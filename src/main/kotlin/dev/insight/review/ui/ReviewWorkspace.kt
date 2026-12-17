@@ -50,8 +50,8 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ScopedSummaryFill
 import dev.insight.review.SummaryKind
 import dev.insight.review.chatFocus
-import dev.insight.review.errors.ErrorHandlingAnalyzer
-import dev.insight.review.errors.ErrorHandlingResult
+import dev.insight.review.constructs.ConstructAnalyzer
+import dev.insight.review.constructs.ConstructResult
 import dev.insight.review.openReviewCanvas
 import dev.insight.settings.ChatSettings
 import dev.insight.ui.REVIEW_SUMMARIES_NOTIFICATION_GROUP
@@ -229,7 +229,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             is CanvasTabKey.GroupingPage -> openGrouping(key)
             CanvasTabKey.Atoms -> openAtoms()
             is CanvasTabKey.ChartPage -> openCharts(key)
-            CanvasTabKey.ErrorHandling -> openErrorHandling()
+            CanvasTabKey.Constructs -> openConstructs()
             CanvasTabKey.ReportViewer -> openReportViewer()
             is CanvasTabKey.CategoryKey ->
                 logger<ReviewWorkspace<*, *>>().error("Review view category $key has no subviews; declare them on its ReviewViewOption")
@@ -270,7 +270,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                 }
         }
         add(ReviewDestination.CHARTS, CanvasTabKey.Charts)
-        add(ReviewDestination.ERROR_HANDLING, CanvasTabKey.ErrorHandling)
+        add(ReviewDestination.CONSTRUCTS, CanvasTabKey.Constructs)
         add(ReviewDestination.WALKTHROUGH, CanvasTabKey.Walkthrough)
         add(ReviewDestination.WORDS, CanvasTabKey.Words)
         add(ReviewDestination.METRICS, CanvasTabKey.Metrics)
@@ -631,11 +631,11 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             state.hide(CanvasTabKey.ReportViewer)
             renderCanvas()
         }
-        canvas.onRemoveErrorHandling = {
-            state.hide(CanvasTabKey.ErrorHandling)
+        canvas.onRemoveConstructs = {
+            state.hide(CanvasTabKey.Constructs)
             renderCanvas()
         }
-        canvas.onOpenErrorHandlingFile = { path, line ->
+        canvas.onOpenConstructFile = { path, line ->
             val file = state.snapshotFiles.firstOrNull { it.path == path }
             findSourceFile(project, path, file?.absolutePath)?.let { virtualFile ->
                 OpenFileDescriptor(project, virtualFile, (line - 1).coerceAtLeast(0), 0).navigate(true)
@@ -880,36 +880,36 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         showCanvas { canvas.focusReportViewer() }
     }
 
-    private var errorHandlingJob: Job? = null
-    private var errorHandlingAnalyzedRevision = -1
-    private var errorHandlingRunningRevision = -1
-    private var errorHandlingResult: ErrorHandlingResult? = null
+    private var constructsJob: Job? = null
+    private var constructsAnalyzedRevision = -1
+    private var constructsRunningRevision = -1
+    private var constructsResult: ConstructResult? = null
 
     /** Puts the Constructs page on the canvas, scans the files in scope with PSI, and focuses it. */
-    fun openErrorHandling() {
-        state.show(CanvasTabKey.ErrorHandling)
-        analyzeErrorHandling()
+    fun openConstructs() {
+        state.show(CanvasTabKey.Constructs)
+        analyzeConstructs()
         renderCanvas()
-        showCanvas { canvas.focusErrorHandling() }
+        showCanvas { canvas.focusConstructs() }
     }
 
-    private fun analyzeErrorHandling() {
+    private fun analyzeConstructs() {
         if (disposed || state.refreshing) return
         val revision = state.revision
-        if (revision == errorHandlingAnalyzedRevision || revision == errorHandlingRunningRevision) return
+        if (revision == constructsAnalyzedRevision || revision == constructsRunningRevision) return
         val files = state.snapshotFiles
-        errorHandlingJob?.cancel()
-        errorHandlingRunningRevision = revision
-        errorHandlingResult = ErrorHandlingResult.Loading
-        errorHandlingJob =
+        constructsJob?.cancel()
+        constructsRunningRevision = revision
+        constructsResult = ConstructResult.Loading
+        constructsJob =
             scope.launch {
                 val result =
                     try {
-                        ErrorHandlingResult.Ready(
+                        ConstructResult.Ready(
                             withBackgroundProgress(project, "Scanning constructs") {
                                 withContext(Dispatchers.Default) {
                                     val job = currentCoroutineContext().job
-                                    ErrorHandlingAnalyzer(project).analyze(files) {
+                                    ConstructAnalyzer(project).analyze(files) {
                                         job.ensureActive()
                                     }
                                 }
@@ -917,40 +917,40 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                         )
                     } catch (e: CancellationException) {
                         currentCoroutineContext().ensureActive()
-                        ErrorHandlingResult.Failed("Construct scan cancelled.")
+                        ConstructResult.Failed("Construct scan cancelled.")
                     } catch (e: Throwable) {
                         if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
                         logger<ReviewWorkspace<*, *>>().warn("Construct analysis failed", e)
-                        ErrorHandlingResult.Failed(e.message ?: e.javaClass.simpleName)
+                        ConstructResult.Failed(e.message ?: e.javaClass.simpleName)
                     }
                 if (disposed) return@launch
-                if (errorHandlingRunningRevision == revision) errorHandlingRunningRevision = -1
+                if (constructsRunningRevision == revision) constructsRunningRevision = -1
                 if (state.revision != revision) return@launch
-                errorHandlingAnalyzedRevision = revision
-                errorHandlingResult = result
-                canvas.updateErrorHandling(errorHandlingCard())
+                constructsAnalyzedRevision = revision
+                constructsResult = result
+                canvas.updateConstructs(constructsCard())
                 scheduleTileRefresh()
             }
     }
 
-    protected fun errorHandlingCard(): ErrorHandlingCard? {
-        if (!state.isShown(CanvasTabKey.ErrorHandling)) return null
-        if (!state.refreshing && state.revision != errorHandlingAnalyzedRevision && state.revision != errorHandlingRunningRevision) {
-            analyzeErrorHandling()
+    protected fun constructsCard(): ConstructsCard? {
+        if (!state.isShown(CanvasTabKey.Constructs)) return null
+        if (!state.refreshing && state.revision != constructsAnalyzedRevision && state.revision != constructsRunningRevision) {
+            analyzeConstructs()
         }
-        return ErrorHandlingCard(
+        return ConstructsCard(
             files = state.snapshotFiles,
-            result = errorHandlingResult ?: ErrorHandlingResult.Loading,
+            result = constructsResult ?: ConstructResult.Loading,
             isDiff = vocabulary == ReviewVocabulary.DIFF,
             revision = state.revision,
         )
     }
 
-    protected fun errorHandlingStats(): List<ReviewTileStat> {
-        if (errorHandlingAnalyzedRevision != state.revision) return emptyList()
-        val ready = errorHandlingResult as? ErrorHandlingResult.Ready ?: return emptyList()
+    protected fun constructsStats(): List<ReviewTileStat> {
+        if (constructsAnalyzedRevision != state.revision) return emptyList()
+        val ready = constructsResult as? ConstructResult.Ready ?: return emptyList()
         val total = ready.report.totalRanges
-        val fileCount = ready.report.filesWithErrors.size
+        val fileCount = ready.report.filesWithConstructs.size
         return listOf(countStat(total, "occurrence"), countStat(fileCount, "file"))
     }
 
@@ -1171,7 +1171,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         canvasTimer.stop()
         canvas.updateSummaries(summariesCard(snapshot))
         canvas.updateCharts(chartsCard(snapshot))
-        canvas.updateErrorHandling(errorHandlingCard())
+        canvas.updateConstructs(constructsCard())
         canvas.updateReportViewer(reportViewerCard())
         canvas.updateTopics(topicsCard())
         canvas.updateGrouping(groupingCard())
@@ -1185,7 +1185,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     override fun dispose() {
         disposed = true
-        errorHandlingJob?.cancel()
+        constructsJob?.cancel()
         scopedSummaryFill.cancel()
         pipelines.clear()
         onChatChanged = {}
@@ -1197,8 +1197,8 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         canvas.onPageFocused = {}
         canvas.onPagesChanged = {}
         canvas.onRemoveCharts = {}
-        canvas.onRemoveErrorHandling = {}
-        canvas.onOpenErrorHandlingFile = { _, _ -> }
+        canvas.onRemoveConstructs = {}
+        canvas.onOpenConstructFile = { _, _ -> }
         canvas.onRemoveReportViewer = {}
         canvas.onReportViewerChanged = {}
         canvas.onTopicSummariesFinished = {}

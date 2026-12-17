@@ -34,9 +34,9 @@ import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeRailCard
-import dev.insight.review.errors.ErrorHandlingRange
-import dev.insight.review.errors.ErrorSiteSource
-import dev.insight.review.errors.errorSourceText
+import dev.insight.review.constructs.ConstructRange
+import dev.insight.review.constructs.ConstructSiteSource
+import dev.insight.review.constructs.constructSourceText
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
@@ -99,7 +99,7 @@ internal fun addSummaryContextItem(
     summaryActions: ContextSummaryActions? = null,
     declaration: OutlineDeclaration? = null,
     at: RelativePoint? = null,
-    occurrence: ErrorHandlingRange? = null,
+    occurrence: ConstructRange? = null,
 ) {
     if (project == null) return
     if (summaryContextFiles(node, sources).isEmpty()) return
@@ -126,7 +126,7 @@ internal fun summaryContextPick(
     reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
     summaryActions: ContextSummaryActions? = null,
     declaration: OutlineDeclaration? = null,
-    occurrence: ErrorHandlingRange? = null,
+    occurrence: ConstructRange? = null,
 ): ContextPick? {
     val files = summaryContextFiles(node, sources)
     if (files.isEmpty()) return null
@@ -140,7 +140,7 @@ internal fun summaryContextPick(
     }
     val scopes =
         if (occurrence != null && files.size == 1) {
-            errorOccurrencePickerScopes(project, files.single(), occurrence, data)
+            constructOccurrencePickerScopes(project, files.single(), occurrence, data)
         } else {
             summaryPickerScopes(project, node, files, data, declaration)
         }
@@ -163,12 +163,12 @@ internal fun contextMenuItem(
         addActionListener { prepareContextPicker(project, owner, at, prepare) }
     }
 
-/** Adds a Context picker item for an Error Topics entry (a topic group or single error-handling site). */
-internal fun addErrorTopicContextItem(
+/** Adds a Context picker item for a Constructs topics entry (a topic group or single construct occurrence). */
+internal fun addConstructTopicContextItem(
     menu: JPopupMenu,
     project: Project?,
     label: String,
-    sites: List<ErrorSiteSource>,
+    sites: List<ConstructSiteSource>,
     sourcesByPath: Map<String, ReviewSource>,
     openOnCanvas: ((SummaryNode) -> Unit)? = null,
     openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
@@ -177,7 +177,7 @@ internal fun addErrorTopicContextItem(
 ) {
     if (project == null || sites.none { it.file.path in sourcesByPath }) return
     addReviewContextItem(menu, project) {
-        errorTopicContextPick(
+        constructTopicContextPick(
             project,
             label,
             sites,
@@ -190,18 +190,18 @@ internal fun addErrorTopicContextItem(
     }
 }
 
-/** Builds the Context picker scopes and extras for an Error Topics entry covering [sites]. */
-internal fun errorTopicContextPick(
+/** Builds the Context picker scopes and extras for a Constructs topics entry covering [sites]. */
+internal fun constructTopicContextPick(
     project: Project,
     label: String,
-    sites: List<ErrorSiteSource>,
+    sites: List<ConstructSiteSource>,
     sourcesByPath: Map<String, ReviewSource>,
     openOnCanvas: ((SummaryNode) -> Unit)? = null,
     openOnWall: ((List<ReviewSource>, String) -> Unit)? = null,
     reviewDestinations: Map<ReviewDestination, () -> Unit> = emptyMap(),
     summaryActions: ContextSummaryActions? = null,
 ): ContextPick? {
-    val firstSiteByPath = LinkedHashMap<String, ErrorSiteSource>()
+    val firstSiteByPath = LinkedHashMap<String, ConstructSiteSource>()
     for (site in sites) firstSiteByPath.putIfAbsent(site.file.path, site)
     val files = firstSiteByPath.keys.mapNotNull(sourcesByPath::get)
     if (files.isEmpty()) return null
@@ -240,7 +240,7 @@ internal fun errorTopicContextPick(
         if (singleSite == null) {
             singleFilePickerScopes(project, file, data)
         } else {
-            errorOccurrencePickerScopes(project, file, singleSite.range, data)
+            constructOccurrencePickerScopes(project, file, singleSite.range, data)
         }
     return if (scopes.isEmpty()) null else ContextPick(ContextOrigin.OTHER, scopes, data)
 }
@@ -583,15 +583,15 @@ internal fun singleFilePickerScopes(
                 }.orEmpty()
     }
 
-internal fun errorOccurrencePickerScopes(
+internal fun constructOccurrencePickerScopes(
     project: Project,
     file: ReviewSource,
-    occurrence: ErrorHandlingRange,
+    occurrence: ConstructRange,
     data: ContextData,
 ): List<CodeContext> {
     val lines = occurrence.startLine..occurrence.endLine
     val side = errorOccurrenceSourceSide(file is PatchSource, occurrence.side, hasAfter = (file as? PatchSource)?.after != null)
-    val text = errorSourceText(file, occurrence.side)
+    val text = constructSourceText(file, occurrence.side)
     val excerpt = text?.let { lineExcerpt(it, lines) } ?: occurrence.summary
     val scope =
         CodeContext(

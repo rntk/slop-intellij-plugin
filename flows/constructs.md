@@ -8,7 +8,7 @@ The Constructs view helps readers explore syntax constructs found in a code or d
 
 Entry points for further exploration:
 
-- [ErrorHandlingPage.kt](../src/main/kotlin/dev/insight/review/ui/ErrorHandlingPage.kt) — filter bar, rank filter, Browse tab, and Export
-- [ErrorHandlingModel.kt](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingModel.kt) — construct categories, kinds, and filtering
-- [ErrorHandlingAnalyzer.kt](../src/main/kotlin/dev/insight/review/errors/ErrorHandlingAnalyzer.kt) — finding occurrences
-- [ErrorChatsTab.kt](../src/main/kotlin/dev/insight/review/ui/ErrorChatsTab.kt) — per-occurrence LLM answers and follow-up threads
+- [ConstructsPage.kt](../src/main/kotlin/dev/insight/review/ui/ConstructsPage.kt) — filter bar, rank filter, Browse tab, and Export
+- [ConstructModel.kt](../src/main/kotlin/dev/insight/review/constructs/ConstructModel.kt) — construct categories, kinds, and filtering
+- [ConstructAnalyzer.kt](../src/main/kotlin/dev/insight/review/constructs/ConstructAnalyzer.kt) — finding occurrences
+- [ConstructAnswersTab.kt](../src/main/kotlin/dev/insight/review/ui/ConstructAnswersTab.kt) — per-occurrence LLM answers and follow-up threads

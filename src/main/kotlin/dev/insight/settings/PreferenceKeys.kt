@@ -16,7 +16,7 @@ internal object PreferenceKeys {
 
     fun wallMode(wallId: String) = "${PREFIX}wall.$wallId.mode"
 
-    const val ERROR_HANDLING_IGNORE_PATTERNS = "${PREFIX}errorHandling.ignorePatterns"
+    const val CONSTRUCT_IGNORE_PATTERNS = "${PREFIX}constructs.ignorePatterns"
 
     internal data class KnownPreference(
         val key: String,
@@ -33,7 +33,7 @@ internal object PreferenceKeys {
             )
         } +
             KnownPreference(
-                ERROR_HANDLING_IGNORE_PATTERNS,
+                CONSTRUCT_IGNORE_PATTERNS,
                 "Constructs ignore patterns",
                 "Gitignore-style path ignore rules for the Constructs view",
             )

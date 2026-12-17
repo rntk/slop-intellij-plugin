@@ -345,10 +345,10 @@ internal class CodeReviewWorkspace(
                 chartSubViews(),
             ),
             ReviewViewOption(
-                CanvasTabKey.ErrorHandling,
+                CanvasTabKey.Constructs,
                 "Constructs",
                 "Find error handling, conditions, loops, returns, resources, async and other constructs across files with line ranges",
-            ) { errorHandlingStats() },
+            ) { constructsStats() },
             ReviewViewOption(
                 CanvasTabKey.Heatmap,
                 "Heatmap",
@@ -1139,7 +1139,7 @@ internal class CodeReviewWorkspace(
                 atoms = atomsCard(),
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),
-                errorHandling = errorHandlingCard(),
+                constructs = constructsCard(),
             ),
         )
         canvas.highlight(selectedPaths().toSet())

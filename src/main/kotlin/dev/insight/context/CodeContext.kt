@@ -112,7 +112,7 @@ enum class ReviewDestination {
     GROUPING,
     ATOMS,
     CHARTS,
-    ERROR_HANDLING,
+    CONSTRUCTS,
     WORDS,
     DIFF_OVERVIEW,
     METRICS,

@@ -406,10 +406,10 @@ internal class DiffReviewWorkspace(
                 chartSubViews(),
             ),
             ReviewViewOption(
-                CanvasTabKey.ErrorHandling,
+                CanvasTabKey.Constructs,
                 "Constructs",
                 "Find error handling, conditions, loops, returns, resources, async and other constructs across files with line ranges",
-            ) { errorHandlingStats() },
+            ) { constructsStats() },
             ReviewViewOption(
                 CanvasTabKey.Heatmap,
                 "Heatmap",
@@ -1456,7 +1456,7 @@ internal class DiffReviewWorkspace(
                 atoms = atomsCard(),
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),
-                errorHandling = errorHandlingCard(),
+                constructs = constructsCard(),
             ),
         )
         countWords()

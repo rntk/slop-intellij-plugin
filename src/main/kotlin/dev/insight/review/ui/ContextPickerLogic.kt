@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
 import dev.insight.agent.SourceSide
-import dev.insight.review.errors.ErrorHandlingSide
+import dev.insight.review.constructs.ConstructSide
 
 /** The text of 1-based, inclusive [lines] in [text]; lines past the end are simply absent. */
 internal fun lineExcerpt(
@@ -20,11 +20,11 @@ internal fun lineExcerpt(
  */
 internal fun errorOccurrenceSourceSide(
     isPatch: Boolean,
-    occurrenceSide: ErrorHandlingSide,
+    occurrenceSide: ConstructSide,
     hasAfter: Boolean,
 ): SourceSide =
     when {
         !isPatch -> SourceSide.CURRENT
-        occurrenceSide == ErrorHandlingSide.BEFORE || !hasAfter -> SourceSide.BEFORE
+        occurrenceSide == ConstructSide.BEFORE || !hasAfter -> SourceSide.BEFORE
         else -> SourceSide.AFTER
     }

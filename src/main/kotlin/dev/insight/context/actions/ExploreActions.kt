@@ -306,16 +306,16 @@ internal class OpenAtomsContextAction : ContextAction {
 }
 
 /** Opens Constructs (error handling & syntax constructs) for the picked directory, file, or non-patch multi-file scope. */
-internal class OpenErrorHandlingContextAction : ContextAction {
-    override val id = "explore.errorHandling"
-    override val title get() = InsightBundle.message("context.action.error.handling")
+internal class OpenConstructsContextAction : ContextAction {
+    override val id = "explore.constructs"
+    override val title get() = InsightBundle.message("context.action.constructs")
     override val group = "Explore"
     override val order = 58
 
     override fun isAvailable(request: ContextRequest) = canOpenScopedCodeView(request.facts())
 
     override fun perform(request: ContextRequest) {
-        openScopedCodeView(request, ScopedReviewView.ERROR_HANDLING)
+        openScopedCodeView(request, ScopedReviewView.CONSTRUCTS)
     }
 }
 

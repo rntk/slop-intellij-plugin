@@ -12,14 +12,14 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.tree.TreeUtil
-import dev.insight.review.errors.CategoryCheckState
-import dev.insight.review.errors.ConstructCategory
-import dev.insight.review.errors.ErrorHandlingKind
-import dev.insight.review.errors.categoryCheckState
-import dev.insight.review.errors.constructCategoryLabel
-import dev.insight.review.errors.constructKindLabel
-import dev.insight.review.errors.constructSelectionSummary
-import dev.insight.review.errors.withCategory
+import dev.insight.review.constructs.CategoryCheckState
+import dev.insight.review.constructs.ConstructCategory
+import dev.insight.review.constructs.ConstructKind
+import dev.insight.review.constructs.categoryCheckState
+import dev.insight.review.constructs.constructCategoryLabel
+import dev.insight.review.constructs.constructKindLabel
+import dev.insight.review.constructs.constructSelectionSummary
+import dev.insight.review.constructs.withCategory
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.JButton
@@ -32,21 +32,21 @@ import javax.swing.SwingConstants
  * tri-state and toggle all their kinds. [onChange] fires once per user change with the new selection.
  */
 internal class ConstructKindChooser(
-    initial: Set<ErrorHandlingKind> = ErrorHandlingKind.DEFAULT_SELECTION,
-    private val onChange: (Set<ErrorHandlingKind>) -> Unit,
+    initial: Set<ConstructKind> = ConstructKind.DEFAULT_SELECTION,
+    private val onChange: (Set<ConstructKind>) -> Unit,
 ) {
-    var selection: Set<ErrorHandlingKind> = initial
+    var selection: Set<ConstructKind> = initial
         private set
 
     /** Occurrence counts per kind from the current scan; null while no scan is ready. */
-    internal var counts: Map<ErrorHandlingKind, Int>? = null
+    internal var counts: Map<ConstructKind, Int>? = null
         private set
     private var popup: JBPopup? = null
     private var liveTree: CheckboxTree? = null
 
     val button: JButton =
         JButton("Kinds: " + constructSelectionSummary(initial), AllIcons.General.ChevronDown).apply {
-            name = "error-handling-kind-filter"
+            name = "constructs-kind-filter"
             horizontalTextPosition = SwingConstants.LEADING
             toolTipText = "Choose which constructs to show: error handling, control flow, resources, concurrency, comments"
             accessibleContext.accessibleName = "Constructs to show"
@@ -54,7 +54,7 @@ internal class ConstructKindChooser(
         }
 
     /** Replaces the selection without opening the popup, notifying [onChange] when it differs. */
-    fun setSelection(kinds: Set<ErrorHandlingKind>) {
+    fun setSelection(kinds: Set<ConstructKind>) {
         if (kinds == selection) return
         selection = kinds.toSet()
         syncNodes()
@@ -62,7 +62,7 @@ internal class ConstructKindChooser(
     }
 
     /** Updates the per-kind counts shown in the popup and button tooltip. */
-    fun updateCounts(next: Map<ErrorHandlingKind, Int>?) {
+    fun updateCounts(next: Map<ConstructKind, Int>?) {
         counts = next
         liveTree?.repaint()
         updateButton()
@@ -80,7 +80,7 @@ internal class ConstructKindChooser(
         val policy = CheckboxTreeBase.CheckPolicy(false, false, false, false)
         val tree =
             CheckboxTree(Renderer(), root, policy).apply {
-                name = "error-handling-kind-tree"
+                name = "constructs-kind-tree"
                 isRootVisible = false
                 showsRootHandles = true
                 accessibleContext.accessibleName = "Construct kinds"
@@ -91,7 +91,7 @@ internal class ConstructKindChooser(
                     val next =
                         when (val obj = node.userObject) {
                             is ConstructCategory -> withCategory(selection, obj, node.isChecked)
-                            is ErrorHandlingKind -> if (node.isChecked) selection + obj else selection - obj
+                            is ConstructKind -> if (node.isChecked) selection + obj else selection - obj
                             else -> return
                         }
                     setSelection(next)
@@ -112,9 +112,9 @@ internal class ConstructKindChooser(
                 add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() }, BorderLayout.CENTER)
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(10), JBUI.scale(4))).apply {
-                        add(ActionLink("All") { setSelection(ErrorHandlingKind.entries.toSet()) })
+                        add(ActionLink("All") { setSelection(ConstructKind.entries.toSet()) })
                         add(ActionLink("None") { setSelection(emptySet()) })
-                        add(ActionLink("Default") { setSelection(ErrorHandlingKind.DEFAULT_SELECTION) })
+                        add(ActionLink("Default") { setSelection(ConstructKind.DEFAULT_SELECTION) })
                     },
                     BorderLayout.SOUTH,
                 )
@@ -178,7 +178,7 @@ internal class ConstructKindChooser(
                         if (counts == null) obj.label else constructCategoryLabel(obj, c),
                         SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES,
                     )
-                is ErrorHandlingKind -> {
+                is ConstructKind -> {
                     textRenderer.icon = iconForKind(obj)
                     val empty = counts != null && (c[obj] ?: 0) == 0
                     textRenderer.append(
@@ -192,29 +192,29 @@ internal class ConstructKindChooser(
 }
 
 /** Platform icon for a construct kind, shared by the occurrence tree and the kind chooser. */
-internal fun iconForKind(kind: ErrorHandlingKind) =
+internal fun iconForKind(kind: ConstructKind) =
     when (kind) {
-        ErrorHandlingKind.TRY_CATCH -> AllIcons.Nodes.ExceptionClass
-        ErrorHandlingKind.THROW_RAISE -> AllIcons.General.Warning
-        ErrorHandlingKind.PANIC_RECOVER -> AllIcons.General.Error
-        ErrorHandlingKind.ERROR_CHECK -> AllIcons.Actions.Checked
-        ErrorHandlingKind.RESULT_OPTION -> AllIcons.Nodes.Type
-        ErrorHandlingKind.ASSERTION -> AllIcons.General.InspectionsOK
-        ErrorHandlingKind.FALLBACK -> AllIcons.Actions.Undo
-        ErrorHandlingKind.CONDITION -> AllIcons.Vcs.Branch
-        ErrorHandlingKind.SWITCH -> AllIcons.Nodes.Enum
-        ErrorHandlingKind.LOOP -> AllIcons.Actions.Refresh
-        ErrorHandlingKind.RETURN -> AllIcons.Actions.StepOut
-        ErrorHandlingKind.JUMP -> AllIcons.Actions.TraceOver
-        ErrorHandlingKind.RESOURCE_SCOPE -> AllIcons.Actions.MenuOpen
-        ErrorHandlingKind.ASYNC_AWAIT -> AllIcons.Actions.StopWatch
-        ErrorHandlingKind.SPAWN_LOCK -> AllIcons.Nodes.Locked
-        ErrorHandlingKind.COMMENT -> AllIcons.General.Note
-        ErrorHandlingKind.DOC_COMMENT -> AllIcons.Toolwindows.Documentation
-        ErrorHandlingKind.IMPORTANT -> AllIcons.General.ExclMark
-        ErrorHandlingKind.STACKING -> AllIcons.Actions.GroupBy
-        ErrorHandlingKind.CUSTOM_PROPERTY -> AllIcons.Nodes.Variable
-        ErrorHandlingKind.ID_SELECTOR -> AllIcons.Nodes.Tag
-        ErrorHandlingKind.VENDOR_PREFIX -> AllIcons.Nodes.Plugin
-        ErrorHandlingKind.ANIMATION -> AllIcons.Actions.Execute
+        ConstructKind.TRY_CATCH -> AllIcons.Nodes.ExceptionClass
+        ConstructKind.THROW_RAISE -> AllIcons.General.Warning
+        ConstructKind.PANIC_RECOVER -> AllIcons.General.Error
+        ConstructKind.ERROR_CHECK -> AllIcons.Actions.Checked
+        ConstructKind.RESULT_OPTION -> AllIcons.Nodes.Type
+        ConstructKind.ASSERTION -> AllIcons.General.InspectionsOK
+        ConstructKind.FALLBACK -> AllIcons.Actions.Undo
+        ConstructKind.CONDITION -> AllIcons.Vcs.Branch
+        ConstructKind.SWITCH -> AllIcons.Nodes.Enum
+        ConstructKind.LOOP -> AllIcons.Actions.Refresh
+        ConstructKind.RETURN -> AllIcons.Actions.StepOut
+        ConstructKind.JUMP -> AllIcons.Actions.TraceOver
+        ConstructKind.RESOURCE_SCOPE -> AllIcons.Actions.MenuOpen
+        ConstructKind.ASYNC_AWAIT -> AllIcons.Actions.StopWatch
+        ConstructKind.SPAWN_LOCK -> AllIcons.Nodes.Locked
+        ConstructKind.COMMENT -> AllIcons.General.Note
+        ConstructKind.DOC_COMMENT -> AllIcons.Toolwindows.Documentation
+        ConstructKind.IMPORTANT -> AllIcons.General.ExclMark
+        ConstructKind.STACKING -> AllIcons.Actions.GroupBy
+        ConstructKind.CUSTOM_PROPERTY -> AllIcons.Nodes.Variable
+        ConstructKind.ID_SELECTOR -> AllIcons.Nodes.Tag
+        ConstructKind.VENDOR_PREFIX -> AllIcons.Nodes.Plugin
+        ConstructKind.ANIMATION -> AllIcons.Actions.Execute
     }

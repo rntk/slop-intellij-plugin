@@ -25,7 +25,7 @@ internal enum class ScopedReviewView {
     TOPICS,
     DEEP_TOPICS,
     ATOMS,
-    ERROR_HANDLING,
+    CONSTRUCTS,
 }
 
 /** Reads the current source of an explicit list of project files, deduplicating and recording skipped entries. */
@@ -149,7 +149,7 @@ internal class ScopedReviewOpener(
                                 ScopedReviewView.TOPICS -> review.openTopics()
                                 ScopedReviewView.DEEP_TOPICS -> review.openDeepTopics()
                                 ScopedReviewView.ATOMS -> review.openAtoms()
-                                ScopedReviewView.ERROR_HANDLING -> review.openErrorHandling()
+                                ScopedReviewView.CONSTRUCTS -> review.openConstructs()
                             }
                         }
                     }
