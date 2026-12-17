@@ -315,6 +315,64 @@ class CodeMovesTest {
         chart.paint(BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
     }
 
+    @Test fun testOriginalFileNamesAreNotShortenedOrClippedInEitherMode() {
+        val longName = "VeryLongOriginalOrderProcessingService.kt"
+        val longPath = "packages/billing/src/main/kotlin/com/example/$longName"
+        val before = listOf(keep, validate, map).joinToString("\n")
+        val moves =
+            codeMoves(
+                listOf(
+                    modified(longPath, before, 3 until 3 + validate.lines().size + map.lines().size),
+                    added("packages/billing/src/main/kotlin/com/example/OrderValidator.kt", validate),
+                ),
+            )
+        val all = CodeMoveChart(moves, null, 300, {}, {})
+        val leftAll = all.nodes.single { it.left }
+        assertTrue(leftAll.label.startsWith("$longName  "))
+        assertFalse(leftAll.label.contains("/"))
+        assertFalse(leftAll.label.contains("…"))
+        assertTrue(leftAll.bounds.x > 0)
+        assertTrue(all.preferredSize.width > 300)
+
+        val fan = CodeMoveChart(moves, longPath, 300, {}, {})
+        val leftFan = fan.nodes.single { it.left }
+        assertEquals(longName, leftFan.label)
+        assertTrue(leftFan.bounds.x > 0)
+        assertTrue(fan.preferredSize.width > 300)
+    }
+
+    @Test fun testDuplicateOriginalFileNamesIncludeParentDirectory() {
+        val billingService = "packages/billing/OrderService.kt"
+        val shippingService = "packages/shipping/OrderService.kt"
+        val allMoves =
+            codeMoves(
+                listOf(
+                    modified(billingService, "$keep\n$validate", 3 until 3 + validate.lines().size),
+                    added("packages/billing/OrderValidator.kt", validate),
+                    modified(shippingService, "$keep\n$map", 3 until 3 + map.lines().size),
+                    added("packages/shipping/OrderMapper.kt", map),
+                ),
+            )
+        val all = CodeMoveChart(allMoves, null, 900, {}, {})
+        val leftLabels = all.nodes.filter { it.left }.map { it.label.substringBefore("  ") }
+        assertEquals(setOf("billing/OrderService.kt", "shipping/OrderService.kt"), leftLabels.toSet())
+        assertTrue(leftLabels.none { it.contains("packages/") || it.contains("…") })
+
+        val fanMoves =
+            codeMoves(
+                listOf(
+                    modified(billingService, "$keep\n$validate", 3 until 3 + validate.lines().size),
+                    added(shippingService, validate),
+                ),
+            )
+        val fan = CodeMoveChart(fanMoves, billingService, 900, {}, {})
+        val leftFan = fan.nodes.single { it.left }
+        assertEquals("billing/OrderService.kt", leftFan.label)
+        val rightTargets = fan.nodes.filterNot { it.left }.map { it.label.substringAfter("  ") }
+        assertTrue("shipping/OrderService.kt" in rightTargets)
+        assertTrue(rightTargets.none { it.contains("packages/") })
+    }
+
     private fun click(
         chart: CodeMoveChart,
         point: java.awt.Point,

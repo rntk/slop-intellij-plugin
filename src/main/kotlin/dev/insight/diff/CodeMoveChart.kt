@@ -85,8 +85,9 @@ internal class CodeMoveChart(
     private lateinit var metrics: FontMetrics
     private var row = 0
     private var top = 0
-    private val leftX = (chartWidth * 0.38).roundToInt()
-    private val rightX = (chartWidth * 0.62).roundToInt()
+    private var leftX = 0
+    private var rightX = 0
+    private var totalWidth = chartWidth
     private val source = focus?.let { path -> moves.sources.firstOrNull { it.path == path } }
     internal var nodes: List<Node> = emptyList()
         private set
@@ -170,7 +171,7 @@ internal class CodeMoveChart(
         nodes = built.first
         links = built.second
         items = nodes + links
-        preferredSize = Dimension(chartWidth, top + maxOf(1, nodes.count { it.left }, nodes.count { !it.left }) * row + JBUI.scale(8))
+        preferredSize = Dimension(totalWidth, top + maxOf(1, nodes.count { it.left }, nodes.count { !it.left }) * row + JBUI.scale(8))
         revalidate()
         repaint()
     }
@@ -245,11 +246,13 @@ internal class CodeMoveChart(
                 }.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
         val rows = maxOf(moves.sources.size, destinations.size)
         val names = shortNames(moves.sources.map { it.path } + destinations.map { it.first })
+        val leftLabels = moves.sources.map { file -> "${names.getValue(file.path)}  ${percent(file.share(file.moved))} moved" }
+        totalWidth = placeColumns(leftLabels)
         val left =
-            moves.sources.mapIndexed { index, file ->
+            moves.sources.zip(leftLabels).mapIndexed { index, (file, label) ->
                 val share = percent(file.share(file.moved))
                 node(
-                    "${names.getValue(file.path)}  $share moved",
+                    label,
                     left = true,
                     y = rowY(index, moves.sources.size, rows),
                     color =
@@ -334,9 +337,11 @@ internal class CodeMoveChart(
                 )
         val sorted = shares.sortedByDescending { it.lines }
         val rows = maxOf(1, sorted.size)
+        val originLabel = names.getValue(file.path)
+        totalWidth = placeColumns(listOf(originLabel))
         val origin =
             node(
-                names.getValue(file.path),
+                originLabel,
                 left = true,
                 y = top + rows * row / 2,
                 color = UIUtil.getLabelForeground(),
@@ -368,6 +373,16 @@ internal class CodeMoveChart(
         rows: Int,
     ): Int = top + ((rows - count) * row) / 2 + index * row + row / 2
 
+    private fun placeColumns(leftLabels: List<String>): Int {
+        val gap = JBUI.scale(8)
+        val defaultLeft = (chartWidth * 0.38).roundToInt()
+        val defaultRight = (chartWidth * 0.62).roundToInt()
+        val maxLeft = leftLabels.maxOfOrNull(metrics::stringWidth) ?: 0
+        leftX = maxOf(defaultLeft, maxLeft + gap * 2)
+        rightX = leftX + (defaultRight - defaultLeft)
+        return rightX + (chartWidth - defaultRight)
+    }
+
     private fun node(
         label: String,
         left: Boolean,
@@ -378,8 +393,8 @@ internal class CodeMoveChart(
         source: String? = null,
     ): Node {
         val gap = JBUI.scale(8)
-        val available = leftX - gap * 2
-        val text = clip(label, available)
+        val rightAvailable = chartWidth - (chartWidth * 0.62).roundToInt() - gap * 2
+        val text = if (left) label else clip(label, rightAvailable)
         val width = metrics.stringWidth(text)
         val x = if (left) leftX - gap - width else rightX + gap
         return Node(text, tooltip, selection, color, left, y, Rectangle(x, y - metrics.height / 2, width, metrics.height), source)

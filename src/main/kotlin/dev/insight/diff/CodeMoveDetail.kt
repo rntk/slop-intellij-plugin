@@ -72,7 +72,7 @@ internal class CodeMoveDetail(
                             add(
                                 JLabel(
                                     blocks.singleOrNull()?.let(::describe)
-                                        ?: "Where ${source.path.substringAfterLast('/')}'s code stayed or was removed",
+                                        ?: "Where ${source.path}'s code stayed or was removed",
                                 ).apply {
                                     font = JBFont.small()
                                     foreground = UIUtil.getContextHelpForeground()
