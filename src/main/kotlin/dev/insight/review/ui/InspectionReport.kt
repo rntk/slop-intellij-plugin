@@ -16,6 +16,7 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
+import dev.insight.agent.ProjectSandbox
 import dev.insight.core.ProjectPaths
 import dev.insight.core.withFractionProgress
 import dev.insight.review.ReviewSource
@@ -50,7 +51,8 @@ internal fun formatInspectionReport(
     scope: String,
     root: String?,
     inspected: Int,
-    skipped: List<String>,
+    missing: List<String>,
+    withheld: List<String>,
     problems: List<InspectionProblem>,
 ): String =
     buildString {
@@ -64,7 +66,8 @@ internal fun formatInspectionReport(
         appendLine("# IntelliJ IDEA inspection results for $scope")
         if (root != null) appendLine("# Paths are relative to $root; positions are 1-based line:column.")
         appendLine("# Inspected ${plural(inspected, "file")}: ${counts.ifEmpty { "no errors or warnings" }}.")
-        if (skipped.isNotEmpty()) appendLine("# Not inspected (missing from the working tree): ${skipped.joinToString(", ")}")
+        if (missing.isNotEmpty()) appendLine("# Not inspected (missing from the working tree): ${missing.joinToString(", ")}")
+        if (withheld.isNotEmpty()) appendLine("# Not inspected (withheld by the project sandbox): ${withheld.joinToString(", ")}")
         if (problems.isNotEmpty()) appendLine()
         problems.sortedWith(compareBy({ it.path }, { it.line }, { it.column })).forEach {
             appendLine("${it.path}:${it.line}:${it.column}: ${it.severity}: ${it.message.replace(Regex("\\s+"), " ").trim()}")
@@ -78,7 +81,7 @@ private fun plural(
 
 /**
  * Runs the IDE's highlighting and local inspections over the working-tree copies of [sources], then lists what they found.
- * Finds and refreshes the files under cancellable background progress, then returns to the event thread for the
+ * Finds, refreshes, and checks the files under cancellable background progress, then returns to the event thread for the
  * platform's modal inspection. Closing the project cancels the project-scoped coroutine.
  */
 internal fun inspectReviewFiles(
@@ -88,26 +91,63 @@ internal fun inspectReviewFiles(
 ) {
     if (DumbService.isDumb(project)) return notifyIndexing(project)
     project.service<ProjectUiCoroutineScope>().scope.launch {
-        val found =
+        val prepared =
             withBackgroundProgress(project, "Preparing inspections", cancellable = true) {
-                withContext(Dispatchers.IO) { findWorkingTreeFiles(sources) }
+                withContext(Dispatchers.IO) {
+                    val found = findWorkingTreeFiles(sources)
+                    prepareInspectionFiles(ProjectSandbox(project), found)
+                }
             }
         withContext(Dispatchers.EDT) {
             if (project.isDisposed) return@withContext
             if (DumbService.isDumb(project)) return@withContext notifyIndexing(project)
-            val virtualFiles =
-                found.values
-                    .filterNotNull()
-                    .filter { it.isValid }
-                    .distinct()
-            val skipped = found.filterValues { it == null || !it.isValid }.keys.map { it.path }
+            val (valid, invalid) = prepared.allowed.entries.partition { it.value.isValid && !it.value.isDirectory }
+            val virtualFiles = valid.map { it.value }.distinct()
+            val missing = prepared.missing + invalid.map { it.key.path }
             if (virtualFiles.isEmpty()) {
-                notifyWorkbench(project, "Inspect code", "None of these files are in the working tree, so there is nothing to inspect.")
+                notifyWorkbench(project, "Inspect code", noInspectableFilesMessage(missing.size, prepared.withheld.size))
                 return@withContext
             }
-            runInspections(project, scope, virtualFiles, skipped)
+            runInspections(project, scope, virtualFiles, missing, prepared.withheld)
         }
     }
+}
+
+internal fun noInspectableFilesMessage(
+    missing: Int,
+    withheld: Int,
+): String =
+    if (withheld == 0) {
+        "None of these files are in the working tree, so there is nothing to inspect."
+    } else {
+        val missingMessage = if (missing > 0) " ${plural(missing, "file")} missing from the working tree." else ""
+        "No files to inspect. ${plural(withheld, "file")} withheld by the project sandbox.$missingMessage"
+    }
+
+internal data class PreparedInspectionFiles(
+    val allowed: Map<ReviewSource, VirtualFile>,
+    val missing: List<String>,
+    val withheld: List<String>,
+)
+
+/** Checks the refreshed files on the I/O dispatcher before handing them to the modal inspection. */
+internal suspend fun prepareInspectionFiles(
+    sandbox: ProjectSandbox,
+    found: Map<ReviewSource, VirtualFile?>,
+): PreparedInspectionFiles {
+    val denial = sandbox.locationDenials(fresh = true)
+    val allowed = LinkedHashMap<ReviewSource, VirtualFile>()
+    val missing = mutableListOf<String>()
+    val withheld = mutableListOf<String>()
+    for ((source, file) in found) {
+        coroutineContext.ensureActive()
+        when {
+            file == null || !file.isValid || file.isDirectory -> missing += source.path
+            denial(file) != null -> withheld += source.path
+            else -> allowed[source] = file
+        }
+    }
+    return PreparedInspectionFiles(allowed, missing, withheld)
 }
 
 private fun notifyIndexing(project: Project) =
@@ -150,7 +190,8 @@ private fun runInspections(
     project: Project,
     scope: String,
     virtualFiles: List<VirtualFile>,
-    skipped: List<String>,
+    missing: List<String>,
+    withheld: List<String>,
 ) {
     // Shows its own cancellable modal progress, so it runs from the event thread. The exception only reports that the
     // user cancelled that modal task, not cancellation of the caller, so it ends the action instead of propagating.
@@ -167,7 +208,8 @@ private fun runInspections(
             val path = documents.getFile(smell.document)?.path?.let { ProjectPaths.relativeToRoots(it, roots) } ?: "?"
             InspectionProblem(path, smell.startLine + 1, smell.startColumn + 1, smell.severity.name, smell.description)
         }
-    InspectionReportDialog(project, scope, formatInspectionReport(scope, roots.firstOrNull(), virtualFiles.size, skipped, problems)).show()
+    val report = formatInspectionReport(scope, roots.firstOrNull(), virtualFiles.size, missing, withheld, problems)
+    InspectionReportDialog(project, scope, report).show()
 }
 
 /** A read-only plain-text report the reader can select from and copy for an agent. */

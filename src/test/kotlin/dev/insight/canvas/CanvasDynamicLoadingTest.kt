@@ -475,6 +475,29 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(CANVAS_ROOT, model.card(cCard.id)!!.parentId)
     }
 
+    fun testDirectoryBatchRevalidatesPendingFilesAgainstSandbox() {
+        val first = myFixture.addFileToProject("scope4/A.java", "class A {}")
+        val pending = myFixture.addFileToProject("scope4/B.txt", "SECRET=1")
+
+        val directory = first.virtualFile.parent
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, directory, store = null) }!!
+        val model = CanvasSessionModel(opened.session)
+        val controller = CanvasSessionController(project, opened.source, opened.exploration, opened.root, model)
+        Disposer.register(testRootDisposable, controller)
+
+        runInCanvasBackground {
+            controller.loadRoot()
+            controller.initializeDirectory(limit = 1) { _, _ -> }
+        }
+        assertEquals(1, controller.pendingDirectoryCount)
+        WriteCommandAction.runWriteCommandAction(project) { pending.virtualFile.rename(this, ".env") }
+
+        val added = runInCanvasBackground { controller.loadMoreDirectoryFiles(limit = 1) { _, _ -> } }
+        assertTrue(added.isEmpty())
+        assertEquals(0, controller.pendingDirectoryCount)
+        assertFalse(model.cards.any { it.text.contains("SECRET") || it.filePath.endsWith(".env") })
+    }
+
     fun testDeferredCardViewMountsWithUpdatedSnapshotMetadataAfterRestore() {
         val code =
             """

@@ -16,6 +16,7 @@ import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.DefinitionsScopedSearch
 import com.intellij.util.Processor
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.findSourceFile
 import dev.insight.callgraph.CallGraphLanguageSupport
@@ -43,6 +44,7 @@ internal class CodeFileStructureBuilder(
     private val supports = CallGraphLanguageSupport.EP_NAME.extensionList
     private val index = ProjectFileIndex.getInstance(project)
     private val roots = codeScopeRoots(project)
+    private val withheld = ProjectSandbox(project).locationDenials()
     private val scopePaths = snapshot.files.associate { it.absolutePath to it.path }
     private val memo = HashMap<Triple<String, Int, SymbolKind>, Set<VirtualFile>>()
     private val active = HashSet<Triple<String, Int, SymbolKind>>()
@@ -252,7 +254,8 @@ internal class CodeFileStructureBuilder(
             index.isInContent(file) &&
             "/.idea/" !in file.path &&
             !dev.insight.agent.ProjectDataPaths
-                .isInternal(file.path)
+                .isInternal(file.path) &&
+            withheld(file) == null
 
     /** A scope path for a file in the snapshot, else its project-relative path. */
     private fun reviewPath(file: VirtualFile): String =

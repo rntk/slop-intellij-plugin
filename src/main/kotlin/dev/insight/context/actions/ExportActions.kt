@@ -15,6 +15,7 @@ import com.intellij.openapi.vfs.VirtualFileVisitor
 import com.intellij.util.concurrency.AppExecutorUtil
 import dev.insight.InsightBundle
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.findSourceFile
@@ -204,6 +205,7 @@ internal class ExportReader(
                 listOfNotNull(request.data[ContextKeys.REVIEW_FILE])
         ).associateBy { it.path }
     private val linked = request.data[ContextKeys.LINKED_FILES].orEmpty().associateBy { it.path }
+    private val sandbox = ProjectSandbox(request.project)
 
     fun read(): ContextExport {
         val parts =
@@ -352,6 +354,8 @@ internal class ExportReader(
                 ?: context.absolutePath?.let { LocalFileSystem.getInstance().findFileByPath(it) }?.takeIf { it.isDirectory }
                 ?: context.path?.let { path -> codeScopeRoots(request.project).firstNotNullOfOrNull { it.findFileByRelativePath(path) } }
                 ?: return emptyList()
+        val withheld = sandbox.locationDenials()
+        if (withheld(directory) != null) return emptyList()
         val index = ProjectFileIndex.getInstance(request.project)
         val types = FileTypeRegistry.getInstance()
         val prefix = context.path.orEmpty().let { if (it.isEmpty()) "" else "$it/" }
@@ -362,6 +366,7 @@ internal class ExportReader(
                 override fun visitFile(file: VirtualFile): Boolean {
                     ProgressManager.checkCanceled()
                     if (found.size > MAX_EXPORT_FILES) return false
+                    if (withheld(file) != null) return false
                     if (file != directory && (types.isFileIgnored(file) || index.isExcluded(file) || ProjectDataPaths.isInternal(file))) {
                         return false
                     }
@@ -375,8 +380,9 @@ internal class ExportReader(
         return found.sorted()
     }
 
-    /** [file]'s text with `\n` line breaks, its unsaved edits included; null for binary or very large files. */
+    /** [file]'s text with `\n` line breaks, its unsaved edits included; null for binary, very large or sandbox-withheld files. */
     private fun readText(file: VirtualFile): String? {
+        if (sandbox.locationDenial(file) != null) return null
         if (file.fileType.isBinary || file.length > MAX_EXPORT_FILE_BYTES) return null
         val text =
             FileDocumentManager.getInstance().getCachedDocument(file)?.text

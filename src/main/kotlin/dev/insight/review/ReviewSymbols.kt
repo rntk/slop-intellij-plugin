@@ -2,13 +2,14 @@ package dev.insight.review
 
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiNamedElement
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
+import dev.insight.agent.findPermittedFile
 import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.core.ProjectPaths
@@ -62,6 +63,7 @@ internal class ReviewSymbols(
     private val stale: (String) -> String,
     private val missing: (String) -> String = { "$it is not a file included in this review" },
     private val findTool: String,
+    private val sandbox: ProjectSandbox = ProjectSandbox(project),
 ) {
     private data class Source(
         val file: PsiFile,
@@ -109,7 +111,7 @@ internal class ReviewSymbols(
             val review = file(path)
             val text = review.text ?: throw ToolInputException("$path has no readable current source; use a file note without symbol")
             val virtual =
-                LocalFileSystem.getInstance().findFileByPath(review.absolutePath)
+                findPermittedFile(project, review.absolutePath, sandbox)
                     ?: throw ToolInputException("$path is no longer available")
             val psi =
                 PsiManager.getInstance(project).findFile(virtual)

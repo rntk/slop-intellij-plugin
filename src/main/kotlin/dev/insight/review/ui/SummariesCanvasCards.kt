@@ -5,7 +5,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
@@ -18,6 +17,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
+import dev.insight.agent.findPermittedFile
 import dev.insight.canvas.openCanvasSession
 import dev.insight.context.ContextSummaryActions
 import dev.insight.review.CanvasTabKey
@@ -486,7 +486,7 @@ internal class SummariesCanvasCards(
                     summaryActions.openOnCanvas ?: project?.let { project ->
                         val open: (SummaryNode) -> Unit = { node ->
                             val path = node.file?.absolutePath?.replace('\\', '/')
-                            val file = path?.let { LocalFileSystem.getInstance().findFileByPath(it) }
+                            val file = path?.let { findPermittedFile(project, it) }
                             if (file != null && file.isValid && !file.isDirectory) {
                                 openCanvasSession(project, file, node.lines?.first)
                             } else {

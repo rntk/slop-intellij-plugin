@@ -13,6 +13,7 @@ import com.intellij.openapi.vcs.changes.ContentRevision
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.callgraph.DiffService
 import dev.insight.core.ProjectPaths
 import dev.insight.review.reviewFingerprint
@@ -25,6 +26,7 @@ private val LOG = logger<DiffReviewLoader>()
 /** Runs on IO. Inclusion of untracked files is review-local and never changes the VCS index. */
 internal class DiffReviewLoader(
     private val project: Project,
+    private val sandbox: ProjectSandbox = ProjectSandbox(project),
 ) {
     suspend fun load(
         includedUntracked: Set<String>,
@@ -40,11 +42,14 @@ internal class DiffReviewLoader(
                     ?: throw VcsException("The selected Git repository is unavailable. Enable the Git plugin and choose a repository.")
             }
         val comparison = loaded?.comparison ?: ReviewComparison()
+        // Resolve the project directory once per load instead of for every change and file.
+        val pathDenial = sandbox.pathLocationDenials()
+        val fileDenial = sandbox.locationDenials(fresh = true)
         val changes =
             (loaded?.changes?.toList() ?: manager.allChanges.toList()).mapNotNull { change ->
                 val before = change.beforeRevision?.takeUnless { ProjectDataPaths.isInternal(it.file.path) }
                 val after = change.afterRevision?.takeUnless { ProjectDataPaths.isInternal(it.file.path) }
-                if (before == null && after == null) null else before to after
+                if ((before == null && after == null) || withholdsChange(pathDenial, before, after, selected.mode.usesWorkingTree)) null else before to after
             }
         val tracked = changes.mapNotNullTo(hashSetOf()) { (before, after) -> (after ?: before)?.file?.path }
         val untrackedPaths = if (selected.mode.usesWorkingTree) loaded?.untrackedPaths ?: manager.unversionedFilesPaths else emptyList()
@@ -55,6 +60,7 @@ internal class DiffReviewLoader(
                         !it.isDirectory &&
                             it.path !in tracked &&
                             !ProjectDataPaths.isInternal(it.path) &&
+                            fileDenial(it) == null &&
                             (
                                 selected.repository == null ||
                                     ProjectLevelVcsManager.getInstance(project).getVcsRootFor(it)?.path == selected.repository
@@ -81,7 +87,7 @@ internal class DiffReviewLoader(
                         if (after == null) {
                             ""
                         } else if (selected.mode.usesWorkingTree) {
-                            workingText(after.file.virtualFile) { revisionText(after) }
+                            workingText(fileDenial, after.file.virtualFile) { revisionText(after) }
                         } else {
                             revisionText(after)
                         }
@@ -106,7 +112,7 @@ internal class DiffReviewLoader(
                     null,
                     "untracked",
                     "",
-                    workingText(virtual) { StringUtil.convertLineSeparators(VfsUtilCore.loadText(virtual)) },
+                    workingText(fileDenial, virtual) { StringUtil.convertLineSeparators(VfsUtilCore.loadText(virtual)) },
                     diskVersion(virtual),
                     comparison,
                     roots,
@@ -154,10 +160,13 @@ internal class DiffReviewLoader(
             }
         }
 
+    /** Text of the working-tree [file]; null when [denial] withholds it, checked on disk right before reading. */
     private suspend fun workingText(
+        denial: (VirtualFile) -> String?,
         file: VirtualFile?,
         fallback: () -> String?,
     ): String? {
+        if (file != null && denial(file) != null) return null
         if (file != null) {
             if (file.fileType.isBinary || file.length > MAX_TEXT) return null
             readAction {

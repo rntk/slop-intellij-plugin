@@ -8,6 +8,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiManager
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.core.ProjectFileIgnore
@@ -17,7 +18,7 @@ import kotlinx.coroutines.ensureActive
 /**
  * The project files an entry file depends on, transitively: everything its imports, calls, type uses, inheritance and other
  * references resolve to, through the same PSI relations as the call graph. [files] is in discovery order, the entry first and
- * nearer files before farther ones. Library, excluded, ignored and generated files are not followed; [beyond] counts files
+ * nearer files before farther ones. Library, excluded, ignored, generated and sandbox-withheld files are not followed; [beyond] counts files
  * found after [CodeLimits.maxFiles] that were not followed, [excluded] the files left out by the exclude patterns.
  */
 internal class CodeDependencies(
@@ -28,6 +29,7 @@ internal class CodeDependencies(
 
 internal class CodeDependencyWalker(
     private val project: Project,
+    private val sandbox: ProjectSandbox = ProjectSandbox(project),
 ) {
     private val supports get() = CallGraphLanguageSupport.EP_NAME.extensionList
 
@@ -43,6 +45,7 @@ internal class CodeDependencyWalker(
         val index = ProjectFileIndex.getInstance(project)
         val ignore = ProjectFileIgnore(project)
         val manager = PsiManager.getInstance(project)
+        val withheld = sandbox.locationDenials()
 
         fun followed(file: VirtualFile) =
             file.isValid &&
@@ -50,7 +53,8 @@ internal class CodeDependencyWalker(
                 index.isInContent(file) &&
                 !ignore.isIgnored(file) &&
                 "/.idea/" !in file.path &&
-                !ProjectDataPaths.isInternal(file.path)
+                !ProjectDataPaths.isInternal(file.path) &&
+                withheld(file) == null
         val found = LinkedHashSet<VirtualFile>().apply { add(entry) }
         val beyond = HashSet<String>()
         val left = HashSet<String>()

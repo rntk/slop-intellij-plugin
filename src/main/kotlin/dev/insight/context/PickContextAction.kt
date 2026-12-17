@@ -15,11 +15,13 @@ import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vcs.VcsDataKeys
 import com.intellij.openapi.vcs.changes.Change
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.awt.RelativePoint
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.core.ProjectPaths
 import dev.insight.core.captureDiffSelection
@@ -76,6 +78,8 @@ internal class PickContextAction : DumbAwareAction() {
             val element = if (file.isDirectory || DumbService.isDumb(project)) null else e.getData(CommonDataKeys.PSI_ELEMENT)
             prepareContextPicker(project, owner, RelativePoint(owner, Point(owner.width / 2, owner.height / 2))) {
                 if (!file.isValid) return@prepareContextPicker null
+                // Content is read from disk below: never a file outside the project directory, behind a leaving symlink, or credentials.
+                if (ProjectSandbox(project).locationDenial(file) != null) return@prepareContextPicker null
                 val path = ProjectPaths.relative(project, file.path)
                 if (file.isDirectory) {
                     val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file)
@@ -94,21 +98,40 @@ internal class PickContextAction : DumbAwareAction() {
             }
             return
         }
-        val prepare =
-            if (diff != null && diffRequest is ContentDiffRequest) {
-                captureReviewDiffPick(project, diff, diffRequest, e.getData(DiffDataKeys.DIFF_VIEWER))
+        // The editor text goes to the picker and its exports: a local file outside the project directory or with credentials stays out.
+        val editorFile = FileDocumentManager.getInstance().getFile(editor.document)
+        val openFile = selectedFile ?: editorFile
+        val localFiles =
+            if (diff != null || diffRequest !is ContentDiffRequest) {
+                listOfNotNull(selectedFile, editorFile).distinct().filter { it.fileSystem.protocol == LocalFileSystem.PROTOCOL }
             } else {
-                val standaloneDiff =
-                    (diffRequest as? ContentDiffRequest)?.let { request ->
-                        captureStandaloneDiffPick(project, e, editor, request) { file ->
-                            captureEditorPick(project, ContextOrigin.IDE_DIFF, editor, file)
-                        }
-                    }
-                val origin = if (diffRequest != null) ContextOrigin.IDE_DIFF else ContextOrigin.EDITOR
-                standaloneDiff ?: (selectedFile ?: FileDocumentManager.getInstance().getFile(editor.document))
-                    ?.let { captureEditorPick(project, origin, editor, it) } ?: return
+                emptyList()
             }
-        prepareContextPicker(project, editor.contentComponent, JBPopupFactory.getInstance().guessBestPopupLocation(editor), prepare)
+        val origin = if (diffRequest != null) ContextOrigin.IDE_DIFF else ContextOrigin.EDITOR
+        val prepare: () -> ContextPick? =
+            when {
+                diff != null && diffRequest is ContentDiffRequest ->
+                    captureReviewDiffPick(project, diff, diffRequest, e.getData(DiffDataKeys.DIFF_VIEWER))
+                diffRequest is ContentDiffRequest ->
+                    captureStandaloneDiffPick(
+                        project,
+                        e,
+                        editor,
+                        diffRequest,
+                        selectedFile = selectedFile,
+                    ) { file -> captureEditorPick(project, origin, editor, file) }
+                else -> openFile?.let { captureEditorPick(project, origin, editor, it) }
+            } ?: return
+        val guarded: () -> ContextPick? =
+            if (localFiles.isEmpty()) {
+                prepare
+            } else {
+                {
+                    val withheld = ProjectSandbox(project).locationDenials(fresh = true)
+                    if (localFiles.any { withheld(it) != null }) null else prepare()
+                }
+            }
+        prepareContextPicker(project, editor.contentComponent, JBPopupFactory.getInstance().guessBestPopupLocation(editor), guarded)
     }
 }
 

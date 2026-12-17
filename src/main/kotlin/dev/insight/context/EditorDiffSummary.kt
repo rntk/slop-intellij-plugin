@@ -13,6 +13,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.callgraph.DiffService
 import dev.insight.canvas.relativePath
@@ -60,21 +61,44 @@ internal class EditorDiffSummary(
 
 /**
  * Captures text and coordinates directly from the two contents of an IDE diff request.
- * [captureEditor] captures the richer PSI-backed pick, used only when the caret is in the right-side editor of a
- * side-by-side viewer showing a local file; the unified viewer and the left side map lines from the captured text.
+ * [captureEditor] captures the richer PSI-backed pick for the right side of a side-by-side viewer and
+ * handles unsupported diff formats after all local source files pass the sandbox check.
+ * The unified viewer and the left side map lines from the captured text.
  */
 internal fun captureStandaloneDiffPick(
     project: Project,
     event: AnActionEvent,
     editor: Editor,
     request: ContentDiffRequest,
+    sandbox: ProjectSandbox = ProjectSandbox(project),
+    selectedFile: VirtualFile? = null,
     captureEditor: (VirtualFile) -> (() -> ContextPick)?,
-): (() -> ContextPick)? {
-    val contents = request.contents.takeIf { it.size == 2 } ?: return null
+): (() -> ContextPick?)? {
+    val contents = request.contents
+    val sourceFiles = contents.map { it.sourceFiles() }
+    val editorFile = FileDocumentManager.getInstance().getFile(editor.document)
+    val localFiles =
+        (sourceFiles.flatten() + listOfNotNull(selectedFile, editorFile))
+            .filter { it.isInLocalFileSystem }
+            .distinct()
+
+    fun guard(build: () -> ContextPick): () -> ContextPick? =
+        {
+            if (localFiles.isNotEmpty()) {
+                val withheld = sandbox.locationDenials(fresh = true)
+                if (localFiles.any { withheld(it) != null }) null else build()
+            } else {
+                build()
+            }
+        }
+
+    fun fallback() = (selectedFile ?: editorFile)?.let(captureEditor)?.let(::guard)
+
+    if (contents.size != 2) return fallback()
     val (left, right) = contents
-    val before = left.capturedText() ?: return null
-    val after = right.capturedText() ?: return null
-    val file = right.sourceFile() ?: left.sourceFile()
+    val before = left.capturedText() ?: return fallback()
+    val after = right.capturedText() ?: return fallback()
+    val file = sourceFiles[1].firstOrNull() ?: sourceFiles[0].firstOrNull()
     val name = request.getUserData(DiffUserDataKeysEx.FILE_NAME) ?: request.title?.substringAfterLast('/') ?: "Diff"
     val path = file?.path?.let { relativePath(project, it) } ?: name
     val status =
@@ -93,18 +117,14 @@ internal fun captureStandaloneDiffPick(
     val line = coords.line
     val buildEditorPick =
         if (!coords.isUnified && index == 1) {
-            FileDocumentManager
-                .getInstance()
-                .getFile(editor.document)
-                ?.takeIf { it.isLocalSource() }
-                ?.let(captureEditor)
+            editorFile?.takeIf { it.isLocalSource() }?.let(captureEditor)
         } else {
             null
         }
     val side = if (index == 0 || index < 0 && right is EmptyContent) SourceSide.BEFORE else SourceSide.AFTER
     val selection = if (buildEditorPick == null) captureDiffSelection(viewer, request, editor, index) else null
     val offset = editor.caretModel.offset
-    return {
+    return guard {
         val beforeText = before.toString()
         val afterText = after.toString()
         val evidence = EditorDiffSummary(path, absolutePath, beforeText, afterText, status, beforeLabel, afterLabel)
@@ -142,11 +162,13 @@ private fun DiffContent.capturedText(): CharSequence? =
         else -> null
     }
 
-private fun DiffContent.sourceFile(): VirtualFile? =
-    (
-        (this as? FileContent)?.file ?: (this as? DocumentContent)?.let {
-            FileDocumentManager.getInstance().getFile(it.document) ?: it.highlightFile
-        }
-    )?.takeIf { it.isLocalSource() }
+private fun DiffContent.sourceFiles(): List<VirtualFile> {
+    val documentContent = this as? DocumentContent
+    return listOfNotNull(
+        (this as? FileContent)?.file,
+        documentContent?.let { FileDocumentManager.getInstance().getFile(it.document) },
+        documentContent?.highlightFile,
+    ).filter { it.isLocalSource() }
+}
 
 private fun VirtualFile.isLocalSource() = isInLocalFileSystem && !isDirectory

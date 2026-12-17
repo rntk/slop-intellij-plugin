@@ -34,7 +34,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
-import dev.insight.agent.ProjectFiles
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.CallGraphService
@@ -963,7 +963,7 @@ internal class CanvasSessionPanel(
             }
 
             private suspend fun projectFile(path: String): VirtualFile =
-                readAction { ProjectFiles(project).resolve(path) }
+                readAction { ProjectSandbox(project).resolve(path) }
                     .also { if (it.isDirectory) throw ToolInputException("'$path' is a directory; name a file.") }
         }
 

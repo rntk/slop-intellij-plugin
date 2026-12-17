@@ -1,5 +1,6 @@
 package dev.insight.context
 
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.LocalFilePath
 import com.intellij.openapi.vcs.changes.Change
@@ -40,8 +41,27 @@ class IdeSelectionPicksTest : BasePlatformTestCase() {
         assertEquals(3, pick.candidates.size)
     }
 
+    private fun projectDirectory() = project.guessProjectDir()!!.path
+
+    fun testChangesOutsideTheProjectDirectoryOrNamingCredentialsAreLeftOut() {
+        fun change(path: String) =
+            Change(null, SimpleContentRevision("secret-content\n", LocalFilePath(path, false), VcsRevisionNumber.Int(1)))
+        val inside = change("${projectDirectory()}/src/Ok.kt")
+        val withheld =
+            listOf(
+                change("${projectDirectory()}/.env"),
+                change("${projectDirectory()}/keys/id_rsa"),
+                change("${projectDirectory()}/../outside/Other.kt"),
+                change("/nowhere/src/Other.kt"),
+            )
+
+        val files = reviewFilesOfChanges(project, withheld + inside)
+
+        assertEquals(listOf("src/Ok.kt"), files.map { it.path })
+    }
+
     fun testChangesBecomeReviewFilesWithTheirDiff() {
-        val path = LocalFilePath("/nowhere/src/A.kt", false)
+        val path = LocalFilePath("${projectDirectory()}/src/A.kt", false)
         val revision = VcsRevisionNumber.Int(1)
         val modified =
             Change(
@@ -49,7 +69,7 @@ class IdeSelectionPicksTest : BasePlatformTestCase() {
                 SimpleContentRevision("val x = 2\n", path, VcsRevisionNumber.Int(2)),
                 FileStatus.MODIFIED,
             )
-        val added = Change(null, SimpleContentRevision("new\n", LocalFilePath("/nowhere/src/B.kt", false), revision))
+        val added = Change(null, SimpleContentRevision("new\n", LocalFilePath("${projectDirectory()}/src/B.kt", false), revision))
 
         val files = reviewFilesOfChanges(project, listOf(modified, added))
 

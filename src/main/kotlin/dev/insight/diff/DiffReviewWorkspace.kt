@@ -17,6 +17,7 @@ import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolCallEvent
@@ -147,6 +148,8 @@ internal class DiffReviewWorkspace(
     /** Opens a file of the change on a canvas session, with its related changed files. */
     private val openOnCanvas: ((path: String, line: Int?) -> Unit)? = null,
     cache: ReviewDiskCache? = null,
+    /** Gates the files whose declarations the symbol tools read. */
+    private val sandbox: ProjectSandbox = ProjectSandbox(project),
 ) : ReviewWorkspace<ReviewFile, DiffReviewState>(
         project,
         DiffReviewState(cache, project.service<ReviewedMarkStore>()),
@@ -1529,12 +1532,12 @@ internal class DiffReviewWorkspace(
                     paths.forEach(::file)
                 }
                 // Refresh outside the read action; build the symbols inside it, since a restarted read must not reuse parsed PSI.
-                diffSymbols(project, snapshot).refresh(paths)
+                diffSymbols(project, snapshot, sandbox).refresh(paths)
                 return readPsiThen(
                     project,
                     ::current,
                     SYMBOLS_CHANGED,
-                    { diffSymbols(project, snapshot).find(paths, query, offset) },
+                    { diffSymbols(project, snapshot, sandbox).find(paths, query, offset) },
                 ) { it }
             }
 
@@ -1543,12 +1546,12 @@ internal class DiffReviewWorkspace(
                     current()
                     notes.flatMap { it.paths }.forEach(::file)
                 }
-                diffSymbols(project, snapshot).refresh(notes.filter { it.symbol != null }.flatMap { it.paths })
+                diffSymbols(project, snapshot, sandbox).refresh(notes.filter { it.symbol != null }.flatMap { it.paths })
                 return readPsiThen(
                     project,
                     ::current,
                     NOTES_CHANGED.takeIf { notes.any { it.symbol != null } },
-                    { diffSymbols(project, snapshot).resolve(notes) },
+                    { diffSymbols(project, snapshot, sandbox).resolve(notes) },
                 ) { resolved ->
                     val added = live.addNotes(capturedRevision, resolved)
                     renderCanvas()

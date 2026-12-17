@@ -5,14 +5,20 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
-import dev.insight.agent.ProjectFiles
+import com.intellij.openapi.vfs.VirtualFileFilter
+import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.core.ProjectPaths
 import dev.insight.graph.SymbolKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.file.Files
@@ -23,19 +29,28 @@ internal suspend fun directoryCanvasFiles(
     directory: VirtualFile,
 ): List<VirtualFile> {
     val rootPaths = ProjectPaths.rootPathsSuspending(project)
-    return readAction {
-        check(directory.isValid && directory.isDirectory) { "The directory is no longer available." }
-        val projectFiles = ProjectFiles(project, filterModelContext = false)
-        val roots =
-            if (projectFiles.index.isInContent(directory)) {
-                listOf(directory)
-            } else {
-                ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
-            }
-        roots
-            .flatMap { projectFiles.contentFiles(it, null) }
-            .distinct()
-            .sortedBy { ProjectPaths.relativeToRoots(it.path, rootPaths) }
+    val candidates =
+        readAction {
+            check(directory.isValid && directory.isDirectory) { "The directory is no longer available." }
+            val index = ProjectFileIndex.getInstance(project)
+            val roots =
+                if (index.isInContent(directory)) {
+                    listOf(directory)
+                } else {
+                    ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
+                }
+            val withheld = ProjectSandbox(project).locationDenials(fresh = false)
+            roots
+                .flatMap { root -> contentFilesUnder(index, root, withheld) }
+                .distinct()
+                .sortedBy { ProjectPaths.relativeToRoots(it.path, rootPaths) }
+        }
+    return withContext(Dispatchers.IO) {
+        val withheld = ProjectSandbox(project).locationDenials(fresh = true)
+        candidates.filter {
+            currentCoroutineContext().ensureActive()
+            withheld(it) == null
+        }
     }
 }
 
@@ -69,10 +84,33 @@ internal suspend fun buildDirectoryBatch(
     onProgress: (Int, Int) -> Unit,
 ): Pair<List<CanvasCard>, Map<String, CanvasSource>> =
     withContext(Dispatchers.Default) {
-        if (files.isEmpty()) return@withContext emptyList<CanvasCard>() to emptyMap()
-        exploration.addFiles(files)
-        populateDirectoryBatch(project, exploration, existingCards, existingSources, files, onProgress)
+        // Deferred batches hold VirtualFiles from an earlier listing: a file renamed to a withheld name, removed from
+        // content, or a symlink retargeted outside the project since then must not reach the analyzer or a card.
+        val allowed = sandboxedDirectoryFiles(project, files)
+        if (allowed.isEmpty()) return@withContext emptyList<CanvasCard>() to emptyMap()
+        exploration.addFiles(allowed)
+        populateDirectoryBatch(project, exploration, existingCards, existingSources, allowed, onProgress)
     }
+
+/** [files] still available to a directory canvas, with the real path re-resolved on disk. */
+internal suspend fun sandboxedDirectoryFiles(
+    project: Project,
+    files: List<VirtualFile>,
+): List<VirtualFile> {
+    if (files.isEmpty()) return files
+    val candidates =
+        readAction {
+            val index = ProjectFileIndex.getInstance(project)
+            files.filter { it.isValid && !it.isDirectory && index.isInContent(it) && !ProjectDataPaths.isInternal(it) }
+        }
+    return withContext(Dispatchers.IO) {
+        val withheld = ProjectSandbox(project).locationDenials(fresh = true)
+        candidates.filter {
+            currentCoroutineContext().ensureActive()
+            withheld(it) == null
+        }
+    }
+}
 
 private suspend fun populateDirectoryBatch(
     project: Project,
@@ -165,4 +203,21 @@ internal suspend fun directoryAttachment(file: VirtualFile): CanvasAttachmentCon
             CanvasAttachmentContent("", metadata)
         }
     }
+}
+
+/** Content files under a user-chosen [root], without private Insight data or VFS-withheld subtrees. */
+private fun contentFilesUnder(
+    index: ProjectFileIndex,
+    root: VirtualFile,
+    withheld: (VirtualFile) -> String?,
+): List<VirtualFile> {
+    if (withheld(root) != null) return emptyList()
+    val found = mutableListOf<VirtualFile>()
+    val prune = VirtualFileFilter { !it.isDirectory || (!ProjectDataPaths.isInternal(it) && withheld(it) == null) }
+    index.iterateContentUnderDirectory(root, { file ->
+        ProgressManager.checkCanceled()
+        if (!file.isDirectory && !ProjectDataPaths.isInternal(file) && withheld(file) == null) found += file
+        true
+    }, prune)
+    return found
 }

@@ -5,7 +5,7 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.project.Project
 import dev.insight.agent.ChatTool
 import dev.insight.agent.FileTraceContext
-import dev.insight.agent.ProjectFiles
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
@@ -27,7 +27,7 @@ internal fun projectTools(
     project: Project,
     sourcePoints: SourcePoints,
 ): List<ChatTool> {
-    val files = ProjectFiles(project)
+    val files = ProjectSandbox(project)
     return projectContextTools(project) +
         listOf(
             openFileTool(files),
@@ -48,7 +48,7 @@ internal suspend fun showProjectSource(
             "${point.path} has no before-side in this snapshot. Omit side to show current project content.",
         )
     }
-    val files = ProjectFiles(project)
+    val files = ProjectSandbox(project)
     val (file, path) =
         readAction {
             val file = files.resolve(point.path)

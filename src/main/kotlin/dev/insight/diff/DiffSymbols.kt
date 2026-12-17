@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import com.intellij.openapi.project.Project
+import dev.insight.agent.ProjectSandbox
 import dev.insight.review.ReviewSymbols
 import dev.insight.review.SymbolFile
 
@@ -8,6 +9,7 @@ import dev.insight.review.SymbolFile
 internal fun diffSymbols(
     project: Project,
     snapshot: ReviewSnapshot,
+    sandbox: ProjectSandbox = ProjectSandbox(project),
 ): ReviewSymbols =
     ReviewSymbols(
         project,
@@ -21,4 +23,5 @@ internal fun diffSymbols(
         },
         missing = { "$it is not a file included in this diff" },
         findTool = "find_diff_symbols",
+        sandbox = sandbox,
     )

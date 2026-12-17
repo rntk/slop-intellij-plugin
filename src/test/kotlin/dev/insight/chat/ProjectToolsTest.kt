@@ -7,7 +7,10 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.agent.ChatTool
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolInputException
+import dev.insight.agent.projectContextTools
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,9 +20,13 @@ import java.nio.file.Files
 
 @Suppress("ktlint:standard:function-naming")
 class ProjectToolsTest : BasePlatformTestCase() {
+    private fun sandboxTools(root: com.intellij.openapi.vfs.VirtualFile): List<ChatTool> =
+        projectContextTools(ProjectSandbox(project) { root })
+
     private fun call(
         name: String,
         arguments: String,
+        tools: List<ChatTool>? = null,
     ): String {
         // Tools can switch to the EDT; blocking it with runBlocking deadlocks those calls.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
@@ -28,7 +35,7 @@ class ProjectToolsTest : BasePlatformTestCase() {
             scope.launch {
                 result =
                     runCatching {
-                        projectTools(project).single { it.definition.name == name }.call(JsonParser.parseString(arguments).asJsonObject)
+                        (tools ?: projectTools(project)).single { it.definition.name == name }.call(JsonParser.parseString(arguments).asJsonObject)
                     }
             }
         try {
@@ -42,9 +49,10 @@ class ProjectToolsTest : BasePlatformTestCase() {
     private fun invalid(
         name: String,
         arguments: String,
+        tools: List<ChatTool>? = null,
     ): String =
         org.junit.Assert
-            .assertThrows(ToolInputException::class.java) { call(name, arguments) }
+            .assertThrows(ToolInputException::class.java) { call(name, arguments, tools) }
             .message!!
 
     override fun setUp() {
@@ -95,41 +103,113 @@ class ProjectToolsTest : BasePlatformTestCase() {
     fun `test paths outside the project are rejected`() {
         assertTrue(invalid("read_file", """{"path":"app/../../etc/passwd"}""").contains(".."))
         assertTrue(invalid("read_file", """{"path":"missing.kt"}""").contains("No project file"))
+        assertTrue(invalid("read_file", """{"path":"/etc/passwd"}""").contains("outside the project directory"))
+        assertTrue(invalid("read_file", """{"path":"C:\\Windows\\win.ini"}""").contains("outside the project directory"))
+        assertTrue(invalid("read_file", """{"path":"~/.ssh/id_rsa"}""").contains("Home-relative"))
+        assertTrue(invalid("read_file", """{"path":"file:///etc/passwd"}""").contains("URLs"))
+        assertTrue(invalid("read_file", """{"path":"app/Main.kt\u0000.png"}""").contains("control characters"))
+        assertTrue(invalid("list_files", """{"directory":"/"}""").contains("outside the project directory"))
+        assertTrue(invalid("search_text", """{"query":"root","directory":".."}""").contains(".."))
+        assertTrue(invalid("open_file", """{"path":"/etc/hosts"}""").contains("outside the project directory"))
     }
 
     fun `test credential filenames are excluded from project tools`() {
-        val paths = listOf(".env.local", "app/ca.PEM", "app/signing.key", "app/id_rsa_backup", ".env.d/config.txt")
+        val paths =
+            listOf(
+                ".env.local", "app/ca.PEM", "app/signing.key", "app/id_rsa_backup", ".env.d/config.txt", ".ssh/id_ed25519",
+                ".aws/credentials", ".git/config", ".idea/workspace.xml", "app/.npmrc", "app/release.jks", "infra/prod.tfstate",
+            )
         for (path in paths) myFixture.addFileToProject(path, "credential-marker")
         myFixture.addFileToProject("app/config.txt", "credential-marker")
 
         assertEquals("app/Greeter.kt\napp/Main.kt\napp/config.txt\ndocs/notes.md", call("list_files", "{}"))
         assertEquals("app/config.txt:1: credential-marker", call("search_text", """{"query":"credential-marker"}"""))
         for (path in paths) {
-            assertTrue(invalid("read_file", """{"path":"$path"}""").contains("credential filename"))
+            assertTrue(path, invalid("read_file", """{"path":"$path"}""").contains("credentials"))
+            assertTrue(path, invalid("open_file", """{"path":"$path"}""").contains("credentials"))
         }
-        assertTrue(invalid("list_files", """{"directory":".env.d"}""").contains("credential filename"))
+        assertTrue(invalid("list_files", """{"directory":".env.d"}""").contains("credentials"))
+        assertTrue(invalid("search_text", """{"query":"x","directory":".git"}""").contains("credentials"))
     }
 
-    fun `test private data is hidden through file and directory symlinks`() {
-        val directory = Files.createTempDirectory("insight-private-links")
+    fun `test symlinks cannot leave a project directory on disk`() {
+        val base = Files.createTempDirectory("insight-sandbox")
         try {
-            val sessions = Files.createDirectories(directory.resolve(".insight/canvas-sessions"))
-            val session = Files.writeString(sessions.resolve("session.txt"), "private-token")
-            Files.createSymbolicLink(directory.resolve("session-alias.txt"), session)
-            Files.createSymbolicLink(directory.resolve("sessions-alias"), sessions)
-            val root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!
+            val project = Files.createDirectories(base.resolve("project"))
+            val outside = Files.createDirectories(base.resolve("outside"))
+            Files.writeString(outside.resolve("secret.txt"), "outside-secret")
+            Files.createDirectories(project.resolve("app"))
+            Files.writeString(project.resolve("app/A.kt"), "fun a() = inside()\n")
+            Files.createSymbolicLink(project.resolve("leak.txt"), outside.resolve("secret.txt"))
+            Files.createSymbolicLink(project.resolve("leak-dir"), outside)
+            Files.createSymbolicLink(project.resolve("up"), base)
+            Files.createSymbolicLink(project.resolve("alias.kt"), project.resolve("app/A.kt"))
+            val sessions = Files.createDirectories(project.resolve(".insight/canvas-sessions"))
+            Files.writeString(sessions.resolve("session.txt"), "private-token")
+            Files.createSymbolicLink(project.resolve("session-alias.txt"), sessions.resolve("session.txt"))
+            Files.createSymbolicLink(project.resolve("sessions-alias"), sessions)
+            Files.createDirectories(project.resolve("keys"))
+            Files.writeString(project.resolve("keys/id_ed25519"), "private-key")
+            Files.createSymbolicLink(project.resolve("key-alias.txt"), project.resolve("keys/id_ed25519"))
+            val root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(project)!!
             root.refresh(false, true)
             PsiTestUtil.addContentRoot(module, root)
+            val tools = sandboxTools(root)
             try {
-                for (path in listOf("session-alias.txt", "sessions-alias/session.txt")) {
-                    assertTrue(invalid("read_file", """{"path":"$path"}""").contains("private Insight data"))
+                val listed = call("list_files", "{}", tools)
+                assertEquals("alias.kt\napp/A.kt", listed)
+                for (path in listOf("leak.txt", "leak-dir/secret.txt", "up/outside/secret.txt", "${outside}/secret.txt")) {
+                    assertTrue(path, invalid("read_file", """{"path":"$path"}""", tools).contains("outside the project directory"))
                 }
-                assertTrue(invalid("list_files", """{"directory":"sessions-alias"}""").contains("private Insight data"))
-                assertEquals("No matches for 'private-token'.", call("search_text", """{"query":"private-token"}"""))
-                assertFalse(call("list_files", "{}").contains("-alias"))
+                assertTrue(invalid("list_files", """{"directory":"leak-dir"}""", tools).contains("outside the project directory"))
+                for (path in listOf("session-alias.txt", "sessions-alias/session.txt")) {
+                    assertTrue(path, invalid("read_file", """{"path":"$path"}""", tools).contains("private Insight data"))
+                }
+                assertTrue(invalid("read_file", """{"path":"key-alias.txt"}""", tools).contains("credentials"))
+                for (secret in listOf("outside-secret", "private-token", "private-key")) {
+                    assertEquals("No matches for '$secret'.", call("search_text", """{"query":"$secret"}""", tools))
+                }
+                // Symlinks that stay inside the project and absolute paths inside it remain readable.
+                assertEquals("alias.kt (lines 1-1 of 2)\n1| fun a() = inside()", call("read_file", """{"path":"alias.kt","end_line":1}""", tools))
+                assertEquals(
+                    "app/A.kt (lines 1-1 of 2)\n1| fun a() = inside()",
+                    call("read_file", """{"path":"${root.path}/app/A.kt","end_line":1}""", tools),
+                )
             } finally {
                 ModuleRootModificationUtil.updateModel(module) { model ->
                     model.contentEntries.firstOrNull { it.file == root }?.let(model::removeContentEntry)
+                }
+            }
+        } finally {
+            base.toFile().deleteRecursively()
+        }
+    }
+
+    fun `test whole project walks only eligible nested content roots`() {
+        val directory = Files.createTempDirectory("insight-nested-roots")
+        try {
+            val paths = listOf("modules/one", "modules/two", ".ssh/private")
+            for (path in paths) {
+                Files.writeString(Files.createDirectories(directory.resolve(path)).resolve("App.kt"), "fun nested() {}")
+            }
+            Files.writeString(directory.resolve("Unindexed.kt"), "fun nested() {}")
+            Files.writeString(directory.resolve("modules/one/.env"), "nested")
+            val root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!
+            root.refresh(false, true)
+            val roots = paths.map { root.findFileByRelativePath(it)!! }
+            try {
+                roots.forEach { PsiTestUtil.addContentRoot(module, it) }
+                val tools = sandboxTools(root)
+                val expected = "modules/one/App.kt\nmodules/two/App.kt"
+                assertEquals(expected, call("list_files", "{}", tools))
+                assertEquals(expected, call("list_files", """{"directory":"."}""", tools))
+                assertEquals(
+                    "modules/one/App.kt:1: fun nested() {}\nmodules/two/App.kt:1: fun nested() {}",
+                    call("search_text", """{"query":"nested"}""", tools),
+                )
+            } finally {
+                ModuleRootModificationUtil.updateModel(module) { model ->
+                    model.contentEntries.filter { it.file in roots }.forEach(model::removeContentEntry)
                 }
             }
         } finally {
@@ -137,46 +217,25 @@ class ProjectToolsTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test independently rooted modules with the same layout resolve to their own files`() {
-        val directories = listOf("insight-root-a", "insight-root-b").map { Files.createTempDirectory(it) }
-        val roots =
-            directories.mapIndexed { index, directory ->
-                Files.createDirectories(directory.resolve("src"))
-                Files.writeString(directory.resolve("src/App.kt"), "fun app$index() {}\n")
-                LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!.also {
-                    it.refresh(false, true)
-                    PsiTestUtil.addContentRoot(module, it)
-                }
-            }
-        val (a, b) = roots.map { it.path }
+    fun `test content roots outside the project directory are unavailable`() {
+        val directory = Files.createTempDirectory("insight-external-root")
+        Files.createDirectories(directory.resolve("src"))
+        Files.writeString(directory.resolve("src/App.kt"), "fun external() {}\n")
+        val root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)!!
+        root.refresh(false, true)
+        PsiTestUtil.addContentRoot(module, root)
         try {
-            val listed = call("list_files", """{"glob":"App.kt"}""").lines()
-            assertEquals(listOf("$a/src/App.kt", "$b/src/App.kt").sorted(), listed)
-            // An absolute path names its own root's file, never an earlier root's file at the same relative path.
-            assertEquals("$b/src/App.kt (lines 1-1 of 2)\n1| fun app1() {}", call("read_file", """{"path":"$b/src/App.kt","end_line":1}"""))
-            assertEquals("$a/src/App.kt (lines 1-1 of 2)\n1| fun app0() {}", call("read_file", """{"path":"$a/src/App.kt","end_line":1}"""))
-            assertEquals("$b/src/App.kt", call("list_files", """{"directory":"$b/src"}"""))
-            assertEquals("Opened $b/src/App.kt at line 1 in the user's editor.", call("open_file", """{"path":"$b/src/App.kt"}"""))
-            assertEquals(
-                "$b/src/App.kt",
-                com.intellij.openapi.fileEditor.FileEditorManager
-                    .getInstance(project)
-                    .selectedTextEditor!!
-                    .virtualFile.path,
-            )
-            // A relative path in several roots is rejected with round-trippable choices.
-            val ambiguous = invalid("read_file", """{"path":"src/App.kt"}""")
-            assertTrue(ambiguous, "several content roots" in ambiguous && "$a/src/App.kt" in ambiguous && "$b/src/App.kt" in ambiguous)
-            assertTrue(invalid("list_files", """{"directory":"src"}""").contains("several content roots"))
-            // Unless one of them is the project's own file displayed with that path.
-            myFixture.addFileToProject("src/App.kt", "fun project() {}\n")
-            assertEquals("src/App.kt (lines 1-1 of 2)\n1| fun project() {}", call("read_file", """{"path":"src/App.kt","end_line":1}"""))
-            assertTrue(invalid("read_file", """{"path":"$b/src/Missing.kt"}""").contains("No project file"))
+            assertEquals("No matching files.", call("list_files", """{"glob":"App.kt"}"""))
+            assertEquals("No matches for 'external'.", call("search_text", """{"query":"external"}"""))
+            for (tool in listOf("read_file", "open_file")) {
+                assertTrue(invalid(tool, """{"path":"${root.path}/src/App.kt"}""").contains("outside the project directory"))
+            }
+            assertTrue(invalid("list_files", """{"directory":"${root.path}/src"}""").contains("outside the project directory"))
         } finally {
             ModuleRootModificationUtil.updateModel(module) { model ->
-                model.contentEntries.filter { it.file in roots }.forEach(model::removeContentEntry)
+                model.contentEntries.filter { it.file == root }.forEach(model::removeContentEntry)
             }
-            directories.forEach { it.toFile().deleteRecursively() }
+            directory.toFile().deleteRecursively()
         }
     }
 
@@ -201,7 +260,7 @@ class ProjectToolsTest : BasePlatformTestCase() {
     }
 
     fun `test search text prefilters via index while preserving substrings short queries and unsaved edits`() {
-        val files = dev.insight.agent.ProjectFiles(project)
+        val files = dev.insight.agent.ProjectSandbox(project)
         val all =
             com.intellij.openapi.application.ReadAction.compute<List<Pair<com.intellij.openapi.vfs.VirtualFile, String>>, Throwable> {
                 val raw = files.contentFiles(null, null).map { it to files.display(it) }

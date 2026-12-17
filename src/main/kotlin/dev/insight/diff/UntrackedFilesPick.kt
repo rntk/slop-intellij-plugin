@@ -2,7 +2,7 @@ package dev.insight.diff
 
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.LocalFileSystem
+import dev.insight.agent.findPermittedFile
 import dev.insight.context.ContextData
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
@@ -23,10 +23,7 @@ internal fun untrackedFilesPick(
         files
             .distinctBy { it.absolutePath }
             .mapNotNull { file ->
-                LocalFileSystem.getInstance().findFileByPath(file.absolutePath)?.takeIf { it.isValid && !it.isDirectory }?.let {
-                    file to
-                        it
-                }
+                findPermittedFile(project, file.absolutePath)?.takeIf { !it.isDirectory }?.let { file to it }
             }.filter { (_, virtual) -> !virtual.fileType.isBinary }
     if (resolved.isEmpty()) return null
     val data = ContextData().also(enrich)

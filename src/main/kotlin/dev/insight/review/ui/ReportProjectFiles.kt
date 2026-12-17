@@ -17,6 +17,7 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.StatusBar
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.findSourceFile
@@ -119,6 +120,7 @@ private fun collectProjectReportEntries(
     val indexedRels = HashSet<String>()
     val fileIndex = ProjectFileIndex.getInstance(project)
     val ignore = ProjectFileIgnore(project)
+    val withheld = ProjectSandbox(project).locationDenials()
 
     fun relativeToRoots(file: VirtualFile): String? =
         roots.firstNotNullOfOrNull { VfsUtilCore.getRelativePath(file, it) }?.takeIf { it.isNotEmpty() }
@@ -129,6 +131,7 @@ private fun collectProjectReportEntries(
     ): Boolean {
         if (ProjectDataPaths.isInternal(rel)) return true
         if (rel.split('/').any { it in IGNORED_DIR_NAMES }) return true
+        if (withheld(file) != null) return true
         return ignore.isIgnored(file)
     }
 
@@ -181,14 +184,15 @@ internal fun findReportSourceFile(
     absolutePath: String?,
 ): VirtualFile? {
     val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
+    val sandbox = ProjectSandbox(project)
     if (normAbs != null) {
         val roots = readSynchronously { codeScopeRoots(project) }
-        val exact = readSynchronously { findExactSourceFile(roots, normAbs) }
+        val exact = readSynchronously { findExactSourceFile(roots, normAbs)?.takeIf { sandbox.locationDenial(it) == null } }
         if (exact != null) return exact
         // If absolutePath belongs to a known project root and is absent on disk, don't fall back to another root.
         if (isPathUnderRoots(roots, normAbs)) return null
     }
-    return findSourceFile(project, path, absolutePath)
+    return findSourceFile(project, path, absolutePath, sandbox)
 }
 
 /** Non-blocking suspending variant of [findReportSourceFile] for coroutine callers. */
@@ -198,14 +202,15 @@ internal suspend fun findReportSourceFileSuspending(
     absolutePath: String?,
 ): VirtualFile? {
     val normAbs = absolutePath?.let(ReportProjectIndex::normalizeAbsPath)
+    val sandbox = ProjectSandbox(project)
     if (normAbs != null) {
         val roots = readAction { codeScopeRoots(project) }
-        val exact = readAction { findExactSourceFile(roots, normAbs) }
+        val exact = readAction { findExactSourceFile(roots, normAbs)?.takeIf { sandbox.locationDenial(it) == null } }
         if (exact != null) return exact
         // If absolutePath belongs to a known project root and is absent on disk, don't fall back to another root.
         if (isPathUnderRoots(roots, normAbs)) return null
     }
-    return readAction { findSourceFile(project, path, absolutePath) }
+    return readAction { findSourceFile(project, path, absolutePath, sandbox) }
 }
 
 private fun findExactSourceFile(
@@ -580,19 +585,21 @@ private fun findDirectoryVirtualFile(
     project: Project,
     relPath: String,
     absolutePath: String? = null,
-): VirtualFile? =
-    readSynchronously {
+): VirtualFile? {
+    val denial = ProjectSandbox(project).locationDenials(fresh = true)
+    return readSynchronously {
         if (absolutePath != null) {
             codeScopeRoots(project)
                 .firstNotNullOfOrNull { it.fileSystem.findFileByPath(absolutePath) }
-                ?.takeIf { it.isValid && it.isDirectory }
+                ?.takeIf { it.isValid && it.isDirectory && denial(it) == null }
                 ?.let { return@readSynchronously it }
         }
         codeScopeRoots(project)
             .firstNotNullOfOrNull { root ->
                 if (relPath.isEmpty()) root else root.findFileByRelativePath(relPath)
-            }?.takeIf { it.isValid && it.isDirectory }
+            }?.takeIf { it.isValid && it.isDirectory && denial(it) == null }
     }
+}
 
 private fun clampLineRange(
     lines: IntRange?,

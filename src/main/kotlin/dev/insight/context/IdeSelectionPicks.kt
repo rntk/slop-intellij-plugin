@@ -14,6 +14,7 @@ import com.intellij.openapi.vfs.VirtualFileVisitor
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.InsightBundle
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.core.ProjectPaths
 import dev.insight.diff.reviewFilesOfChanges
@@ -51,10 +52,11 @@ internal fun projectDirectoryScope(
 internal fun multiFilePick(
     project: Project,
     selection: List<VirtualFile>,
+    sandbox: ProjectSandbox = ProjectSandbox(project),
 ): ContextPick? {
     val entries = selection.filter { it.isValid }.distinct()
     if (entries.isEmpty()) return null
-    val files = projectTextFiles(project, entries)
+    val files = projectTextFiles(project, entries, sandbox)
     val data = ContextData()
     val linked = files.map { LinkedFile(ProjectPaths.relative(project, it.path), it.path) }
     data.put(ContextKeys.LINKED_FILES, linked)
@@ -76,17 +78,18 @@ internal fun multiFilePick(
                 SourceSide.CURRENT,
                 // The extra file past the limit makes exports note the omission; the preview states it up front.
                 (if (files.size > MAX_EXPORT_FILES) "… more than $MAX_EXPORT_FILES files selected; only the first $MAX_EXPORT_FILES are used.\n\n" else "") +
-                    filesPreview(linked.map { it.path }.zip(files)),
+                    filesPreview(sandbox, linked.map { it.path }.zip(files)),
                 files = linked.map { it.path },
             )
     }
     for (entry in entries.take(MAX_ENTRY_SCOPES)) {
         ProgressManager.checkCanceled()
+        if (sandbox.locationDenial(entry) != null) continue
         scopes +=
             if (entry.isDirectory) {
                 projectDirectoryScope(project, entry)
             } else {
-                val text = textOf(entry) ?: continue
+                val text = textOf(sandbox, entry) ?: continue
                 sourceFileScope(ProjectPaths.relative(project, entry.path), entry.path, text)
             }
     }
@@ -122,20 +125,23 @@ internal fun showChangesPicker(
 }
 
 /**
- * The project text files at or under [entries], skipping ignored, excluded, binary and private Insight files. Stops after
+ * The project text files at or under [entries], skipping ignored, excluded, binary, private Insight and sandbox-withheld files
+ * (outside the project directory, behind symlinks that leave it, credentials). Stops after
  * [MAX_EXPORT_FILES] plus one, so a result longer than the limit tells consumers that files were left out.
  */
 private fun projectTextFiles(
     project: Project,
     entries: List<VirtualFile>,
+    sandbox: ProjectSandbox,
 ): List<VirtualFile> {
     val index = ProjectFileIndex.getInstance(project)
     val types = FileTypeRegistry.getInstance()
     val found = LinkedHashSet<VirtualFile>()
+    val withheld = sandbox.locationDenials()
     for (entry in entries) {
         if (found.size > MAX_EXPORT_FILES) break
         if (!entry.isDirectory) {
-            if (!entry.fileType.isBinary) found += entry
+            if (!entry.fileType.isBinary && withheld(entry) == null) found += entry
             continue
         }
         VfsUtilCore.visitChildrenRecursively(
@@ -144,6 +150,7 @@ private fun projectTextFiles(
                 override fun visitFile(file: VirtualFile): Boolean {
                     ProgressManager.checkCanceled()
                     if (found.size > MAX_EXPORT_FILES) return false
+                    if (withheld(file) != null) return false
                     if (file != entry && (types.isFileIgnored(file) || index.isExcluded(file) || ProjectDataPaths.isInternal(file))) {
                         return false
                     }
@@ -157,7 +164,10 @@ private fun projectTextFiles(
 }
 
 /** A preview of the files' starts, one block per file, read only until the preview is full. */
-private fun filesPreview(files: List<Pair<String, VirtualFile>>): String =
+private fun filesPreview(
+    sandbox: ProjectSandbox,
+    files: List<Pair<String, VirtualFile>>,
+): String =
     buildString {
         for ((path, file) in files) {
             append("--- ").append(path).append(" ---\n")
@@ -165,7 +175,7 @@ private fun filesPreview(files: List<Pair<String, VirtualFile>>): String =
                 append("… (preview truncated)\n")
                 break
             }
-            val text = textOf(file).orEmpty()
+            val text = textOf(sandbox, file).orEmpty()
             if (length + text.length + 2 > MAX_CONTEXT_CHARS) {
                 append(text, 0, (MAX_CONTEXT_CHARS - length).coerceIn(0, text.length))
                 append("\n… (preview truncated)\n")
@@ -175,6 +185,9 @@ private fun filesPreview(files: List<Pair<String, VirtualFile>>): String =
         }
     }
 
-/** [file]'s text, unsaved edits included; null when it is binary or has no document. */
-private fun textOf(file: VirtualFile): String? =
-    if (file.fileType.isBinary) null else FileDocumentManager.getInstance().getDocument(file)?.text
+/** [file]'s text, unsaved edits included; null when it is binary, has no document, or the [sandbox] withholds it. */
+private fun textOf(
+    sandbox: ProjectSandbox,
+    file: VirtualFile,
+): String? =
+    if (file.fileType.isBinary || sandbox.locationDenial(file) != null) null else FileDocumentManager.getInstance().getDocument(file)?.text

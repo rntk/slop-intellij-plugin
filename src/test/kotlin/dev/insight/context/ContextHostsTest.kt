@@ -159,7 +159,7 @@ class ContextHostsTest : BasePlatformTestCase() {
                 "Base commit",
                 "Other commit",
             )
-        val pick = captureStandaloneDiffPick(project, TestActionEvent.createTestEvent(), editor, comparison) { null }!!.invoke()
+        val pick = captureStandaloneDiffPick(project, TestActionEvent.createTestEvent(), editor, comparison) { null }!!.invoke()!!
         val evidence = pick.data[EDITOR_DIFF_SUMMARY]!!
         val captured = evidence.reviewFile()
         assertEquals(before, captured.before)
@@ -241,7 +241,7 @@ class ContextHostsTest : BasePlatformTestCase() {
             assertSame(viewer, event.getData(DiffDataKeys.DIFF_VIEWER))
             val prepare = captureStandaloneDiffPick(project, event, editor, request) { error("Expected captured diff text") }!!
             editor.selectionModel.removeSelection()
-            return prepare()
+            return prepare()!!
         } finally {
             Disposer.dispose(panel)
             settings.diffToolsOrder = originalToolOrder

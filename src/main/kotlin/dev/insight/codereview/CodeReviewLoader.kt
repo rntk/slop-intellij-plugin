@@ -15,6 +15,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.codeScopeRoots
 import dev.insight.core.ProjectFileIgnore
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ private val LOG = logger<CodeReviewLoader>()
  */
 internal class CodeReviewLoader(
     private val project: Project,
+    private val sandbox: ProjectSandbox = ProjectSandbox(project),
 ) {
     suspend fun load(
         scope: CodeScope,
@@ -47,6 +49,7 @@ internal class CodeReviewLoader(
                     ?: throw IllegalArgumentException(
                         "The ${if (scope.entry) "file" else "folder"} ${scope.path.ifEmpty { "Project root" }} no longer exists.",
                     )
+            sandbox.locationDenial(start)?.let { throw IllegalArgumentException("${scope.path.ifEmpty { "Project root" }}: $it") }
             val found = if (scope.entry) dependencies(start, limits, scope.exclusions) else enumerate(start, scope.exclusions)
             val reusable = previous?.takeIf { it.limits.chunk == limits.chunk }?.byPath.orEmpty()
             val files = mutableListOf<CodeFile>()
@@ -110,7 +113,7 @@ internal class CodeReviewLoader(
         exclusions: CodeExclusions,
     ): Found {
         val roots = readAction { codeScopeRoots(project) }
-        val walked = CodeDependencyWalker(project).walk(entry, limits.maxFiles) { exclusions.excludes(relativePath(roots, it)) }
+        val walked = CodeDependencyWalker(project, sandbox).walk(entry, limits.maxFiles) { exclusions.excludes(relativePath(roots, it)) }
         return Found(walked.files.map { relativePath(roots, it) to it }, 0, walked.beyond, walked.excluded)
     }
 
@@ -142,6 +145,8 @@ internal class CodeReviewLoader(
         val index = ProjectFileIndex.getInstance(project)
         val ignore = ProjectFileIgnore(project)
         val roots = readAction { codeScopeRoots(project) }
+        // Files outside the project directory, through symlinks, or naming credentials are pruned like ignored ones.
+        val withheld = sandbox.locationDenials()
 
         fun internal(file: VirtualFile) = ProjectDataPaths.isInternal(relativePath(roots, file))
 
@@ -149,7 +154,8 @@ internal class CodeReviewLoader(
             ignore.isIgnored(file) ||
                 file.isDirectory &&
                 file.name == PROJECT_STORE_FOLDER ||
-                internal(file)
+                internal(file) ||
+                withheld(file) != null
 
         // The index filter sees both a private directory and its descendants. Count the boundary once while still
         // rejecting every file under it.
@@ -166,7 +172,10 @@ internal class CodeReviewLoader(
                 if (index.isInContent(directory)) {
                     listOf(directory)
                 } else {
-                    ProjectRootManager.getInstance(project).contentRoots.filter { VfsUtilCore.isAncestor(directory, it, false) }
+                    ProjectRootManager
+                        .getInstance(project)
+                        .contentRoots
+                        .filter { VfsUtilCore.isAncestor(directory, it, false) && withheld(it) == null }
                 }
             }
         val files = mutableListOf<VirtualFile>()
@@ -243,6 +252,8 @@ internal class CodeReviewLoader(
         previous: CodeFile?,
         limits: CodeLimits,
     ): LoadResult {
+        // Walks check the VFS only; look at the real path on disk right before the text is used, reused or read.
+        if (sandbox.locationDenial(file) != null) return LoadResult.Skipped(SkipReason.UNREADABLE)
         if (file.fileType.isBinary) return LoadResult.Skipped(SkipReason.BINARY)
         // Byte length bounds the characters of UTF-8 text from above; the decoded length is checked again below.
         if (file.length > limits.maxFileChars) return LoadResult.Skipped(SkipReason.TOO_LARGE)
@@ -263,7 +274,7 @@ internal class CodeReviewLoader(
         }
         val raw =
             unsaved ?: try {
-                withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
+                withContext(Dispatchers.IO) { sandbox.loadText(file) } ?: return LoadResult.Skipped(SkipReason.UNREADABLE)
             } catch (e: IOException) {
                 LOG.warn("Could not read ${file.path}", e)
                 return LoadResult.Skipped(SkipReason.UNREADABLE)
@@ -333,11 +344,12 @@ internal fun findCodeScopeFile(
 /**
  * The scope of [file]: a folder, or an entry file whose dependencies are reviewed. Call in a read action. Throws
  * [IllegalArgumentException] with a message for the user when it is not a project folder or a project source file, or is
- * excluded or ignored.
+ * excluded, ignored, or withheld by the sandbox (outside the project directory, behind a symlink that leaves it, or credentials).
  */
 internal fun codeScope(
     project: Project,
     file: VirtualFile,
+    sandbox: ProjectSandbox = ProjectSandbox(project),
 ): CodeScope {
     require(file.isValid) { "${file.presentableUrl} no longer exists." }
     val index = ProjectFileIndex.getInstance(project)
@@ -345,6 +357,8 @@ internal fun codeScope(
     require(path != null) { "${file.presentableUrl} is not in the project." }
     val name = path.ifEmpty { "The project root" }
     require(!ProjectDataPaths.isInternal(path)) { "$name contains private Insight data." }
+    val withheld = sandbox.locationDenial(file)
+    require(withheld == null) { "$name: $withheld" }
     require(!index.isExcluded(file)) { "$name is excluded from the project." }
     if (!file.isDirectory) {
         require(index.isInContent(file)) { "$name is not part of the project's content." }
@@ -370,6 +384,7 @@ internal fun codeScope(
 internal fun codeScope(
     project: Project,
     path: String,
+    sandbox: ProjectSandbox = ProjectSandbox(project),
 ): CodeScope {
     val trimmed = path.trim().replace('\\', '/')
     require("/../" !in "/$trimmed/") { "The path must not contain '..': $path" }
@@ -382,5 +397,5 @@ internal fun codeScope(
             codeScopeRoots(project).firstNotNullOfOrNull { if (clean.isEmpty()) it else it.findFileByRelativePath(clean) }
         }
     require(file != null) { "There is no project folder or file at '${trimmed.ifEmpty { "." }}'." }
-    return codeScope(project, file)
+    return codeScope(project, file, sandbox)
 }

@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
@@ -11,6 +12,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
+import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.review.ReviewNote
@@ -44,6 +46,12 @@ class DiffSymbolsTest : BasePlatformTestCase() {
             super.tearDown()
         }
     }
+
+    // The fixture project directory is not the temp directory that holds the source files.
+    private fun diffSymbols(
+        project: Project,
+        snapshot: ReviewSnapshot,
+    ) = diffSymbols(project, snapshot, ProjectSandbox(project) { addedSourceRoot })
 
     private fun snapshot(): ReviewSnapshot {
         val file =
@@ -272,7 +280,7 @@ class DiffSymbolsTest : BasePlatformTestCase() {
 
     fun testTabAppliesValidatedBatchesAtomicallyAndNormalizesSymbolAliases() {
         val snapshot = snapshot()
-        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {}, sandbox = ProjectSandbox(project) { addedSourceRoot })
         try {
             tab.update(snapshot)
             val context = tab.captureContext()

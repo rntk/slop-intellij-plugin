@@ -12,14 +12,9 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.project.guessProjectDir
-import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.openapi.roots.ProjectRootManager
-import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.GlobalSearchScopesCore
-import dev.insight.core.ProjectFileIgnore
 import dev.insight.core.openInTextEditor
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmTool
@@ -33,133 +28,25 @@ import java.nio.file.PathMatcher
 import java.util.regex.PatternSyntaxException
 
 /** Current project content for extra context, independent of a review's snapshot or selected scope. */
-internal fun projectContextTools(project: Project): List<ChatTool> {
-    val files = ProjectFiles(project)
-    return projectFileTools(files) + SearchTextTool(files)
-}
+internal fun projectContextTools(project: Project): List<ChatTool> = projectContextTools(ProjectSandbox(project))
 
-internal fun projectFileTools(project: Project): List<ChatTool> = projectFileTools(ProjectFiles(project))
+internal fun projectContextTools(files: ProjectSandbox): List<ChatTool> = projectFileTools(files) + SearchTextTool(files)
 
-private fun projectFileTools(files: ProjectFiles): List<ChatTool> = listOf(ListFilesTool(files), ReadFileTool(files))
+internal fun projectFileTools(project: Project): List<ChatTool> = projectFileTools(ProjectSandbox(project))
 
-internal fun openFileTool(files: ProjectFiles): ChatTool = OpenFileTool(files)
+private fun projectFileTools(files: ProjectSandbox): List<ChatTool> = listOf(ListFilesTool(files), ReadFileTool(files))
+
+internal fun openFileTool(files: ProjectSandbox): ChatTool = OpenFileTool(files)
 
 internal val projectContextPrompt =
     """
     The review scope is a starting focus, not a boundary. read_file reads eligible project content files; list_files and
-    search_text locate them. Paths are relative to the project, not the review scope. These tools return current project
+    search_text locate them. Paths are relative to the project directory, not the review scope; files outside it,
+    credentials, and VCS or IDE metadata are unavailable. These tools return current project
     content, including unsaved edits, which may differ from the snapshot; point_to_code shows snapshot source for included
     files and current content for other project files. Keep current project context apart from snapshot evidence, and
     verify claims about the review with snapshot tools.
     """.trimIndent()
-
-internal class ProjectFiles(
-    val project: Project,
-    filterModelContext: Boolean = true,
-) {
-    val index: ProjectFileIndex get() = ProjectFileIndex.getInstance(project)
-    private val ignore = if (filterModelContext) ProjectFileIgnore(project) else null
-
-    private fun roots(): List<VirtualFile> =
-        (listOfNotNull(project.guessProjectDir()) + ProjectRootManager.getInstance(project).contentRoots).distinct()
-
-    /**
-     * Path relative to the project directory, or the absolute path under content roots outside it, so external roots
-     * with the same layout never share a display path. [resolve] accepts both forms.
-     */
-    fun display(file: VirtualFile): String =
-        project.guessProjectDir()?.let { VfsUtilCore.getRelativePath(file, it)?.ifEmpty { "." } } ?: file.path
-
-    /** Resolves a model-supplied path to a project content file or directory. */
-    fun resolve(path: String): VirtualFile {
-        val trimmed = path.trim().replace('\\', '/')
-        if ("/../" in "/$trimmed/") throw ToolInputException("Path must not contain '..': $path")
-        val roots = roots()
-        // An absolute path inside a root names its file directly, under the innermost root containing it.
-        val root = roots.filter { trimmed == it.path || trimmed.startsWith(it.path.trimEnd('/') + "/") }.maxByOrNull { it.path.length }
-        val file =
-            if (root != null) {
-                trimmed.removePrefix(root.path).trim('/').let { if (it.isEmpty()) root else root.findFileByRelativePath(it) }
-            } else {
-                relative(trimmed.trim('/').removePrefix("./").ifEmpty { "." }, roots, path)
-            }
-        if (file == null || !index.isInContent(file)) throw ToolInputException("No project file or directory at '$path'.")
-        exclusion(file)?.let { throw ToolInputException(it) }
-        return file
-    }
-
-    /** A relative path found under one root, or under several where exactly one displays as [path]. */
-    private fun relative(
-        path: String,
-        roots: List<VirtualFile>,
-        input: String,
-    ): VirtualFile? {
-        val inContent =
-            roots
-                .mapNotNull { if (path == ".") it else it.findFileByRelativePath(path) }
-                .distinct()
-                .filter { index.isInContent(it) }
-        if (inContent.size <= 1) return inContent.firstOrNull()
-        // Keep an excluded match only when needed for the error in resolve.
-        val found = inContent.filter { exclusion(it) == null }.ifEmpty { return inContent.firstOrNull() }
-        if (found.size <= 1) return found.first()
-        return found.singleOrNull { display(it) == path }
-            ?: throw ToolInputException("'$input' is in several content roots; use one of: ${found.joinToString(", ") { display(it) }}")
-    }
-
-    /** Content files under [directory] (or the whole project) in path order. */
-    fun contentFiles(
-        directory: VirtualFile?,
-        matcher: PathMatcher?,
-    ): List<VirtualFile> {
-        val found = mutableListOf<VirtualFile>()
-        val visitor = { file: VirtualFile ->
-            ProgressManager.checkCanceled()
-            if (!file.isDirectory &&
-                (matcher == null || matcher.matches(Path.of(file.name))) &&
-                exclusion(file) == null
-            ) {
-                found += file
-            }
-            true
-        }
-        if (directory == null) index.iterateContent(visitor) else index.iterateContentUnderDirectory(directory, visitor)
-        return found.distinct().sortedBy { display(it) }
-    }
-
-    suspend fun text(file: VirtualFile): String? {
-        val (readable, cached) =
-            readAction {
-                val readable = file.isValid && exclusion(file) == null && !file.fileType.isBinary && file.length <= MAX_FILE_BYTES
-                readable to if (readable) FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence else null
-            }
-        if (!readable) return null
-        return cached?.toString() ?: withContext(Dispatchers.IO) { VfsUtilCore.loadText(file) }
-    }
-
-    private fun exclusion(file: VirtualFile): String? {
-        if (ProjectDataPaths.isInternal(file)) return "That path contains private Insight data and is not available as project context."
-        val ignore = ignore ?: return null
-        val target = file.canonicalFile
-        if (ignore.isIgnored(file) || (target != null && target != file && ignore.isIgnored(target))) {
-            return "That path is ignored and is not available as project context."
-        }
-        if (hasCredentialName(file.path) || file.canonicalPath?.takeIf { it != file.path }?.let(::hasCredentialName) == true) {
-            return "That path matches a credential filename pattern and is not available as project context."
-        }
-        return null
-    }
-
-    private fun hasCredentialName(path: String): Boolean =
-        path.split('/').any {
-            val name = it.lowercase()
-            name.startsWith(".env") || name.endsWith(".pem") || name.endsWith(".key") || name.startsWith("id_rsa")
-        }
-
-    companion object {
-        const val MAX_FILE_BYTES = 2L * 1024 * 1024
-    }
-}
 
 private abstract class ProjectTool(
     name: String,
@@ -184,19 +71,19 @@ private abstract class ProjectTool(
         }
 
     protected fun directory(
-        files: ProjectFiles,
+        files: ProjectSandbox,
         path: String?,
     ): VirtualFile? =
-        path?.let {
+        path?.takeUnless { it == "." }?.let {
             files.resolve(it).also { dir -> if (!dir.isDirectory) throw ToolInputException("'$path' is a file, not a directory.") }
         }
 }
 
 private class ListFilesTool(
-    private val files: ProjectFiles,
+    private val files: ProjectSandbox,
 ) : ProjectTool(
         "list_files",
-        "List project source and resource files (build output and excluded folders are skipped). Returns project-relative paths, or absolute paths for content roots outside the project.",
+        "List project source and resource files under the project directory (build output, excluded folders, and credentials are skipped). Returns project-relative paths.",
         JsonSchemas.obj(
             "directory" to JsonSchemas.string(description = "Project-relative directory to list recursively. Omit for the whole project."),
             "glob" to JsonSchemas.string(description = "File-name pattern such as *.kt or *Test.java."),
@@ -221,7 +108,7 @@ private class ListFilesTool(
 }
 
 private class ReadFileTool(
-    private val files: ProjectFiles,
+    private val files: ProjectSandbox,
 ) : ProjectTool(
         "read_file",
         "Read lines of a project text file. Each line is prefixed with its 1-based line number. Includes unsaved editor changes.",
@@ -264,7 +151,7 @@ private class ReadFileTool(
 }
 
 private class SearchTextTool(
-    private val files: ProjectFiles,
+    private val files: ProjectSandbox,
 ) : ProjectTool(
         "search_text",
         "Case-insensitive search across project text files, like grep -i. Returns path:line: text for each matching line.",
@@ -388,7 +275,7 @@ internal class CancellableSearchInput(
  * selects the lines up to end_line when given. The chat keeps focus so the user can keep typing.
  */
 private class OpenFileTool(
-    private val files: ProjectFiles,
+    private val files: ProjectSandbox,
 ) : ProjectTool(
         "open_file",
         "Open a project file in the user's editor at a line, to show the user the code you are talking about. " +

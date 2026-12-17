@@ -6,7 +6,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.codeStyle.NameUtil
-import dev.insight.agent.ProjectFiles
+import dev.insight.agent.ProjectSandbox
+import dev.insight.agent.ToolInputException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -38,10 +39,13 @@ internal class ChatFileSearch(
                         val structure = VirtualFileManager.getInstance().structureModificationCount
                         val roots = ProjectRootModificationTracker.getInstance(project).modificationCount
                         snapshot?.takeIf { it.structure == structure && it.roots == roots }?.paths ?: run {
-                            val files = ProjectFiles(project)
-                            files.contentFiles(null, null).map(files::display).distinct().also {
-                                snapshot = Snapshot(structure, roots, it)
-                            }
+                            val files = ProjectSandbox(project)
+                            // An unavailable project directory (none on disk, or too broad) offers no files.
+                            runCatching { files.contentFiles(null, null) }
+                                .getOrElse { if (it is ToolInputException) emptyList() else throw it }
+                                .map(files::display)
+                                .distinct()
+                                .also { snapshot = Snapshot(structure, roots, it) }
                         }
                     }
                 }

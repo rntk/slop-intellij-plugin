@@ -12,6 +12,7 @@ import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.ContentRevision
 import com.intellij.openapi.vcs.changes.CurrentContentRevision
 import dev.insight.agent.ProjectDataPaths
+import dev.insight.agent.ProjectSandbox
 import dev.insight.callgraph.DiffService
 import dev.insight.core.ProjectPaths
 import dev.insight.core.readSynchronously
@@ -29,25 +30,43 @@ private const val MAX_IDE_CHANGE_TEXT = 1_000_000
 
 /**
  * The review files of IDE [changes] selected in a VCS view, such as the Commit tool window or a commit in the Git log. Reads
- * revision contents, which may run VCS commands: call it on a background thread outside a read action. Directories, plugin data
- * and changes past [MAX_IDE_CHANGES] are skipped.
+ * revision contents, which may run VCS commands: call it on a background thread outside a read action. Directories, plugin data,
+ * files [ProjectSandbox] withholds (outside the project directory, behind symlinks that leave it, credentials) and changes past
+ * [MAX_IDE_CHANGES] are skipped.
  */
 internal fun reviewFilesOfChanges(
     project: Project,
     changes: List<Change>,
+    sandbox: ProjectSandbox = ProjectSandbox(project),
 ): List<ReviewFile> {
     val roots = ProjectPaths.rootPaths(project)
+    val denial = sandbox.pathLocationDenials()
     return changes
         .asSequence()
         .filter { change ->
             val revision = change.afterRevision ?: change.beforeRevision
-            revision != null && !revision.file.isDirectory && !ProjectDataPaths.isInternal(revision.file.path)
+            revision != null && !revision.file.isDirectory && !ProjectDataPaths.isInternal(revision.file.path) &&
+                !withholdsChange(denial, change.beforeRevision, change.afterRevision, change.afterRevision is CurrentContentRevision)
         }.take(MAX_IDE_CHANGES)
         .map { change ->
             ProgressManager.checkCanceled()
             ideChangeFile(project, change, roots)
         }.toList()
 }
+
+/**
+ * Whether a change must stay out of a review: a side outside the project directory or naming credentials, or a working-tree
+ * after-side whose real path leaves the project. Git objects store a symlink as its link text, so only disk reads follow it.
+ * [denial] comes from [ProjectSandbox.pathLocationDenials], so the project directory is resolved once for many changes.
+ */
+internal fun withholdsChange(
+    denial: (path: String, onDisk: Boolean) -> String?,
+    before: ContentRevision?,
+    after: ContentRevision?,
+    workingTree: Boolean,
+): Boolean =
+    before != null && denial(before.file.path, false) != null ||
+        after != null && denial(after.file.path, workingTree) != null
 
 private fun ideChangeFile(
     project: Project,
