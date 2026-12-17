@@ -247,7 +247,8 @@ internal class CodeMoveChart(
         val rows = maxOf(moves.sources.size, destinations.size)
         val names = shortNames(moves.sources.map { it.path } + destinations.map { it.first })
         val leftLabels = moves.sources.map { file -> "${names.getValue(file.path)}  ${percent(file.share(file.moved))} moved" }
-        totalWidth = placeColumns(leftLabels)
+        val rightLabels = destinations.map { (path, lines) -> "${names.getValue(path)}  $lines lines" }
+        totalWidth = placeColumns(leftLabels, rightLabels)
         val left =
             moves.sources.zip(leftLabels).mapIndexed { index, (file, label) ->
                 val share = percent(file.share(file.moved))
@@ -276,7 +277,7 @@ internal class CodeMoveChart(
         val right =
             destinations.mapIndexed { index, (path, lines) ->
                 node(
-                    "${names.getValue(path)}  $lines lines",
+                    rightLabels[index],
                     left = false,
                     y = rowY(index, destinations.size, rows),
                     color = UIUtil.getLabelForeground(),
@@ -338,7 +339,7 @@ internal class CodeMoveChart(
         val sorted = shares.sortedByDescending { it.lines }
         val rows = maxOf(1, sorted.size)
         val originLabel = names.getValue(file.path)
-        totalWidth = placeColumns(listOf(originLabel))
+        totalWidth = placeColumns(listOf(originLabel), sorted.map { "${percent(file.share(it.lines))}  ${it.label}" })
         val origin =
             node(
                 originLabel,
@@ -373,14 +374,18 @@ internal class CodeMoveChart(
         rows: Int,
     ): Int = top + ((rows - count) * row) / 2 + index * row + row / 2
 
-    private fun placeColumns(leftLabels: List<String>): Int {
+    private fun placeColumns(
+        leftLabels: List<String>,
+        rightLabels: List<String>,
+    ): Int {
         val gap = JBUI.scale(8)
         val defaultLeft = (chartWidth * 0.38).roundToInt()
         val defaultRight = (chartWidth * 0.62).roundToInt()
         val maxLeft = leftLabels.maxOfOrNull(metrics::stringWidth) ?: 0
         leftX = maxOf(defaultLeft, maxLeft + gap * 2)
         rightX = leftX + (defaultRight - defaultLeft)
-        return rightX + (chartWidth - defaultRight)
+        val maxRight = rightLabels.maxOfOrNull(metrics::stringWidth) ?: 0
+        return maxOf(rightX + (chartWidth - defaultRight), rightX + maxRight + gap * 2)
     }
 
     private fun node(
@@ -393,21 +398,10 @@ internal class CodeMoveChart(
         source: String? = null,
     ): Node {
         val gap = JBUI.scale(8)
-        val rightAvailable = chartWidth - (chartWidth * 0.62).roundToInt() - gap * 2
-        val text = if (left) label else clip(label, rightAvailable)
+        val text = label
         val width = metrics.stringWidth(text)
         val x = if (left) leftX - gap - width else rightX + gap
         return Node(text, tooltip, selection, color, left, y, Rectangle(x, y - metrics.height / 2, width, metrics.height), source)
-    }
-
-    private fun clip(
-        text: String,
-        width: Int,
-    ): String {
-        if (metrics.stringWidth(text) <= width) return text
-        var end = text.length
-        while (end > 1 && metrics.stringWidth("…" + text.substring(text.length - end)) > width) end--
-        return "…" + text.substring(text.length - end)
     }
 
     private fun stroke(

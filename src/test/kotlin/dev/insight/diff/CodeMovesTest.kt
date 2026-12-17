@@ -341,6 +341,28 @@ class CodeMovesTest {
         assertTrue(fan.preferredSize.width > 300)
     }
 
+    @Test fun testDestinationFileNamesAreNotClippedInEitherMode() {
+        val longName = "VeryLongDestinationOrderValidationService.kt"
+        val longPath = "packages/billing/src/main/kotlin/com/example/$longName"
+        val moves =
+            codeMoves(
+                listOf(
+                    modified("packages/billing/Old.kt", "$keep\n$validate", 3 until 3 + validate.lines().size),
+                    added(longPath, validate),
+                ),
+            )
+        val all = CodeMoveChart(moves, null, 300, {}, {})
+        val right = all.nodes.single { !it.left }
+        assertTrue(right.label.startsWith("$longName  "))
+        assertFalse(right.label.contains("…"))
+        assertTrue(right.bounds.x + right.bounds.width <= all.preferredSize.width)
+
+        val fan = CodeMoveChart(moves, "packages/billing/Old.kt", 300, {}, {})
+        assertTrue(fan.nodes.filterNot { it.left }.any { it.label.endsWith("  $longName") })
+        assertTrue(fan.nodes.filterNot { it.left }.none { it.label.contains("…") })
+        assertTrue(fan.nodes.filterNot { it.left }.all { it.bounds.x + it.bounds.width <= fan.preferredSize.width })
+    }
+
     @Test fun testDuplicateOriginalFileNamesIncludeParentDirectory() {
         val billingService = "packages/billing/OrderService.kt"
         val shippingService = "packages/shipping/OrderService.kt"
