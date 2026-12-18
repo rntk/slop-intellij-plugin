@@ -139,7 +139,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(model.card(selection.id)!!.wholeFile)
         assertEquals(docText, canvas.source(selection.id)?.text)
 
-        val codeCard = runInCanvasBackground { canvas.openOrAttachFile(CANVAS_ROOT, selStart, selEnd, helperFile.virtualFile, CardOpenedBy.LLM) }
+        val codeCard =
+            runInCanvasBackground { canvas.openOrAttachFile(CANVAS_ROOT, selStart, selEnd, helperFile.virtualFile, CardOpenedBy.LLM) }
         assertEquals(CardKind.SYMBOL, codeCard.kind)
         assertTrue(codeCard.wholeFile)
         assertEquals(CardOpenedBy.LLM, codeCard.openedBy)

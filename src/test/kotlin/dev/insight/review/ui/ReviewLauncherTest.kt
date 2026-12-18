@@ -7,7 +7,7 @@ import dev.insight.review.ReviewVocabulary
 import javax.swing.JPanel
 
 class ReviewLauncherTest : BasePlatformTestCase() {
-    fun `test the Start page shows the diff on the left, the code scope on the right, and the tools`() {
+    fun testStartPageShowsDiffOnLeftCodeScopeOnRightAndTools() {
         val launcher = ReviewLauncher.getInstance(project)
         val manager = FileEditorManager.getInstance(project)
         var started = ""

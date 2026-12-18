@@ -108,7 +108,7 @@ class DiffReviewSandboxTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test working tree changes through symlinks and credential files are left out`() {
+    fun testWorkingTreeChangesThroughSymlinksAndCredentialFilesAreLeftOut() {
         val unsafe =
             listOf(
                 "app/leak.txt",
@@ -128,7 +128,7 @@ class DiffReviewSandboxTest : BasePlatformTestCase() {
         assertNoSecrets(snapshot)
     }
 
-    fun `test committed changes to credential files and outside paths are left out`() {
+    fun testCommittedChangesToCredentialFilesAndOutsidePathsAreLeftOut() {
         fun committed(relative: String) = Change(stored("old-$relative\n", path(relative)), stored("new-$relative\n", path(relative)))
         provide(listOf(committed(".env"), committed("keys/id_rsa"), committed("../outside/secret.txt"), committed("app/A.kt")))
 
@@ -138,7 +138,7 @@ class DiffReviewSandboxTest : BasePlatformTestCase() {
         assertNoSecrets(snapshot)
     }
 
-    fun `test a committed symlink stays its link text`() {
+    fun testCommittedSymlinkStaysItsLinkText() {
         // Git objects store a symlink as its target path, so a historical after side holds no outside content.
         provide(listOf(Change(null, stored("../../outside/secret.txt", path("app/link-to-secret.txt")))))
 
@@ -147,7 +147,7 @@ class DiffReviewSandboxTest : BasePlatformTestCase() {
         assertEquals("../../outside/secret.txt", snapshot.files.single().after)
     }
 
-    fun `test untracked symlinks and credential files are neither listed nor read`() {
+    fun testUntrackedSymlinksAndCredentialFilesAreNeitherListedNorRead() {
         val vcs = ProjectLevelVcsManager.getInstance(project)
         previousMappings = vcs.directoryMappings
         vcs.setDirectoryMappings(listOf(VcsDirectoryMapping(disk.root.path, "Git")))

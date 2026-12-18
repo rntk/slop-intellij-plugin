@@ -13,14 +13,6 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.regex.Pattern
 
-internal data class CanvasSearchMatch(
-    val file: VirtualFile,
-    val path: String,
-    val line: Int? = null,
-    val column: Int? = null,
-    val preview: String = "",
-)
-
 internal suspend fun findCanvasSelectionMatches(
     sandbox: ProjectSandbox,
     selection: String,

@@ -32,7 +32,7 @@ class IdeSelectionPicksSandboxTest : BasePlatformTestCase() {
             multiFilePick(project, paths.map { if (it.isEmpty()) disk.root else disk.file(it) }, disk.sandbox(project))
         }
 
-    fun `test a selected folder lists only files the sandbox allows`() {
+    fun testSelectedFolderListsOnlyFilesTheSandboxAllows() {
         val pick = pick("")!!
 
         assertEquals(
@@ -48,11 +48,11 @@ class IdeSelectionPicksSandboxTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test selected links and credential files give no pick`() {
+    fun testSelectedLinksAndCredentialFilesGiveNoPick() {
         assertNull(pick("app/leak.txt", "leak-dir", ".env", "keys/id_rsa", "app/key-alias.txt"))
     }
 
-    fun `test standalone diff rejects a withheld source on either side with the caret in the allowed source`() {
+    fun testStandaloneDiffRejectsWithheldSourceOnEitherSideWithCaretInAllowedSource() {
         val factory = DiffContentFactory.getInstance()
         val allowed = factory.createDocument(project, disk.file("app/A.kt"))!!
         val editorFactory = EditorFactory.getInstance()

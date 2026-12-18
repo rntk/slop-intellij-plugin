@@ -4,13 +4,6 @@ import com.intellij.psi.codeStyle.NameUtil
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class HeatBoardHit(
-    val file: HeatFile,
-    val name: String,
-    val line: Int? = null,
-    val column: Int? = null,
-)
-
 private const val RESULT_LIMIT = 50
 private const val PREVIEW_LENGTH = 56
 private val identifier = Regex("[\\p{L}\\p{N}_$]+")
