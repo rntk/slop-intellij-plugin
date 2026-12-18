@@ -14,6 +14,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
+import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
@@ -105,6 +106,7 @@ internal class CanvasSessionServices(
 /**
  * A canvas session of [source] in an editor tab: its graph [exploration] with FILE symbol [root], and the [session] shown.
  * [diffs] holds unified patches by absolute file path, for files opened from a diff whose new side is the shown source.
+ * Assign a neutral file type so the source extension in the tab title does not activate another editor provider.
  */
 internal class CanvasSessionFile(
     val source: VirtualFile,
@@ -113,7 +115,7 @@ internal class CanvasSessionFile(
     val root: Int?,
     session: CanvasSession,
     val diffs: Map<String, String> = emptyMap(),
-) : LightVirtualFile("Canvas: ${source.name}") {
+) : LightVirtualFile("Canvas: ${source.name}", PlainTextFileType.INSTANCE, "") {
     @Volatile var session: CanvasSession = session
 
     /** Optional 0-based line to reveal on the root card when the session opens or is focused. */

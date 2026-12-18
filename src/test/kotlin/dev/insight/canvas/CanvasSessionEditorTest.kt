@@ -2,6 +2,8 @@ package dev.insight.canvas
 
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileTypes.FileTypeRegistry
+import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.agent.SourceSide
@@ -18,6 +20,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class CanvasSessionEditorTest : FileEditorManagerTestCase() {
+    fun testMarkdownCanvasTabOpensWithOnlyTheCanvasEditor() {
+        val source = myFixture.addFileToProject("guide.md", "# Guide\n").virtualFile
+        val file = runInCanvasBackground { openCanvasSessionFile(project, source, store = null)!! }
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            openCanvasSessionTab(project, file)
+
+            assertEquals("Canvas: guide.md", file.name)
+            assertSame(source, file.source)
+            assertTrue(FileTypeRegistry.getInstance().isFileOfType(file, PlainTextFileType.INSTANCE))
+            assertEquals("Canvas Session", manager.getEditors(file).single().name)
+        } finally {
+            manager.closeFile(file)
+        }
+    }
+
     fun testOpeningSavedSessionsUsesTheSelectedSessionAndReusesTheFileTab() {
         val source = myFixture.configureByText("Flow.java", "class Flow { void entry() {} }").virtualFile
         val first = CanvasSession.new(relativePath(project, source.path))

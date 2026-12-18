@@ -180,7 +180,7 @@ internal fun canvasSummaryMessages(
 /** Writes card summaries with an injected completion port; no IDE or UI dependencies. */
 class CanvasSummarizer(
     private val complete: CompletionFn,
-    private val maxTokens: Int? = 600,
+    private val maxTokens: Int? = 4_800,
     private val tools: List<ChatTool> = emptyList(),
     private val maxContextChars: Int = 64_000,
 ) {

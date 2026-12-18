@@ -2,6 +2,7 @@ package dev.insight.canvas
 
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.ui.zoomed
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Font
@@ -10,6 +11,8 @@ import javax.swing.JLabel
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
+
+private const val CARD_HEADER_BUTTON_SCALE = 1.2
 
 /** One entry of a card's ⋯ menu; [separated] starts a new group. */
 internal data class CanvasCardAction(
@@ -43,6 +46,7 @@ internal fun canvasGlyphButton(
     glyph: String,
     tooltip: String,
     name: String,
+    fontScale: Double = 1.0,
     action: (JComponent) -> Unit,
 ): JLabel =
     host
@@ -52,7 +56,7 @@ internal fun canvasGlyphButton(
                 toolTipText = tooltip
                 foreground = UIUtil.getContextHelpForeground()
             },
-            UIUtil.getLabelFont().deriveFont(Font.BOLD),
+            UIUtil.getLabelFont().deriveFont(Font.BOLD).zoomed(fontScale),
         ).let { label -> label.onLeftClick { action(label) } }
 
 /**
@@ -67,8 +71,11 @@ internal class CanvasCardHeader(
     closeTooltip: String? = null,
     onClose: (() -> Unit)? = null,
 ) : JPanel(BorderLayout(JBUI.scale(6), 0)) {
-    val menuButton = canvasGlyphButton(host, "⋯", "More actions", "canvas-card-menu") { showMenu(it) }
-    val closeButton = onClose?.let { close -> canvasGlyphButton(host, "×", closeTooltip ?: "Close", "canvas-close-card") { close() } }
+    val menuButton = canvasGlyphButton(host, "⋯", "More actions", "canvas-card-menu", CARD_HEADER_BUTTON_SCALE) { showMenu(it) }
+    val closeButton =
+        onClose?.let { close ->
+            canvasGlyphButton(host, "×", closeTooltip ?: "Close", "canvas-close-card", CARD_HEADER_BUTTON_SCALE) { close() }
+        }
 
     init {
         isOpaque = false
