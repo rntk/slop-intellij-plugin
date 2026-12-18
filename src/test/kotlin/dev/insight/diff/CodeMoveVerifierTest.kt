@@ -1,0 +1,196 @@
+package dev.insight.diff
+
+import com.google.gson.JsonObject
+import dev.insight.callgraph.LineChange
+import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionQuestion
+import dev.insight.decisions.DecisionRequest
+import dev.insight.decisions.DecisionResponse
+import dev.insight.decisions.DecisionUsage
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CodeMoveVerifierTest {
+    // A wrapper panel deleted from a card, and an unrelated one written elsewhere, which the textual matcher pairs.
+    private val cardBefore =
+        """
+        |section(
+        |    "Summary",
+        |    JPanel(StackLayout { scaled(2) }).apply {
+        |        isOpaque = false
+        |        add(summaryText)
+        |        add(summaryStatus)
+        |        add(
+        |            JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+        |                isOpaque = false
+        |                add(summaryRetry)
+        |            },
+        |        )
+        |    },
+        |)
+        |
+        """.trimMargin()
+    private val cardAfter =
+        """
+        |section(
+        |    "Summary",
+        |    JPanel(StackLayout { scaled(4) }).apply {
+        |        isOpaque = false
+        |        add(summaryText)
+        |        add(summaryStatus)
+        |    },
+        |).apply {
+        |    addTrailingToHeader(summaryRetry)
+        |}
+        |
+        """.trimMargin()
+    private val matchBefore =
+        """
+        |header.apply {
+        |    add(toolbar, BorderLayout.WEST)
+        |    add(statusLabel, BorderLayout.CENTER)
+        |}
+        |
+        """.trimMargin()
+    private val matchAfter =
+        """
+        |header.apply {
+        |    add(toolbar, BorderLayout.WEST)
+        |    add(
+        |        JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+        |            isOpaque = false
+        |            add(scopeNoticeLabel, BorderLayout.WEST)
+        |            add(statusLabel, BorderLayout.CENTER)
+        |        },
+        |        BorderLayout.CENTER,
+        |    )
+        |}
+        |
+        """.trimMargin()
+
+    private fun file(
+        path: String,
+        before: String,
+        after: String,
+        changes: List<LineChange>,
+    ) = ReviewFile(path, "/$path", null, "modified", reviewPatch(before, after, changes), path, before, after)
+
+    private val card = file("CanvasCardView.kt", cardBefore, cardAfter, listOf(LineChange(2, 3, 2, 3), LineChange(6, 14, 6, 10)))
+    private val match = file("CodeMatchView.kt", matchBefore, matchAfter, listOf(LineChange(2, 3, 2, 10)))
+
+    private fun answering(
+        vararg answers: DecisionAnswer?,
+        requests: MutableList<DecisionRequest> = mutableListOf(),
+    ): suspend (DecisionRequest) -> DecisionResponse =
+        { request ->
+            requests += request
+            DecisionResponse(
+                "jev",
+                request.questions.keys
+                    .zip(answers.toList())
+                    .mapNotNull { (key, answer) -> answer?.let { key to it } }
+                    .toMap(),
+                DecisionUsage(1, 1),
+            )
+        }
+
+    @Test
+    fun `the textual matcher pairs the unrelated wrapper panels`() {
+        val block = codeMoves(listOf(card, match)).blocks.single()
+        assertEquals("CanvasCardView.kt" to "CodeMatchView.kt", block.from to block.to)
+    }
+
+    @Test
+    fun `each block is asked about with its context on both sides`() =
+        runBlocking {
+            val block = codeMoves(listOf(card, match)).blocks.single()
+            val requests = mutableListOf<DecisionRequest>()
+            val verdicts = CodeMoveVerifier(answering(DecisionAnswer.Noul(0.1, 0.9), requests = requests)).verify(card, match, listOf(block)).verdicts
+
+            assertEquals(mapOf(block to MoveVerdict(0.1, 0.9)), verdicts)
+            val request = requests.single()
+            val state = request.state as JsonObject
+            assertEquals("CanvasCardView.kt", state["from"].asString)
+            assertEquals("CodeMatchView.kt", state["to"].asString)
+            val question = request.questions.getValue("block_1") as DecisionQuestion.Noul
+            val instructions = question.instructions as JsonObject
+            val removed = instructions.getAsJsonObject("removed")["code"].asString
+            val added = instructions.getAsJsonObject("added")["code"].asString
+            // The context tells a deleted wrapper from a relocated one: the retry link went to the header, not to the other file.
+            assertTrue(removed, removed.contains("add(summaryRetry)"))
+            assertTrue(removed, removed.contains("> " + "        add("))
+            assertTrue(added, added.contains("scopeNoticeLabel"))
+            assertTrue(added, added.contains("> " + "            isOpaque = false"))
+            assertFalse(added, added.contains("> " + "            add(scopeNoticeLabel"))
+        }
+
+    @Test
+    fun `blocks are asked in batches and unanswered ones have no verdict`() =
+        runBlocking {
+            val blocks = (1..3).map { MovedBlock("CanvasCardView.kt", "CodeMatchView.kt", it..it, it..it, 1) }
+            val requests = mutableListOf<DecisionRequest>()
+            val check =
+                CodeMoveVerifier(answering(DecisionAnswer.Noul(0.9), null, requests = requests), batchSize = 2)
+                    .verify(card, match, blocks)
+
+            assertEquals(listOf(2, 1), requests.map { it.questions.size })
+            assertEquals(listOf(blocks[0], blocks[2]), check.verdicts.keys.toList())
+            assertEquals(
+                "2 of 3 blocks likely moved · 1 unanswered",
+                moveCheckSummary(check),
+            )
+        }
+
+    @Test
+    fun `encoded byte budget splits requests and skips only individually oversized blocks`() =
+        runBlocking {
+            val lines = MutableList(40) { "context" }
+            lines[0] = "界".repeat(45_000)
+            lines[10] = lines[0]
+            lines[20] = "x".repeat(300_000)
+            val source = card.copy(before = lines.joinToString("\n"))
+            val blocks = listOf(1, 11, 21, 31).map { MovedBlock(card.path, match.path, it..it, 1..1, 1) }
+            val requests = mutableListOf<DecisionRequest>()
+            val verifier = CodeMoveVerifier(answering(DecisionAnswer.Noul(0.9), requests = requests))
+            val check = verifier.verify(source, match, blocks)
+
+            assertEquals(listOf(1, 1, 1), requests.map { it.questions.size })
+            assertEquals(listOf(blocks[0], blocks[1], blocks[3]), check.verdicts.keys.toList())
+            assertEquals(listOf(blocks[2]), check.oversized)
+            assertEquals("3 of 4 blocks likely moved · 1 too large", moveCheckSummary(check))
+            assertTrue(moveCheckTooltip(check).contains("21–21 → 1–1: Too large to verify"))
+            requests.clear()
+            assertEquals("Too large to verify", moveCheckSummary(verifier.verify(source, match, listOf(blocks[2]))))
+            assertTrue(requests.isEmpty())
+        }
+
+    @Test
+    fun `tooltip describes each block and includes confidence only when available`() {
+        val first = MovedBlock("a", "b", 1..3, 4..6, 3)
+        val second = MovedBlock("a", "b", 10..11, 20..21, 2)
+        val check = MoveCheck.Done(mapOf(first to MoveVerdict(0.87, 0.95), second to MoveVerdict(0.12, null)), 2)
+        assertEquals(
+            "<html>Decisions API verification" +
+                "<br>3 lines · 1–3 → 4–6: Likely moved · 87%, confidence 95%" +
+                "<br>2 lines · 10–11 → 20–21: Likely not a move · 12%</html>",
+            moveCheckTooltip(check),
+        )
+    }
+
+    @Test
+    fun `summaries name the verdict of one block or count several`() {
+        val block = MovedBlock("a", "b", 1..3, 1..3, 3)
+        assertEquals("Likely moved · 87%", moveCheckSummary(MoveCheck.Done(mapOf(block to MoveVerdict(0.87, null)), 1)))
+        assertEquals("Likely not a move · 12%", moveCheckSummary(MoveCheck.Done(mapOf(block to MoveVerdict(0.12, null)), 1)))
+        assertEquals("No answer", moveCheckSummary(MoveCheck.Done(emptyMap(), 1)))
+    }
+
+    @Test
+    fun `snippets mark the matched lines and stay within the file`() {
+        val snippet = CodeMoveVerifier.moveSnippet("a\nb\nc\nd", 1..2, context = 1)
+        assertEquals("1 | > a\n2 | > b\n3 |   c", snippet)
+    }
+}

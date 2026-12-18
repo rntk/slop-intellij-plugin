@@ -1,6 +1,6 @@
 package dev.insight.diff
 
-/** One contiguous stretch of code removed from [from] and added to [to]; line ranges are one-based and inclusive. */
+/** A group of matched lines removed from [from] and added to [to]; line ranges are one-based and inclusive. */
 internal data class MovedBlock(
     val from: String,
     val to: String,
@@ -8,6 +8,8 @@ internal data class MovedBlock(
     val toLines: IntRange,
     /** Significant lines matched in this block; blank, brace-only and import lines inside the ranges are not counted. */
     val lines: Int,
+    val fromMatches: Set<Int> = fromLines.toSet(),
+    val toMatches: Set<Int> = toLines.toSet(),
 )
 
 /** Code of one source file that reappears in [path]. */
@@ -141,6 +143,8 @@ internal fun codeMoves(
                             removed[group.first().fromStart].line..removed[group.last().fromStart + group.last().length - 1].line,
                             target[group.first().toStart].line..target[group.last().toStart + group.last().length - 1].line,
                             group.sumOf { it.length },
+                            group.flatMap { run -> (0 until run.length).map { removed[run.fromStart + it].line } }.toSet(),
+                            group.flatMap { run -> (0 until run.length).map { target[run.toStart + it].line } }.toSet(),
                         )
                     }
                 val total = file.before?.let { before -> before.lineSequence().count { significant(it) != null } } ?: removed.size

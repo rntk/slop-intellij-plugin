@@ -1,6 +1,8 @@
 package dev.insight.diff
 
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
@@ -16,14 +18,25 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
 import dev.insight.context.installContextKeys
+import dev.insight.decisions.DecisionFn
+import dev.insight.decisions.configuredDecisions
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.WordScope
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.pillToolbarRow
 import dev.insight.ui.labelListCellRenderer
+import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.Dimension
@@ -37,6 +50,8 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.text.JTextComponent
 
+private val LOG = logger<MetricsCanvasCards>()
+
 /** Navigation, removal and in-place refresh supplied by the canvas hosting the metric cards. */
 internal data class MetricsCanvasActions(
     val open: (String) -> Unit,
@@ -47,6 +62,8 @@ internal data class MetricsCanvasActions(
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
     val refresh: (CanvasTabKey) -> Unit,
+    /** The Decisions API that verifies moved code, or null when it is not configured. */
+    val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
 )
 
 /** Word changes, diff overview, constructs, semantic metrics and moved code, including their cached charts and view choices. */
@@ -83,6 +100,12 @@ internal class MetricsCanvasCards(
     private var moveSelection: MoveSelection? = null
     private var moveDetail: Pair<CodeMoves, CodeMoveDetail>? = null
 
+    /** The Decisions API's checks of the moves of [checkedMoves], kept across rebuilds and selections until the moves change. */
+    private val moveChecks = MoveChecks()
+    private var checkedMoves: CodeMoves? = null
+    private val moveScope = lazy { uiCoroutineScope(project) }
+    private val moveJobs = mutableMapOf<MoveSelection, Job>()
+
     fun update(
         files: List<ReviewFile>,
         semantic: SemanticResult?,
@@ -95,6 +118,12 @@ internal class MetricsCanvasCards(
         this.metricTrend = metricTrend
         this.defaultTrendRange = defaultTrendRange
         if (moveDetail?.first !== moves) releaseMoveDetail()
+        if (checkedMoves !== moves) {
+            moveJobs.values.forEach { it.cancel() }
+            moveJobs.clear()
+            moveChecks.clear()
+            checkedMoves = moves
+        }
     }
 
     /**
@@ -630,6 +659,8 @@ internal class MetricsCanvasCards(
             { paths -> openPaths(paths.toSet()) },
             actions.openOnWall,
             diffSession,
+            moveChecks,
+            target?.takeIf { blocks.isNotEmpty() }?.let { { verifyMove(selection, source, it, blocks) } },
         ).also { moveDetail = moves to it }
     }
 
@@ -638,7 +669,55 @@ internal class MetricsCanvasCards(
         moveDetail = null
     }
 
-    fun dispose() = releaseMoveDetail()
+    /**
+     * Asks the Decisions API whether the blocks of [selection] are really moved code. The answer lands in [moveChecks] even when
+     * another move is shown by then, and is dropped when the moves change first.
+     */
+    private fun verifyMove(
+        selection: MoveSelection,
+        source: ReviewFile,
+        target: ReviewFile,
+        blocks: List<MovedBlock>,
+    ) {
+        if (moveJobs[selection]?.isActive == true) return
+        moveChecks[selection] = MoveCheck.Checking
+        lateinit var job: Job
+
+        fun current() = moveJobs[selection] === job
+
+        fun finish(check: MoveCheck?) {
+            if (!current()) return
+            moveJobs.remove(selection)
+            moveChecks[selection] = check
+        }
+        job =
+            moveScope.value.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val decide = actions.decisions()
+                    val check =
+                        if (decide == null) {
+                            MoveCheck.Failed("The Decisions API is not configured. Set it up in Insight Chat settings.")
+                        } else {
+                            withContext(Dispatchers.Default) { CodeMoveVerifier(decide).verify(source, target, blocks) }
+                        }
+                    withContext(Dispatchers.EDT) { finish(check) }
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.EDT) { finish(null) }
+                    throw e
+                } catch (e: Exception) {
+                    LOG.warn("Verifying a code move failed", e)
+                    withContext(Dispatchers.EDT) { finish(MoveCheck.Failed(e.message ?: e.javaClass.simpleName)) }
+                }
+            }
+        moveJobs[selection] = job
+        job.start()
+    }
+
+    fun dispose() {
+        releaseMoveDetail()
+        moveJobs.clear()
+        if (moveScope.isInitialized()) moveScope.value.cancel()
+    }
 
     fun chooseMoveFocus(path: String?) {
         if (path == moveFocus) return

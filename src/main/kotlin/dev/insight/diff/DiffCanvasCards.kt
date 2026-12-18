@@ -14,6 +14,8 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
+import dev.insight.decisions.DecisionFn
+import dev.insight.decisions.configuredDecisions
 import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.ui.WalkthroughActions
@@ -48,6 +50,8 @@ internal data class MetricCardActions(
     val chooseWordScope: (WordScope) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
+    /** The Decisions API that verifies moved code. */
+    val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
 )
 
 /** Deep Topics refresh and completion callbacks supplied by the diff review hosting the canvas. */
@@ -269,6 +273,7 @@ internal class DiffCanvasCards(
                 loadMetricTrend = metricActions.loadMetricTrend,
                 openTrendCommit = metricActions.openTrendCommit,
                 refresh = { refresh(it) },
+                decisions = metricActions.decisions,
             ),
             project,
             diffSession,

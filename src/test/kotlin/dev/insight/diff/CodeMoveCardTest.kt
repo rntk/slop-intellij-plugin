@@ -2,15 +2,20 @@ package dev.insight.diff
 
 import com.intellij.diff.util.Side
 import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.ActionLink
 import dev.insight.callgraph.LineChange
+import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionResponse
+import dev.insight.decisions.DecisionUsage
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
 import java.awt.Container
 import java.awt.event.MouseEvent
 import javax.swing.JComboBox
+import javax.swing.JLabel
 
 class CodeMoveCardTest : BasePlatformTestCase() {
     private val code = "fun validate(order: Order): Boolean {\n    val total = order.items.sumOf { it.price }\n    return total >= 0\n}\n"
@@ -142,6 +147,57 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             Disposer.dispose(canvas)
         }
     }
+
+    fun testVerifyAsksTheDecisionsApiAndKeepsTheVerdictAcrossSelections() {
+        val files = files()
+        var requests = 0
+        val cards =
+            DiffCanvasCards(
+                {},
+                project,
+                metricActions =
+                    MetricCardActions(
+                        decisions = {
+                            { request ->
+                                requests++
+                                DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.1, 0.8) }, DecisionUsage(1, 1))
+                            }
+                        },
+                    ),
+            )
+        val canvas = NoteCanvas({}, {}, extension = cards)
+        try {
+            val moves = codeMoves(files)
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = moves))
+            val verify = descendants(canvas).single { it.name == "move-verify" } as ActionLink
+            assertEquals("Verify move", verify.text)
+            assertFalse("No verdict before asking", descendants(canvas).single { it.name == "move-verdict" }.isVisible)
+
+            verify.doClick()
+            PlatformTestUtil.waitWithEventsDispatching("The move is not verified", { verdict(canvas).text.startsWith("Likely") }, 10)
+            assertEquals("Likely not a move · 10%", verdict(canvas).text)
+            assertEquals("Check again", (descendants(canvas).single { it.name == "move-verify" } as ActionLink).text)
+
+            // Another move has its own Verify action; coming back shows the kept verdict without asking again.
+            val chart = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
+            val other = chart.links.single { it.selection.target == "Format.kt" }
+            val first = chart.selected!!
+            chart.dispatchEvent(
+                MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, chart.preferredSize.width / 2, (other.from.y + other.to.y) / 2, 1, false, MouseEvent.BUTTON1),
+            )
+            assertFalse(verdict(canvas).isVisible)
+            val back = chart.links.single { it.selection == first }
+            chart.dispatchEvent(
+                MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, chart.preferredSize.width / 2, (back.from.y + back.to.y) / 2, 1, false, MouseEvent.BUTTON1),
+            )
+            assertEquals("Likely not a move · 10%", verdict(canvas).text)
+            assertEquals(1, requests)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    private fun verdict(canvas: Container) = descendants(canvas).single { it.name == "move-verdict" } as JLabel
 
     fun testVisibilityIsClearedWithTheOtherViews() {
         val state = DiffReviewState()
