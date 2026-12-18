@@ -99,7 +99,7 @@ internal class NoteCanvas(
 
     private val pages = mutableMapOf<CanvasTabKey, JScrollPane>()
     private val cards = mutableMapOf<CanvasTabKey, JPanel>()
-    private val stickyTargets = mutableMapOf<CanvasTabKey, JComponent>()
+    private val stickyTargets = mutableMapOf<CanvasTabKey, HierarchyColumnsPanel>()
     private val dirtyCards = mutableSetOf<CanvasTabKey>()
     private val pendingBodyScrolls = mutableMapOf<CanvasTabKey, Point>()
     internal var isPageVisible: (CanvasTabKey) -> Boolean = { key ->
@@ -365,6 +365,9 @@ internal class NoteCanvas(
     }
 
     fun showNotes(state: CanvasState) {
+        val hierarchyFocus = stickyTargets.entries.firstNotNullOfOrNull { (key, panel) ->
+            panel.captureCardFocus()?.let { key to it }
+        }
         if (state.topics == null) summarySession.stopTopics(CanvasTabKey.Topics)
         if (state.grouping == null) summarySession.stopTopics(CanvasTabKey.Grouping)
         val sameFile = state.fileView?.file?.path == fileView?.file?.path
@@ -487,6 +490,7 @@ internal class NoteCanvas(
         highlight(highlighted)
         revalidate()
         repaint()
+        hierarchyFocus?.let { (key, focus) -> restoreHierarchyFocus(key, focus) }
     }
 
     fun highlight(paths: Set<String>) {
@@ -686,7 +690,14 @@ internal class NoteCanvas(
         val innerTop = SwingUtilities.convertPoint(inner.viewport, 0, 0, panel).y
         val outerTop = SwingUtilities.convertPoint(page.viewport, 0, 0, panel).y
         val top = maxOf(innerTop, outerTop)
-        (panel as? HierarchyColumnsPanel)?.updateStickyHeaders(top)
+        panel.updateStickyHeaders(top)
+    }
+
+    private fun restoreHierarchyFocus(
+        key: CanvasTabKey,
+        focus: HierarchyColumnsPanel.CardFocus,
+    ) {
+        stickyTargets[key]?.takeIf { it.isShowing }?.restoreCardFocus(focus)
     }
 
     private fun installReportViewerNavigation(
@@ -704,6 +715,7 @@ internal class NoteCanvas(
     ) {
         val old = cards[key] ?: return
         val container = old.parent ?: return
+        val hierarchyFocus = stickyTargets.remove(key)?.captureCardFocus()
         val horizontal = bodyScroll(old)?.horizontalScrollBar?.value
         container.remove(old)
         container.add(card, BorderLayout.CENTER)
@@ -723,6 +735,7 @@ internal class NoteCanvas(
                 }
             }
         }
+        if (hierarchyFocus != null) restoreHierarchyFocus(key, hierarchyFocus)
     }
 
     private fun topicsKeys(content: TopicsCard?): Set<CanvasTabKey> =

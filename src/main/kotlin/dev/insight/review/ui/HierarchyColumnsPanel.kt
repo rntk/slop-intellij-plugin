@@ -24,9 +24,12 @@ import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Font
+import java.awt.Graphics
+import java.awt.KeyboardFocusManager
 import java.awt.Rectangle
 import java.awt.event.ActionEvent
-import java.awt.event.KeyEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.accessibility.AccessibleContext
@@ -39,6 +42,7 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JTextArea
+import javax.swing.JViewport
 import javax.swing.KeyStroke
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
@@ -71,6 +75,7 @@ internal abstract class HierarchyColumnsPanel(
     }
 
     private val stickyHeaders = StickyCardHeaders()
+    private val columns = mutableMapOf<Int, MutableList<HierarchyCard>>()
 
     fun updateStickyHeaders(top: Int) = stickyHeaders.update(top)
 
@@ -225,8 +230,7 @@ internal abstract class HierarchyColumnsPanel(
         summarize: ActionLink? = null,
         select: (() -> Unit)? = null,
     ): JComponent =
-        JPanel(stickyHeaders.layout()).apply {
-            this.name = name
+        HierarchyCard(name, column, toggle as? FoldGutter).apply {
             isOpaque = true
             background = matchBackground(mark) ?: tint(family, column)
             border = cardBorder(family, active, mark)
@@ -252,7 +256,7 @@ internal abstract class HierarchyColumnsPanel(
                                     inner - if (icon != null) icon.iconWidth + scaled(4) else 0,
                                     (if (placeholder) italic(JBFont.label()) else font(JBFont.label().asBold())).forReviewName(),
                                     if (placeholder) help else null,
-                                )
+                                ).apply { isFocusable = false }
                             add(
                                 if (icon == null) {
                                     heading
@@ -295,46 +299,103 @@ internal abstract class HierarchyColumnsPanel(
                     )
                 }
             add(headingRow, BorderLayout.NORTH)
-            stickyHeaders.add(this, headingRow)
+            installHeading(headingRow, title, active, tooltip)
             // The fold control is named after the card it folds, since its own tip is the same on every card.
             toggle?.accessibleContext?.let { context -> context.accessibleName = "${context.accessibleName ?: toggle.toolTipText}: $title" }
-            if (select == null) return@apply
-            // The card itself is a Tab stop that Enter or Space selects, as a click does; children cover most of it, so each forwards clicks.
-            onLeftClick { select() }
-            installCardNavigation(this)
-            accessibleContext?.let { context ->
-                context.accessibleName = title
-                context.accessibleDescription = (if (active) "Selected. " else "") + tooltip
-            }
-            val listener =
-                object : MouseAdapter() {
-                    override fun mouseClicked(e: MouseEvent) {
-                        if (SwingUtilities.isLeftMouseButton(e)) select()
-                    }
-                }
-
-            fun attach(component: Component) {
-                if (component is ActionLink ||
-                    component is javax.swing.AbstractButton ||
-                    component.name?.startsWith("toggle:") == true
-                ) {
-                    return
-                }
-                component.addMouseListener(listener)
-                (component as? JComponent)?.toolTipText = tooltip
-                if (component is Container) component.components.forEach(::attach)
-            }
-            components.forEach(::attach)
+            if (select != null) bind("SPACE", "hierarchy-select", select)
+            installCardClick(this, select, tooltip)
         }
 
-    private fun installCardNavigation(card: JComponent) {
+    private fun installCardClick(
+        card: HierarchyCard,
+        select: (() -> Unit)?,
+        tooltip: String? = null,
+    ) {
+        if (select != null) card.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        val listener =
+            object : MouseAdapter() {
+                override fun mousePressed(e: MouseEvent) {
+                    if (SwingUtilities.isLeftMouseButton(e)) card.requestFocusInWindow()
+                }
+
+                override fun mouseClicked(e: MouseEvent) {
+                    if (SwingUtilities.isLeftMouseButton(e)) select?.invoke()
+                }
+            }
+
+        fun attach(component: Component) {
+            if (component is javax.swing.AbstractButton || component is FoldGutter || component is InplaceButton) return
+            component.addMouseListener(listener)
+            if (tooltip != null && component is JComponent) component.toolTipText = tooltip
+            if (component is Container) component.components.forEach(::attach)
+        }
+        attach(card)
+    }
+
+    /** Cards in a column are placed top to bottom; a branch spans the rows occupied by its children. */
+    private inner class HierarchyCard(
+        val identity: String,
+        private val column: Int,
+        val fold: FoldGutter? = null,
+        open: (() -> Unit)? = null,
+    ) : JPanel(stickyHeaders.layout()) {
+        private lateinit var heading: JComponent
+
+        init {
+            name = identity
+            isFocusable = true
+            columns.getOrPut(column) { mutableListOf() }.add(this)
+            val focus =
+                object : FocusAdapter() {
+                    override fun focusGained(e: FocusEvent) {
+                        revealHeading()
+                        repaint()
+                    }
+
+                    override fun focusLost(e: FocusEvent) = repaint()
+                }
+            addFocusListener(focus)
+            fold?.addFocusListener(focus)
+            for (prefix in listOf("", "KP_")) {
+                bind("${prefix}UP", "hierarchy-up") { moveVertical(-1) }
+                bind("${prefix}DOWN", "hierarchy-down") { moveVertical(1) }
+                bind("${prefix}LEFT", "hierarchy-left") {
+                    if (fold?.collapsed == false) fold.toggle?.invoke() else parentCard()?.requestFocusInWindow()
+                }
+                bind("${prefix}RIGHT", "hierarchy-right") {
+                    if (fold?.collapsed == true) {
+                        fold.toggle?.invoke()
+                    } else {
+                        columns[column + 1]?.firstOrNull { it.y in y until (y + height) }?.requestFocusInWindow()
+                    }
+                }
+            }
+            bind("HOME", "hierarchy-home") { columns[column]?.firstOrNull()?.requestFocusInWindow() }
+            bind("END", "hierarchy-end") { columns[column]?.lastOrNull()?.requestFocusInWindow() }
+            val activate = fold?.toggle ?: open
+            if (activate != null) {
+                bind("ENTER", "hierarchy-activate", activate)
+                bind("SPACE", "hierarchy-activate", activate)
+            }
+            for (key in listOf("shift F10", "CONTEXT_MENU")) {
+                bind(key, "hierarchy-menu") { componentPopupMenu?.show(this, heading.x, heading.y + heading.height) }
+            }
+        }
+
+        private fun moveVertical(delta: Int) {
+            val cards = columns.getValue(column)
+            cards.getOrNull(cards.indexOf(this) + delta)?.requestFocusInWindow()
+        }
+
+        fun parentCard() = columns[column - 1]?.firstOrNull { y in it.y until (it.y + it.height) }
+
         fun bind(
-            key: Int,
+            key: String,
             id: String,
             action: () -> Unit,
         ) {
-            card.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
-            card.actionMap.put(
+            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key), id)
+            actionMap.put(
                 id,
                 object : AbstractAction() {
                     override fun actionPerformed(e: ActionEvent) = action()
@@ -342,52 +403,66 @@ internal abstract class HierarchyColumnsPanel(
             )
         }
 
-        fun columnCards(): List<JComponent> =
-            (card.parent as? Container)
-                ?.components
-                ?.filterIsInstance<JComponent>()
-                ?.filter { it.isFocusable }
-                .orEmpty()
-
-        fun focusCard(target: JComponent?) {
-            target ?: return
-            target.requestFocusInWindow()
-            target.scrollRectToVisible(Rectangle(0, 0, target.width.coerceAtLeast(1), target.height.coerceAtLeast(1)))
-        }
-
-        fun stepColumn(delta: Int) {
-            val column = card.parent ?: return
-            val columns = (column.parent as? Container)?.components?.toList().orEmpty()
-            val colIdx = columns.indexOf(column)
-            if (colIdx < 0) return
-            var nextCol = colIdx + delta
-            while (nextCol in columns.indices) {
-                val target =
-                    (columns[nextCol] as? Container)
-                        ?.components
-                        ?.filterIsInstance<JComponent>()
-                        ?.firstOrNull { it.isFocusable }
-                if (target != null) {
-                    focusCard(target)
-                    return
-                }
-                nextCol += delta
+        fun installHeading(
+            heading: JComponent,
+            title: String,
+            selected: Boolean,
+            tooltip: String,
+        ) {
+            this.heading = heading
+            stickyHeaders.add(this, heading)
+            accessibleContext?.let {
+                it.accessibleName = title
+                it.accessibleDescription = (if (selected) "Selected. " else "") + tooltip
             }
         }
-        bind(KeyEvent.VK_UP, "hierarchy-card-up") {
-            val cards = columnCards()
-            val idx = cards.indexOf(card)
-            if (idx > 0) focusCard(cards[idx - 1])
+
+        private fun revealHeading() {
+            var part: JComponent = this
+            var area = Rectangle(0, heading.y, width, heading.height.takeIf { it > 0 } ?: heading.preferredSize.height)
+            // The editor page can scroll independently of the hierarchy's own viewport.
+            while (!area.isEmpty) {
+                part.scrollRectToVisible(area)
+                val viewport = SwingUtilities.getAncestorOfClass(JViewport::class.java, part) as? JViewport ?: break
+                val visible = SwingUtilities.convertRectangle(part, area, viewport).intersection(Rectangle(viewport.size))
+                part = viewport.parent as? JComponent ?: break
+                area = SwingUtilities.convertRectangle(viewport, visible, part)
+            }
         }
-        bind(KeyEvent.VK_DOWN, "hierarchy-card-down") {
-            val cards = columnCards()
-            val idx = cards.indexOf(card)
-            if (idx >= 0 && idx + 1 < cards.size) focusCard(cards[idx + 1])
+
+        override fun paintChildren(g: Graphics) {
+            super.paintChildren(g)
+            if (!isFocusOwner) return
+            val frame = g.create()
+            val inset = scaled(2)
+            val top = (heading.y - inset).coerceAtLeast(inset)
+            val bottom = minOf(height - inset, heading.y + heading.height + inset)
+            frame.color = JBUI.CurrentTheme.Focus.focusColor()
+            for (line in 0 until inset) {
+                frame.drawRect(inset + line, top + line, width - 2 * (inset + line) - 1, bottom - top - 2 * line)
+            }
+            frame.dispose()
         }
-        bind(KeyEvent.VK_HOME, "hierarchy-card-home") { focusCard(columnCards().firstOrNull()) }
-        bind(KeyEvent.VK_END, "hierarchy-card-end") { focusCard(columnCards().lastOrNull()) }
-        bind(KeyEvent.VK_LEFT, "hierarchy-card-left") { stepColumn(-1) }
-        bind(KeyEvent.VK_RIGHT, "hierarchy-card-right") { stepColumn(1) }
+    }
+
+    internal data class CardFocus(val path: List<String>, val onFoldControl: Boolean)
+
+    fun captureCardFocus(): CardFocus? {
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+        val card =
+            when (owner) {
+                is HierarchyCard -> owner
+                is FoldGutter -> SwingUtilities.getAncestorOfClass(HierarchyCard::class.java, owner) as? HierarchyCard
+                else -> null
+            }?.takeIf { it.parent === this } ?: return null
+        return CardFocus(generateSequence(card) { it.parentCard() }.map { it.identity }.toList(), owner === card.fold)
+    }
+
+    fun restoreCardFocus(focus: CardFocus) {
+        val cards = columns.values.flatten()
+        val card = focus.path.firstNotNullOfOrNull { key -> cards.firstOrNull { it.identity == key } } ?: cards.firstOrNull() ?: return
+        val target = if (focus.onFoldControl && card.identity == focus.path.first()) card.fold ?: card else card
+        target.requestFocusInWindow()
     }
 
     /** Folding hides a node's children to the right, so the arrows point along the hierarchy as in the article view. */
@@ -398,7 +473,7 @@ internal abstract class HierarchyColumnsPanel(
         foldTip: String,
         toggle: () -> Unit,
     ): JComponent =
-        gutter(if (collapsed) "›" else "‹", collapsed).apply {
+        gutter(if (collapsed) "›" else "‹", collapsed, toggle).apply {
             this.name = name
             toolTipText = if (collapsed) showTip else foldTip
             // Reachable with Tab; Enter or Space folds or unfolds as a click does.
@@ -410,8 +485,9 @@ internal abstract class HierarchyColumnsPanel(
     private fun gutter(
         text: String?,
         collapsed: Boolean? = null,
+        toggle: (() -> Unit)? = null,
     ): JLabel =
-        FoldGutter(text, collapsed).apply {
+        FoldGutter(text, collapsed, toggle).apply {
             font = font(JBFont.label().biggerOn(4f).asBold())
             foreground = help
             horizontalAlignment = SwingConstants.CENTER
@@ -444,8 +520,7 @@ internal abstract class HierarchyColumnsPanel(
         review: JComponent? = null,
         summarize: ActionLink? = null,
     ): JComponent =
-        JPanel(stickyHeaders.layout()).apply {
-            this.name = name
+        HierarchyCard(name, column, open = open).apply {
             isOpaque = true
             background = matchBackground(mark) ?: tint(family, column)
             border = cardBorder(family, active, mark)
@@ -519,22 +594,9 @@ internal abstract class HierarchyColumnsPanel(
                 )
             }
             add(headingRow, BorderLayout.NORTH)
-            stickyHeaders.add(this, headingRow)
-            if (select == null) return@apply
-            // A Tab stop that Enter or Space selects, as a click on the card does.
-            onLeftClick { select() }
-            installCardNavigation(this)
-            accessibleContext?.let { context ->
-                context.accessibleName = title
-                context.accessibleDescription = (if (active) "Selected. " else "") + tooltip
-            }
-            val listener =
-                object : MouseAdapter() {
-                    override fun mouseClicked(e: MouseEvent) {
-                        if (SwingUtilities.isLeftMouseButton(e)) select()
-                    }
-                }
-            listOf(center, detailsLabel).forEach { it.addMouseListener(listener) }
+            installHeading(headingRow, title, active, tooltip)
+            if (select != null) bind("SPACE", "hierarchy-select", select)
+            installCardClick(this, select)
         }
 
     /** A light wash of the family's hue that fades with depth, so a subsystem reads as one family. */
@@ -655,7 +717,8 @@ internal abstract class HierarchyColumnsPanel(
  */
 private class FoldGutter(
     text: String?,
-    private val collapsed: Boolean?,
+    val collapsed: Boolean?,
+    val toggle: (() -> Unit)?,
 ) : JLabel(text) {
     override fun getAccessibleContext(): AccessibleContext {
         if (accessibleContext == null) {

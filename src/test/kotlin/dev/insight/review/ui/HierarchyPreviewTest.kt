@@ -12,9 +12,12 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.buildSummaryTree
 import java.awt.Component
 import java.awt.Container
+import java.awt.event.ActionEvent
 import java.awt.event.MouseEvent
 import javax.swing.JCheckBox
+import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.KeyStroke
 
 class HierarchyPreviewTest : BasePlatformTestCase() {
     private val files get() =
@@ -136,6 +139,66 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         state.selectLevel(0, state.fullOutline(card))
         val chart = ChangeTopicHierarchyPanel(card, state, 1000, 1.0, ChangeTopicActions({}, {}))
         exercise(chart, "topic:0:product", "summary:0:product", "topic:0:docs", listOf("docs/readme.md"))
+    }
+
+    fun testHierarchyKeysFoldBranchesAndOpenFiles() {
+        val files = files
+        val path = files.first().path
+        val tree = buildSummaryTree(files)
+        val summaries = ReviewSummaries(tree)
+        val summaryCard = SummariesCard(summaries, false, true)
+        val summaryState = ChangeSummariesViewState().apply {
+            update(tree)
+            toggle("root")
+        }
+        var opened: String? = null
+
+        fun summaryPanel() =
+            ChangeSummaryHierarchyPanel(
+                summaryCard,
+                summaryState,
+                1000,
+                1.0,
+                ChangeSummaryActions(summaryState::toggle, {}, {}, null, openNode = { opened = it.path }),
+            )
+
+        press(summaryPanel().anchors.getValue("root"), "RIGHT")
+        press(summaryPanel().anchors.getValue("file:$path"), "ENTER")
+        assertEquals(path, opened)
+        press(summaryPanel().anchors.getValue("root"), "LEFT")
+        assertEquals(setOf("root"), summaryPanel().anchors.keys)
+        press(summaryPanel().anchors.getValue("root"), "ENTER")
+        assertTrue(summaryPanel().anchors.size > 1)
+
+        val topics = ReviewTopics(files).assign(path, "Product>Storage")
+        val topicCard = TopicsCard(topics, summaries, canRun = true)
+        val topicState = ChangeTopicsViewState()
+
+        fun topicPanel() =
+            ChangeTopicHierarchyPanel(
+                topicCard,
+                topicState,
+                1000,
+                1.0,
+                ChangeTopicActions({}, null, openNode = { opened = it.path }),
+            )
+
+        opened = null
+        press(topicPanel().anchors.getValue("topic:product"), "ENTER")
+        assertFalse(topicPanel().anchors.containsKey("file:$path"))
+        press(topicPanel().anchors.getValue("topic:product"), "RIGHT")
+        press(topicPanel().anchors.getValue("file:$path"), "ENTER")
+        assertEquals(path, opened)
+    }
+
+    private fun press(
+        card: JComponent,
+        key: String,
+    ) {
+        assertTrue(card.isFocusable)
+        val action = card.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(key))
+        assertNotNull(action)
+        card.actionMap.get(action).actionPerformed(ActionEvent(card, ActionEvent.ACTION_PERFORMED, key))
     }
 
     private fun exercise(

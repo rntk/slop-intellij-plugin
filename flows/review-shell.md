@@ -10,6 +10,8 @@ In Diff Review, the Grouping hub tile opens a category tab with Hierarchy, Tree,
 
 In both review hubs, the [Deep topics](deep-topics.md) tile opens a category tab with Hierarchy, Tree, Radar, and Document tiles. Each opens its own editor tab and uses the same deep topic results.
 
+The [Hierarchy](hierarchy.md) views for files, topics, and groups share keyboard navigation and a visible focus frame.
+
 In Code Review, the Words hub tile opens a category tab with Words and Constructs tiles. Each opens its own editor tab and shares the same file or folder scope.
 
 In both review hubs, the [Metrics](metrics.md) tile opens a category tab with Metrics, Complexity, and Trend tiles. Each opens its own editor tab.

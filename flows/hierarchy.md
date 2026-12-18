@@ -4,6 +4,8 @@ Hierarchy is a structural reading view shared by Code Review and Diff Review. Re
 
 Readers can adjust the visible depth, filter to **Show only unviewed** entries, trace summary claims back to supporting evidence, preview the files beneath an entry, and continue into focused chats or source and diff views. Hierarchy and [Document](document.md) present the same review evidence from different reading perspectives.
 
+Tab reaches cards and their controls. A frame shows the focused card. Up and Down move within a column, and Left and Right fold or unfold branches or move between parents and children. Enter folds or unfolds a branch or opens a file. Focus follows the card through rebuilds and returns to a visible ancestor if the card disappears.
+
 Entry points for further exploration:
 
 - [HierarchyColumnsPanel.kt](../src/main/kotlin/dev/insight/review/ui/HierarchyColumnsPanel.kt) — shared hierarchy presentation
