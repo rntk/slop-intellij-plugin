@@ -19,6 +19,7 @@ import dev.insight.ui.onThemeChange
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.AlphaComposite
+import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.Dimension
@@ -30,9 +31,12 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.event.ActionEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.CubicCurve2D
+import java.awt.geom.RoundRectangle2D
 import javax.swing.AbstractAction
 import javax.swing.AbstractButton
 import javax.swing.JButton
@@ -373,6 +377,7 @@ internal class ChangeSummaryTreePanel(
         fun leaf(node: SummaryLinkNode): String? =
             if (node.file && node.key in keys) node.key else node.children.firstNotNullOfOrNull(::leaf)
         val key = leaf(root)
+        if (key != null) state.treeActive = key
         rebuild(animate = true) { it.targets[key] }
         return true
     }
@@ -526,7 +531,21 @@ internal class ChangeSummaryTreePanel(
     private fun installNavigation() {
         isFocusable = true
         installPointer(this)
-        toolTipText = "Drag to move; Ctrl/⌘ + wheel to zoom; +/− zoom, 0 resets; arrows and Page Up/Down scroll."
+        toolTipText =
+            "Drag to move; Ctrl/⌘ + wheel to zoom; +/− zoom, 0 resets; Tab and arrows move between parts, " +
+            "Enter folds or unfolds; Shift + arrows and Page Up/Down scroll."
+        // Tab steps through the parts and leaves the tree only past its first or last part.
+        focusTraversalKeysEnabled = false
+        addFocusListener(
+            object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    if (state.treeActive !in layout.targets) entries.firstOrNull()?.let { state.treeActive = it.node.key }
+                    repaint()
+                }
+
+                override fun focusLost(e: FocusEvent) = repaint()
+            },
+        )
         addMouseWheelListener { e ->
             if (e.isControlDown || e.isMetaDown) {
                 zoomTo(
@@ -567,10 +586,39 @@ internal class ChangeSummaryTreePanel(
         bind("typed -") { zoomTo(zoom / 1.2) }
         bind("typed 0") { zoomTo(1.0) }
         for (prefix in listOf("", "KP_")) {
-            bind("${prefix}LEFT") { move(-scaled(48), 0) }
-            bind("${prefix}RIGHT") { move(scaled(48), 0) }
-            bind("${prefix}UP") { move(0, -scaled(48)) }
-            bind("${prefix}DOWN") { move(0, scaled(48)) }
+            bind("shift ${prefix}LEFT") { move(-scaled(48), 0) }
+            bind("shift ${prefix}RIGHT") { move(scaled(48), 0) }
+            bind("shift ${prefix}UP") { move(0, -scaled(48)) }
+            bind("shift ${prefix}DOWN") { move(0, scaled(48)) }
+        }
+
+        /** Part navigation reacts only while the tree itself has focus, not inside an open editor or block. */
+        fun bindFocused(
+            key: String,
+            action: () -> Unit,
+        ) {
+            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key), key)
+            actionMap.put(
+                key,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent?) = action()
+                },
+            )
+        }
+        bindFocused("TAB") { if (!stepActive(1)) transferFocus() }
+        bindFocused("shift TAB") { if (!stepActive(-1)) transferFocusBackward() }
+        for (prefix in listOf("", "KP_")) {
+            bindFocused("${prefix}LEFT") { activeLeft() }
+            bindFocused("${prefix}RIGHT") { activeRight() }
+            bindFocused("${prefix}UP") { activeVertical(-1) }
+            bindFocused("${prefix}DOWN") { activeVertical(1) }
+        }
+        bindFocused("ENTER") { activeEntry()?.let { toggle(it.node, it.folded) } }
+        bindFocused("SPACE") { activeEntry()?.let { toggle(it.node, it.folded) } }
+        for (key in listOf("shift F10", "CONTEXT_MENU")) {
+            bindFocused(key) {
+                activeEntry()?.label?.let { label -> label.componentPopupMenu?.show(label, 0, label.height) }
+            }
         }
         bind("PAGE_UP") { move(0, -(viewport?.height ?: 0)) }
         bind("PAGE_DOWN") { move(0, viewport?.height ?: 0) }
@@ -605,7 +653,103 @@ internal class ChangeSummaryTreePanel(
         val node: SummaryLinkNode,
         val label: NodeButton,
         val folded: Boolean,
+        val depth: Int,
     )
+
+    /** The keyboard-active part, framed while the tree has focus; Tab, arrows and Enter act on it. */
+    internal val activeKey get() = state.treeActive
+
+    /** Every part's parent in the whole tree, so a part hidden by a fold can hand the frame to its shown ancestor. */
+    private val treeParents: Map<String, String> by lazy {
+        buildMap {
+            fun walk(node: SummaryLinkNode) {
+                node.children.forEach {
+                    put(it.key, node.key)
+                    walk(it)
+                }
+            }
+            walk(root)
+        }
+    }
+
+    private fun activeEntry() = entries.firstOrNull { it.node.key == state.treeActive }
+
+    private fun expandable(node: SummaryLinkNode) = node.file || node.children.isNotEmpty()
+
+    /** Frames [key] and scrolls it into view. */
+    private fun activate(key: String) {
+        state.treeActive = key
+        if (motion != null) motionFrame(1.0)
+        layout.targets[key]?.let { bounds ->
+            val margin = scaled(REVEAL_MARGIN)
+            scrollRectToVisible(Rectangle(bounds.x - margin, bounds.y - margin, bounds.width + 2 * margin, bounds.height + 2 * margin))
+        }
+        repaint()
+    }
+
+    /** Moves the frame [step] parts along the reading order; false past either end. */
+    private fun stepActive(step: Int): Boolean {
+        if (entries.isEmpty()) return false
+        val index = entries.indexOfFirst { it.node.key == state.treeActive }
+        val next = if (index < 0) 0 else index + step
+        if (next !in entries.indices) return false
+        activate(entries[next].node.key)
+        return true
+    }
+
+    /** Moves the frame to the nearest shown part above or below at the same depth, across branches. */
+    private fun activeVertical(direction: Int) {
+        val current = activeEntry() ?: return run { entries.firstOrNull()?.let { activate(it.node.key) } }
+        val y = layout.targets[current.node.key]?.centerY ?: return
+        entries
+            .filter { it.depth == current.depth && it !== current }
+            .mapNotNull { entry -> layout.targets[entry.node.key]?.let { entry to (it.centerY - y) * direction } }
+            .filter { it.second > 0 }
+            .minByOrNull { it.second }
+            ?.let { activate(it.first.node.key) }
+    }
+
+    /** Folds an unfolded part, or moves the frame to its parent. */
+    private fun activeLeft() {
+        val current = activeEntry() ?: return
+        if (expandable(current.node) && !current.folded) {
+            toggle(current.node, false)
+        } else {
+            layout.parents[current.node.key]?.let(::activate)
+        }
+    }
+
+    /** Unfolds a folded part, or moves the frame to its first child. */
+    private fun activeRight() {
+        val current = activeEntry() ?: return
+        if (expandable(current.node) && current.folded) {
+            toggle(current.node, true)
+        } else {
+            entries.firstOrNull { layout.parents[it.node.key] == current.node.key }?.let { activate(it.node.key) }
+        }
+    }
+
+    /** Folds or unfolds [node] as a click does: a branch shows or hides its children, a file leaf its source or diff. */
+    private fun toggle(
+        node: SummaryLinkNode,
+        folded: Boolean,
+    ) {
+        if (!expandable(node)) return
+        if (node.file) {
+            if (!state.treeOpenedFiles.add(node.key)) state.treeOpenedFiles.remove(node.key)
+        } else if (folded) {
+            state.treeFolded.remove(node.key)
+            state.treeExpanded.add(node.key)
+        } else {
+            state.treeExpanded.remove(node.key)
+            state.treeFolded.add(node.key)
+        }
+        if (folded) {
+            revealUnfolded(node)
+        } else {
+            rebuild(animate = true) { it.targets[node.key] }
+        }
+    }
 
     /** One layout's parts: where each ends up and its parent, which is what a transition to the next layout is built from. */
     private class Layout {
@@ -734,28 +878,26 @@ internal class ChangeSummaryTreePanel(
                     horizontalAlignment = SwingConstants.LEFT
                     isContentAreaFilled = false
                     isBorderPainted = false
+                    // The tree holds focus and frames its active part, so the parts themselves are not focus stops.
+                    isFocusable = false
                     toolTipText = node.owner.location + if (node.text.isEmpty()) "" else " — " + node.text
                     installPointer(this)
+                    addMouseListener(
+                        object : MouseAdapter() {
+                            override fun mousePressed(e: MouseEvent) {
+                                if (leaving) return
+                                state.treeActive = node.key
+                                this@ChangeSummaryTreePanel.requestFocusInWindow()
+                                this@ChangeSummaryTreePanel.repaint()
+                            }
+                        },
+                    )
                     addActionListener {
                         if (panned || leaving) return@addActionListener
-                        if (!node.file && node.children.isEmpty()) return@addActionListener
-                        if (node.file) {
-                            if (!state.treeOpenedFiles.add(node.key)) state.treeOpenedFiles.remove(node.key)
-                        } else if (folded) {
-                            state.treeFolded.remove(node.key)
-                            state.treeExpanded.add(node.key)
-                        } else {
-                            state.treeExpanded.remove(node.key)
-                            state.treeFolded.add(node.key)
-                        }
-                        if (folded) {
-                            revealUnfolded(node)
-                        } else {
-                            rebuild(animate = true) { it.targets[node.key] }
-                        }
+                        toggle(node, folded)
                     }
                 }
-            entries += Entry(node, label, folded)
+            entries += Entry(node, label, folded, depth)
             style(label, node, folded)
             label.componentPopupMenu =
                 (
@@ -878,6 +1020,8 @@ internal class ChangeSummaryTreePanel(
         updateExtent()
         val previous = layout
         layout = next
+        // A folded-away active part hands the frame to its nearest shown ancestor.
+        state.treeActive = state.treeActive?.let { key -> generateSequence(key) { treeParents[it] }.firstOrNull { it in next.targets } }
         shown.clear()
         shown += next.targets.mapValues { Rectangle(it.value) }
         edges = branches.map { Edge(it.first, it.second) }
@@ -1166,6 +1310,24 @@ internal class ChangeSummaryTreePanel(
             val y = from.centerY
             graphics.draw(
                 CubicCurve2D.Double(x, y, x + scaled(25), y, to.x - scaled(25).toDouble(), to.centerY, to.x.toDouble(), to.centerY),
+            )
+        }
+        // Drawn beneath the parts' transparent buttons, so an editor or block over the part also covers its frame.
+        val active = state.treeActive?.let { shown[it] }
+        if (active != null && isFocusOwner) {
+            val stroke = maxOf(1, scaled(2)).toFloat()
+            val arc = scaled(8).toDouble()
+            graphics.color = JBUI.CurrentTheme.Focus.focusColor()
+            graphics.stroke = BasicStroke(stroke)
+            graphics.draw(
+                RoundRectangle2D.Double(
+                    active.x + stroke / 2.0,
+                    active.y + stroke / 2.0,
+                    active.width - stroke.toDouble(),
+                    active.height - stroke.toDouble(),
+                    arc,
+                    arc,
+                ),
             )
         }
         graphics.dispose()

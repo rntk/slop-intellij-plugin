@@ -1155,4 +1155,62 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             panel.dispose()
         }
     }
+
+    fun testKeyboardMovesTheActiveFrameAndFoldsLikeAClick() {
+        val summaries = deepSummaries()
+        val state = ChangeSummariesViewState().apply { treeLevel = 100 }
+        val panel =
+            ChangeSummaryTreePanel(
+                SummariesCard(summaries, false, false),
+                state,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+                project,
+            )
+        val root = summaryLinkTree(summaries)
+        val first = root.children[0]
+        val second = root.children[1]
+
+        fun press(key: String) = panel.actionMap.get(key).actionPerformed(null)
+        try {
+            assertTrue(treeButtons(panel).none { it.isFocusable })
+            press("TAB")
+            assertEquals(root.key, panel.activeKey)
+            press("DOWN")
+            assertEquals(root.key, panel.activeKey)
+            press("RIGHT")
+            assertEquals(first.key, panel.activeKey)
+            press("DOWN")
+            assertEquals(second.key, panel.activeKey)
+            press("UP")
+            assertEquals(first.key, panel.activeKey)
+            press("TAB")
+            assertEquals(first.children[0].key, panel.activeKey)
+            press("shift TAB")
+            assertEquals(first.key, panel.activeKey)
+
+            press("LEFT")
+            assertTrue(first.key in state.treeFolded)
+            assertTrue(treeButtons(panel).none { it.name == "summary-tree:${first.children[0].key}" })
+            assertEquals(first.key, panel.activeKey)
+            press("RIGHT")
+            assertFalse(first.key in state.treeFolded)
+            assertEquals(first.key, panel.activeKey)
+            press("ENTER")
+            assertTrue(first.key in state.treeFolded)
+            press("SPACE")
+            assertFalse(first.key in state.treeFolded)
+
+            // Folding a branch from elsewhere hands the frame to the nearest shown ancestor.
+            press("RIGHT")
+            assertEquals(first.children[0].key, panel.activeKey)
+            treeButtons(panel).single { it.name == "summary-tree:${first.key}" }.doClick()
+            assertEquals(first.key, panel.activeKey)
+            press("LEFT")
+            assertEquals(root.key, panel.activeKey)
+            assertEquals(root.key, state.fork().treeActive)
+        } finally {
+            panel.dispose()
+        }
+    }
 }

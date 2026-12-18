@@ -65,6 +65,9 @@ internal class ChangeSummariesViewState(
     val treeExpanded = hashSetOf<String>()
     val treeFolded = hashSetOf<String>()
     val treeOpenedFiles = hashSetOf<String>()
+
+    /** The Tree view's keyboard-active part, framed while the tree has focus. */
+    var treeActive: String? = null
     var mode = ReviewSummariesMode.HIERARCHY
     var tagsCloud = false
     var softWrap = false
@@ -432,6 +435,7 @@ internal class ChangeSummariesViewState(
             it.treeExpanded += treeExpanded
             it.treeFolded += treeFolded
             it.treeOpenedFiles += treeOpenedFiles
+            it.treeActive = treeActive
             it.mode = mode
             it.tagsCloud = tagsCloud
             it.softWrap = softWrap
