@@ -98,6 +98,7 @@ class AtomSummarizerTest {
             assertEquals(2, requests.size)
             val retried = units(requests[1]).getValue("u1")
             assertTrue(retried["previous_answer_rejected"].asString.contains("cites 40-40"))
+            assertEquals("The rejection note follows the evidence", "previous_answer_rejected", retried.keySet().last())
             assertEquals(emptyList<String>(), run.failed)
             assertNull(run.error)
         }
@@ -370,6 +371,8 @@ class AtomSummarizerTest {
                     .content
                     .contains("Previous answer rejected:"),
             )
+            val retry = requests[1].messages.last().content
+            assertTrue("The rejection note follows the evidence", retry.indexOf("Previous answer rejected:") > retry.indexOf("File:"))
         }
 
     @Test fun `diff citations are narrowed to changed rows when present and kept when context-only`() {

@@ -46,9 +46,9 @@ private fun StringBuilder.appendSource(
 }
 
 /**
- * The system prompt of a Code wall chat about [file] in [scope]: the chat's policy, then the file, its [summary] when it has one
- * and its source, numbered as read_code numbers it. A long file is pinned up to [sourceChars] characters, cut at a line, and
- * says where to read on.
+ * The system prompt of a Code wall chat about [file] in [scope]: the chat's policy, then the file and its source,
+ * numbered as read_code numbers it, then its [summary] when it has one. A long file is pinned up to [sourceChars] characters, cut
+ * at a line, and says where to read on. The summary comes last, so one arriving mid-chat leaves the cached prefix intact.
  */
 internal fun codeWallChatPrompt(
     file: CodeFile,
@@ -63,12 +63,12 @@ internal fun codeWallChatPrompt(
         append("path: ").append(file.path).append('\n')
         append("lines: ").append(file.lineCount).append('\n')
         if (scope.isNotBlank()) append("review scope: ").append(scope).append('\n')
+        append("\nIts source, with line numbers before \"|\":\n")
+        appendSource(file, codeWallPinnedLines(file, sourceChars))
         summary
             ?.takeIf {
                 it.isNotBlank()
-            }?.let { append("\nGenerated summary of this file (model interpretation, not proof):\n").append(it.trim()).append('\n') }
-        append("\nIts source, with line numbers before \"|\":\n")
-        appendSource(file, codeWallPinnedLines(file, sourceChars))
+            }?.let { append("\n\nGenerated summary of this file (model interpretation, not proof):\n").append(it.trim()) }
     }
 
 /**

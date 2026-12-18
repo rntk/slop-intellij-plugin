@@ -33,6 +33,15 @@ class WalkChatTest {
         assertNull(walkCardChatPrompt(walk, "src/Gone.kt#1", ""))
     }
 
+    @Test fun `the state line and warnings come after the pinned rows`() {
+        val card = walkCardChatPrompt(walk, WalkedFixture.DECL, "")!!
+        assertTrue(card.indexOf("Walkthrough state: Built.") > card.indexOf("users.fetchUser(2)"))
+        val canvas = walkCanvasChatPrompt(walk, WalkCanvasView(listOf(WalkedFixture.DECL), emptyList()), "")
+        assertTrue(canvas.indexOf("Walkthrough state: Built.") > canvas.indexOf("Cards on the canvas"))
+        val warned = walkCanvasChatPrompt(hub(3), WalkCanvasView(emptyList(), emptyList()), "")
+        assertTrue(warned.indexOf("warning: warning 0") > warned.indexOf("Walkthrough state:"))
+    }
+
     @Test fun `linked hunks past the budget are listed for read_hunks`() {
         val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "", pinnedChars = 500)!!
         assertTrue(prompt.contains("not pinned for size"))

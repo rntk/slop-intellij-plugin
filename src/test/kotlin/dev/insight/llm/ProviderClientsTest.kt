@@ -263,8 +263,11 @@ class ProviderClientsTest {
             assertEquals(0.2, body["temperature"].asDouble, 0.0)
             assertEquals("standard_only", body["service_tier"].asString)
             assertEquals(
-                json("""{"type":"text","text":"Be brief.\n\nUse tools.","cache_control":{"type":"ephemeral"}}"""),
-                body.getAsJsonArray("system").single(),
+                JsonParser.parseString(
+                    """[{"type":"text","text":"Be brief.","cache_control":{"type":"ephemeral"}},
+                    {"type":"text","text":"Use tools.","cache_control":{"type":"ephemeral"}}]""",
+                ),
+                body.getAsJsonArray("system"),
             )
             assertEquals(json("""{"type":"tool","name":"get_weather","disable_parallel_tool_use":true}"""), body["tool_choice"])
             val tool = body.getAsJsonArray("tools")[0].asJsonObject

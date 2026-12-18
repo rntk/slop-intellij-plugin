@@ -328,11 +328,17 @@ class ReviewTopicGenerator internal constructor(
     }
 
     companion object {
-        /** Bound the serialized vocabulary as well as its count; long labels must not crowd out evidence. */
+        /**
+         * Bound the serialized vocabulary as well as its count; long labels must not crowd out evidence. Labels are in
+         * first-assigned order, not sorted, so a new topic only appends and the prompt prefix stays cache-stable.
+         */
         internal fun topicVocabulary(topics: ReviewTopics): List<String> {
             val vocabulary = mutableListOf<String>()
             var chars = 2 // JSON array brackets
-            for (label in topics.groups.keys.take(100)) {
+            val reviewed = topics.files.mapTo(HashSet()) { it.path }
+            val ordered = LinkedHashSet<String>()
+            for ((path, label) in topics.labels) if (path in reviewed) ordered += label
+            for (label in ordered.take(100)) {
                 val size = reviewJson.toJson(label).length + 1
                 if (chars + size > 8000) break
                 vocabulary += label

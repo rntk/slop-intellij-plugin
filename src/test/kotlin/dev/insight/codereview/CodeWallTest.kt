@@ -52,6 +52,7 @@ class CodeWallTest {
         assertTrue(prompt.contains("review scope: the project root"))
         assertTrue(prompt.contains("Holds small things."))
         assertTrue(prompt.contains("1|l1xxxxxxxx\n2|l2xxxxxxxx\n3|l3xxxxxxxx"))
+        assertTrue("The summary follows the source", prompt.indexOf("3|l3xxxxxxxx") < prompt.indexOf("Holds small things."))
         assertFalse(prompt.contains("continues"))
 
         // Each line is 11 characters with its break, so 35 characters hold three whole lines.

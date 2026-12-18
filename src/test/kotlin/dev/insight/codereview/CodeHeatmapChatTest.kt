@@ -70,6 +70,9 @@ class CodeHeatmapChatTest {
         assertTrue(prompt.contains("> 65 | val line65 = 65"))
         assertTrue(prompt.contains("  35 | val line35 = 35"))
         assertTrue(prompt.contains("call read_file with path \"src/demo/Service.kt\""))
+        assertTrue("Stable data precedes volatile query, score and siblings", prompt.indexOf("> 60 | val line60") < prompt.indexOf("heatmap_query:"))
+        assertTrue(prompt.indexOf("heatmap_query:") < prompt.indexOf("relevance_score:"))
+        assertTrue(prompt.indexOf("relevance_score:") < prompt.indexOf("Other blocks in"))
     }
 
     @Test fun `prompt handles low score below threshold, unscored, and failed states`() {

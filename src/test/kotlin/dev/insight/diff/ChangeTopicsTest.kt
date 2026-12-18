@@ -65,7 +65,16 @@ class ChangeTopicsTest {
         assertTrue(vocabulary.isNotEmpty())
         assertTrue(vocabulary.size < 100)
         assertTrue(reviewJson.toJson(vocabulary).length <= 8000)
-        assertEquals(topics.groups.keys.take(vocabulary.size), vocabulary)
+        assertEquals(topics.labels.values.distinct().take(vocabulary.size), vocabulary)
+    }
+
+    @Test fun `topic vocabulary keeps first-assigned order so a new topic only appends`() {
+        var topics = ReviewTopics(listOf(file("a"), file("b"), file("c")))
+        topics = topics.assign("a", "Zeta>Alpha").assign("b", "Mid>Beta")
+        val before = ReviewTopicGenerator.topicVocabulary(topics)
+        assertEquals(listOf("Zeta > Alpha", "Mid > Beta"), before)
+        val after = ReviewTopicGenerator.topicVocabulary(topics.assign("c", "Alpha>Gamma"))
+        assertEquals(before + "Alpha > Gamma", after)
     }
 
     @Test fun `context overflow is not retried as output truncation`() =

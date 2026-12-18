@@ -29,13 +29,20 @@ class ToolInputException(
     message: String,
 ) : IllegalArgumentException(message)
 
-/** One executed tool call, reported while the turn is still running. */
+/**
+ * One executed tool call, reported while the turn is still running. [loaded] names the registry tools the call loaded,
+ * in load order, so a conversation can start its next turn with them (see [loadedTools]).
+ */
 data class ToolCallEvent(
     val name: String,
     val arguments: JsonObject,
     val result: String,
     val failed: Boolean,
+    val loaded: List<String> = emptyList(),
 )
+
+/** The registry tools [events] loaded, in load order and without repeats. */
+fun loadedTools(events: List<ToolCallEvent>): List<String> = events.flatMap { it.loaded }.distinct()
 
 /** [transcript] holds the turn's tool calls and results, without provider reasoning. */
 data class ToolChatResult(
@@ -52,6 +59,8 @@ data class ToolChatResult(
  * calls through the API's tool choice. If the server ignores it or the reply is empty, retry once with an answer-now note.
  * A [followUp] can reject an answer, e.g. when required work is missing, and continue the turn.
  * Each turn starts with [tools]; with a [registry], the model can load more through search_tools (see [ToolSet]).
+ * Tools loaded in a turn stay loaded for the runner's later turns, after [preloaded] ones from earlier turns of the
+ * same conversation, so the advertised tool list only grows and its prefix stays cacheable.
  */
 class ToolChatRunner(
     private val complete: CompletionFn,
@@ -68,7 +77,11 @@ class ToolChatRunner(
     private val maxFollowUps: Int = 2,
     /** Tools the model may find and load during a turn, beyond [tools]. */
     private val registry: ToolRegistry? = null,
+    /** Registry tools an earlier turn of this conversation loaded, in load order; unknown names are ignored. */
+    preloaded: List<String> = emptyList(),
 ) {
+    private val loaded = LinkedHashSet(preloaded)
+
     init {
         ToolSet(tools, registry) // Validates unique names.
         require(maxToolRounds >= 0) { "Max tool rounds must not be negative" }
@@ -88,6 +101,7 @@ class ToolChatRunner(
         followUp: (suspend () -> String?)? = null,
         maxFollowUps: Int = 2,
         registry: ToolRegistry? = null,
+        preloaded: List<String> = emptyList(),
     ) : this(
         complete,
         tools,
@@ -100,6 +114,7 @@ class ToolChatRunner(
         followUp = followUp,
         maxFollowUps = maxFollowUps,
         registry = registry,
+        preloaded = preloaded,
     )
 
     suspend fun run(
@@ -111,7 +126,7 @@ class ToolChatRunner(
         val transcript = mutableListOf<LlmMessage>()
         var requestCount = 0
         var followUps = 0
-        val toolSet = ToolSet(tools, registry)
+        val toolSet = ToolSet(tools, registry, loaded.toList())
         for (round in 0..maxToolRounds) {
             // Schemas stay in every request, including the last one, so earlier calls remain interpretable.
             // Tools loaded in a round are advertised from the next request on.
@@ -126,6 +141,8 @@ class ToolChatRunner(
                     messages = if (answerNow) context + LlmMessage.user(TOOL_ROUNDS_EXHAUSTED) else context,
                     tools = definitions,
                     toolChoice = if (exhausted) ToolChoice.None else null,
+                    // Every round extends this prefix, and the next turn of a chat replays most of it.
+                    cacheConversation = true,
                 )
 
             suspend fun completeWithWindow(): Completion {
@@ -193,11 +210,14 @@ class ToolChatRunner(
             transcript += assistant.copy(reasoning = null, thinkingBlocks = emptyList())
             for (call in calls) {
                 currentCoroutineContext()[FileTraceContext]?.trace?.requestTool(call.name, call.arguments)
+                val before = toolSet.names
                 val (result, failed) = execute(toolSet, advertisedNames, call.name, call.arguments)
+                val newlyLoaded = toolSet.names.filter { it !in before }
+                loaded += newlyLoaded
                 val toolMessage = LlmMessage.tool(call.id!!, result)
                 roundMessages += toolMessage
                 transcript += toolMessage
-                onToolCall(ToolCallEvent(call.name, call.arguments, result, failed))
+                onToolCall(ToolCallEvent(call.name, call.arguments, result, failed, newlyLoaded))
             }
             window.addRound(roundMessages)
         }

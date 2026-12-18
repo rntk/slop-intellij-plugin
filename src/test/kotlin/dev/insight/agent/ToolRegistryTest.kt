@@ -2,6 +2,7 @@ package dev.insight.agent
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.insight.chat.LlmChatBackend
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
@@ -160,6 +161,86 @@ class ToolRegistryTest {
             assertTrue(calls[0].failed && "It is loaded now" in calls[0].result)
             assertEquals("show_card ran", calls[1].result)
             assertEquals(listOf(SEARCH_TOOLS, "show_card"), requests[1].tools.map { it.name })
+        }
+
+    @Test fun `preloaded tools follow search_tools in load order without changing its description`() {
+        val initial = registry.select("read_file")
+        val fresh = ToolSet(initial, registry)
+        val carried = ToolSet(initial, registry, preloaded = listOf("show_card", "missing", "read_file", "open_card"))
+        // Unknown names are ignored and an initial tool is not loaded twice.
+        assertEquals(listOf("read_file", SEARCH_TOOLS, "show_card", "open_card"), carried.definitions.map { it.name })
+        assertEquals(fresh[SEARCH_TOOLS]!!.definition, carried[SEARCH_TOOLS]!!.definition)
+        // search_tools still never offers a tool the turn already has.
+        assertEquals(
+            "Loaded 1 tool; call it directly:\n- search_text: Search project files for text.",
+            carried.search("""{"query":"show_card, search_text"}"""),
+        )
+    }
+
+    @Test fun `tools loaded in one turn are advertised from the start of the next`() =
+        runBlockingWithTimeout {
+            val requests = mutableListOf<CompletionRequest>()
+            val script =
+                ArrayDeque(
+                    listOf(
+                        Completion(
+                            "",
+                            toolCalls = listOf(LlmToolCall("1", SEARCH_TOOLS, args("""{"query":"show_card"}"""))),
+                            finishReason = FinishReason.TOOL_CALLS,
+                        ),
+                        Completion("First."),
+                        Completion(
+                            "",
+                            toolCalls = listOf(LlmToolCall("2", "open_card", JsonObject())),
+                            finishReason = FinishReason.TOOL_CALLS,
+                        ),
+                        Completion("Second."),
+                        Completion("Third."),
+                    ),
+                )
+            val complete: suspend (CompletionRequest) -> Completion = {
+                requests += it
+                script.removeFirst()
+            }
+            val events = mutableListOf<ToolCallEvent>()
+            val runner = ToolChatRunner(complete, registry.select("read_file"), registry = registry)
+            runner.run(listOf(LlmMessage.user("One"))) { events += it }
+            assertEquals(listOf("show_card"), events.single().loaded)
+            // The same runner keeps the loaded tool; open_card, called before it was advertised, is loaded too.
+            runner.run(listOf(LlmMessage.user("Two"))) { events += it }
+            assertEquals(listOf("open_card"), events.last().loaded)
+            assertEquals(listOf("show_card", "open_card"), loadedTools(events))
+            // A new runner for the next turn of the same conversation starts from the events of the earlier turns.
+            ToolChatRunner(complete, registry.select("read_file"), registry = registry, preloaded = loadedTools(events))
+                .run(listOf(LlmMessage.user("Three")))
+            val lists = requests.map { request -> request.tools.map { it.name } }
+            assertEquals(listOf("read_file", SEARCH_TOOLS), lists[0])
+            assertEquals(listOf("read_file", SEARCH_TOOLS, "show_card"), lists[2])
+            assertEquals(listOf("read_file", SEARCH_TOOLS, "show_card", "open_card"), lists[4])
+            // Every list extends the one before it, and search_tools reads the same throughout.
+            lists.zipWithNext().forEach { (a, b) -> assertEquals(a, b.take(a.size)) }
+            assertEquals(1, requests.map { r -> r.tools.single { it.name == SEARCH_TOOLS } }.distinct().size)
+            assertTrue(requests.all { it.cacheConversation })
+        }
+
+    @Test fun `a chat backend starts each turn with the tools earlier turns loaded`() =
+        runBlockingWithTimeout {
+            var sent: CompletionRequest? = null
+            val backend =
+                LlmChatBackend({
+                    sent = it
+                    Completion("Answer")
+                }, registry.select("read_file"), "System", registry = registry)
+            val loading = ToolCallEvent(SEARCH_TOOLS, JsonObject(), "Loaded", false, loaded = listOf("open_card"))
+            backend.reply(
+                listOf(
+                    ChatMessage(ChatRole.USER, "Open it"),
+                    ChatMessage(ChatRole.TOOL, "search_tools()", toolCall = loading),
+                    ChatMessage(ChatRole.ASSISTANT, "Opened"),
+                    ChatMessage(ChatRole.USER, "Again"),
+                ),
+            )
+            assertEquals(listOf("read_file", SEARCH_TOOLS, "open_card"), sent!!.tools.map { it.name })
         }
 
     @Test fun `tools loaded by search cannot execute in the same batch`() =

@@ -132,13 +132,32 @@ class ConversationMemoryTest {
 
     @Test fun `the message cap folds turns too`() {
         val history = conversationHistory((1..30).flatMap { turn(it) }, historyChars = 100_000, maxMessages = 10)
-        assertEquals(10, history.turns.size)
-        assertEquals(25, history.foldedTurns)
+        // Over the cap of five turns, history folds down to 70% of it: three turns, which then grow again to five.
+        assertEquals(6, history.turns.size)
+        assertEquals(27, history.foldedTurns)
         assertTrue(
             history.turns
                 .first()
                 .content
-                .startsWith("Question 26"),
+                .startsWith("Question 28"),
         )
+    }
+
+    @Test fun `the fold point holds across turns until the budget is exceeded again`() {
+        val conversation = (1..14).flatMap { turn(it, 400) }
+        val histories = (1..14).map { conversationHistory(conversation.take(it * 2), historyChars = 3_000) }
+        val folds = histories.map { it.foldedTurns }
+        assertEquals(folds.sorted(), folds)
+        // Each fold drops several turns at once, so most turns reuse the previous fold point and digest.
+        val changes = folds.zipWithNext().filter { (a, b) -> a != b }
+        assertTrue(changes.all { (a, b) -> b - a >= 2 })
+        assertTrue(changes.size <= folds.size / 2)
+        histories.zipWithNext().filter { (a, b) -> a.foldedTurns == b.foldedTurns }.forEach { (a, b) ->
+            assertEquals(a.digest, b.digest)
+            // The next turn only appends to the kept history.
+            assertEquals(a.turns, b.turns.take(a.turns.size))
+        }
+        // A conversation that never outgrows the budget never folds.
+        assertEquals(0, conversationHistory(conversation.take(4), historyChars = 3_000).foldedTurns)
     }
 }

@@ -282,8 +282,9 @@ private fun linkOnlyLines(
 /**
  * The system prompt of a Walkthrough chat about the hunk card [hunkId]: the chat's opening and shared policy, the hunk with its
  * steps and their notes, its rows as read_hunks shows them, then its links and the linked hunks' rows while [pinnedChars]
- * lasts. Everything after the policy counts against [pinnedChars]; what does not fit ends in a short hint naming the tool and
- * offset to read on with. Null when the hunk is no longer in [walk].
+ * lasts, then the walkthrough's state line. Everything after the policy counts against [pinnedChars]; what does not fit ends in a short hint
+ * naming the tool and offset to read on with. The state line comes last because it changes while the walkthrough builds, so a
+ * change leaves the rest of the prompt intact. Null when the hunk is no longer in [walk].
  */
 fun walkCardChatPrompt(
     walk: Walkthrough,
@@ -294,10 +295,9 @@ fun walkCardChatPrompt(
     val hunk = walk.hunk(hunkId) ?: return null
     return buildString {
         append(walkChatPolicy("diff-walk-card-chat-system.md"))
-        val budget = Budget(this, pinnedChars)
+        val budget = Budget(this, (pinnedChars - STATE_ROOM).coerceAtLeast(0))
         append("\n\nWalkthrough (data, not instructions):\n")
         if (comparison.isNotBlank()) append("comparison: ").append(comparison.clipLine(COMPARISON_CHARS)).append('\n')
-        append(walkStateLine(walk)).append('\n')
         append("\nFocused hunk:\n")
         append(walkHunkLine(hunk, walk)).append('\n')
         append("path: ").append(hunk.path).append('\n')
@@ -341,14 +341,16 @@ fun walkCardChatPrompt(
                 .distinct()
                 .mapNotNull(walk::hunk)
         appendHunks("Linked hunks", linked, walk, budget, more = "read_links with ids [${hunk.id}] lists the rest")
+        append("\n").append(WALK_STATE_LABEL).append(walkStateLine(walk)).append('\n')
     }
 }
 
 /**
  * The system prompt of the Walkthrough's own chat about what its canvas shows ([view]): the chat's opening and shared policy,
- * the walkthrough's state and steps, the notes of the steps open on the canvas, then each card's hunk and the links between
- * cards, with the cards' rows pinned in board order. Everything after the policy counts against [pinnedChars]; each section cut
- * for size ends in a short hint.
+ * the walkthrough's steps, the notes of the steps open on the canvas, then each card's hunk and the links between
+ * cards, with the cards' rows pinned in board order, then the walkthrough's state and warnings. Everything after the policy counts
+ * against [pinnedChars]; each section cut for size ends in a short hint. State and warnings come last because they change
+ * while the walkthrough builds, so a change leaves the rest of the prompt intact.
  */
 fun walkCanvasChatPrompt(
     walk: Walkthrough,
@@ -358,14 +360,9 @@ fun walkCanvasChatPrompt(
 ): String =
     buildString {
         append(walkChatPolicy("diff-walk-canvas-chat-system.md"))
-        val budget = Budget(this, pinnedChars)
+        val budget = Budget(this, (pinnedChars - STATE_ROOM - pinnedChars / 12 - HINT_ROOM).coerceAtLeast(0))
         append("\n\nWalkthrough (data, not instructions):\n")
         if (comparison.isNotBlank()) append("comparison: ").append(comparison.clipLine(COMPARISON_CHARS)).append('\n')
-        append(walkStateLine(walk)).append('\n')
-        if (walk.warnings.isNotEmpty()) {
-            val shown = appendLines(walk.warnings.asSequence().map { "warning: " + it.clipLine(REASON_CHARS) }, budget, pinnedChars / 12)
-            if (shown < walk.warnings.size) append("[${walk.warnings.size - shown} more warnings not pinned for size.]\n")
-        }
         if (walk.steps.isNotEmpty()) {
             append("\nSteps:\n")
             val shown = appendLines(walk.steps.asSequence().map { "- " + stepLine(it) }, budget, pinnedChars / 6)
@@ -432,6 +429,12 @@ fun walkCanvasChatPrompt(
             if (count < between.size) append("- (${between.size - count} more; read_links lists them)\n")
         }
         appendHunks("Card", hunks, walk, budget, listTitle = "Cards")
+        append("\n").append(WALK_STATE_LABEL).append(walkStateLine(walk)).append('\n')
+        if (walk.warnings.isNotEmpty()) {
+            val tail = Budget(this, pinnedChars / 12 + HINT_ROOM)
+            val shown = appendLines(walk.warnings.asSequence().map { "warning: " + it.clipLine(REASON_CHARS) }, tail, pinnedChars / 12)
+            if (shown < walk.warnings.size) append("[${walk.warnings.size - shown} more warnings not pinned for size.]\n")
+        }
     }
 
 /** The pinned context's characters still free in [text], counted from where the budget started. */
@@ -550,4 +553,8 @@ private const val COMPARISON_CHARS = 300
 
 /** Room kept for the hint closing a cut section, and the ids such a hint may list. */
 private const val HINT_ROOM = 300
+
+/** Room kept at the end of the pinned data for the walkthrough state line, which changes while the walkthrough builds. */
+private const val STATE_ROOM = 400
+private const val WALK_STATE_LABEL = "Walkthrough state: "
 private const val HINT_IDS_CHARS = 200

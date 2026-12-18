@@ -359,7 +359,6 @@ class ReviewSummarizer internal constructor(
         } else {
             addProperty("location", node.location)
         }
-        rejected?.let { addProperty("previous_answer_rejected", it) }
         if (node.children.isEmpty()) {
             evidence.describe(node, this, options.patchChars)
         } else {
@@ -384,6 +383,7 @@ class ReviewSummarizer internal constructor(
                 },
             )
         }
+        rejected?.let { addProperty("previous_answer_rejected", it) }
     }
 }
 

@@ -140,10 +140,14 @@ class ToolRegistry {
  * The tools of one turn: [initial] ones, plus those loaded from [registry] as the turn goes on. When the registry holds
  * tools beyond the initial ones, the set also offers search_tools, which loads matches so later requests advertise
  * their schemas. An initial tool shadows a registered tool of the same name. Not thread-safe; calls run in sequence.
+ *
+ * [preloaded] names registry tools an earlier turn loaded; they follow search_tools in load order, so a conversation's
+ * tool list only grows. search_tools and its description depend on [initial] alone, so they stay the same across turns.
  */
 class ToolSet(
     initial: List<ChatTool>,
     private val registry: ToolRegistry? = null,
+    preloaded: List<String> = emptyList(),
 ) {
     private val active = LinkedHashMap<String, ChatTool>()
 
@@ -154,6 +158,7 @@ class ToolSet(
         if (registry != null && registry.tools.any { it.definition.name !in active }) {
             val search = SearchToolsTool(this, registry)
             require(active.put(search.definition.name, search) == null) { "Tool name '${search.definition.name}' is reserved" }
+            preloaded.forEach { load(it) }
         }
     }
 

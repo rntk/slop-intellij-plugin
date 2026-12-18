@@ -58,7 +58,7 @@ internal object LlmJson {
         validate(request)
         val body = JsonObject()
         if (model.isNotBlank()) body.addProperty("model", model)
-        body.add("messages", JsonArray().apply { request.messages.forEach { add(message(it, replayReasoning)) } })
+        body.add("messages", JsonArray().apply { mergeSystem(request.messages).forEach { add(message(it, replayReasoning)) } })
         request.temperature?.let { body.addProperty("temperature", it) }
         request.maxTokens?.let { body.addProperty(maxTokensKey, it) }
         request.responseFormat?.let { body.add("response_format", it) }
@@ -73,6 +73,25 @@ internal object LlmJson {
         body.extra()
         return body.toString()
     }
+
+    /**
+     * Joins consecutive text-only system messages with a blank line. Several chat templates accept only one system
+     * message, and the server sees the same prompt text whether a caller splits its system prompt or not.
+     */
+    private fun mergeSystem(messages: List<LlmMessage>): List<LlmMessage> {
+        val merged = mutableListOf<LlmMessage>()
+        for (message in messages) {
+            val previous = merged.lastOrNull()
+            if (message.isPlainSystem() && previous != null && previous.isPlainSystem()) {
+                merged[merged.lastIndex] = previous.copy(content = previous.content + "\n\n" + message.content)
+            } else {
+                merged += message
+            }
+        }
+        return merged
+    }
+
+    private fun LlmMessage.isPlainSystem() = role == LlmRole.SYSTEM && images.isEmpty()
 
     private fun message(
         message: LlmMessage,

@@ -812,7 +812,7 @@ class AskSubagentTool(
             )
         val result =
             runner.run(listOf(LlmMessage.system(SUBAGENT_SYSTEM), LlmMessage.user(user))) { event ->
-                onToolCall(event.copy(name = "${WalkToolNames.ASK_SUBAGENT}/${event.name}"))
+                onToolCall(event.copy(name = "${WalkToolNames.ASK_SUBAGENT}/${event.name}", loaded = emptyList()))
             }
         val answer = result.reply.trim()
         val cited =

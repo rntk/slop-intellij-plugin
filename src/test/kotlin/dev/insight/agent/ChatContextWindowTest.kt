@@ -366,7 +366,7 @@ class ChatContextWindowTest {
         assertEquals(2, requests)
     }
 
-    @Test fun `backend folds history beyond its budget into a digest in the system prompt`() =
+    @Test fun `backend folds history beyond its budget into a digest after the system prompt`() =
         runBlockingWithTimeout {
             var sent: CompletionRequest? = null
             val budget = ChatBudget.of(ChatProfile.ASSISTANT, 4_000).copy(historyChars = 400)
@@ -378,19 +378,12 @@ class ChatContextWindowTest {
             backend.reply(
                 listOf(ChatMessage(ChatRole.USER, "Old"), ChatMessage(ChatRole.ASSISTANT, "Answer"), ChatMessage(ChatRole.USER, "Current")),
             )
-            assertEquals(2, sent!!.messages.size)
-            assertTrue(
-                sent.messages
-                    .first()
-                    .content
-                    .startsWith("System\n\nEarlier in this conversation (1 turn"),
-            )
-            assertTrue(
-                sent.messages
-                    .first()
-                    .content
-                    .contains("Asked: Old"),
-            )
+            // The policy and the digest are separate system messages, so a fold leaves the policy unchanged.
+            assertEquals(listOf(LlmRole.SYSTEM, LlmRole.SYSTEM, LlmRole.USER), sent!!.messages.map { it.role })
+            assertEquals("System", sent.messages[0].content)
+            assertTrue(sent.messages[1].content.startsWith("Earlier in this conversation (1 turn"))
+            assertTrue(sent.messages[1].content.contains("Asked: Old"))
             assertEquals("Current", sent.messages.last().content)
+            assertTrue(sent.cacheConversation)
         }
 }

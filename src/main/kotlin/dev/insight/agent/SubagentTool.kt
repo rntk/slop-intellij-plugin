@@ -70,7 +70,8 @@ class SubagentTool(
             )
         val result =
             runner.run(listOf(LlmMessage.system(systemPrompt), LlmMessage.user(user))) { event ->
-                onToolCall(event.copy(name = "${definition.name}/${event.name}"))
+                // The subagent loads from its own registry, not the conversation's.
+                onToolCall(event.copy(name = "${definition.name}/${event.name}", loaded = emptyList()))
             }
         val answer = result.reply.trim()
         return "Helper's answer (check before relying on it):\n" +

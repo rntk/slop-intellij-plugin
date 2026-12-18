@@ -194,7 +194,6 @@ class AtomSummarizer(
     ): String =
         buildString {
             append("File: ").append(shown.unit.path)
-            rejected?.let { append("\nPrevious answer rejected: ").append(it) }
             var lastLabel: String? = null
             for ((atom, evidence) in shown.parts) {
                 append("\n\n")
@@ -205,6 +204,7 @@ class AtomSummarizer(
                 append(evidence)
             }
             if (shown.cut) append("\n\n[Remaining lines omitted; summarize only the shown diff.]")
+            rejected?.let { append("\n\nPrevious answer rejected: ").append(it) }
         }
 
     private suspend fun requestCode(
@@ -266,7 +266,6 @@ class AtomSummarizer(
     ) = JsonObject().apply {
         val unit = shown.unit
         addProperty("path", unit.path)
-        rejected?.let { addProperty("previous_answer_rejected", it) }
         add(
             "parts",
             com.google.gson.JsonArray().apply {
@@ -281,6 +280,7 @@ class AtomSummarizer(
             },
         )
         if (shown.cut) addProperty("evidence_cut", "Lines after ${shown.lastRow} are not shown; summarize only the shown lines.")
+        rejected?.let { addProperty("previous_answer_rejected", it) }
     }
 
     private fun schema(batch: List<Shown>): JsonObject {

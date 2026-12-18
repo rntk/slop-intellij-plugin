@@ -51,9 +51,9 @@ internal fun heatChatScoreLabel(
     }
 
 /**
- * Builds the system prompt for a Code Heatmap block chat turn, pinning block metadata, the heatmap query,
- * relevance score & threshold, sibling blocks in the file, and bounded numbered source lines with hints to use
- * `read_file` for additional context.
+ * Builds the system prompt for a Code Heatmap block chat turn, pinning block metadata, the match reference when there is one,
+ * bounded numbered source lines with hints to use `read_file` for additional context, then the volatile data: the heatmap
+ * query, relevance score & threshold, and sibling blocks in the file with their scores.
  */
 internal fun heatChatPrompt(
     target: HeatChatTarget,
@@ -71,8 +71,10 @@ internal fun heatChatPrompt(
 
         appendBlockMetadata(target, allLines.size)
         appendReference(target)
-        appendSiblingBlocks(target)
         appendSourceContext(target, normalized, allLines, maxSourceChars)
+        append("\n\n")
+        appendScoring(target)
+        appendSiblingBlocks(target)
     }
 
 private fun StringBuilder.appendBlockMetadata(
@@ -96,6 +98,10 @@ private fun StringBuilder.appendBlockMetadata(
         }
         append('\n')
     }
+}
+
+/** The volatile part of the pinned block: the query and score change as scoring runs, so they follow the stable data. */
+private fun StringBuilder.appendScoring(target: HeatChatTarget) {
     val queryText = target.query?.trim()?.takeIf { it.isNotEmpty() }
     append("heatmap_query: ").append(queryText ?: "(none — not scored yet)").append('\n')
     append("relevance_score: ")

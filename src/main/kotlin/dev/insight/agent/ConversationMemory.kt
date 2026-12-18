@@ -20,21 +20,61 @@ data class ConversationHistory(
  * Builds history from [earlier], omitting tool events and notices. Unanswered turns get a placeholder to preserve alternation.
  * Recent turns are retained within [historyChars] and [maxMessages] where possible; the newest is clipped rather than dropped.
  * Older turns fold into a bounded digest that favors the first turn and names tools used for targeted re-reading.
+ *
+ * Folding has hysteresis so the request prefix stays cacheable across turns: when the kept turns outgrow a budget, they fold
+ * down to [foldTarget] of it at once, and the fold point then holds while later turns fill the headroom. The fold point is
+ * replayed from the transcript turn by turn, so every turn of a conversation agrees on it without stored state, and the
+ * digest of the same folded turns is the same text each turn.
  */
 fun conversationHistory(
     earlier: List<ChatMessage>,
     historyChars: Int,
     maxMessages: Int = 40,
+    foldTarget: Double = HISTORY_FOLD_TARGET,
 ): ConversationHistory {
     require(historyChars >= 0 && maxMessages >= 0) { "History budgets must not be negative" }
+    require(foldTarget > 0 && foldTarget <= 1) { "Fold target must be in (0, 1]" }
     val turns = conversationTurns(earlier)
     if (turns.isEmpty() || historyChars == 0 || maxMessages == 0) return ConversationHistory(null, emptyList(), turns.size)
     val digestChars = (historyChars * DIGEST_SHARE).toInt().coerceIn(minOf(MIN_DIGEST_CHARS, historyChars), MAX_DIGEST_CHARS)
     val keptChars = historyChars - digestChars
-    val kept = recentTurns(turns.map { it.messages }, keptChars, maxMessages)
+    val messages = turns.map { it.messages }
+    val foldedCount = foldPoint(messages, keptChars, maxMessages, foldTarget)
+    // Within budget after the replay, except a lone oversized turn, which is clipped.
+    val kept = recentTurns(messages.drop(foldedCount), keptChars, maxMessages)
     val folded = turns.take(turns.size - kept.size)
     val digest = if (folded.isEmpty()) null else digest(folded, digestChars)
     return ConversationHistory(digest, kept.flatten(), folded.size)
+}
+
+/**
+ * How many of the oldest [turns] are folded, replaying the conversation one turn at a time: whenever the unfolded turns
+ * exceed [maxChars] or [maxMessages], fold the oldest until they fit [target] of both, keeping at least the newest turn.
+ */
+private fun foldPoint(
+    turns: List<List<LlmMessage>>,
+    maxChars: Int,
+    maxMessages: Int,
+    target: Double,
+): Int {
+    val chars = turns.map { turn -> turn.sumOf { it.content.length.toLong() } }
+    val sizes = turns.map { it.size }
+    val targetChars = (maxChars * target).toLong()
+    val targetMessages = (maxMessages * target).toInt()
+    var fold = 0
+    var keptChars = 0L
+    var keptMessages = 0
+    for (end in turns.indices) {
+        keptChars += chars[end]
+        keptMessages += sizes[end]
+        if (keptChars <= maxChars && keptMessages <= maxMessages) continue
+        while (fold < end && (keptChars > targetChars || keptMessages > targetMessages)) {
+            keptChars -= chars[fold]
+            keptMessages -= sizes[fold]
+            fold++
+        }
+    }
+    return fold
 }
 
 /** One user question and what followed it, up to the next question. */
@@ -160,6 +200,9 @@ private fun clip(
 
 private const val NO_REPLY = "[No reply was produced for this message.]"
 private const val DIGEST_SHARE = 0.2
+
+/** The share of the history budgets that kept turns fold down to once they outgrow them, as [ChatContextWindow] evicts. */
+const val HISTORY_FOLD_TARGET = 0.7
 private const val MIN_DIGEST_CHARS = 800
 private const val MAX_DIGEST_CHARS = 6_000
 private const val FIRST_QUESTION_CHARS = 600

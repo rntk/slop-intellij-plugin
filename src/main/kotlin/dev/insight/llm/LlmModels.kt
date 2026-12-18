@@ -110,6 +110,12 @@ data class CompletionRequest(
     val responseFormat: JsonObject? = null,
     /** Allow the configured client to reduce output to the remaining context capacity. */
     val fitOutputToContext: Boolean = false,
+    /**
+     * The conversation continues with this request as its prefix, as in a tool loop or a multi-turn chat: providers with
+     * explicit prompt caching (Anthropic) then also cache the messages up to the last one. One-shot requests leave it off,
+     * so they don't pay for cache writes that no later request reads.
+     */
+    val cacheConversation: Boolean = false,
 )
 
 /** Provider finish reasons mapped to one vocabulary. UNKNOWN is not treated as truncation: some servers omit it. */

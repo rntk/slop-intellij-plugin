@@ -20,9 +20,11 @@ import java.time.Duration
  * out for models that reject it (Claude 4.7 and later). [CompletionRequest.responseFormat] is not sent:
  * Anthropic's structured outputs require strict schemas, so JSON output relies on the prompt instead.
  * [serviceTier] is sent as given (`auto` or `standard_only`).
- * With [cachePrompt] and a system policy, a single explicit 5-minute cache breakpoint covers that policy
- * and preceding tool definitions.
- * Per-request evidence is left uncached to avoid paying for cache writes on changing file content.
+ * With [cachePrompt] and a system policy, an explicit 5-minute cache breakpoint covers that policy
+ * and preceding tool definitions; each system message is its own block, and a later one (such as a chat's digest) gets
+ * a second breakpoint, so it can change without invalidating the policy.
+ * Per-request evidence is left uncached to avoid paying for cache writes on changing file content, unless the request
+ * [continues a conversation][CompletionRequest.cacheConversation]: then the last message block is a breakpoint too.
  * See [LlamaCppClient] for transport, retry, and traffic-log behaviour; 529 (overloaded) is retried.
  */
 class AnthropicClient(
@@ -83,27 +85,35 @@ internal object AnthropicJson {
         val body = JsonObject()
         body.addProperty("model", model)
         body.addProperty("max_tokens", request.maxTokens ?: defaultMaxTokens)
-        val system =
+        val systemTexts =
             request.messages
                 .filter { it.role == LlmRole.SYSTEM && it.content.isNotEmpty() }
-                .joinToString("\n\n") { it.content }
-        if (system.isNotEmpty() && cachePrompt) {
+                .map { it.content }
+        if (systemTexts.isNotEmpty() && cachePrompt) {
+            // One block per system message: the first (the policy) and the last (e.g. a conversation digest) are
+            // breakpoints, so a changing later block does not invalidate the cached policy before it.
             body.add(
                 "system",
                 JsonArray().apply {
-                    add(
-                        textBlock(system).apply {
-                            // Explicitly cache the reusable prefix, not the varying messages. Automatic caching
-                            // would instead write the last message on every one-shot classification request.
-                            add("cache_control", JsonObject().apply { addProperty("type", "ephemeral") })
-                        },
-                    )
+                    systemTexts.forEachIndexed { index, text ->
+                        add(
+                            textBlock(text).apply {
+                                // Explicitly cache the reusable prefix, not the varying messages. Automatic caching
+                                // would instead write the last message on every one-shot classification request.
+                                if (index == 0 || index == systemTexts.lastIndex) add("cache_control", ephemeral())
+                            },
+                        )
+                    }
                 },
             )
-        } else if (system.isNotEmpty()) {
-            body.addProperty("system", system)
+        } else if (systemTexts.isNotEmpty()) {
+            body.addProperty("system", systemTexts.joinToString("\n\n"))
         }
-        body.add("messages", messages(request.messages))
+        val messages = messages(request.messages)
+        // A continuing conversation also caches its transcript, so the next round reads it instead of re-billing it.
+        // With at most two system breakpoints this stays within the API's limit of four.
+        if (cachePrompt && request.cacheConversation) markLastBlock(messages)
+        body.add("messages", messages)
         if (request.temperature != null && !rejectsTemperature(model)) body.addProperty("temperature", request.temperature)
         serviceTier?.takeIf { it.isNotBlank() }?.let { body.addProperty("service_tier", it) }
         // tool_choice without tools is a 400 on the Messages API.
@@ -238,6 +248,23 @@ internal object AnthropicJson {
             openToolResults = null
         }
         return output
+    }
+
+    private fun ephemeral() = JsonObject().apply { addProperty("type", "ephemeral") }
+
+    /** Puts a cache breakpoint on the last content block of the last message, turning string content into a text block. */
+    private fun markLastBlock(messages: JsonArray) {
+        val last = messages.lastOrNull()?.asJsonObject ?: return
+        val content = last.get("content")
+        val blocks =
+            if (content != null && content.isJsonArray) {
+                content.asJsonArray
+            } else {
+                JsonArray().apply { add(textBlock(content?.asString.orEmpty())) }.also { last.add("content", it) }
+            }
+        // Thinking blocks cannot carry cache_control; such a message ends with its text or tool_use blocks anyway.
+        val block = blocks.lastOrNull()?.asJsonObject ?: return
+        if (block.string("type") !in setOf("thinking", "redacted_thinking")) block.add("cache_control", ephemeral())
     }
 
     private fun textBlock(text: String) =
