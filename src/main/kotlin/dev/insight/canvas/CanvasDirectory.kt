@@ -3,7 +3,6 @@ package dev.insight.canvas
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
@@ -20,9 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
 
 internal suspend fun directoryCanvasFiles(
     project: Project,
@@ -187,23 +183,7 @@ private suspend fun populateDirectoryBatch(
     return cards.values.toList() to sources
 }
 
-internal suspend fun directoryAttachment(file: VirtualFile): CanvasAttachmentContent {
-    val cached = readAction { FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence }
-    return withContext(Dispatchers.IO) {
-        val type = Files.probeContentType(Path.of(file.path)) ?: "application/octet-stream"
-        val metadata = CanvasAttachment(type, file.length)
-        if (cached != null && !file.fileType.isBinary) {
-            val prefix = cached.take(CANVAS_CARD_TEXT_LIMIT + 1).toString()
-            val (text, truncated) = boundCardText(prefix)
-            return@withContext CanvasAttachmentContent(text, metadata, truncated)
-        }
-        try {
-            file.inputStream.use { readCanvasAttachment(it, file.length, type, file.fileType.isBinary, file.charset) }
-        } catch (_: IOException) {
-            CanvasAttachmentContent("", metadata)
-        }
-    }
-}
+internal suspend fun directoryAttachment(file: VirtualFile): CanvasAttachmentContent = readCanvasFileAttachment(file)
 
 /** Content files under a user-chosen [root], without private Insight data or VFS-withheld subtrees. */
 private fun contentFilesUnder(

@@ -823,9 +823,9 @@ internal class OpenFileCardTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "open_file",
-        "Open a card showing a whole project source file, whose symbols can then be opened with open_symbol. The card is " +
-            "attached to the current card unless from_card says otherwise. Changes the canvas; prefer open_declaration " +
-            "when one symbol of the file is what matters.",
+        "Open a card showing a whole project file. Source files get symbol links for open_symbol; other files such as " +
+            "Markdown or plain text open as attachment cards. The card is attached to the current card unless from_card " +
+            "says otherwise. Changes the canvas; prefer open_declaration when one symbol of a source file is what matters.",
         JsonSchemas.obj(
             "path" to JsonSchemas.string(description = "Project-relative file path, as returned by list_files or search_text."),
             *fromParameters,
@@ -836,8 +836,19 @@ internal class OpenFileCardTool(
     override suspend fun call(arguments: JsonObject): String {
         val path = arguments.stringArg("path").trim()
         val parentId = canvas.card(arguments.optionalStringArg("from_card"))
-        val parent = canvas.shown(parentId)
-        val anchor = canvas.anchor(parent, arguments.lenientInt("from_line"), path.substringAfterLast('/').substringBefore('.'))
+        val source =
+            canvas.actions.loadSource(parentId)
+                ?: throw ToolInputException("${canvas.name(parentId)} is not shown yet; try again shortly.")
+        val fromLine = arguments.lenientInt("from_line")
+        val anchor =
+            if (source.text.isEmpty()) {
+                if (fromLine != null) {
+                    throw ToolInputException("${canvas.name(parentId)} has no source lines to anchor from_line.")
+                }
+                0 until 0
+            } else {
+                canvas.anchor(Shown(source), fromLine, path.substringAfterLast('/').substringBefore('.'))
+            }
         return canvas.opening { canvas.actions.openFile(parentId, anchor.first, anchor.last + 1, path) }
     }
 }

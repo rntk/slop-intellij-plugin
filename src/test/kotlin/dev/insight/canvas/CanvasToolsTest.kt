@@ -748,4 +748,18 @@ class CanvasToolsTest {
         assertTrue(tools.fails("trace_callers", "{}").contains("does not show a single symbol"))
         assertTrue(tools.call("trace_callers", """{"card":"c2"}""").startsWith("Callers of #5 save()"))
     }
+
+    @Test
+    fun `open_file succeeds from a parent card with empty source unless from_line is passed`() {
+        val canvas = FakeCanvas()
+        canvas.sources[CANVAS_ROOT] = CanvasSource("", emptyList(), 0, "notes.txt", null)
+        val tools = canvasTools(canvas, CANVAS_ROOT)
+
+        val opened = tools.call("open_file", """{"path":"src/Log.kt"}""")
+        assertTrue(opened, opened.contains("Opened card c1 on the canvas"))
+        assertEquals("src/Log.kt", canvas.model.card("c1")?.filePath)
+
+        val failed = tools.fails("open_file", """{"path":"src/Log.kt","from_line":1}""")
+        assertTrue(failed, failed.contains("has no source lines to anchor from_line"))
+    }
 }

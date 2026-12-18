@@ -1025,7 +1025,7 @@ internal class CanvasSessionPanel(
                 start: Int,
                 end: Int,
                 path: String,
-            ) = revealing { controller.openFile(parentId, start, end, projectFile(path), CardOpenedBy.LLM) }
+            ) = revealing { controller.openOrAttachFile(parentId, start, end, projectFile(path), CardOpenedBy.LLM) }
 
             override suspend fun show(cardId: String) =
                 withContext(Dispatchers.EDT) {
@@ -1703,7 +1703,7 @@ internal class CanvasSessionPanel(
             scope.launch(Dispatchers.EDT) {
                 for (attachment in files) {
                     try {
-                        val card = controller.attachFile(cardId, attachment)
+                        val card = controller.openOrAttachFile(cardId, 0, 0, attachment)
                         if (card.id !in views) ensureCardLoaded(card.id)
                         content.validate()
                         reveal(card.id)

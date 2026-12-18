@@ -72,4 +72,11 @@ class CanvasAttachmentsTest {
         assertEquals(400, restored.height)
         assertEquals("", content.text)
     }
+
+    @Test fun `text snapshots normalize CRLF and CR line endings`() {
+        val raw = "first\r\nsecond\rthird\nfourth"
+        val content = readCanvasAttachment(ByteArrayInputStream(raw.toByteArray()), raw.length.toLong(), "text/markdown", false)
+        assertEquals("first\nsecond\nthird\nfourth", content.text)
+        assertFalse(content.truncated)
+    }
 }

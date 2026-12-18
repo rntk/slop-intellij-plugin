@@ -110,6 +110,59 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals("Sample configuration", canvas.source(card.id)?.text)
     }
 
+    fun testPlainMarkdownFileOpensAsCanvasRootWithContextSelectionExpandLinkingAndRefresh() {
+        val docText = "# Canvas Session\n\nSee `Helper.java` and `docs/other.md`.\n"
+        val mdFile = myFixture.addFileToProject("flows/canvas-session.md", docText)
+        val helperFile = myFixture.addFileToProject("Helper.java", "class Helper { void help() {} }")
+        val otherMd = myFixture.addFileToProject("docs/other.md", "Other notes\n")
+
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, mdFile.virtualFile, store = null) }!!
+        assertNull(opened.root)
+
+        val model = CanvasSessionModel(opened.session)
+        val canvas = CanvasSessionController(project, mdFile.virtualFile, opened.exploration, opened.root, model)
+        Disposer.register(testRootDisposable, canvas)
+
+        val rootSource = runInCanvasBackground { canvas.loadRoot() }
+        assertEquals(docText, rootSource.text)
+        assertNull(rootSource.notice)
+
+        val rootContext = canvasChainContext(model.session, CANVAS_ROOT, rootSource)
+        assertTrue(rootContext, rootContext.contains("# Canvas Session"))
+        val boardContext = canvasBoardContext(model.session, CanvasViewState())
+        assertTrue(boardContext, boardContext.contains("flows/canvas-session.md"))
+
+        val selStart = docText.indexOf("Helper.java")
+        val selEnd = selStart + "Helper.java".length
+        val selection = canvas.openSelection(CANVAS_ROOT, selStart, selEnd)!!
+        runInCanvasBackground { canvas.expandToFile(selection.id) }
+        assertTrue(model.card(selection.id)!!.wholeFile)
+        assertEquals(docText, canvas.source(selection.id)?.text)
+
+        val codeCard = runInCanvasBackground { canvas.openOrAttachFile(CANVAS_ROOT, selStart, selEnd, helperFile.virtualFile, CardOpenedBy.LLM) }
+        assertEquals(CardKind.SYMBOL, codeCard.kind)
+        assertTrue(codeCard.wholeFile)
+        assertEquals(CardOpenedBy.LLM, codeCard.openedBy)
+
+        val mdStart = docText.indexOf("docs/other.md")
+        val mdEnd = mdStart + "docs/other.md".length
+        val mdCard = runInCanvasBackground { canvas.openOrAttachFile(CANVAS_ROOT, mdStart, mdEnd, otherMd.virtualFile, CardOpenedBy.LLM) }
+        assertEquals(CardKind.ATTACHMENT, mdCard.kind)
+        assertEquals(CardOpenedBy.LLM, mdCard.openedBy)
+        assertEquals("Other notes\n", canvas.source(mdCard.id)?.text)
+
+        val updatedDocText = "# Canvas Session\n\nUpdated: see `Helper.java` and `docs/other.md`.\n"
+        WriteCommandAction.runWriteCommandAction(project) {
+            val doc = PsiDocumentManager.getInstance(project).getDocument(mdFile)!!
+            doc.setText(updatedDocText)
+            PsiDocumentManager.getInstance(project).commitDocument(doc)
+        }
+        val refreshed = runInCanvasBackground { canvas.refresh() }
+        assertEquals(updatedDocText, refreshed.text)
+        assertEquals(updatedDocText, canvas.source(selection.id)?.text)
+        assertEquals("class Helper { void help() {} }", canvas.source(codeCard.id)?.text)
+    }
+
     fun testSourceIsAvailableToListenersRegisteredBeforeTheController() {
         val file = myFixture.configureByText("Flow.java", source)
         val opened = sessionFile(file)

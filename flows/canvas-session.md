@@ -1,6 +1,6 @@
 # Canvas session flow
 
-A canvas session lets readers explore code as connected cards, starting from a file, directory, linked files, or a comparison. They can follow declarations and usages, inspect source, and ask questions grounded in the path through the code.
+A canvas session lets readers explore code as connected cards, starting from a file, directory, linked files, or a comparison. They can follow declarations and usages, inspect source, and ask questions grounded in the path through the code. Any project file—including Markdown or plain text not supported by a language parser or call graph—can also start or be opened on a canvas session, so readers and the assistant can inspect it, chat with it, search from it, and link related files.
 
 Readers can search from selected text and open matching project files or source locations as cards.
 

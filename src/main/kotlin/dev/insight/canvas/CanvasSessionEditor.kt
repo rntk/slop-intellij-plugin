@@ -182,9 +182,7 @@ internal fun openCanvasSession(
             val opened = withBackgroundProgress(project, "Opening canvas session: ${file.name}") { openCanvasSessionFile(project, file) }
             if (opened == null) {
                 canvasSessionLog.warn("Canvas session source is unavailable or unsupported: ${file.path}")
-                showNotice(
-                    "This file cannot be shown. Check that its language plugin is enabled and the file is included in project content.",
-                )
+                showNotice("This file is no longer available.")
             } else {
                 val target = manager.openFiles.filterIsInstance<CanvasSessionFile>().firstOrNull { it.source == file } ?: opened
                 if (targetLine != null) target.initialLine = targetLine

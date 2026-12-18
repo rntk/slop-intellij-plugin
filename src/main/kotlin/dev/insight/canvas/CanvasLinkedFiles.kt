@@ -101,7 +101,7 @@ internal suspend fun prepareLinkedFilesCanvas(
             }
             val anchor = fileConnectionAnchor(root, file.path, 0, controller::node)
             try {
-                controller.openFile(CANVAS_ROOT, anchor.startOffset, anchor.endOffset, file, line = line0)
+                controller.openOrAttachFile(CANVAS_ROOT, anchor.startOffset, anchor.endOffset, file, line = line0)
                 openedCount++
             } catch (e: CancellationException) {
                 throw e

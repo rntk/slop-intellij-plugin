@@ -1,12 +1,20 @@
 package dev.insight.canvas
 
+import com.intellij.openapi.application.readAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.llm.LlmImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.Charset
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 import java.util.Base64
 import javax.imageio.ImageIO
 
@@ -62,11 +70,41 @@ internal fun readCanvasAttachment(
         }
     }
     if (binary) return CanvasAttachmentContent("", metadata)
-    val text = input.reader(charset).readTextBounded(CANVAS_CARD_TEXT_LIMIT + 1)
+    val raw = input.reader(charset).readTextBounded(CANVAS_CARD_TEXT_LIMIT + 1)
     // Unknown file types sometimes default to text. Do not feed binary payloads to the source viewer or the model.
-    if ('\u0000' in text) return CanvasAttachmentContent("", metadata)
+    if ('\u0000' in raw) return CanvasAttachmentContent("", metadata)
+    val text = raw.replace("\r\n", "\n").replace('\r', '\n')
     val (bounded, cut) = boundCardText(text)
     return CanvasAttachmentContent(bounded, metadata, cut)
+}
+
+/**
+ * Reads a bounded [CanvasAttachmentContent] from [file], preferring cached unsaved document text when [file] is not
+ * binary, and falling back to [readCanvasAttachment] otherwise.
+ */
+internal suspend fun readCanvasFileAttachment(file: VirtualFile): CanvasAttachmentContent {
+    val cached = readAction { FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence }
+    return withContext(Dispatchers.IO) {
+        val mediaType =
+            try {
+                Files.probeContentType(Path.of(file.path))
+            } catch (_: IOException) {
+                null
+            } catch (_: InvalidPathException) {
+                null
+            } ?: "application/octet-stream"
+        val metadata = CanvasAttachment(mediaType, file.length)
+        if (cached != null && !file.fileType.isBinary) {
+            val raw = cached.take(CANVAS_CARD_TEXT_LIMIT + 1).toString()
+            val (text, truncated) = boundCardText(raw.replace("\r\n", "\n").replace('\r', '\n'))
+            return@withContext CanvasAttachmentContent(text, metadata, truncated)
+        }
+        try {
+            file.inputStream.use { readCanvasAttachment(it, file.length, mediaType, file.fileType.isBinary, file.charset) }
+        } catch (_: IOException) {
+            CanvasAttachmentContent("", metadata)
+        }
+    }
 }
 
 private fun java.io.Reader.readTextBounded(limit: Int): String {

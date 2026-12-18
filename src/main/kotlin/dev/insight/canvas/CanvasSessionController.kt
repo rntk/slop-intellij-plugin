@@ -6,8 +6,8 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
@@ -199,7 +199,11 @@ internal class CanvasSessionController(
             withContext(Dispatchers.EDT) { syncPendingDirectory(files) }
             return directoryRoot(files).also { sources[CANVAS_ROOT] = it }
         }
-        val id = checkNotNull(rootNode)
+        val id = rootNode
+        if (id == null) {
+            if (!rootFile.isValid) error("The source of $rootName is no longer available. Reopen the canvas session.")
+            return plainFileSource(rootFile, model.session.rootPath).also { sources[CANVAS_ROOT] = it }
+        }
         val schematic =
             withContext(Dispatchers.Default) { exploration.schematic(id, whole = true) }
                 ?: error("The source of $rootName is no longer available. Reopen the canvas session.")
@@ -224,12 +228,14 @@ internal class CanvasSessionController(
                 val files = directoryCanvasFiles(project, rootFile)
                 withContext(Dispatchers.EDT) { syncPendingDirectory(files) }
                 directoryRoot(files)
+            } else if (nextRoot == null) {
+                if (!rootFile.isValid) error("The source of $rootName is no longer available.")
+                plainFileSource(rootFile, model.session.rootPath)
             } else {
-                val id = checkNotNull(nextRoot)
                 val schematic =
-                    withContext(Dispatchers.Default) { next.schematic(id, whole = true) }
+                    withContext(Dispatchers.Default) { next.schematic(nextRoot, whole = true) }
                         ?: error("The source of $rootName is no longer available.")
-                schematicSource(schematic, model.session.rootPath, id)
+                schematicSource(schematic, model.session.rootPath, nextRoot)
             }
         exploration = next
         rootNode = nextRoot
@@ -417,7 +423,7 @@ internal class CanvasSessionController(
                 }
                 val schematic =
                     try {
-                        exploration.fileSchematic(file)
+                        if (file.fileType.isBinary) null else exploration.fileSchematic(file)
                     } catch (e: Throwable) {
                         if (e is CancellationException || e is ControlFlowException) throw e
                         if (e is StaleSchematicException) {
@@ -428,11 +434,6 @@ internal class CanvasSessionController(
                         retryableError = e.message ?: e.javaClass.simpleName
                         break
                     }
-                if (schematic == null) {
-                    consumed += entry
-                    unavailable += entryPath
-                    continue
-                }
                 var parentCardAndSource: Pair<CanvasCard, CanvasSource?>? = null
                 var p = entry.parentPath?.let(::normalizePath)
                 val seen = hashSetOf(entryPath)
@@ -447,26 +448,46 @@ internal class CanvasSessionController(
                 }
                 val (parentCard, parentSource) = parentCardAndSource ?: snapshot.rootCardAndSource
                 val path = relative(file.path).orEmpty()
-                val ref =
-                    SymbolRef(path, node(schematic.scope)?.name ?: file.name, SymbolKind.FILE.name, line = entry.line.coerceAtLeast(0))
-                val shown = schematicSource(schematic, path, schematic.scope)
                 val anchor =
                     parentSource?.let { fileConnectionAnchor(it, file.path, entry.offset, ::node) }
                         ?: CardAnchor(0, 0, 0)
-                val (bounded, truncated) = boundCardText(shown.text)
-                val card =
-                    CanvasCard(
-                        newCanvasId(),
-                        parentCard.id,
-                        CardKind.SYMBOL,
-                        anchor,
-                        ref,
-                        path,
-                        shown.firstLine,
-                        bounded,
-                        truncated,
-                        wholeFile = true,
-                    )
+                val card: CanvasCard
+                val shown: CanvasSource
+                if (schematic != null) {
+                    val ref =
+                        SymbolRef(path, node(schematic.scope)?.name ?: file.name, SymbolKind.FILE.name, line = entry.line.coerceAtLeast(0))
+                    shown = schematicSource(schematic, path, schematic.scope)
+                    val (bounded, truncated) = boundCardText(shown.text)
+                    card =
+                        CanvasCard(
+                            newCanvasId(),
+                            parentCard.id,
+                            CardKind.SYMBOL,
+                            anchor,
+                            ref,
+                            path,
+                            shown.firstLine,
+                            bounded,
+                            truncated,
+                            wholeFile = true,
+                        )
+                } else {
+                    val content = readCanvasFileAttachment(file)
+                    shown = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
+                    card =
+                        CanvasCard(
+                            newCanvasId(),
+                            parentCard.id,
+                            CardKind.ATTACHMENT,
+                            anchor,
+                            null,
+                            path,
+                            0,
+                            content.text,
+                            content.truncated,
+                            attachment = content.attachment,
+                        )
+                }
                 createdCards += card
                 createdSources[card.id] = shown
                 createdByPath[entryPath] = card to shown
@@ -595,29 +616,22 @@ internal class CanvasSessionController(
         parentId: String,
         file: VirtualFile,
         anchor: CardAnchor? = null,
+        openedBy: CardOpenedBy = CardOpenedBy.USER,
     ): CanvasCard {
         require(!file.isDirectory) { "Choose a file, not a directory." }
-        // Unsaved editor text wins, as in directoryAttachment; the stream path keeps its size bound for everything else.
-        val cached = readAction { FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence }
-        val content =
-            withContext(Dispatchers.IO) {
-                val mediaType =
-                    java.nio.file.Files
-                        .probeContentType(
-                            java.nio.file.Path
-                                .of(file.path),
-                        ) ?: "application/octet-stream"
-                if (cached != null && !file.fileType.isBinary) {
-                    val (text, cut) = boundCardText(cached.take(CANVAS_CARD_TEXT_LIMIT + 1).toString())
-                    CanvasAttachmentContent(text, CanvasAttachment(mediaType, file.length), cut)
-                } else {
-                    file.inputStream.use { readCanvasAttachment(it, file.length, mediaType, file.fileType.isBinary, file.charset) }
-                }
-            }
+        val content = readCanvasFileAttachment(file)
         val path = relative(file.path).orEmpty()
         val shown = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
         return withContext(Dispatchers.EDT) {
-            model.attach(parentId, path, content.text, content.attachment, content.truncated, anchor) { sources[it.id] = shown }
+            model.attach(
+                parentId,
+                path,
+                content.text,
+                content.attachment,
+                content.truncated,
+                anchor,
+                openedBy,
+            ) { sources[it.id] = shown }
         }
     }
 
@@ -669,11 +683,18 @@ internal class CanvasSessionController(
         start: Int,
         end: Int,
         file: VirtualFile,
+        openedBy: CardOpenedBy = CardOpenedBy.USER,
+        line: Int = 0,
     ): CanvasCard {
-        val schematic = if (file.fileType.isBinary) null else withContext(Dispatchers.Default) { exploration.fileSchematic(file) }
-        if (schematic != null) return openFile(parentId, start, end, file, built = schematic)
+        val schematic =
+            if (!file.fileType.isBinary && readAction { ProjectFileIndex.getInstance(project).isInContent(file) }) {
+                withContext(Dispatchers.Default) { exploration.fileSchematic(file) }
+            } else {
+                null
+            }
+        if (schematic != null) return openFile(parentId, start, end, file, openedBy = openedBy, built = schematic, line = line)
         val parent = source(parentId) ?: error("The card to open from is not shown.")
-        return attachFile(parentId, file, cardAnchor(parent.text, start, end, parent.firstLine))
+        return attachFile(parentId, file, cardAnchor(parent.text, start, end, parent.firstLine), openedBy = openedBy)
     }
 
     /** The resolved symbols named [name] (without parameters) declared in [file], once the file is in the graph. */
@@ -796,10 +817,26 @@ internal class CanvasSessionController(
         }
     }
 
+    private suspend fun plainFileSource(
+        file: VirtualFile,
+        path: String,
+    ): CanvasSource {
+        val content = readCanvasFileAttachment(file)
+        val notice =
+            when {
+                content.text.isEmpty() && (file.fileType.isBinary || content.attachment.size > 0L) ->
+                    "Binary file (${content.attachment.mediaType}). Open file to view the original in the IDE."
+                content.truncated ->
+                    "Showing the first $CANVAS_CARD_TEXT_LIMIT characters of this file."
+                else -> null
+            }
+        return CanvasSource(content.text, emptyList(), 0, path, file, notice = notice)
+    }
+
     private suspend fun fileSource(card: CanvasCard): CanvasSource? {
-        val file = findFileSuspending(card.filePath) ?: return null
-        val schematic = exploration.fileSchematic(file) ?: return null
-        return schematicSource(schematic, card.filePath, schematic.scope)
+        val file = findFileSuspending(card.filePath)?.takeIf { it.isValid && !it.isDirectory } ?: return null
+        val schematic = if (file.fileType.isBinary) null else exploration.fileSchematic(file)
+        return schematic?.let { schematicSource(it, card.filePath, it.scope) } ?: plainFileSource(file, card.filePath)
     }
 
     /**
@@ -1071,16 +1108,18 @@ internal class CanvasSessionController(
     }
 }
 
-/** A fresh exploration with a FILE symbol for a file root. */
+/** A fresh exploration with a FILE symbol when the language is supported, or an empty one for any other valid file or directory. */
 internal suspend fun openExploration(
     project: Project,
     file: VirtualFile,
 ): Pair<ProgressiveSchematic, Int?>? {
-    if (file.isValid && file.isDirectory) return ProgressiveSchematic.empty(project) to null
-    val exploration = ProgressiveSchematic.open(project, file) ?: return null
+    if (!file.isValid) return null
+    if (file.isDirectory) return ProgressiveSchematic.empty(project) to null
+    val exploration = ProgressiveSchematic.open(project, file) ?: return ProgressiveSchematic.empty(project) to null
     val root =
         exploration.result.graph.nodes
-            .firstOrNull { it.kind == SymbolKind.FILE && it.filePath == file.path } ?: return null
+            .firstOrNull { it.kind == SymbolKind.FILE && it.filePath == file.path }
+            ?: return ProgressiveSchematic.empty(project) to null
     return exploration to root.id
 }
 

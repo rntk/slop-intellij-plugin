@@ -341,21 +341,26 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
         val f1 = myFixture.addFileToProject("R1.java", "class R1 {}")
         val f2 = myFixture.addFileToProject("R2.java", "class R2 {}")
         val notes = myFixture.addFileToProject("notes.txt", "plain text")
+        val missing = myFixture.addFileToProject("missing.txt", "will be deleted")
         val f3 = myFixture.addFileToProject("R3.java", "class R3 {}")
 
         val prepared =
             runInCanvasBackground {
                 prepareLinkedFilesCanvas(
                     project,
-                    listOf(root.virtualFile, f1.virtualFile, f2.virtualFile, notes.virtualFile, f3.virtualFile),
+                    listOf(root.virtualFile, f1.virtualFile, f2.virtualFile, notes.virtualFile, missing.virtualFile, f3.virtualFile),
                     "Retryable",
                     initialLimit = 1,
                 )
             }!!
-        assertEquals(3, prepared.file.session.pendingFiles.size)
+        assertEquals(4, prepared.file.session.pendingFiles.size)
+
+        WriteCommandAction.runWriteCommandAction(project) {
+            missing.virtualFile.delete(this)
+        }
 
         val services = CanvasSessionServices(null, { error("No summary") }) { _, _ -> error("No chat") }
-        val panel = CanvasSessionPanel(project, prepared.file, prepared.file.session, services, loadChunk = 2) {}
+        val panel = CanvasSessionPanel(project, prepared.file, prepared.file.session, services, loadChunk = 3) {}
         try {
             panel.setSize(1200, 800)
             PlatformTestUtil.waitWithEventsDispatching("Initial session should load", { panel.ready }, 30)
@@ -368,7 +373,7 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
 
             val staleJob = panel.loadMore()!!
             PlatformTestUtil.waitWithEventsDispatching("Stale loadMore should finish", { staleJob.isCompleted }, 30)
-            assertEquals("Retryable error keeps all pending files", 3, panel.controller.pendingLinkedFiles.size)
+            assertEquals("Retryable error keeps all pending files", 4, panel.controller.pendingLinkedFiles.size)
             assertEquals(2, panel.cardViews.size)
             assertTrue("Continuation card stays visible", panel.moreCards.isNotEmpty())
             val staleStatus = labels(panel).single { it.name == "canvas-status" }.text
@@ -379,14 +384,17 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
 
             val batchJob = panel.loadMore()!!
             PlatformTestUtil.waitWithEventsDispatching("Retried loadMore should finish", { batchJob.isCompleted }, 30)
-            assertEquals("R2 opens; notes.txt is skipped as unavailable", 3, panel.cardViews.size)
+            assertEquals("R2 and notes.txt open; missing.txt is skipped as unavailable", 4, panel.cardViews.size)
+            val notesCard = panel.model.cards.single { it.filePath == "notes.txt" }
+            assertEquals(CardKind.ATTACHMENT, notesCard.kind)
+            assertEquals("plain text", panel.controller.source(notesCard.id)?.text)
             assertEquals(1, panel.controller.pendingLinkedFiles.size)
             val unavailableStatus = labels(panel).single { it.name == "canvas-status" }.text
-            assertTrue(unavailableStatus, unavailableStatus.contains("Not shown:") && unavailableStatus.contains("notes.txt"))
+            assertTrue(unavailableStatus, unavailableStatus.contains("Not shown:") && unavailableStatus.contains("missing.txt"))
 
             val finalJob = panel.loadMore()!!
             PlatformTestUtil.waitWithEventsDispatching("Final pending file should load", { finalJob.isCompleted }, 30)
-            assertEquals(4, panel.cardViews.size)
+            assertEquals(5, panel.cardViews.size)
             assertTrue(panel.controller.pendingLinkedFiles.isEmpty())
             assertTrue(panel.moreCards.isEmpty())
         } finally {

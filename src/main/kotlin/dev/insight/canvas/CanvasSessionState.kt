@@ -441,6 +441,7 @@ class CanvasSessionModel(
         attachment: CanvasAttachment,
         truncated: Boolean = false,
         anchor: CardAnchor? = null,
+        openedBy: CardOpenedBy = CardOpenedBy.USER,
         prepare: (CanvasCard) -> Unit = {},
     ): CanvasCard {
         val parent = requireNotNull(card(parentId)) { "Unknown parent card $parentId" }
@@ -457,6 +458,7 @@ class CanvasSessionModel(
                 0,
                 bounded,
                 truncated || cut,
+                openedBy = openedBy,
                 attachment = attachment,
             )
         return publishCard(card, prepare)
