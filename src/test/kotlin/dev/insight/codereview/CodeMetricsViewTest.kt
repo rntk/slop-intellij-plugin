@@ -202,7 +202,10 @@ class CodeMetricsViewTest {
 
             // Trend is available while the snapshot metrics are still being counted.
             cards.metricPages = CanvasTabKey.MetricPage.entries.toSet()
-            canvas.showNotes(dev.insight.review.ui.CanvasState(emptyList()))
+            canvas.showNotes(
+                dev.insight.review.ui
+                    .CanvasState(emptyList()),
+            )
             assertEquals(CanvasTabKey.MetricPage.entries.toSet(), canvas.pageKeys)
             canvas.focusCard(CanvasTabKey.MetricPage.TREND)
             assertEquals(
@@ -291,7 +294,10 @@ class CodeMetricsViewTest {
             // Open Complexity and verify the ranked chart and metric selector.
             canvas.focusCard(CanvasTabKey.MetricPage.COMPLEXITY)
             val complexityPage = canvas.tabs.selectedComponent as Container
-            assertEquals("1 file skipped", descendants(complexityPage).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text)
+            assertEquals(
+                "1 file skipped",
+                descendants(complexityPage).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }.text,
+            )
             val complexity = descendants(canvas).filterIsInstance<CodeComplexityChart>().single()
             assertEquals(listOf("B.beta", "A.alpha"), complexity.rows().map { it.qualifiedName })
 

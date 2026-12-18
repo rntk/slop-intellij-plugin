@@ -42,7 +42,11 @@ internal enum class ChartType {
                     "Inspect the whole project tree on a pannable board with summaries and connections"
                 }
             CIRCLES ->
-                if (diff) "Walk through changed directories and files as packed circles" else "Walk through directories and files as packed circles"
+                if (diff) {
+                    "Walk through changed directories and files as packed circles"
+                } else {
+                    "Walk through directories and files as packed circles"
+                }
             RADAR ->
                 if (diff) {
                     "Compare changed folders and files across metrics on a radar"

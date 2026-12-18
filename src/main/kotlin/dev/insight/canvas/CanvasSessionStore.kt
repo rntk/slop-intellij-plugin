@@ -225,6 +225,9 @@ class CanvasSessionStore
                             session.directoryInitialized.takeIf { it },
                             session.directoryCursor.takeIf { session.directoryInitialized },
                             encodePendingFiles(session.pendingFiles),
+                            session.assistant
+                                .takeIf { it.messages.isNotEmpty() || it.draft.isNotEmpty() }
+                                ?.let { encodeChats(listOf(it)).single() },
                         ),
                     ),
                 )
@@ -343,6 +346,7 @@ class CanvasSessionStore
                     directory,
                     session.directoryCursor?.takeIf { directory && it.isNotBlank() },
                     decodePendingFiles(session.pendingFiles),
+                    decodeChats(listOf(session.assistant)).firstOrNull() ?: CANVAS_ASSISTANT_CHAT,
                 )
             }.onFailure {
                 rethrowCancellation(it)
@@ -434,6 +438,8 @@ class CanvasSessionStore
             val directoryInitialized: Boolean?,
             val directoryCursor: String? = null,
             val pendingFiles: List<StoredPendingFile?>? = null,
+            /** The board assistant's chat; absent in files saved before it existed, or while it is empty. */
+            val assistant: StoredChat? = null,
         )
 
         private class StoredPendingFile(
@@ -525,6 +531,7 @@ class CanvasSessionStore
             /**
              * Bump when the stored shape changes incompatibly; newer files are then skipped rather than misread, and older
              * ones migrated on load. 2: the root is the first card, where version 1 kept a separate root state.
+             * Optional fields added since (such as the assistant chat) need no bump: files without them still load.
              */
             private const val VERSION = 2
             private const val SUFFIX = ".json"

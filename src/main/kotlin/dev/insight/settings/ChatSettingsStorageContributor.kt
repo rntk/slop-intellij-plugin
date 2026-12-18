@@ -72,7 +72,15 @@ internal class ChatSettingsStorageContributor : StorageContributor {
 
         val googleDecisions = snapshot.decisionsBackend.googleModel != null
         val decisionsUrl =
-            if (googleDecisions) GOOGLE_DECISIONS_ENDPOINT else snapshot.decisionsUrl.ifBlank { InsightBundle.message("storage.chat.default") }
+            if (googleDecisions) {
+                GOOGLE_DECISIONS_ENDPOINT
+            } else {
+                snapshot.decisionsUrl.ifBlank {
+                    InsightBundle.message(
+                        "storage.chat.default",
+                    )
+                }
+            }
         val decisionsKey = if (googleDecisions) settings.apiKey(GOOGLE_DECISIONS_CREDENTIAL) else settings.decisionsApiKey
         val overview =
             StoredDataItem(

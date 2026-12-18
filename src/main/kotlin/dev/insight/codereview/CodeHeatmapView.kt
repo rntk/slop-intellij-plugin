@@ -449,7 +449,12 @@ internal class CodeHeatmapView(
     private fun threshold() = thresholdSlider.value / 100.0
 
     private fun heat(): HeatScores {
-        val chatted = wallChats?.keys?.filter { wallChats?.hasConversation(it) == true }?.toSet().orEmpty()
+        val chatted =
+            wallChats
+                ?.keys
+                ?.filter { wallChats?.hasConversation(it) == true }
+                ?.toSet()
+                .orEmpty()
         return HeatScores(scores(), failures.toMap(), threshold(), currentHit, chatted, shownChatKey())
     }
 

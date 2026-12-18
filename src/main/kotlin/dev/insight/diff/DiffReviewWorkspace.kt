@@ -32,8 +32,8 @@ import dev.insight.chat.SourcePoints
 import dev.insight.chat.showProjectSource
 import dev.insight.codereview.CONFIRM_REQUESTS
 import dev.insight.codereview.CodeFile
-import dev.insight.codereview.openCodeHeatmapFiles
 import dev.insight.codereview.codeMatchFocus
+import dev.insight.codereview.openCodeHeatmapFiles
 import dev.insight.codereview.openCodeMatchFiles
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
@@ -96,7 +96,6 @@ import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
 import dev.insight.review.ui.NOTES_CHANGED
 import dev.insight.review.ui.NoteCanvas
-import dev.insight.review.ui.ReviewCategoryScreen
 import dev.insight.review.ui.ReviewChatScope
 import dev.insight.review.ui.ReviewContextSummaryLauncher
 import dev.insight.review.ui.ReviewTileStat

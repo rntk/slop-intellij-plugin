@@ -54,9 +54,27 @@ class SandboxPathsTest {
     fun `secrets and tool metadata are withheld by name anywhere in the path`() {
         val withheld =
             listOf(
-                ".env", ".env.production", "config/.envrc", ".ssh/config", "deploy/.aws/config", ".git/config", ".idea/workspace.xml",
-                "certs/server.PEM", "signing.key", "keys/id_ed25519.pub", "id_rsa", ".netrc", "app/.npmrc", ".git-credentials",
-                "release.jks", "store.p12", "infra/prod.tfstate", "vars.tfvars", ".aws/credentials", "etc/shadow", ".docker/config.json",
+                ".env",
+                ".env.production",
+                "config/.envrc",
+                ".ssh/config",
+                "deploy/.aws/config",
+                ".git/config",
+                ".idea/workspace.xml",
+                "certs/server.PEM",
+                "signing.key",
+                "keys/id_ed25519.pub",
+                "id_rsa",
+                ".netrc",
+                "app/.npmrc",
+                ".git-credentials",
+                "release.jks",
+                "store.p12",
+                "infra/prod.tfstate",
+                "vars.tfvars",
+                ".aws/credentials",
+                "etc/shadow",
+                ".docker/config.json",
             )
         for (path in withheld) assertEquals(path, SandboxPaths.SENSITIVE, SandboxPaths.nameDenial(path))
         for (path in listOf("src/Keyboard.kt", "src/EnvConfig.kt", "docs/keys.md", "src/main/kotlin/SecretService.kt", "git/notes.txt")) {
@@ -69,8 +87,11 @@ class SandboxPathsTest {
     fun `credential file names do not withhold directories that share them`() {
         val available =
             listOf(
-                "src/main/kotlin/com/acme/auth/credentials/LoginForm.kt", "ui/shadow/ShadowPainter.kt", "net/known_hosts/Parser.kt",
-                "tools/passwd/Hash.kt", "keys.pem/readme.md",
+                "src/main/kotlin/com/acme/auth/credentials/LoginForm.kt",
+                "ui/shadow/ShadowPainter.kt",
+                "net/known_hosts/Parser.kt",
+                "tools/passwd/Hash.kt",
+                "keys.pem/readme.md",
             )
         for (path in available) assertNull(path, SandboxPaths.nameDenial(path))
         for (directory in listOf("auth/credentials", "ui/shadow")) {

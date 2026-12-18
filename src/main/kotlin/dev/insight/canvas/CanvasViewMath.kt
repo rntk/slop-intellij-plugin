@@ -98,3 +98,9 @@ internal fun canvasTrailLayout(
     val sameRow = room >= minWidth
     return CanvasTrailLayout(sameRow, minOf(preferred, maxOf(if (sameRow) room else viewWidth - 2 * gap, 0)))
 }
+
+/**
+ * The zoom that leaves a card the reader was sent to readable from [current]: 100% when zoomed further out, otherwise
+ * [current] itself, as a reader already closer should not be pulled back.
+ */
+internal fun canvasCardFocusZoom(current: Double) = clampCanvasZoom(maxOf(current, 1.0))

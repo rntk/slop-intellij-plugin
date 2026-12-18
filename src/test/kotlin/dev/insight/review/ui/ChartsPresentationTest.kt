@@ -36,7 +36,10 @@ class ChartsPresentationTest {
         assertEquals(listOf(LineChartMetric.ADDED, LineChartMetric.REMOVED), diff.page(ChartType.LINES, withLens, 0).metrics)
         val code = ChartsPresentation(ChartsViewState(), diff = false, searchable = true)
         val lens = LineChartMetric.lens(RadarSymbolKind.FUNCTION)
-        assertEquals(listOf(LineChartMetric.LINES, LineChartMetric.SIZE, LineChartMetric.ITEMS, lens), code.page(ChartType.LINES, withLens, 0).metrics)
+        assertEquals(
+            listOf(LineChartMetric.LINES, LineChartMetric.SIZE, LineChartMetric.ITEMS, lens),
+            code.page(ChartType.LINES, withLens, 0).metrics,
+        )
         assertFalse(lens in code.page(ChartType.LINES, withoutLens, 0).metrics)
     }
 
@@ -129,7 +132,13 @@ class ChartsPresentationTest {
 
     @Test fun `chart types map to their tab keys and name a hint by vocabulary`() {
         for (type in ChartType.entries) assertEquals(type, type.toTabKey().toChartType())
-        assertEquals(ChartType.entries.size, ChartType.entries.map { it.toTabKey() }.toSet().size)
+        assertEquals(
+            ChartType.entries.size,
+            ChartType.entries
+                .map { it.toTabKey() }
+                .toSet()
+                .size,
+        )
         for (type in ChartType.entries) assertTrue(type.hint(diff = true) != type.hint(diff = false))
     }
 }

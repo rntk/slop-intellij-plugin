@@ -24,8 +24,26 @@ class SemanticComparisonTest {
                     listOf(
                         decl("Calc", SymbolKind.CLASS, "class Calc", "class Calc {}", line = 1, metrics = mapOf(Metric.CLASSES to 1)),
                         decl("Calc.same", line = 2, metrics = mapOf(Metric.CYCLOMATIC to 1)),
-                        decl("Calc.save", header = "fun save(a: Int)", text = "fun save(a: Int) { 1 }", line = 5, metrics = mapOf(Metric.CYCLOMATIC to 1)),
-                        decl("Calc.save", header = "fun save(b: String)", text = "fun save(b: String) {}", line = 8, metrics = mapOf(Metric.CYCLOMATIC to 1)),
+                        decl(
+                            "Calc.save",
+                            header = "fun save(a: Int)",
+                            text = "fun save(a: Int) { 1 }",
+                            line = 5,
+                            metrics =
+                                mapOf(
+                                    Metric.CYCLOMATIC to 1,
+                                ),
+                        ),
+                        decl(
+                            "Calc.save",
+                            header = "fun save(b: String)",
+                            text = "fun save(b: String) {}",
+                            line = 8,
+                            metrics =
+                                mapOf(
+                                    Metric.CYCLOMATIC to 1,
+                                ),
+                        ),
                         decl("Calc.gone", line = 12, metrics = mapOf(Metric.CYCLOMATIC to 2)),
                     ),
             )
@@ -37,8 +55,26 @@ class SemanticComparisonTest {
                     listOf(
                         decl("Calc", SymbolKind.CLASS, "class Calc", "class Calc {}", line = 1, metrics = mapOf(Metric.CLASSES to 1)),
                         decl("Calc.same", line = 2, metrics = mapOf(Metric.CYCLOMATIC to 1)),
-                        decl("Calc.save", header = "fun save(b: String)", text = "fun save(b: String) {}", line = 4, metrics = mapOf(Metric.CYCLOMATIC to 1)),
-                        decl("Calc.save", header = "fun save(a: Long)", text = "fun save(a: Long) { 2 }", line = 7, metrics = mapOf(Metric.CYCLOMATIC to 2)),
+                        decl(
+                            "Calc.save",
+                            header = "fun save(b: String)",
+                            text = "fun save(b: String) {}",
+                            line = 4,
+                            metrics =
+                                mapOf(
+                                    Metric.CYCLOMATIC to 1,
+                                ),
+                        ),
+                        decl(
+                            "Calc.save",
+                            header = "fun save(a: Long)",
+                            text = "fun save(a: Long) { 2 }",
+                            line = 7,
+                            metrics =
+                                mapOf(
+                                    Metric.CYCLOMATIC to 2,
+                                ),
+                        ),
                         decl("Calc.fresh", line = 15, metrics = mapOf(Metric.CYCLOMATIC to 2)),
                     ),
             )
@@ -76,7 +112,11 @@ class SemanticComparisonTest {
                 "New.kt",
                 "added",
                 null,
-                SourceMetrics("New.kt", mapOf(Metric.FUNCTIONS to 1), listOf(decl("run", line = 3, metrics = mapOf(Metric.CYCLOMATIC to 1)))),
+                SourceMetrics(
+                    "New.kt",
+                    mapOf(Metric.FUNCTIONS to 1),
+                    listOf(decl("run", line = 3, metrics = mapOf(Metric.CYCLOMATIC to 1))),
+                ),
             )
         assertEquals(emptyMap<Metric, Int>(), added.before)
         assertEquals(mapOf(Metric.FUNCTIONS to 1), added.after)

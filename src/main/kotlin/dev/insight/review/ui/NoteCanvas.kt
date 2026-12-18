@@ -204,6 +204,7 @@ internal class NoteCanvas(
     internal val summariesView get() = summariesCardBuilder.summariesView
 
     internal fun summariesView(key: CanvasTabKey.SummaryPage) = summariesCardBuilder.viewState(key)
+
     private val summariesCardBuilder: SummariesCanvasCards =
         SummariesCanvasCards(
             vocabulary,

@@ -35,7 +35,6 @@ import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.useCtrlTabTraversal
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
-import java.awt.AWTKeyStroke
 import java.awt.BorderLayout
 import java.awt.Container
 import java.awt.Cursor

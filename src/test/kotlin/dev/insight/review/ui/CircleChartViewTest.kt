@@ -66,7 +66,6 @@ class CircleChartViewTest {
 
         fun components() = descendants(canvas)
 
-
         fun panel() = components().filterIsInstance<CircleChartPanel>().single()
 
         fun click(path: String) {

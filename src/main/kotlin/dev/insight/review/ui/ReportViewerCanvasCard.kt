@@ -72,7 +72,6 @@ import dev.insight.review.renderPlainTextReport
 import dev.insight.ui.onThemeChange
 import dev.insight.ui.runOnEdtWithWriteIntent
 import dev.insight.ui.uiCoroutineScope
-import dev.insight.context.installContextKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

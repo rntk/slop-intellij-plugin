@@ -7,6 +7,12 @@ import dev.insight.links.matchSymbolMention
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
+/**
+ * The target prefix of a Markdown link that a view's navigator follows itself, such as a canvas card mention
+ * (`[card abc](insight-card:abc)`): it resolves as an external link whose URL `LinkedTextNavigator.openUrl` may claim.
+ */
+internal const val CARD_LINK_PREFIX = "insight-card:"
+
 /** What a clickable link inside a Markdown or plain-text report points to. */
 internal enum class ReportTargetKind { FILE, DIRECTORY, EXTERNAL_URL, SYMBOL }
 
@@ -808,6 +814,9 @@ internal class ReportLinkCollector(
             return register { id ->
                 ReportLink(id, label, ReportTargetKind.EXTERNAL_URL, externalUrl = trimmed)
             }
+        }
+        if (trimmed.startsWith(CARD_LINK_PREFIX)) {
+            return register { id -> ReportLink(id, label, ReportTargetKind.EXTERNAL_URL, externalUrl = trimmed) }
         }
         val (pathPart, spec) = splitTargetAndLineSpec(trimmed)
         val parsedSpec = spec?.let(::parseLineSpec)

@@ -86,7 +86,10 @@ fun canvasHeaderSecondary(card: CanvasCard): String {
     if (card.kind == CardKind.SELECTION || card.symbol == null) {
         return if (card.filePath.isEmpty()) "" else card.location
     }
-    val container = card.symbol.container.takeIf { it.isNotBlank() }?.let { "in $it" }
+    val container =
+        card.symbol.container
+            .takeIf { it.isNotBlank() }
+            ?.let { "in $it" }
     val where = if (card.filePath.isEmpty()) "no source" else card.location
     return listOfNotNull(container, where).joinToString(" · ")
 }

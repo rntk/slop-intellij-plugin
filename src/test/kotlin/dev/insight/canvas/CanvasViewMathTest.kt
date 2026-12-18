@@ -71,4 +71,11 @@ class CanvasViewMathTest {
         assertEquals(CanvasTrailLayout(false, 288), canvasTrailLayout(300, 200, 900, 6, 220))
         assertEquals(CanvasTrailLayout(false, 0), canvasTrailLayout(10, 200, 900, 6, 220))
     }
+
+    @Test fun `following a card zooms in to readable but never out`() {
+        assertEquals(1.0, canvasCardFocusZoom(0.2), 0.0)
+        assertEquals(1.0, canvasCardFocusZoom(1.0), 0.0)
+        assertEquals(1.7, canvasCardFocusZoom(1.7), 0.0)
+        assertEquals(CANVAS_MAX_ZOOM, canvasCardFocusZoom(9.0), 0.0)
+    }
 }

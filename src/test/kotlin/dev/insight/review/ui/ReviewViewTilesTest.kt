@@ -10,7 +10,9 @@ import kotlin.reflect.KClass
 private fun tabKeyObjects(type: KClass<out CanvasTabKey>): List<CanvasTabKey> =
     type.sealedSubclasses.flatMap { sub ->
         listOfNotNull<CanvasTabKey>(sub.objectInstance) +
-            sub.java.enumConstants.orEmpty().filterIsInstance<CanvasTabKey>() +
+            sub.java.enumConstants
+                .orEmpty()
+                .filterIsInstance<CanvasTabKey>() +
             tabKeyObjects(sub)
     }
 

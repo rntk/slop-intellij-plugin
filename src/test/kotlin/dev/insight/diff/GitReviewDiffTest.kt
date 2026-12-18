@@ -202,7 +202,10 @@ class GitReviewDiffTest : BasePlatformTestCase() {
     private fun load(
         request: ReviewDiffRequest,
         untracked: Set<String> = emptySet(),
-    ): ReviewSnapshot = onEdt { withContext(Dispatchers.IO) { DiffReviewLoader(project, ProjectSandbox(project) { root }).load(untracked, request) } }
+    ): ReviewSnapshot =
+        onEdt {
+            withContext(Dispatchers.IO) { DiffReviewLoader(project, ProjectSandbox(project) { root }).load(untracked, request) }
+        }
 
     /** Runs [block] in an EDT coroutine while this thread dispatches events, as the loader expects; rethrows its failure. */
     private fun <T> onEdt(block: suspend CoroutineScope.() -> T): T {

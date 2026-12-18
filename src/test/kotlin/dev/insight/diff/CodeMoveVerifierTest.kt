@@ -108,7 +108,10 @@ class CodeMoveVerifierTest {
         runBlocking {
             val block = codeMoves(listOf(card, match)).blocks.single()
             val requests = mutableListOf<DecisionRequest>()
-            val verdicts = CodeMoveVerifier(answering(DecisionAnswer.Noul(0.1, 0.9), requests = requests)).verify(card, match, listOf(block)).verdicts
+            val verdicts =
+                CodeMoveVerifier(
+                    answering(DecisionAnswer.Noul(0.1, 0.9), requests = requests),
+                ).verify(card, match, listOf(block)).verdicts
 
             assertEquals(mapOf(block to MoveVerdict(0.1, 0.9)), verdicts)
             val request = requests.single()

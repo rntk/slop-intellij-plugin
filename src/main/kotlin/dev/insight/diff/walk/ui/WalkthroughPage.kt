@@ -310,6 +310,7 @@ internal class WalkthroughPage(
             showMenu = { at -> contextOfSelectedRow(at, viaMenu = true) },
             showPicker = { at -> contextOfSelectedRow(at, viaMenu = false) },
         )
+
         fun bindList(
             key: Int,
             id: String,

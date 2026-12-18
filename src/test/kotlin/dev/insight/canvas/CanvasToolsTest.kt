@@ -6,6 +6,8 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.SEARCH_TOOLS
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.ToolSet
+import dev.insight.callgraph.CallerLookup
+import dev.insight.callgraph.CallerSite
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -168,7 +170,49 @@ class CanvasToolsTest {
             shown += cardId
         }
 
+        val focused = mutableListOf<Pair<String, Int?>>()
+        val asked = mutableListOf<Pair<String, String>>()
+
+        override suspend fun focus(
+            cardId: String,
+            line: Int?,
+        ) {
+            focused += cardId to line
+        }
+
+        override suspend fun askCard(
+            cardId: String,
+            request: String,
+        ): String {
+            asked += cardId to request
+            return "Answer of $cardId: $request"
+        }
+
         override var graph: CanvasGraph? = null
+    }
+
+    /** A graph whose callers are [callers]; other queries are unused. */
+    private class FakeGraph(
+        val callers: Map<Int, CallerLookup> = emptyMap(),
+    ) : CanvasGraph {
+        val searched = mutableListOf<Int>()
+
+        override fun findSymbols(
+            query: String,
+            kind: dev.insight.graph.SymbolKind?,
+            limit: Int,
+        ) = "find $query"
+
+        override suspend fun inspect(id: Int) = "inspect $id"
+
+        override fun callPaths(
+            from: Int?,
+            roots: List<Int>,
+            target: Int,
+            maxDepth: Int,
+        ) = "paths"
+
+        override suspend fun callers(id: Int): CallerLookup = callers[id].also { searched += id } ?: CallerLookup(emptyList())
     }
 
     private fun args(json: String): JsonObject = JsonParser.parseString(json).asJsonObject
@@ -474,6 +518,8 @@ class CanvasToolsTest {
                     target: Int,
                     maxDepth: Int,
                 ) = "paths $from $roots $target $maxDepth".also { asked += it }
+
+                override suspend fun callers(id: Int) = CallerLookup(emptyList())
             }
         val tools = canvasTools(canvas, CANVAS_ROOT)
         assertEquals("find save FUNCTION 30", tools.call("find_symbols", """{"query":"save","kind":"function"}"""))
@@ -580,5 +626,126 @@ class CanvasToolsTest {
             """.trimIndent(),
             read,
         )
+    }
+
+    private val readFile =
+        dev.insight.agent.objectTool("read_file", "Read a file.", com.google.gson.JsonObject()) { "file" }
+
+    private fun assistant(
+        canvas: FakeCanvas,
+        focused: () -> String?,
+        subagent: dev.insight.llm.CompletionFn? = null,
+    ) = canvasAssistantTools(canvas, { CanvasViewState(focused()) }, listOf(readFile), subagent)
+
+    @Test
+    fun `the assistant starts with its own tools, and loads project reads and the other canvas tools by topic`() {
+        val canvas = FakeCanvas()
+        canvas.graph = FakeGraph()
+        val tools = assistant(canvas, { null }, subagent = { dev.insight.llm.Completion("done") })
+        assertEquals(
+            listOf("focus_card", "open_file", "trace_callers", "ask_card_chat", "delegate_task"),
+            tools.initial.map { it.definition.name },
+        )
+        val registered = tools.registry.tools.map { it.definition.name }
+        assertFalse("focus_card replaces show_card", "show_card" in registered)
+        assertTrue(
+            registered.containsAll(
+                listOf("canvas_overview", "read_card", "open_symbol", "show_call_chain", "call_path", "find_symbols", "read_file"),
+            ),
+        )
+        val set = ToolSet(tools.initial, tools.registry)
+        assertTrue(SEARCH_TOOLS in set.names)
+        assertTrue(set.loadable("open_symbol"))
+        assertTrue(set.loadable("read_card"))
+        assertTrue(set.loadable("read_file"))
+        assertFalse(set.loadable("focus_card"))
+
+        val withoutGraph = assistant(FakeCanvas(), { null }).initial.map { it.definition.name }
+        assertFalse("trace_callers" in withoutGraph || "delegate_task" in withoutGraph)
+    }
+
+    @Test
+    fun `current means the focused card at each call, else the root card`() {
+        val canvas = FakeCanvas()
+        canvas.model.open(CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 3, 0), "src/Main.kt", 0, "fun main() {")
+        var focused: String? = null
+        val tools = assistant(canvas, { focused }).registry.tools
+        assertTrue(tools.call("read_card").startsWith("Root file src/Main.kt"))
+        focused = "c1"
+        assertTrue(tools.call("read_card").startsWith("Card c1: selection"))
+        focused = "closed"
+        assertTrue("A focused card that was closed falls back to the root", tools.call("read_card").startsWith("Root file"))
+        val description =
+            tools
+                .first { it.definition.name == "read_card" }
+                .definition.parameters
+                .toString()
+        assertTrue(description, description.contains("for the focused card"))
+        assertTrue(canvasTools(canvas, "c1").call("read_card").startsWith("Card c1"))
+    }
+
+    @Test
+    fun `focus_card points at a card or a line in it, the root included`() {
+        val canvas = FakeCanvas()
+        val tools = assistant(canvas, { null }).initial
+        assertEquals("Focused card root: file Main.kt at src/Main.kt, line 3.", tools.call("focus_card", """{"card":"root","line":3}"""))
+        assertEquals(listOf(CANVAS_ROOT to 3), canvas.focused)
+        assertTrue(tools.fails("focus_card", """{"card":"nope"}""").contains("No card 'nope'"))
+        assertTrue(tools.fails("focus_card", """{"card":"root","line":0}""").contains("line must be"))
+    }
+
+    @Test
+    fun `ask_card_chat sends the request to that card's chat and returns its reply, a few times per reply`() {
+        val canvas = FakeCanvas()
+        canvas.model.open(CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 3, 0), "src/Main.kt", 0, "fun main() {")
+        val tools = assistant(canvas, { "c1" }).initial
+        assertEquals(
+            "Reply of card c1's chat (shown there):\nAnswer of c1: Why?",
+            tools.call("ask_card_chat", """{"card":"current","request":" Why? "}"""),
+        )
+        tools.call("ask_card_chat", """{"card":"root","request":"And?"}""")
+        tools.call("ask_card_chat", """{"card":"root","request":"More?"}""")
+        assertTrue(tools.fails("ask_card_chat", """{"card":"c1","request":"Again"}""").contains("asked card chats 3 times"))
+        assertEquals(listOf("c1" to "Why?", CANVAS_ROOT to "And?", CANVAS_ROOT to "More?"), canvas.asked)
+    }
+
+    @Test
+    fun `trace_callers reports an inconclusive search when all sites were filtered out`() {
+        val canvas = FakeCanvas()
+        canvas.graph = FakeGraph(mapOf(5 to CallerLookup(emptyList(), truncated = true)))
+        val traced = assistant(canvas, { null }).initial.call("trace_callers", """{"id":5}""")
+        assertTrue(traced, traced.contains("search truncated"))
+        assertFalse(traced, traced.contains("entry point"))
+        assertFalse(traced, traced.contains("No callers found in the project"))
+    }
+
+    @Test
+    fun `trace_callers lists callers up to entry points and opens chains entry point first`() {
+        val canvas = FakeCanvas()
+        val graph =
+            FakeGraph(
+                mapOf(
+                    5 to CallerLookup(listOf(CallerSite(2, "src/App.kt", 2), CallerSite(3, "src/Log.kt", 1, call = false))),
+                    3 to CallerLookup(emptyList(), terminal = "declared outside the project"),
+                ),
+            )
+        canvas.graph = graph
+        val tools = assistant(canvas, { null }).initial
+        val traced = tools.call("trace_callers", """{"id":5}""")
+        assertTrue(traced, traced.contains("#5 save() · function in Store · src/Store.kt:4"))
+        assertTrue(traced, traced.contains("  ← #2 run() · function in App · src/App.kt:2 — call at src/App.kt:2 [entry point"))
+        val reference = "← #3 log(String) · function · src/Log.kt:1 — reference at src/Log.kt:1 [not followed: declared"
+        assertTrue(traced, traced.contains(reference))
+        assertTrue(traced, traced.contains("Chains, outermost first:\n1. #2 run() → #5 save()\n2. #3 log(String) → #5 save()"))
+        assertEquals("Tracing changes nothing", 1, canvas.model.cards.size)
+
+        val opened = tools.call("trace_callers", """{"id":5,"open_chains":1,"from_card":"root"}""")
+        assertTrue(opened, opened.contains("Chain 1 opened: run() [card c1] → save() [card c2]"))
+        assertEquals(listOf(CANVAS_ROOT, "c1", "c2"), canvas.model.cards.map { it.id })
+        assertEquals("c1", canvas.model.card("c2")!!.parentId)
+        assertEquals("The entry point is shown", "c1", canvas.shown.last())
+
+        assertTrue(tools.fails("trace_callers", "{}").contains("does not show a single symbol"))
+        assertTrue(tools.call("trace_callers", """{"card":"c2"}""").startsWith("Callers of #5 save()"))
     }
 }

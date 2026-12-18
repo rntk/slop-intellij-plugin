@@ -78,7 +78,8 @@ class CallGraphCanvas(
     private val onOpen: (Int) -> Unit,
     private val popup: ((Int) -> JPopupMenu?)? = null,
     private val menuOnClick: Boolean = false,
-) : JPanel(), Scrollable {
+) : JPanel(),
+    Scrollable {
     private var graph: CallGraph? = null
     private var weights: Map<CallGraphEdge, Int> = emptyMap()
     private var layout: GraphLayout? = null
@@ -267,6 +268,7 @@ class CallGraphCanvas(
                 }
             },
         )
+
         fun bind(
             strokes: List<String>,
             id: String,

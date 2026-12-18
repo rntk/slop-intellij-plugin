@@ -1,12 +1,14 @@
 package dev.insight.canvas
 
 import com.google.gson.JsonObject
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
+import com.intellij.ui.OnePixelSplitter
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
@@ -14,7 +16,11 @@ import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolCallEvent
 import dev.insight.llm.Completion
 import dev.insight.llm.FinishReason
+import dev.insight.review.CARD_LINK_PREFIX
+import dev.insight.review.ui.LinkedTextPane
+import dev.insight.ui.layoutZoomContent
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import java.awt.Container
 import java.awt.event.InputEvent
@@ -1179,7 +1185,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                     ): String {
                         asked += messages
                         if (messages.last().text == "Slow question") slowReply.await()
-                        if (messages.last().text == "Close question") {
+                        if (messages.last().text.startsWith("Close question")) {
                             try {
                                 awaitCancellation()
                             } finally {
@@ -1286,7 +1292,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals("Second draft", view.input.text)
             assertTrue(store.save(panel.model.session))
             assertEquals(panel.model.card(card.id)!!.chats, store.load(session.id)!!.card(card.id)!!.chats)
-            view.send("Close question")
+            val ask = panel.scope.async { panel.actions.askCard(card.id, "Close question") }
             PlatformTestUtil.waitWithEventsDispatching(
                 "The tab to close should start its reply",
                 { asked.any { it.last().text == "Close question" } },
@@ -1294,8 +1300,20 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             )
             panel.model.removeChat(card.id, secondChat.id)
             PlatformTestUtil.waitWithEventsDispatching("Closing a tab should cancel its reply", { closedReply.isCompleted }, 30)
+            PlatformTestUtil.waitWithEventsDispatching("Closing a tab should finish the request", { ask.isCompleted }, 5)
+            assertEquals("The card's chat was closed before it answered.", runInCanvasBackground { ask.await() })
             assertEquals(firstChat, view.card.activeChatId)
             assertEquals("First draft", view.input.text)
+
+            val cardAsk = panel.scope.async { panel.actions.askCard(card.id, "Close question with the card") }
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The card chat should start its reply",
+                { asked.any { it.last().text == "Close question with the card" } },
+                30,
+            )
+            panel.close(card.id)
+            PlatformTestUtil.waitWithEventsDispatching("Closing a card should finish the request", { cardAsk.isCompleted }, 5)
+            assertEquals("The card's chat was closed before it answered.", runInCanvasBackground { cardAsk.await() })
         } finally {
             Disposer.dispose(panel)
             PlatformTestUtil.waitWithEventsDispatching(
@@ -1684,6 +1702,201 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals("Chain 1: #$entryId entry() → #$helperId helper()", graph.callPaths(entryId, emptyList(), helperId, 8))
             assertEquals(3, panel.model.cards.size)
         } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testBoardAssistantDividerCanShrinkTheChatAfterWideningIt() {
+        val file = myFixture.configureByText("Flow.java", source)
+        val session = CanvasSession.new("Flow.java")
+        val properties = PropertiesComponent.getInstance(project)
+        val applicationProperties = PropertiesComponent.getInstance()
+        val openKey = "insight.canvas.assistant.open"
+        val splitKey = "insight.canvas.assistant.split"
+        val savedOpen = properties.getValue(openKey)
+        val savedProportion = applicationProperties.getValue(splitKey)
+        val services =
+            CanvasSessionServices(
+                null,
+                { error("No summary requested") },
+                assistantBackend = { _, _, _ -> error("No assistant reply requested") },
+            ) { _, _ -> error("No card reply requested") }
+        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+        try {
+            panel.setSize(1400, 900)
+            panel.toggleAssistant(open = true, focus = false)
+            val assistant = panel.assistantView!!
+            assistant.input.text = "Half a question"
+
+            panel.doLayout()
+            val split = assistant.parent as OnePixelSplitter
+            split.proportion = 0.45f
+            layoutZoomContent(split)
+            // Remeasure the wrapped input at the new width.
+            assistant.doLayout()
+            val wideWidth = assistant.width
+            assertTrue("The divider should allow the assistant to shrink", split.getMinProportion(false) <= 0.30f)
+            split.proportion = 0.7f
+            split.doLayout()
+            assertTrue("The assistant should be narrower after moving the divider right", assistant.width < wideWidth)
+        } finally {
+            Disposer.dispose(panel)
+            applicationProperties.setValue(splitKey, savedProportion)
+            properties.setValue(openKey, savedOpen)
+        }
+    }
+
+    fun testBoardAssistantPanelKeepsItsConversationAndDrivesTheCanvas() {
+        val file = myFixture.configureByText("Flow.java", source)
+        val session = CanvasSession.new("Flow.java")
+        val properties = PropertiesComponent.getInstance(project)
+        properties.unsetValue("insight.canvas.assistant.open")
+        val seen = mutableListOf<CanvasViewState>()
+        val cardTurn = CompletableDeferred<Unit>()
+        var holdCardChat = false
+        val services =
+            CanvasSessionServices(
+                null,
+                { error("No summary requested") },
+                summaryTools = { emptyList() },
+                assistantBackend = { _, view, _ ->
+                    object : ChatBackend {
+                        override suspend fun reply(
+                            messages: List<ChatMessage>,
+                            onToolCall: suspend (ToolCallEvent) -> Unit,
+                        ): String {
+                            if (messages.last().text == "Restart while busy") awaitCancellation()
+                            seen += view()
+                            return "Start at card root."
+                        }
+                    }
+                },
+            ) { _, _ ->
+                object : ChatBackend {
+                    override suspend fun reply(
+                        messages: List<ChatMessage>,
+                        onToolCall: suspend (ToolCallEvent) -> Unit,
+                    ): String {
+                        if (holdCardChat) {
+                            cardTurn.complete(Unit)
+                            awaitCancellation()
+                        }
+                        return "Card answer"
+                    }
+                }
+            }
+        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+        try {
+            panel.setSize(1400, 900)
+            PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
+            assertFalse("The assistant starts hidden", panel.assistantOpen)
+            panel.toggleAssistant()
+            assertTrue(panel.assistantOpen)
+            assertTrue(properties.getBoolean("insight.canvas.assistant.open", false))
+            val assistant = panel.assistantView!!
+
+            assistant.input.text = "Half a question"
+            assertEquals("Half a question", panel.model.session.assistant.draft)
+            assistant.send("How is entry used?")
+            PlatformTestUtil.waitWithEventsDispatching("The assistant should answer", { !assistant.chat.busy }, 30)
+            assertEquals(
+                listOf(ChatRole.USER to "How is entry used?", ChatRole.ASSISTANT to "Start at card root."),
+                panel.model.session.assistant.messages
+                    .filter { it.role != ChatRole.NOTICE }
+                    .map { it.role to it.text },
+            )
+
+            fun named(
+                container: Container,
+                name: String,
+            ): List<java.awt.Component> =
+                container.components.flatMap { child ->
+                    listOfNotNull(child.takeIf { it.name == name }) + ((child as? Container)?.let { named(it, name) } ?: emptyList())
+                }
+
+            fun linkedPanes(container: Container): List<LinkedTextPane> =
+                container.components.flatMap { child ->
+                    listOfNotNull(child as? LinkedTextPane) + ((child as? Container)?.let { linkedPanes(it) } ?: emptyList())
+                }
+
+            fun cardLink(id: String) =
+                linkedPanes(assistant).firstNotNullOfOrNull { pane ->
+                    pane.renderedLinks
+                        .firstOrNull {
+                            it.externalUrl ==
+                                "$CARD_LINK_PREFIX$id"
+                        }?.let { pane to it }
+                }
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The reply links the card it names in its text",
+                { cardLink(CANVAS_ROOT) != null },
+                30,
+            )
+            assertTrue("No separate strip of card links", named(assistant, "canvas-assistant-card").isEmpty())
+
+            // Following the link zooms a zoomed out canvas in to 100% and focuses the card.
+            panel.zoomTo(0.25)
+            val (pane, rootLink) = cardLink(CANVAS_ROOT)!!
+            pane.activateLink(rootLink)
+            PlatformTestUtil.waitWithEventsDispatching("The canvas should zoom in to the card", {
+                panel.zoom == 1.0 &&
+                    panel.focusedCard == CANVAS_ROOT
+            }, 30)
+
+            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "entry")
+            val job = panel.openSymbol(CANVAS_ROOT, link, target)
+            PlatformTestUtil.waitWithEventsDispatching("The card should open", { job.isCompleted }, 30)
+            val entry = panel.model.cards.last()
+            runInCanvasBackground { panel.actions.focus(entry.id, null) }
+            assertEquals(entry.id, panel.focusedCard)
+            assertEquals(entry.id, panel.viewState.focusedCardId)
+            // Headless, nothing lays the panel out on its own.
+            layoutZoomContent(panel)
+            PlatformTestUtil.waitWithEventsDispatching(
+                { "The focused card should be in view: ${panel.viewState}" },
+                { entry.id in panel.viewState.visibleCardIds },
+                10,
+            )
+            assistant.send("And here?")
+            PlatformTestUtil.waitWithEventsDispatching("The assistant should answer again", { !assistant.chat.busy && seen.size == 2 }, 30)
+            assertEquals("The backend reads the view state", entry.id, seen.last().focusedCardId)
+
+            assertEquals("Card answer", runInCanvasBackground { panel.actions.askCard(entry.id, "Why?") })
+            assertEquals(
+                "Card answer",
+                panel.model
+                    .card(entry.id)!!
+                    .messages
+                    .last()
+                    .text,
+            )
+            assertNull(assistant.activity)
+
+            // Stopping the asker shows the wait until then and stops the card chat's turn it started.
+            holdCardChat = true
+            val asking = panel.scope.async { panel.actions.askCard(entry.id, "Hold on?") }
+            PlatformTestUtil.waitWithEventsDispatching("The card chat should start", { cardTurn.isCompleted }, 30)
+            PlatformTestUtil.waitWithEventsDispatching("The wait should show", { assistant.activity != null }, 30)
+            val cardChat = panel.cardViews.getValue(entry.id).chat
+            assertTrue(cardChat.replying)
+            asking.cancel()
+            PlatformTestUtil.waitWithEventsDispatching("The card chat should stop", { !cardChat.replying && asking.isCompleted }, 30)
+            PlatformTestUtil.waitWithEventsDispatching("The wait should end", { assistant.activity == null }, 30)
+
+            assistant.send("Restart while busy")
+            assertTrue(assistant.chat.busy)
+            assistant.clear()
+            assertFalse(assistant.chat.busy)
+            assertEquals(listOf(CANVAS_ASSISTANT_WELCOME), assistant.chat.messages.map { it.text })
+            assertTrue(
+                panel.model.session.assistant.messages
+                    .none { it.role == ChatRole.USER },
+            )
+            panel.toggleAssistant()
+            assertFalse(panel.assistantOpen)
+            assertFalse(properties.getBoolean("insight.canvas.assistant.open", false))
+        } finally {
+            properties.unsetValue("insight.canvas.assistant.open")
             Disposer.dispose(panel)
         }
     }

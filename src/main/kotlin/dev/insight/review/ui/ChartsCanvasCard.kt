@@ -258,7 +258,11 @@ internal class ChartsCanvasCard(
         source: ChartType,
         predicate: (ChartType) -> Boolean,
     ) {
-        val open = chartsContent.value?.pages.orEmpty().filter { predicate(it.toChartType()) }
+        val open =
+            chartsContent.value
+                ?.pages
+                .orEmpty()
+                .filter { predicate(it.toChartType()) }
         if (open.isEmpty()) refresh(source.toTabKey()) else open.forEach(refresh)
     }
 
@@ -788,7 +792,8 @@ internal class ChartsCanvasCard(
         }
         currentCards[chartType] = card
         if (tabs != null) currentMetricTabs[chartType] = tabs else currentMetricTabs.remove(chartType)
-        val focusTarget: JComponent? = lineChart ?: circleChart ?: body.components.filterIsInstance<RadarChartPanel>().firstOrNull() ?: treeBoard
+        val focusTarget: JComponent? =
+            lineChart ?: circleChart ?: body.components.filterIsInstance<RadarChartPanel>().firstOrNull() ?: treeBoard
         if (focusTarget != null && focusedCharts.remove(chartType)) {
             SwingUtilities.invokeLater { if (currentCards[chartType] === card) focusTarget.requestFocusInWindow() }
         }

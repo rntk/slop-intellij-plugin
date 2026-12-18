@@ -713,7 +713,12 @@ internal class CodeMatchView(
     private fun threshold() = thresholdSlider.value / 100.0
 
     private fun heat(): HeatScores {
-        val chatted = wallChats?.keys?.filter { wallChats?.hasConversation(it) == true }?.toSet().orEmpty()
+        val chatted =
+            wallChats
+                ?.keys
+                ?.filter { wallChats?.hasConversation(it) == true }
+                ?.toSet()
+                .orEmpty()
         return HeatScores(scores(), failures.toMap(), threshold(), currentHit, chatted, shownChatKey())
     }
 
@@ -1039,7 +1044,10 @@ internal fun captureActiveEditorReference(
     val editor =
         manager.selectedTextEditor
             ?: preferredEditor?.takeIf { !it.isDisposed && manager.allEditors.any { fe -> (fe as? TextEditor)?.editor === it } }
-            ?: manager.allEditors.filterIsInstance<TextEditor>().firstOrNull()?.editor
+            ?: manager.allEditors
+                .filterIsInstance<TextEditor>()
+                .firstOrNull()
+                ?.editor
             ?: return null
     val document = editor.document
     val virtualFile = FileDocumentManager.getInstance().getFile(document)

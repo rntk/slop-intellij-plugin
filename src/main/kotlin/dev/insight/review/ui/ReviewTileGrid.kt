@@ -95,9 +95,10 @@ internal class ReviewTileGrid(
         val byId = LinkedHashMap<String, TileCard>()
         val total = this.tiles.size
         for ((index, tile) in this.tiles.withIndex()) {
-            val card = TileCard(tile, index, total, ::moveFocusFrom) { focused ->
-                focusedId = focused.tile.id
-            }
+            val card =
+                TileCard(tile, index, total, ::moveFocusFrom) { focused ->
+                    focusedId = focused.tile.id
+                }
             byId[tile.id] = card
             add(card)
         }
@@ -490,16 +491,16 @@ private class TileCard(
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "activate-tile")
         actionMap.put("activate-tile", activateAction)
         for (
-            keyCode in listOf(
-                KeyEvent.VK_LEFT,
-                KeyEvent.VK_RIGHT,
-                KeyEvent.VK_UP,
-                KeyEvent.VK_DOWN,
-                KeyEvent.VK_HOME,
-                KeyEvent.VK_END,
-                KeyEvent.VK_PAGE_UP,
-                KeyEvent.VK_PAGE_DOWN,
-            )
+        keyCode in listOf(
+            KeyEvent.VK_LEFT,
+            KeyEvent.VK_RIGHT,
+            KeyEvent.VK_UP,
+            KeyEvent.VK_DOWN,
+            KeyEvent.VK_HOME,
+            KeyEvent.VK_END,
+            KeyEvent.VK_PAGE_UP,
+            KeyEvent.VK_PAGE_DOWN,
+        )
         ) {
             val actionKey = "move-tile-$keyCode"
             inputMap.put(KeyStroke.getKeyStroke(keyCode, 0), actionKey)
@@ -548,8 +549,7 @@ private class TileCard(
 
                     override fun getAccessibleActionCount(): Int = 1
 
-                    override fun getAccessibleActionDescription(i: Int): String? =
-                        if (i == 0) "Open ${tile.title}" else null
+                    override fun getAccessibleActionDescription(i: Int): String? = if (i == 0) "Open ${tile.title}" else null
 
                     override fun doAccessibleAction(i: Int): Boolean {
                         if (i != 0 || !tileEnabled) return false

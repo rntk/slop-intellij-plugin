@@ -7,7 +7,6 @@ import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTruncatedException
-import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics

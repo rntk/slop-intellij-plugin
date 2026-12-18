@@ -12,6 +12,9 @@ import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import dev.insight.agent.ToolInputException
+import dev.insight.callgraph.CallerLookup
+import dev.insight.callgraph.CallerSite
 import dev.insight.callgraph.DeclarationSpan
 import dev.insight.callgraph.ExploredGraph
 import dev.insight.callgraph.GapSource
@@ -711,12 +714,11 @@ internal class CanvasSessionController(
     suspend fun findUsages(
         target: Int,
         limit: Int = 100,
+        progress: Boolean = true,
     ): CanvasUsageSearch {
         val targetNode = node(target) ?: error("Unknown symbol #$target.")
-        val found =
-            withBackgroundProgress(project, "Finding usages of ${targetNode.name}") {
-                withContext(Dispatchers.Default) { exploration.findUsages(target, limit) }
-            }
+        val search = suspend { withContext(Dispatchers.Default) { exploration.findUsages(target, limit) } }
+        val found = if (progress) withBackgroundProgress(project, "Finding usages of ${targetNode.name}") { search() } else search()
         val usages =
             found.usages.filterNot { it.owner == target }.mapNotNull { usage ->
                 val ownerNode = node(usage.owner) ?: return@mapNotNull null
@@ -1028,6 +1030,29 @@ internal class CanvasSessionController(
                 target: Int,
                 maxDepth: Int,
             ) = explored.paths(from, roots, target, maxDepth)
+
+            override suspend fun <T> tracing(
+                title: String,
+                block: suspend () -> T,
+            ): T = withBackgroundProgress(project, title) { block() }
+
+            override suspend fun callers(id: Int): CallerLookup {
+                val node = node(id) ?: throw ToolInputException("No symbol #$id")
+                if (node.unresolved || !node.inProject) return CallerLookup(emptyList(), terminal = "declared outside the project")
+                if (node.kind == SymbolKind.FILE || node.kind == SymbolKind.DIRECTORY) {
+                    return CallerLookup(emptyList(), terminal = "file-level code")
+                }
+                // A trace makes many lookups and shows one progress indicator for them all; see tracing.
+                val found = findUsages(id, progress = false)
+                val sites =
+                    found.usages
+                        // A file-level reference that is not a call is usually an import.
+                        .filter { it.kind == RelationKind.CALL || node(it.owner)?.kind != SymbolKind.FILE }
+                        .map { CallerSite(it.owner, it.path, it.line, it.kind == RelationKind.CALL) }
+                val known = sites.mapTo(hashSetOf()) { it.caller }
+                val explored = withContext(Dispatchers.Default) { explored.callers(id) }.filter { it !in known }.map { CallerSite(it) }
+                return CallerLookup(sites + explored, found.truncated)
+            }
         }
 
     private suspend fun savedSuspending(

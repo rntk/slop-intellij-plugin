@@ -150,14 +150,24 @@ class KeyboardAccessibilityTest {
         assertTrue(panel.isFocusable)
 
         panel.focusListeners.forEach { it.focusGained(FocusEvent(panel, FocusEvent.FOCUS_GAINED)) }
-        assertNotNull(panel.canvas.current?.entry?.path)
+        assertNotNull(
+            panel.canvas.current
+                ?.entry
+                ?.path,
+        )
 
         val srcPanel = CircleChartPanel(chart, "src", "Project", 400, navigate = {}, open = { opened += it })
         press(srcPanel, "END")
-        val lastPath = srcPanel.canvas.current?.entry?.path
+        val lastPath =
+            srcPanel.canvas.current
+                ?.entry
+                ?.path
         assertNotNull(lastPath)
         press(srcPanel, "HOME")
-        val firstPath = srcPanel.canvas.current?.entry?.path
+        val firstPath =
+            srcPanel.canvas.current
+                ?.entry
+                ?.path
         assertNotNull(firstPath)
         assertTrue(firstPath != lastPath)
         press(srcPanel, "PAGE_DOWN")

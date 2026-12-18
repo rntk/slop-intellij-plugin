@@ -20,26 +20,74 @@ internal data class ChatModelChoice(
     val opensSettings: Boolean = false,
 )
 
-/** The picker's entries for a conversation that uses [selectedId] (null follows the default), from [state]. */
+/** [id] while it names a configured model of [state], else null. */
+internal fun configuredModelId(
+    state: ChatSettings.State,
+    id: String?,
+): String? = id?.takeIf { wanted -> state.models.any { it.id == wanted } }
+
+/**
+ * The picker's entries for a choice of [selectedId] from [state]: first [followLabel], the null id that follows another
+ * choice (by default the default model, which also stands for an id no longer configured), then every model and the
+ * settings.
+ */
 internal fun chatModelChoices(
     state: ChatSettings.State,
     selectedId: String?,
+    followLabel: String = "Default (${state.defaultModel?.label ?: "none"})",
 ): List<ChatModelChoice> {
-    val models = state.models
-    val explicit = selectedId?.takeIf { id -> models.any { it.id == id } }
-    return listOf(ChatModelChoice(null, "Default (${state.defaultModel?.label ?: "none"})", explicit == null)) +
-        models.map { ChatModelChoice(it.id, it.label, it.id == explicit) } +
+    val explicit = configuredModelId(state, selectedId)
+    return listOf(ChatModelChoice(null, followLabel, explicit == null)) +
+        state.models.map { ChatModelChoice(it.id, it.label, it.id == explicit) } +
         ChatModelChoice(null, "Configure models…", false, opensSettings = true)
 }
 
+/** What a [ChatModelPicker] shows and switches: a model id, null following a default. EDT. */
+internal interface ChatModelTarget {
+    val selectedId: String?
+
+    fun select(id: String?)
+
+    /** The link's text, naming the model in effect. */
+    val text: String
+    val toolTip: String
+    val accessibleName: String
+    val title: String get() = "Answer With"
+
+    fun choices(state: ChatSettings.State): List<ChatModelChoice> = chatModelChoices(state, selectedId)
+}
+
+/** The model of [conversation]'s next reply, shown after [prefix], such as "Orchestrator: ". */
+internal class ConversationModelTarget(
+    private val conversation: () -> ChatSession,
+    private val prefix: String = "",
+) : ChatModelTarget {
+    override val selectedId: String? get() = conversation().modelId
+
+    override fun select(id: String?) {
+        conversation().modelId = id
+    }
+
+    override val text: String get() = prefix + conversation().backendLabel
+    override val toolTip: String
+        get() {
+            val label = conversation().backendLabel
+            return "Model for the next reply: $label. Switch to continue this conversation with another model."
+        }
+    override val accessibleName: String get() = "Model: ${conversation().backendLabel}"
+}
+
 /**
- * A link naming the model the shown [conversation]'s next reply uses; clicking it lists the configured models to switch to. The conversation
- * carries over, so another model can continue it or comment on earlier replies. Call [sync] when the session changes; EDT.
+ * A link naming the model of [target], by default the one the shown conversation's next reply uses; clicking it lists the
+ * configured models to switch to. A conversation carries over, so another model can continue it or comment on earlier
+ * replies. Call [sync] when the session changes; EDT.
  */
 internal class ChatModelPicker(
     private val project: Project,
-    private val conversation: () -> ChatSession,
+    private val target: ChatModelTarget,
 ) : ActionLink("") {
+    constructor(project: Project, conversation: () -> ChatSession) : this(project, ConversationModelTarget(conversation))
+
     constructor(project: Project, session: ChatSession) : this(project, { session })
 
     init {
@@ -49,16 +97,15 @@ internal class ChatModelPicker(
     }
 
     fun sync() {
-        val label = conversation().backendLabel
-        text = label
-        toolTipText = "Model for the next reply: $label. Switch to continue this conversation with another model."
-        getAccessibleContext().accessibleName = "Model: $label"
+        text = target.text
+        toolTipText = target.toolTip
+        getAccessibleContext().accessibleName = target.accessibleName
     }
 
     private fun showChoices() {
-        val choices = chatModelChoices(ChatSettings.getInstance().state, conversation().modelId)
+        val choices = target.choices(ChatSettings.getInstance().state)
         val step =
-            object : BaseListPopupStep<ChatModelChoice>("Answer With", choices) {
+            object : BaseListPopupStep<ChatModelChoice>(target.title, choices) {
                 override fun getTextFor(value: ChatModelChoice) = (if (value.selected) "✓ " else "    ") + value.label
 
                 override fun isSelectable(value: ChatModelChoice) = true
@@ -73,7 +120,7 @@ internal class ChatModelPicker(
                         if (choice.opensSettings) {
                             ShowSettingsUtil.getInstance().showSettingsDialog(project, ChatSettingsConfigurable::class.java)
                         } else {
-                            conversation().modelId = choice.id
+                            target.select(choice.id)
                         }
                         sync()
                     }

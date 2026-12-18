@@ -164,6 +164,7 @@ class SemanticChangesViewTest {
         model.setWordCount(files, model.scope, words)
         val cards = DiffCanvasCards({ opened += it })
         val canvas = NoteCanvas({ opened += it }, {}, extension = cards).apply { setSize(1200, 800) }
+
         fun content(semantic: SemanticResult?) =
             DiffCanvasContent(
                 wordPages = mapOf(dev.insight.review.CanvasTabKey.WordConstructs to model.page(DiffWordView.CONSTRUCTS, semantic)),
@@ -208,9 +209,15 @@ class SemanticChangesViewTest {
         val cards = DiffCanvasCards({})
         val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
         try {
-            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Counting, metricPages = setOf(CanvasTabKey.MetricPage.METRICS)))
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(semantic = SemanticResult.Counting, metricPages = setOf(CanvasTabKey.MetricPage.METRICS)),
+            )
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
-            canvas.showNotes(cards, DiffCanvasContent(semantic = SemanticResult.Failed("boom"), metricPages = setOf(CanvasTabKey.MetricPage.METRICS)))
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(semantic = SemanticResult.Failed("boom"), metricPages = setOf(CanvasTabKey.MetricPage.METRICS)),
+            )
             assertEquals(
                 "Could not count semantic changes: boom",
                 descendants(canvas)

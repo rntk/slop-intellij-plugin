@@ -341,13 +341,20 @@ internal abstract class HierarchyColumnsPanel(
                 },
             )
         }
+
         fun columnCards(): List<JComponent> =
-            (card.parent as? Container)?.components?.filterIsInstance<JComponent>()?.filter { it.isFocusable }.orEmpty()
+            (card.parent as? Container)
+                ?.components
+                ?.filterIsInstance<JComponent>()
+                ?.filter { it.isFocusable }
+                .orEmpty()
+
         fun focusCard(target: JComponent?) {
             target ?: return
             target.requestFocusInWindow()
             target.scrollRectToVisible(Rectangle(0, 0, target.width.coerceAtLeast(1), target.height.coerceAtLeast(1)))
         }
+
         fun stepColumn(delta: Int) {
             val column = card.parent ?: return
             val columns = (column.parent as? Container)?.components?.toList().orEmpty()

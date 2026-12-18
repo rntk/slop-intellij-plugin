@@ -506,10 +506,12 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue("Words are counted only by the Words page", tileStats(tab, "view-words").isEmpty())
             assertTrue(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertEquals(dev.insight.review.ReviewSummariesMode.SPLIT, tab.canvas.summariesView.mode)
-            dev.insight.review.ui.chooseFileTreeSubView(tab, "Hierarchy")
+            dev.insight.review.ui
+                .chooseFileTreeSubView(tab, "Hierarchy")
             assertEquals(dev.insight.review.CanvasTabKey.Hierarchy, tab.canvas.selectedKey)
             assertTrue(descendants(tab.canvas).any { it is dev.insight.review.ui.ChangeSummaryHierarchyPanel })
-            dev.insight.review.ui.chooseFileTreeSubView(tab, "Document")
+            dev.insight.review.ui
+                .chooseFileTreeSubView(tab, "Document")
             assertEquals(dev.insight.review.CanvasTabKey.Document, tab.canvas.selectedKey)
             assertTrue(descendants(tab.canvas).any { it is dev.insight.review.ui.ChangeSummaryDocumentPanel })
             assertFalse(tab.workBusy)
@@ -1071,7 +1073,10 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("Code Review: Charts", tab.categoryScreen(CanvasTabKey.Charts).file.name)
             assertEquals(
                 listOf("File metrics", "Circles", "Radar"),
-                tab.categoryScreen(CanvasTabKey.Charts).tileGrid.tiles.map { it.title },
+                tab
+                    .categoryScreen(CanvasTabKey.Charts)
+                    .tileGrid.tiles
+                    .map { it.title },
             )
 
             for ((title, key) in listOf(
@@ -1079,7 +1084,10 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 "Circles" to CanvasTabKey.ChartCircles,
                 "Radar" to CanvasTabKey.ChartRadar,
             )) {
-                tab.categoryScreen(CanvasTabKey.Charts).tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                tab.categoryScreen(CanvasTabKey.Charts).tileGrid.click(
+                    dev.insight.review.ui
+                        .viewTileId(key),
+                )
                 assertTrue(tab.state.isShown(key))
                 assertEquals(key, tab.canvas.selectedKey)
                 val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Code Review: $title" }
@@ -1107,7 +1115,10 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("Code Review: File tree", tab.categoryScreen(CanvasTabKey.FileTree).file.name)
             assertEquals(
                 listOf("Hierarchy", "Tree", "Document"),
-                tab.categoryScreen(CanvasTabKey.FileTree).tileGrid.tiles.map { it.title },
+                tab
+                    .categoryScreen(CanvasTabKey.FileTree)
+                    .tileGrid.tiles
+                    .map { it.title },
             )
 
             for ((title, key) in listOf(
@@ -1115,10 +1126,17 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 "Tree" to CanvasTabKey.ChartTree,
                 "Document" to CanvasTabKey.Document,
             )) {
-                tab.categoryScreen(CanvasTabKey.FileTree).tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                tab.categoryScreen(CanvasTabKey.FileTree).tileGrid.click(
+                    dev.insight.review.ui
+                        .viewTileId(key),
+                )
                 assertTrue(tab.state.isShown(key))
                 assertEquals(key, tab.canvas.selectedKey)
-                assertEquals("File tree", dev.insight.review.ui.shownView(tab))
+                assertEquals(
+                    "File tree",
+                    dev.insight.review.ui
+                        .shownView(tab),
+                )
                 val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Code Review: $title" }
                 assertTrue(manager.isFileOpen(openFile))
             }
@@ -1139,9 +1157,16 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("Code Review: Heatmap", tab.categoryScreen(CanvasTabKey.Heatmap).file.name)
             assertEquals(
                 listOf("Heatmap", "Code match"),
-                tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.tiles.map { it.title },
+                tab
+                    .categoryScreen(CanvasTabKey.Heatmap)
+                    .tileGrid.tiles
+                    .map { it.title },
             )
-            assertEquals("Heatmap", dev.insight.review.ui.shownView(tab))
+            assertEquals(
+                "Heatmap",
+                dev.insight.review.ui
+                    .shownView(tab),
+            )
 
             tab.categoryScreen(CanvasTabKey.Heatmap).tileGrid.click(viewTileId(CanvasTabKey.HeatmapPage.HEATMAP))
             val heatmapFile = manager.openFiles.filterIsInstance<CodeHeatmapFile>().single()
@@ -1169,14 +1194,21 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             tab.update(codeSnapshot(codeFile("a.kt", "fun a() = 1\n")))
-            tab.state.summarize(tab.state.revision, tab.state.summaries.tree.nodes.associate { it.id to "Summary" })
+            tab.state.summarize(
+                tab.state.revision,
+                tab.state.summaries.tree.nodes
+                    .associate { it.id to "Summary" },
+            )
 
             chooseView(tab, "Summaries")
             assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Summaries).file))
             assertEquals("Code Review: Summaries", tab.categoryScreen(CanvasTabKey.Summaries).file.name)
             assertEquals(
                 listOf("Split", "Outline", "Explorer", "Tree"),
-                tab.categoryScreen(CanvasTabKey.Summaries).tileGrid.tiles.map { it.title },
+                tab
+                    .categoryScreen(CanvasTabKey.Summaries)
+                    .tileGrid.tiles
+                    .map { it.title },
             )
 
             for ((title, key) in listOf(
@@ -1185,7 +1217,10 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 "Explorer" to CanvasTabKey.SummaryExplorer,
                 "Tree" to CanvasTabKey.SummaryTree,
             )) {
-                tab.categoryScreen(CanvasTabKey.Summaries).tileGrid.click(dev.insight.review.ui.viewTileId(key))
+                tab.categoryScreen(CanvasTabKey.Summaries).tileGrid.click(
+                    dev.insight.review.ui
+                        .viewTileId(key),
+                )
                 assertTrue(tab.state.isShown(key))
                 assertEquals(key, tab.canvas.selectedKey)
                 val openFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == "Code Review: $title" }

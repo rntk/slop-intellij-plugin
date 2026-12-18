@@ -69,9 +69,9 @@ internal object DecisionJson {
                         "criteria",
                         JsonArray().apply {
                             question.criteria.forEach {
-                                    val level = description(it, google)
-                                    require(!google || level.asString.isNotEmpty()) { "Score levels must not be empty" }
-                                    add(level)
+                                val level = description(it, google)
+                                require(!google || level.asString.isNotEmpty()) { "Score levels must not be empty" }
+                                add(level)
                             }
                         },
                     )

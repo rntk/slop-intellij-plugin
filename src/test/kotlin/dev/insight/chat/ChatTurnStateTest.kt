@@ -105,7 +105,12 @@ class ChatTurnStateTest {
         assertEquals(1, state.messages.count { it.text == "Stopped." })
         assertTrue(state.apply(second, ChatTurnEvent.Failed(IllegalArgumentException("bad input"))))
         assertEquals(ChatRole.NOTICE, state.messages.last().role)
-        assertTrue(state.messages.last().text.startsWith("The response failed: "))
+        assertTrue(
+            state.messages
+                .last()
+                .text
+                .startsWith("The response failed: "),
+        )
         assertTrue(state.apply(second, ChatTurnEvent.Finished))
 
         assertTrue(state.clear())

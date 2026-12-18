@@ -57,6 +57,9 @@ internal class ExploredGraph(
 
     fun callees(id: Int): List<Int> = indexes.callees[id].orEmpty()
 
+    /** The discovered callers of [id]; a project-wide search may find more. */
+    fun callers(id: Int): List<Int> = indexes.callers[id].orEmpty()
+
     /** One line naming [id] for the model: id, kind, name, container, location and how far it can be followed. */
     fun line(id: Int): String {
         val node = nodes[id]

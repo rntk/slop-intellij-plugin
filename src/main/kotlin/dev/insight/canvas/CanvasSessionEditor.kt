@@ -53,7 +53,9 @@ import javax.swing.JPanel
 /**
  * The ports a canvas session talks to: where sessions are saved ([store], null when the project has none), the model
  * that writes summaries ([complete], created per summary) and each chat's backend, created per reply for a card, or
- * for the root card too, with the canvas [CanvasActions] its tools use. Tests pass fakes.
+ * for the root card too, with the canvas [CanvasActions] its tools use. [assistantBackend] creates the board
+ * assistant's backend from the canvas actions, the view's current state and the model id its subagents use (null:
+ * the orchestrator's); null when the session offers none. Tests pass fakes.
  */
 internal class CanvasSessionServices(
     val store: CanvasSessionStore?,
@@ -61,6 +63,7 @@ internal class CanvasSessionServices(
     val summaryTools: () -> List<dev.insight.agent.ChatTool> = { emptyList() },
     val maxContextChars: () -> Int = { 64_000 },
     val symbolSummaries: SymbolSummaryCache? = null,
+    val assistantBackend: ((CanvasActions, () -> CanvasViewState, String?) -> ChatBackend)? = null,
     val chatBackend: (CanvasActions, String) -> ChatBackend,
 ) {
     companion object {
@@ -71,6 +74,18 @@ internal class CanvasSessionServices(
                 { projectContextTools(project) },
                 { configuredContextChars() },
                 project.service<SymbolSummaryCache>(),
+                { actions, view, subagentModel ->
+                    // Created in the turn, so the default resolves the orchestrator's model selected for it.
+                    val orchestrator = ChatSettings.getInstance().deferredCompletion()
+                    CanvasAssistantBackend(
+                        orchestrator,
+                        { projectContextTools(project) },
+                        actions,
+                        view,
+                        configuredChatBudget(ChatProfile.ASSISTANT),
+                        subagent = subagentModel?.let { ChatSettings.getInstance().deferredCompletion(it) } ?: orchestrator,
+                    )
+                },
             ) { actions, cardId ->
                 val canvas = canvasToolRegistry(actions, cardId)
                 LlmChatBackend(

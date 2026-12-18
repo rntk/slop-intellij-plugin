@@ -49,7 +49,13 @@ internal class DiffReviewLoader(
             (loaded?.changes?.toList() ?: manager.allChanges.toList()).mapNotNull { change ->
                 val before = change.beforeRevision?.takeUnless { ProjectDataPaths.isInternal(it.file.path) }
                 val after = change.afterRevision?.takeUnless { ProjectDataPaths.isInternal(it.file.path) }
-                if ((before == null && after == null) || withholdsChange(pathDenial, before, after, selected.mode.usesWorkingTree)) null else before to after
+                if ((before == null && after == null) ||
+                    withholdsChange(pathDenial, before, after, selected.mode.usesWorkingTree)
+                ) {
+                    null
+                } else {
+                    before to after
+                }
             }
         val tracked = changes.mapNotNullTo(hashSetOf()) { (before, after) -> (after ?: before)?.file?.path }
         val untrackedPaths = if (selected.mode.usesWorkingTree) loaded?.untrackedPaths ?: manager.unversionedFilesPaths else emptyList()

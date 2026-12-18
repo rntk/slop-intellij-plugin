@@ -43,11 +43,11 @@ import dev.insight.review.wall.wallSegments
 import dev.insight.review.wrapSummaryText
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.contrastTextOn
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.paintFocusRing
-import dev.insight.ui.useCtrlTabTraversal
-import dev.insight.ui.contrastTextOn
 import dev.insight.ui.uiCoroutineScope
+import dev.insight.ui.useCtrlTabTraversal
 import kotlinx.coroutines.cancel
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
@@ -828,7 +828,11 @@ internal class WalkCanvas(
         bind("walk-previous", "shift TAB") { step(forward = false) }
         bind("walk-open-linked", "ENTER") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::openAllLinked) }
         installContextKeys(this, ::focusedCardBounds, ::showFocusedContext, ::showFocusedContext)
-        bind("walk-summary", "typed s", "typed S") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::toggleSummary) }
+        bind(
+            "walk-summary",
+            "typed s",
+            "typed S",
+        ) { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::toggleSummary) }
         val step = { JBUI.scale(48) / zoom }
 
         fun page(vertical: Boolean): Double = walkPageDistance(if (vertical) height else width, zoom, step())

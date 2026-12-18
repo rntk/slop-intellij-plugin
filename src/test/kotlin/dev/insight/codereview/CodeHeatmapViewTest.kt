@@ -241,7 +241,11 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         view.ask("Where are retries?")
         waitFor { !view.isRunning() }
 
-        val targetBlock = view.files.first { it.filePath == "B.kt" }.blocks.first()
+        val targetBlock =
+            view.files
+                .first { it.filePath == "B.kt" }
+                .blocks
+                .first()
         view.openChat(targetBlock)
         assertTrue(view.isChatOpen())
         assertEquals(targetBlock.key, view.shownChatKey())

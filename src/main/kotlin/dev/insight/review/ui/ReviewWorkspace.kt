@@ -381,7 +381,13 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         ChartType.entries
             .filter { it != ChartType.TREE }
             .map { type ->
-                ReviewViewOption(type.toTabKey(), type.label(vocabulary == ReviewVocabulary.DIFF), type.hint(vocabulary == ReviewVocabulary.DIFF))
+                ReviewViewOption(
+                    type.toTabKey(),
+                    type.label(vocabulary == ReviewVocabulary.DIFF),
+                    type.hint(
+                        vocabulary == ReviewVocabulary.DIFF,
+                    ),
+                )
             }
 
     /** Subviews of the Metrics category. */

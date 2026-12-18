@@ -81,7 +81,8 @@ class ConstructChatTest {
                 before = "fun old() {\n    try { a() } catch (e: Exception) {}\n}\n",
                 after = "fun old() {\n    a()\n}\n",
             )
-        val prompt = constructChatPrompt(ConstructChatTarget(ConstructChatScope.Occurrence(diffFile, beforeRange), reviewFile, isDiff = true))
+        val prompt =
+            constructChatPrompt(ConstructChatTarget(ConstructChatScope.Occurrence(diffFile, beforeRange), reviewFile, isDiff = true))
         assertTrue(prompt.contains("review_mode: diff"))
         assertTrue(prompt.contains("side: BEFORE (removed/old version)"))
         assertTrue(prompt.contains("touches_diff: true"))
@@ -103,7 +104,8 @@ class ConstructChatTest {
     }
 
     @Test fun `prompt falls back to read_file hint when source text is unavailable`() {
-        val occPrompt = constructChatPrompt(ConstructChatTarget(ConstructChatScope.Occurrence(file, firstRange), source = null, isDiff = false))
+        val occPrompt =
+            constructChatPrompt(ConstructChatTarget(ConstructChatScope.Occurrence(file, firstRange), source = null, isDiff = false))
         assertTrue(occPrompt.contains("Source text unavailable in snapshot; use read_file with path \"src/demo/Service.kt\""))
 
         val filePrompt = constructChatPrompt(ConstructChatTarget(ConstructChatScope.File(file), source = null, isDiff = false))

@@ -33,10 +33,10 @@ import dev.insight.context.installContextKeys
 import dev.insight.context.showElementContext
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
-import dev.insight.ui.accessibleAs
 import dev.insight.core.runCatchingReported
 import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphResult
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.heading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

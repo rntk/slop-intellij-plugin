@@ -259,8 +259,7 @@ class ChatSettingsConfigurable internal constructor(
         modelEditor?.reset(storedModels(), storedDefaultId())
     }
 
-    private fun selectedDecisionsBackend() =
-        decisionsBackendField?.selectedItem as? DecisionBackend ?: settings.state.decisionsBackend
+    private fun selectedDecisionsBackend() = decisionsBackendField?.selectedItem as? DecisionBackend ?: settings.state.decisionsBackend
 
     /** The values currently in the form, not yet committed to state or the password safe. */
     private fun assembleDraft(): ChatSettingsDraft =

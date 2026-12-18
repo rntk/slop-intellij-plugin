@@ -81,7 +81,15 @@ class CodeMatchTest {
                     DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.8) }, DecisionUsage(1, 1))
                 }, batchSize = 2)
             val blocks = heatFiles(listOf(atom("a", 5..10), atom("b", 20..30)), minGapLines = Int.MAX_VALUE).single().blocks
-            val ref = CodeMatchReference("retryWithBackoff()", label = "retryWithBackoff", filePath = "Retry.kt", kind = RadarSymbolKind.FUNCTION, lines = 3..3)
+            val ref =
+                CodeMatchReference(
+                    "retryWithBackoff()",
+                    label = "retryWithBackoff",
+                    filePath = "Retry.kt",
+                    kind = RadarSymbolKind.FUNCTION,
+                    lines =
+                        3..3,
+                )
             val results = mutableListOf<RankBatchResult>()
             ranker.rank(ref, "  uses   same retry? ", blocks) { results += it }
 
@@ -93,7 +101,11 @@ class CodeMatchTest {
             assertEquals("retryWithBackoff", refJson["declaration"].asString)
             assertEquals("3 | retryWithBackoff()", refJson["code"].asString)
 
-            val question = requests.single().questions.values.first()
+            val question =
+                requests
+                    .single()
+                    .questions.values
+                    .first()
             assertTrue(question is DecisionQuestion.Noul && question.criteria != null)
             assertEquals(blocks.associate { it.id to 0.8 }, results.flatMap { it.scores.entries }.associate { it.key to it.value })
         }
@@ -109,7 +121,13 @@ class CodeMatchTest {
                 requests += request
                 DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.6) }, DecisionUsage(1, 1))
             }).rank(ref, "   ", blocks) {}
-            assertEquals(DEFAULT_MATCH_QUERY, requests.single().state.asJsonObject["query"].asString)
+            assertEquals(
+                DEFAULT_MATCH_QUERY,
+                requests
+                    .single()
+                    .state.asJsonObject["query"]
+                    .asString,
+            )
 
             val failures = mutableListOf<RankBatchResult>()
             CodeMatchRanker({ throw IOException("down") }).rank(ref, "q", blocks) { failures += it }
@@ -132,7 +150,9 @@ class CodeMatchTest {
                 CodeMatchRanker({ request ->
                     val names =
                         request.questions.mapValues { (_, question) ->
-                            question.instructions.asJsonObject.getAsJsonObject("block")["declaration"].asString
+                            question.instructions.asJsonObject
+                                .getAsJsonObject("block")["declaration"]
+                                .asString
                         }
                     attempts += names.values.toList()
                     if ("oversized" in names.values) throw DecisionContextLimitException("context window exceeded")

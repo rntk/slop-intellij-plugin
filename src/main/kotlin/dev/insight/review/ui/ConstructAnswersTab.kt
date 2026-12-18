@@ -64,9 +64,9 @@ import dev.insight.review.constructs.BatchChatAnswer
 import dev.insight.review.constructs.BatchChatCase
 import dev.insight.review.constructs.BatchChatCaseOutcome
 import dev.insight.review.constructs.ConstructBatchChatCache
+import dev.insight.review.constructs.ConstructBatchChatRunner
 import dev.insight.review.constructs.ConstructChatScope
 import dev.insight.review.constructs.ConstructChatTarget
-import dev.insight.review.constructs.ConstructBatchChatRunner
 import dev.insight.review.constructs.ConstructRange
 import dev.insight.review.constructs.ConstructReport
 import dev.insight.review.constructs.ConstructSide
@@ -74,9 +74,9 @@ import dev.insight.review.constructs.batchChatMatchesFilter
 import dev.insight.review.constructs.batchChatPreviewLine
 import dev.insight.review.constructs.batchChatThreadKey
 import dev.insight.review.constructs.buildBatchChatCase
+import dev.insight.review.constructs.constructChatBackend
 import dev.insight.review.constructs.constructChatText
 import dev.insight.review.constructs.constructChatWelcome
-import dev.insight.review.constructs.constructChatBackend
 import dev.insight.review.constructs.constructSourceText
 import dev.insight.review.constructs.extractSnippet
 import dev.insight.review.constructs.formatConstructLineSpan

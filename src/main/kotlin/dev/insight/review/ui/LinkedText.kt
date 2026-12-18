@@ -35,6 +35,7 @@ import dev.insight.links.SymbolHints
 import dev.insight.links.SymbolLinkNavigator
 import dev.insight.links.SymbolMention
 import dev.insight.links.SymbolNames
+import dev.insight.review.CARD_LINK_PREFIX
 import dev.insight.review.LineLinkMatch
 import dev.insight.review.RenderedReport
 import dev.insight.review.ReportLink
@@ -385,6 +386,12 @@ internal interface LinkedTextNavigator {
         declaration: SymbolCandidate,
         mention: SymbolMention,
     )
+
+    /**
+     * Follows an external link to [url] if the view handles it itself, such as a [CARD_LINK_PREFIX] link to a card;
+     * false opens it in the browser (and does nothing for a [CARD_LINK_PREFIX] link nothing handles).
+     */
+    fun openUrl(url: String): Boolean = false
 }
 
 /** Extended navigator adding default file resolution, ambiguous candidate preferences, tooltips, and context picks. */
@@ -757,7 +764,7 @@ internal class LinkedTextFollower(
         val index = index() ?: return
         val navigator = navigator().takeUnless { inEditor }
         when (linkActivation(link.kind, shift)) {
-            LinkActivation.OPEN_URL -> link.externalUrl?.let(BrowserUtil::browse)
+            LinkActivation.OPEN_URL -> link.externalUrl?.let { openUrl(it, navigator) }
             LinkActivation.SHOW_CONTEXT -> showContext(link, point)
             LinkActivation.FOLLOW_SYMBOL -> {
                 val mention = link.symbol
@@ -805,6 +812,15 @@ internal class LinkedTextFollower(
                 }
             }
         }
+    }
+
+    /** Opens [url] through [navigator] when it handles it, else in the browser. */
+    private fun openUrl(
+        url: String,
+        navigator: LinkedTextNavigator?,
+    ) {
+        if (navigator?.openUrl(url) == true || url.startsWith(CARD_LINK_PREFIX)) return
+        BrowserUtil.browse(url)
     }
 
     /** Offers the Context picker for what [link] names, choosing among its candidates first. */
@@ -879,7 +895,7 @@ internal class LinkedTextFollower(
             menu.add(
                 JMenuItem("Open link").apply {
                     name = "text-link-action:Browse"
-                    addActionListener { link.externalUrl?.let(BrowserUtil::browse) }
+                    addActionListener { link.externalUrl?.let { openUrl(it, navigator()) } }
                 },
             )
             return

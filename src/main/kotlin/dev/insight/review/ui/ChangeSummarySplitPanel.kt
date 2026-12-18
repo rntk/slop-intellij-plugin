@@ -88,6 +88,7 @@ internal class ChangeSummarySplitPanel(
     private val trace = state.resultTrace
     private val matches = trace?.related.orEmpty().associateBy { it.identity }
     private val best = trace?.best?.identity
+
     private class RowEntry(
         val node: SummaryNode,
         val left: SplitRow,
@@ -490,6 +491,7 @@ internal class ChangeSummarySplitPanel(
                 override fun focusLost(e: FocusEvent) = repaintFocusedRow()
             },
         )
+
         fun bind(
             key: Int,
             id: String,
@@ -503,6 +505,7 @@ internal class ChangeSummarySplitPanel(
                 },
             )
         }
+
         fun pageRows(): Int {
             val viewportHeight = summaryScrollPane?.viewport?.extentSize?.height ?: return 10
             val avgRow = (treeRows.height / rowEntries.size.coerceAtLeast(1)).coerceAtLeast(scaled(24))

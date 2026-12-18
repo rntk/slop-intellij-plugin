@@ -353,4 +353,25 @@ class CanvasSessionModelTest {
         assertTrue(withPending.session.pendingFiles.isEmpty())
         assertEquals("Updating pendingFiles alone emits no CardsOpened", 1, changes.size)
     }
+
+    @Test
+    fun `the assistant chat changes publish a change and unchanged ones none`() {
+        val model = model()
+        val changes = mutableListOf<CanvasChange>()
+        model.subscribe { changes += it }
+        assertEquals(CANVAS_ASSISTANT_CHAT, model.session.assistant)
+        val messages = listOf(SavedMessage(ChatRole.USER, "where is save used?"), SavedMessage(ChatRole.ASSISTANT, "In run."))
+        model.setAssistantMessages(messages)
+        model.setAssistantMessages(messages)
+        model.setAssistantDraft("and")
+        assertEquals(CANVAS_ASSISTANT_CHAT.copy(messages = messages, draft = "and"), model.session.assistant)
+        assertEquals(
+            listOf(
+                CanvasChange.AssistantChanged(CANVAS_ASSISTANT_CHAT.copy(messages = messages)),
+                CanvasChange.AssistantChanged(model.session.assistant),
+            ),
+            changes,
+        )
+        assertTrue(model.session.updated >= 100)
+    }
 }

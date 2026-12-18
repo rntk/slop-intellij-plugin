@@ -45,7 +45,9 @@ internal fun reviewFilesOfChanges(
         .asSequence()
         .filter { change ->
             val revision = change.afterRevision ?: change.beforeRevision
-            revision != null && !revision.file.isDirectory && !ProjectDataPaths.isInternal(revision.file.path) &&
+            revision != null &&
+                !revision.file.isDirectory &&
+                !ProjectDataPaths.isInternal(revision.file.path) &&
                 !withholdsChange(denial, change.beforeRevision, change.afterRevision, change.afterRevision is CurrentContentRevision)
         }.take(MAX_IDE_CHANGES)
         .map { change ->
@@ -65,8 +67,10 @@ internal fun withholdsChange(
     after: ContentRevision?,
     workingTree: Boolean,
 ): Boolean =
-    before != null && denial(before.file.path, false) != null ||
-        after != null && denial(after.file.path, workingTree) != null
+    before != null &&
+        denial(before.file.path, false) != null ||
+        after != null &&
+        denial(after.file.path, workingTree) != null
 
 private fun ideChangeFile(
     project: Project,

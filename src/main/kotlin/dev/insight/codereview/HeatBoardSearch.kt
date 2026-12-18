@@ -39,7 +39,10 @@ internal suspend fun searchHeatBoard(
     val fuzzyCode = pattern.length >= 3 && identifier.matches(pattern)
     val hits = Rank.entries.associateWith { mutableListOf<HeatBoardHit>() }
 
-    fun add(rank: Rank, hit: () -> HeatBoardHit) {
+    fun add(
+        rank: Rank,
+        hit: () -> HeatBoardHit,
+    ) {
         val bucket = hits.getValue(rank)
         if (bucket.size < RESULT_LIMIT) bucket += hit()
     }
@@ -71,7 +74,9 @@ internal suspend fun searchHeatBoard(
         }
     }
 
-    if (hits.getValue(Rank.EXACT_FILE).size + hits.getValue(Rank.EXACT_SYMBOL).size + hits.getValue(Rank.PARTIAL_NAME).size < RESULT_LIMIT) {
+    if (hits.getValue(Rank.EXACT_FILE).size + hits.getValue(Rank.EXACT_SYMBOL).size + hits.getValue(Rank.PARTIAL_NAME).size <
+        RESULT_LIMIT
+    ) {
         for (file in files) {
             context.ensureActive()
             for ((index, line) in file.text.splitToSequence('\n').withIndex()) {
@@ -89,10 +94,17 @@ internal suspend fun searchHeatBoard(
             if (hits.getValue(Rank.LITERAL_CODE).size == RESULT_LIMIT) break
         }
     }
-    return Rank.entries.asSequence().flatMap { hits.getValue(it).asSequence() }.take(RESULT_LIMIT).toList()
+    return Rank.entries
+        .asSequence()
+        .flatMap { hits.getValue(it).asSequence() }
+        .take(RESULT_LIMIT)
+        .toList()
 }
 
-private fun preview(line: String, column: Int): String {
+private fun preview(
+    line: String,
+    column: Int,
+): String {
     val start = (column - PREVIEW_LENGTH / 3).coerceIn(0, (line.length - PREVIEW_LENGTH).coerceAtLeast(0))
     val end = minOf(start + PREVIEW_LENGTH, line.length)
     val text = line.substring(start, end).trim().replace('\t', ' ')

@@ -1634,7 +1634,10 @@ internal class TreeBoardPanel(
                     // Keys typed in toolbar controls, summary panel, or previews belong to them, not to the tree.
                     override fun isEnabled(): Boolean {
                         if (sourcePreview.hasFocus() || connectionPreview.hasFocus()) return false
-                        val owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return true
+                        val owner =
+                            java.awt.KeyboardFocusManager
+                                .getCurrentKeyboardFocusManager()
+                                .focusOwner ?: return true
                         return owner === this@TreeBoardPanel || owner === canvas
                     }
 
@@ -1642,6 +1645,7 @@ internal class TreeBoardPanel(
                 },
             )
         }
+
         fun panHorizontally(dx: Double) {
             viewport.panX += dx
             notifyViewportChanged()

@@ -9,8 +9,8 @@ import com.intellij.openapi.vcs.changes.Change
 import com.intellij.openapi.vcs.changes.ContentRevision
 import com.intellij.openapi.vcs.changes.CurrentContentRevision
 import com.intellij.openapi.vcs.history.VcsRevisionNumber
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.vcsUtil.VcsUtil
 import dev.insight.agent.EscapingProject
@@ -86,7 +86,10 @@ class DiffReviewSandboxTest : BasePlatformTestCase() {
             result =
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        DiffReviewLoader(project, disk.sandbox(project)).load(includedUntracked, ReviewDiffRequest(mode, disk.root.path, "main", "topic"))
+                        DiffReviewLoader(
+                            project,
+                            disk.sandbox(project),
+                        ).load(includedUntracked, ReviewDiffRequest(mode, disk.root.path, "main", "topic"))
                     }
                 }
         }
@@ -106,7 +109,16 @@ class DiffReviewSandboxTest : BasePlatformTestCase() {
     }
 
     fun `test working tree changes through symlinks and credential files are left out`() {
-        val unsafe = listOf("app/leak.txt", "leak-dir/secret.txt", "up/outside/secret.txt", ".env", "keys/id_rsa", "app/key-alias.txt", "app/env-alias.txt")
+        val unsafe =
+            listOf(
+                "app/leak.txt",
+                "leak-dir/secret.txt",
+                "up/outside/secret.txt",
+                ".env",
+                "keys/id_rsa",
+                "app/key-alias.txt",
+                "app/env-alias.txt",
+            )
         provide(unsafe.map(::working) + working("app/A.kt"))
 
         val snapshot = load(ReviewDiffMode.WORKING_TREE)

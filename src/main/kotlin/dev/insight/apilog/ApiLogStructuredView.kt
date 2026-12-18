@@ -101,8 +101,10 @@ internal class ApiLogStructuredView : JPanel(BorderLayout()) {
                 },
             )
         }
+
         fun visibleToggles(): List<JToggleButton> {
             val result = mutableListOf<JToggleButton>()
+
             fun collect(c: Container) {
                 for (child in c.components) {
                     if (!child.isVisible) continue
@@ -115,12 +117,14 @@ internal class ApiLogStructuredView : JPanel(BorderLayout()) {
             collect(content)
             return result
         }
+
         fun focusToggle(target: JToggleButton?) {
             target ?: return
             target.requestFocusInWindow()
             val bounds = SwingUtilities.convertRectangle(target.parent ?: content, target.bounds, content)
             content.scrollRectToVisible(bounds)
         }
+
         fun pageStep(): Int {
             val vp = SwingUtilities.getAncestorOfClass(JViewport::class.java, content) as? JViewport ?: return 5
             return (vp.extentSize.height / JBUI.scale(28)).coerceAtLeast(1)

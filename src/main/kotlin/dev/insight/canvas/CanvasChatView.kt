@@ -1,6 +1,7 @@
 package dev.insight.canvas
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.EDT
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
@@ -9,6 +10,9 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
+import dev.insight.agent.ChatMessage
+import dev.insight.agent.ChatRole
+import dev.insight.agent.ToolInputException
 import dev.insight.chat.CHAT_USER_BUBBLE_BG
 import dev.insight.chat.CHAT_USER_BUBBLE_BORDER
 import dev.insight.chat.CHAT_USER_FG
@@ -18,9 +22,14 @@ import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
+import dev.insight.review.ui.LinkedTextPane
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -56,6 +65,10 @@ internal class CanvasChatView(
 ) : Disposable {
     private var holder: CanvasChatHolder = initial
     private val conversations = linkedMapOf<String, Pair<ChatSession, Disposable>>()
+
+    // Each result is the turn's messages, or null if its conversation closed.
+    private val pendingAsks = mutableMapOf<ChatSession, CompletableDeferred<List<ChatMessage>?>>()
+    private var disposed = false
     private val chat: ChatSession get() = conversation(holder.activeChat)
     private var syncing = false
 
@@ -68,6 +81,17 @@ internal class CanvasChatView(
     private val closeChat =
         canvasGlyphButton(host, "×", "Close the selected conversation and stop its reply", "canvas-close-chat") {
             host.model.removeChat(cardId, holder.activeChatId)
+        }
+    private val look =
+        object : CanvasChatLook {
+            override fun <T : JComponent> font(
+                component: T,
+                base: Font,
+            ): T = host.zoomFont(component, base)
+
+            override fun scaled(value: Int) = zoomScaled(value, host.zoom)
+
+            override fun linkedText() = host.linkedText(cardId)
         }
     private val transcript = ChatTranscriptPanel { scaled(8) }
     private val transcriptScroll =
@@ -228,6 +252,39 @@ internal class CanvasChatView(
     /** Asks the selected chat [text]. */
     fun send(text: String) = chat.send(text)
 
+    /**
+     * Asks the selected chat [text] and waits for the turn to end; returns the reply, or a note when it failed or was
+     * stopped. Throws [ToolInputException] while the chat is busy.
+     */
+    suspend fun ask(text: String): String =
+        withContext(Dispatchers.EDT) {
+            if (disposed) return@withContext CLOSED_ASK
+            val session = chat
+            if (session.busy) throw ToolInputException("That card's chat is still answering; try again later.")
+            val before = session.messages.size
+            val done = CompletableDeferred<List<ChatMessage>?>()
+            pendingAsks[session] = done
+            val subscription =
+                session.subscribe {
+                    if (!session.busy) done.complete(session.messages.drop(before))
+                }
+            try {
+                session.send(text)
+                if (!session.busy) done.complete(session.messages.drop(before))
+                val added = done.await() ?: return@withContext CLOSED_ASK
+                val reply = added.lastOrNull { it.role == ChatRole.ASSISTANT }
+                val notice = added.lastOrNull { it.role == ChatRole.NOTICE }?.text
+                reply?.text ?: ("The card's chat did not answer" + notice?.let { ": $it" }.orEmpty() + ".")
+            } catch (e: CancellationException) {
+                // The asker stopped waiting, as when Stop ends the assistant's reply.
+                if (!done.isCompleted && session.busy) session.stop()
+                throw e
+            } finally {
+                subscription.dispose()
+                pendingAsks.remove(session, done)
+            }
+        }
+
     private fun submit() {
         val text = input.text
         if (text.isBlank() || chat.busy) return
@@ -257,8 +314,7 @@ internal class CanvasChatView(
         val removed = conversations.keys.filter { key -> holder.chats.none { it.id == key } }
         removed.forEach { key ->
             conversations.remove(key)?.let { (session, subscription) ->
-                subscription.dispose()
-                session.discard()
+                discardConversation(session, subscription)
             }
         }
         syncing = true
@@ -291,73 +347,7 @@ internal class CanvasChatView(
         transcript.removeAll()
         // The welcome notice repeats what the card shows; the input's placeholder and tooltip say it instead.
         val lines = canvasTranscript(chat.messages.drop(1))
-        for (line in lines) {
-            transcript.add(
-                when (line.kind) {
-                    CanvasChatLineKind.TOOL ->
-                        host.zoomFont(
-                            JLabel("${line.label} · ${line.text}").apply {
-                                foreground = UIUtil.getContextHelpForeground()
-                                toolTipText = line.text
-                            },
-                            JBUI.Fonts.smallFont(),
-                        )
-                    CanvasChatLineKind.NOTICE ->
-                        host.zoomFont(
-                            wrappedText(line.text).apply { foreground = UIUtil.getContextHelpForeground() },
-                        )
-                    CanvasChatLineKind.USER ->
-                        object : JPanel(StackLayout { scaled(2) }) {
-                            override fun paintComponent(g: Graphics) {
-                                super.paintComponent(g)
-                                val g2 = g.create() as Graphics2D
-                                try {
-                                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                                    val arc = scaled(8)
-                                    g2.color = CHAT_USER_BUBBLE_BG
-                                    g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
-                                    g2.color = CHAT_USER_BUBBLE_BORDER
-                                    g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
-                                } finally {
-                                    g2.dispose()
-                                }
-                            }
-                        }.apply {
-                            isOpaque = false
-                            border = pixelBorder(scaled(6), scaled(8), scaled(6), scaled(8))
-                            add(
-                                host.zoomFont(
-                                    JLabel(line.label).apply {
-                                        foreground = CHAT_USER_FG
-                                    },
-                                    JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
-                                ),
-                            )
-                            add(host.linkedText(cardId).apply { markdown = line.text })
-                        }
-                    else ->
-                        JPanel(StackLayout { scaled(2) }).apply {
-                            isOpaque = false
-                            add(
-                                JPanel(BorderLayout(scaled(4), 0)).apply {
-                                    isOpaque = false
-                                    add(
-                                        host.zoomFont(
-                                            JLabel(line.label).apply {
-                                                foreground = UIUtil.getContextHelpForeground()
-                                            },
-                                            JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
-                                        ),
-                                        BorderLayout.WEST,
-                                    )
-                                    add(createCopyMessageButton(line.text, "canvas-chat"), BorderLayout.EAST)
-                                },
-                            )
-                            add(host.linkedText(cardId).apply { markdown = line.text })
-                        }
-                },
-            )
-        }
+        lines.forEach { transcript.add(canvasChatLineComponent(it, look)) }
         val count = lines.count { it.kind == CanvasChatLineKind.USER || it.kind == CanvasChatLineKind.ASSISTANT }
         section.title.text = if (count == 0) "Chat" else "Chat · $count ${if (count == 1) "message" else "messages"}"
         section.isVisible = lines.isNotEmpty() || chat.busy || holder.chats.size > 1
@@ -375,19 +365,118 @@ internal class CanvasChatView(
     }
 
     override fun dispose() {
+        disposed = true
         conversations.values.forEach { (session, subscription) ->
-            subscription.dispose()
-            session.discard()
+            discardConversation(session, subscription)
         }
         conversations.clear()
+    }
+
+    private fun discardConversation(
+        session: ChatSession,
+        subscription: Disposable,
+    ) {
+        subscription.dispose()
+        try {
+            session.discard()
+        } finally {
+            pendingAsks.remove(session)?.complete(null)
+        }
     }
 
     private fun scaled(value: Int) = zoomScaled(value, host.zoom)
 
     private companion object {
+        const val CLOSED_ASK = "The card's chat was closed before it answered."
         val TAB_UNDERLINE = JBColor(Color(76, 112, 220), Color(110, 150, 240))
     }
 }
+
+/** How a canvas chat transcript is drawn where it sits: fonts and sizes (at the canvas zoom on a card), and its reply text. */
+internal interface CanvasChatLook {
+    /** Shows [component] in [base] as the transcript scales it. */
+    fun <T : JComponent> font(
+        component: T,
+        base: Font = component.font,
+    ): T
+
+    fun scaled(value: Int): Int
+
+    /** Read-only Markdown whose links lead to code on the canvas. */
+    fun linkedText(): LinkedTextPane
+
+    /** [markdown] of a reply with the cards it mentions made links, for a look whose navigator follows them; as is by default. */
+    fun linkCards(markdown: String): String = markdown
+}
+
+/**
+ * One line of a canvas chat transcript as a card chat draws it: a tool call as one muted line, a notice as a hint,
+ * the developer's message in a bubble and a reply under its label with a copy button, followed by [after] when given.
+ */
+internal fun canvasChatLineComponent(
+    line: CanvasChatLine,
+    look: CanvasChatLook,
+    after: JComponent? = null,
+): JComponent =
+    when (line.kind) {
+        CanvasChatLineKind.TOOL ->
+            look.font(
+                JLabel("${line.label} · ${line.text}").apply {
+                    foreground = UIUtil.getContextHelpForeground()
+                    toolTipText = line.text
+                },
+                JBUI.Fonts.smallFont(),
+            )
+        CanvasChatLineKind.NOTICE ->
+            look.font(wrappedText(line.text).apply { foreground = UIUtil.getContextHelpForeground() })
+        CanvasChatLineKind.USER ->
+            object : JPanel(StackLayout { look.scaled(2) }) {
+                override fun paintComponent(g: Graphics) {
+                    super.paintComponent(g)
+                    val g2 = g.create() as Graphics2D
+                    try {
+                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                        val arc = look.scaled(8)
+                        g2.color = CHAT_USER_BUBBLE_BG
+                        g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
+                        g2.color = CHAT_USER_BUBBLE_BORDER
+                        g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+                    } finally {
+                        g2.dispose()
+                    }
+                }
+            }.apply {
+                isOpaque = false
+                border = pixelBorder(look.scaled(6), look.scaled(8), look.scaled(6), look.scaled(8))
+                add(
+                    look.font(
+                        JLabel(line.label).apply { foreground = CHAT_USER_FG },
+                        JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
+                    ),
+                )
+                add(look.linkedText().apply { markdown = line.text })
+                after?.let(::add)
+            }
+        CanvasChatLineKind.ASSISTANT ->
+            JPanel(StackLayout { look.scaled(2) }).apply {
+                isOpaque = false
+                add(
+                    JPanel(BorderLayout(look.scaled(4), 0)).apply {
+                        isOpaque = false
+                        add(
+                            look.font(
+                                JLabel(line.label).apply { foreground = UIUtil.getContextHelpForeground() },
+                                JBUI.Fonts.smallFont().deriveFont(Font.BOLD),
+                            ),
+                            BorderLayout.WEST,
+                        )
+                        add(createCopyMessageButton(line.text, "canvas-chat"), BorderLayout.EAST)
+                    },
+                )
+                add(look.linkedText().apply { markdown = look.linkCards(line.text) })
+                after?.let(::add)
+            }
+    }
 
 /** A titled part of card [cardId] that folds with its toggle or title as saved in the model. */
 internal open class CanvasFoldSection(

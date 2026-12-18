@@ -35,7 +35,14 @@ class IdeSelectionPicksSandboxTest : BasePlatformTestCase() {
     fun `test a selected folder lists only files the sandbox allows`() {
         val pick = pick("")!!
 
-        assertEquals(listOf("A.kt", "B.kt"), pick.candidates.first().files.map { it.substringAfterLast('/') }.sorted())
+        assertEquals(
+            listOf("A.kt", "B.kt"),
+            pick.candidates
+                .first()
+                .files
+                .map { it.substringAfterLast('/') }
+                .sorted(),
+        )
         for (scope in pick.candidates) {
             for (secret in EscapingProject.SECRETS) assertFalse(scope.label, scope.text.contains(secret))
         }
@@ -69,19 +76,21 @@ class IdeSelectionPicksSandboxTest : BasePlatformTestCase() {
             val deniedSnapshot = factory.create(project, snapshot, deniedFile)
             assertSame(deniedFile, deniedSnapshot.highlightFile)
 
-            val deniedContents = listOf("app/leak.txt", ".env", "app/key-alias.txt")
-                .map { factory.createDocument(project, disk.file(it))!! } + deniedSnapshot
+            val deniedContents =
+                listOf("app/leak.txt", ".env", "app/key-alias.txt")
+                    .map { factory.createDocument(project, disk.file(it))!! } + deniedSnapshot
             for (denied in deniedContents) {
                 val leftDenied = SimpleDiffRequest("Left withheld", denied, allowed, "Before", "After")
                 val rightDenied = SimpleDiffRequest("Right withheld", allowed, denied, "Before", "After")
                 for (request in listOf(leftDenied, rightDenied)) {
-                    val prepare = captureStandaloneDiffPick(
-                        project,
-                        event,
-                        editor,
-                        request,
-                        sandbox,
-                    ) { { error("Withheld diff must not build a pick from the active editor") } }
+                    val prepare =
+                        captureStandaloneDiffPick(
+                            project,
+                            event,
+                            editor,
+                            request,
+                            sandbox,
+                        ) { { error("Withheld diff must not build a pick from the active editor") } }
                     assertNull("${denied.highlightFile} in ${request.title}", prepare?.invoke())
                 }
             }

@@ -160,7 +160,11 @@ class CodeMoveCardTest : BasePlatformTestCase() {
                         decisions = {
                             { request ->
                                 requests++
-                                DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.1, 0.8) }, DecisionUsage(1, 1))
+                                DecisionResponse(
+                                    "jev",
+                                    request.questions.keys.associateWith { DecisionAnswer.Noul(0.1, 0.8) },
+                                    DecisionUsage(1, 1),
+                                )
                             }
                         },
                     ),
@@ -183,12 +187,32 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             val other = chart.links.single { it.selection.target == "Format.kt" }
             val first = chart.selected!!
             chart.dispatchEvent(
-                MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, chart.preferredSize.width / 2, (other.from.y + other.to.y) / 2, 1, false, MouseEvent.BUTTON1),
+                MouseEvent(
+                    chart,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    chart.preferredSize.width / 2,
+                    (other.from.y + other.to.y) / 2,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
             )
             assertFalse(verdict(canvas).isVisible)
             val back = chart.links.single { it.selection == first }
             chart.dispatchEvent(
-                MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, chart.preferredSize.width / 2, (back.from.y + back.to.y) / 2, 1, false, MouseEvent.BUTTON1),
+                MouseEvent(
+                    chart,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    chart.preferredSize.width / 2,
+                    (back.from.y + back.to.y) / 2,
+                    1,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
             )
             assertEquals("Likely not a move · 10%", verdict(canvas).text)
             assertEquals(1, requests)

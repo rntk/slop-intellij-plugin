@@ -111,6 +111,7 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
 
     fun `test source lookup for review paths stays inside the project`() {
         val sandbox = disk.sandbox(project)
+
         fun find(
             path: String,
             absolutePath: String? = null,
@@ -118,7 +119,14 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
 
         assertEquals("${disk.root.path}/app/A.kt", find("app/A.kt"))
         assertEquals("${disk.root.path}/app/A.kt", find("whatever", "${disk.root.path}/app/A.kt"))
-        for (path in listOf("app/leak.txt", "leak-dir/secret.txt", "../outside/secret.txt", "app/../../outside/secret.txt", ".env", "keys/id_rsa")) {
+        for (path in listOf(
+            "app/leak.txt",
+            "leak-dir/secret.txt",
+            "../outside/secret.txt",
+            "app/../../outside/secret.txt",
+            ".env",
+            "keys/id_rsa",
+        )) {
             assertNull(path, find(path))
             assertNull("absolute $path", find("x", "${disk.root.path}/$path"))
         }

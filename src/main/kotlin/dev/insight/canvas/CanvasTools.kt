@@ -10,6 +10,8 @@ import dev.insight.agent.ToolRegistry
 import dev.insight.agent.lenientInt
 import dev.insight.agent.optionalStringArg
 import dev.insight.agent.stringArg
+import dev.insight.callgraph.CallerLookup
+import dev.insight.callgraph.traceCallers
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.llm.JsonSchemas
@@ -81,6 +83,24 @@ interface CanvasActions {
     /** Scrolls to [cardId] and highlights it. */
     suspend fun show(cardId: String)
 
+    /**
+     * Moves the view to [cardId] and makes it the focused card, so the developer sees what a reply points at; with a
+     * 1-based [line], scrolls the card's source to that line. Defaults to [show].
+     */
+    suspend fun focus(
+        cardId: String,
+        line: Int? = null,
+    ) = show(cardId)
+
+    /**
+     * Sends [request] to [cardId]'s selected chat as if the developer typed it, shows the card, waits for the reply
+     * and returns its text. Throws [ToolInputException] when that chat is busy or chats are unavailable.
+     */
+    suspend fun askCard(
+        cardId: String,
+        request: String,
+    ): String = throw ToolInputException("Card chats are not available here.")
+
     /** The call graph explored so far, for the graph tools; null leaves them out. */
     val graph: CanvasGraph? get() = null
 }
@@ -107,6 +127,18 @@ interface CanvasGraph {
         target: Int,
         maxDepth: Int,
     ): String
+
+    /**
+     * The direct project callers of [id], from a project-wide usage search plus callers already explored, as graph
+     * ids; the callers become part of the graph, so they can be inspected or opened. See [traceCallers].
+     */
+    suspend fun callers(id: Int): CallerLookup
+
+    /** Runs [block], a run of [callers] lookups, under one progress indicator titled [title]; tests just run it. */
+    suspend fun <T> tracing(
+        title: String,
+        block: suspend () -> T,
+    ): T = block()
 }
 
 /** Cards a chat may open in one reply, so one answer cannot flood the canvas. */
@@ -127,14 +159,33 @@ fun canvasToolRegistry(
     actions: CanvasActions,
     cardId: String,
     maxOpened: Int = CANVAS_OPEN_LIMIT,
+): ToolRegistry = canvasToolRegistry(CanvasToolContext(actions, cardId), canvasOpenAllowance(maxOpened))
+
+/**
+ * [canvasToolRegistry] where the handle "current" names whatever card [current] returns at each call, such as the
+ * focused card; [currentLabel] describes that card in the tools' parameters.
+ */
+fun canvasToolRegistry(
+    actions: CanvasActions,
+    current: () -> String,
+    currentLabel: String,
+    maxOpened: Int = CANVAS_OPEN_LIMIT,
+): ToolRegistry = canvasToolRegistry(CanvasToolContext(actions, current, currentLabel), canvasOpenAllowance(maxOpened))
+
+/** The allowance the opening tools of one reply share. */
+internal fun canvasOpenAllowance(maxOpened: Int) =
+    CallAllowance(
+        maxOpened,
+        "This reply has opened $maxOpened cards, the most one reply may open. " +
+            "Answer with the cards already shown.",
+    )
+
+/** The canvas tools of [canvas] by topic; [show] points at an open card (show_card for card chats). */
+internal fun canvasToolRegistry(
+    canvas: CanvasToolContext,
+    opened: CallAllowance,
+    show: ChatTool = ShowCardTool(canvas),
 ): ToolRegistry {
-    val canvas = CanvasToolContext(actions, cardId)
-    val opened =
-        CallAllowance(
-            maxOpened,
-            "This reply has opened $maxOpened cards, the most one reply may open. " +
-                "Answer with the cards already shown.",
-        )
     val registry =
         ToolRegistry()
             .register(
@@ -146,7 +197,7 @@ fun canvasToolRegistry(
             ).register(
                 "showing code on the canvas: opening cards for symbols, selected lines, declarations anywhere in " +
                     "the project or whole files, call chains, and highlighting an open card",
-                listOf(ShowCardTool(canvas)) +
+                listOf(show) +
                     listOf(
                         OpenSymbolTool(canvas),
                         OpenSelectionTool(canvas),
@@ -155,13 +206,14 @@ fun canvasToolRegistry(
                     ).map { LimitedTool(it, opened) } +
                     ShowCallChainTool(canvas, opened),
             )
-    actions.graph?.let { graph ->
+    canvas.actions.graph?.let { graph ->
         registry.register(
             "following the call graph: finding symbols by name, inspecting a symbol's calls and callers, " +
-                "and static call paths between symbols",
+                "static call paths between symbols, and tracing callers up to entry points",
             FindSymbolsTool(graph),
             InspectSymbolTool(graph),
             CallPathTool(canvas, graph),
+            TraceCallersTool(canvas, graph, opened),
         )
     }
     return registry
@@ -170,11 +222,25 @@ fun canvasToolRegistry(
 /** The canvas tools a card's chat starts with, for walking the chain; the others are found with search_tools. */
 val CANVAS_CHAT_TOOLS = listOf("read_card", "list_symbols", "open_symbol")
 
-/** Resolves card handles and lines for the tools of one card's chat. */
-private class CanvasToolContext(
+/**
+ * Resolves card handles and lines for canvas tools. [current] gives the card "current" names, read at each call: a
+ * card's own id for its chat, the focused card for the board assistant. [currentLabel] describes it to the model.
+ */
+internal class CanvasToolContext(
     val actions: CanvasActions,
-    val cardId: String,
+    private val current: () -> String,
+    currentLabel: String = "this chat's card",
 ) {
+    constructor(actions: CanvasActions, cardId: String) : this(actions, { cardId })
+
+    /** The card "current" names now. */
+    val cardId: String get() = current()
+
+    val cardParameter: JsonObject =
+        JsonSchemas.string(
+            description = "\"$CANVAS_CURRENT\" (default) for $currentLabel, \"$CANVAS_ROOT\" for the root file, or a card id.",
+        )
+
     /** The card [handle] names: [CANVAS_ROOT] for the root file, else an open card's id. */
     fun card(handle: String?): String {
         val clean =
@@ -271,7 +337,7 @@ private class CanvasToolContext(
 }
 
 /** A shown source with its lines: [first] to [last] are 1-based document lines. */
-private class Shown(
+internal class Shown(
     val source: CanvasSource,
 ) {
     private val starts: IntArray =
@@ -309,7 +375,7 @@ private class Shown(
     fun text(link: CanvasLink): String = source.text.substring(link.range.first, link.range.last + 1)
 }
 
-private abstract class CanvasTool(
+internal abstract class CanvasTool(
     name: String,
     description: String,
     parameters: JsonObject,
@@ -317,13 +383,7 @@ private abstract class CanvasTool(
     final override val definition = LlmTool(name, description, parameters)
 }
 
-private val cardParameter =
-    JsonSchemas.string(
-        description =
-            "\"$CANVAS_CURRENT\" (default) for this chat's card, \"$CANVAS_ROOT\" for the root file, or a card id.",
-    )
-
-private class CanvasOverviewTool(
+internal class CanvasOverviewTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "canvas_overview",
@@ -362,14 +422,14 @@ private class CanvasOverviewTool(
     }
 }
 
-private class ReadCardTool(
+internal class ReadCardTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "read_card",
         "Read a card on the canvas, or the root file: what it is, where it was opened from, its summary and its numbered " +
             "source as shown on the canvas. Read-only; use it for cards outside the current chain or beyond the context's excerpt.",
         JsonSchemas.obj(
-            "card" to cardParameter,
+            "card" to canvas.cardParameter,
             "start_line" to
                 JsonSchemas.integer(description = "First 1-based document line of the source to show (default: the card's first)."),
             "end_line" to JsonSchemas.integer(description = "Last line to show, inclusive (default: as much as fits)."),
@@ -440,14 +500,14 @@ private class ReadCardTool(
     }
 }
 
-private class ListSymbolsTool(
+internal class ListSymbolsTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "list_symbols",
         "List the clickable symbols in a card's source, or the root file's: each with its 1-based line, its name in the " +
             "code and the declarations it leads to, numbered when there are several. Read-only; open one with open_symbol.",
         JsonSchemas.obj(
-            "card" to cardParameter,
+            "card" to canvas.cardParameter,
             "start_line" to JsonSchemas.integer(description = "Only symbols from this 1-based document line on."),
             "end_line" to JsonSchemas.integer(description = "Only symbols up to this line, inclusive."),
             "name" to JsonSchemas.string(description = "Only symbols whose name contains this text, case-insensitive."),
@@ -502,14 +562,14 @@ private class ListSymbolsTool(
     }
 }
 
-private class FindUsagesTool(
+internal class FindUsagesTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "find_usages",
         "Find project callers and references to a symbol: either the symbol shown by a card (default: the current card) " +
             "or a clickable symbol named in a card's source. Read-only; open referencing declarations with open_declaration or open_file.",
         JsonSchemas.obj(
-            "card" to cardParameter,
+            "card" to canvas.cardParameter,
             "name" to
                 JsonSchemas.string(
                     description = "Optional symbol name in the card's source; omit to search usages of the symbol card itself.",
@@ -586,12 +646,12 @@ private class FindUsagesTool(
     }
 }
 
-private class ShowCardTool(
+internal class ShowCardTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "show_card",
         "Scroll the canvas to a card that is already open and highlight it for a moment, to point the developer at it.",
-        JsonSchemas.obj("card" to cardParameter, required = listOf("card"), additionalProperties = false),
+        JsonSchemas.obj("card" to canvas.cardParameter, required = listOf("card"), additionalProperties = false),
     ) {
     override suspend fun call(arguments: JsonObject): String {
         val id =
@@ -603,14 +663,14 @@ private class ShowCardTool(
     }
 }
 
-private class OpenSymbolTool(
+internal class OpenSymbolTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "open_symbol",
         "Click a symbol in a card's source, or the root file's, to open its card beside it on the canvas, as the developer " +
             "would. Changes the canvas. Returns the card's id, place and the start of its source.",
         JsonSchemas.obj(
-            "card" to cardParameter,
+            "card" to canvas.cardParameter,
             "name" to JsonSchemas.string(description = "The symbol's name as written in the code, such as save or Store."),
             "line" to JsonSchemas.integer(description = "1-based document line it is on; needed when the name occurs on several lines."),
             "target" to JsonSchemas.integer(description = "Which declaration to open when list_symbols numbers several for this symbol."),
@@ -664,14 +724,14 @@ private class OpenSymbolTool(
     }
 }
 
-private class OpenSelectionTool(
+internal class OpenSelectionTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "open_selection",
         "Select lines of a card's source, or the root file's, and open a card with just those lines beside it, as the " +
             "developer would by selecting code. Use it to point at the part of a long card that matters. Changes the canvas.",
         JsonSchemas.obj(
-            "card" to cardParameter,
+            "card" to canvas.cardParameter,
             "start_line" to JsonSchemas.integer(description = "First 1-based document line to select."),
             "end_line" to JsonSchemas.integer(description = "Last line to select, inclusive (default start_line)."),
             required = listOf("start_line"),
@@ -714,7 +774,7 @@ private val fromParameters =
             ),
     )
 
-private class OpenDeclarationTool(
+internal class OpenDeclarationTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "open_declaration",
@@ -759,7 +819,7 @@ private class OpenDeclarationTool(
     }
 }
 
-private class OpenFileCardTool(
+internal class OpenFileCardTool(
     private val canvas: CanvasToolContext,
 ) : CanvasTool(
         "open_file",
@@ -782,7 +842,7 @@ private class OpenFileCardTool(
     }
 }
 
-private class FindSymbolsTool(
+internal class FindSymbolsTool(
     private val graph: CanvasGraph,
 ) : CanvasTool(
         "find_symbols",
@@ -806,7 +866,7 @@ private class FindSymbolsTool(
     }
 }
 
-private class InspectSymbolTool(
+internal class InspectSymbolTool(
     private val graph: CanvasGraph,
 ) : CanvasTool(
         "inspect_symbol",
@@ -821,7 +881,7 @@ private class InspectSymbolTool(
     override suspend fun call(arguments: JsonObject): String = graph.inspect(arguments.symbolId("id")!!)
 }
 
-private class CallPathTool(
+internal class CallPathTool(
     private val canvas: CanvasToolContext,
     private val graph: CanvasGraph,
 ) : CanvasTool(
@@ -831,7 +891,7 @@ private class CallPathTool(
         JsonSchemas.obj(
             "to" to JsonSchemas.integer(description = "Target symbol id."),
             "from" to JsonSchemas.integer(description = "Start symbol id; omit to start from the symbols the card links to."),
-            "card" to cardParameter,
+            "card" to canvas.cardParameter,
             "max_depth" to JsonSchemas.integer(description = "Most calls in a chain (default 8, at most 15)."),
             required = listOf("to"),
             additionalProperties = false,
@@ -855,7 +915,7 @@ private class CallPathTool(
 }
 
 /** Opens one card per step, each counted against [allowance] like the other opening tools; open cards are reused for free. */
-private class ShowCallChainTool(
+internal class ShowCallChainTool(
     private val canvas: CanvasToolContext,
     private val allowance: CallAllowance,
 ) : CanvasTool(
@@ -872,7 +932,7 @@ private class ShowCallChainTool(
                     maxItems = MAX_CHAIN,
                     description = "Chain of symbol ids, outermost first.",
                 ),
-            "card" to cardParameter,
+            "card" to canvas.cardParameter,
             required = listOf("symbol_ids"),
             additionalProperties = false,
         ),
@@ -883,47 +943,7 @@ private class ShowCallChainTool(
             canvas.actions.session.cards
                 .map { it.id }
                 .toSet()
-        var parentId = canvas.card(arguments.optionalStringArg("card"))
-        val shown = mutableListOf<CanvasCard>()
-        var problem: String? = null
-        for ((step, id) in ids.withIndex()) {
-            val parent = canvas.shown(parentId)
-            val link =
-                parent.source.links
-                    .filter { id in it.targets }
-                    .minByOrNull { it.range.first }
-            if (link == null) {
-                val leads =
-                    parent.source.links
-                        .flatMap { it.targets }
-                        .distinct()
-                        .take(40)
-                        .joinToString { "#$it ${canvas.actions.target(it)?.name ?: "?"}" }
-                        .ifEmpty { "nothing" }
-                problem = "#$id ${canvas.actions.target(id)?.name ?: ""} is not linked from " +
-                    (if (step == 0) canvas.name(parentId).lowercase() else "#${ids[step - 1]}'s card") + ". It links to: $leads."
-                break
-            }
-            val open =
-                canvas.actions.session.children(parentId).any { card ->
-                    card.kind == CardKind.SYMBOL &&
-                        card.anchor.startOffset == link.range.first &&
-                        card.anchor.endOffset == link.range.last + 1 &&
-                        card.symbol?.name == canvas.actions.target(id)?.name
-                }
-            if (!open && allowance.used >= allowance.max) {
-                problem = "this reply has opened ${allowance.max} cards, the most one reply may open."
-                break
-            }
-            val before =
-                canvas.actions.session.cards
-                    .map { it.id }
-                    .toSet()
-            val card = canvas.actions.openSymbol(parentId, link.range.first, link.range.last + 1, id)
-            if (card.id !in before) allowance.consume()
-            shown += card
-            parentId = card.id
-        }
+        val (shown, problem) = canvas.openChain(canvas.card(arguments.optionalStringArg("card")), ids, allowance)
         if (shown.isEmpty()) throw ToolInputException("Nothing was shown: $problem")
         val last = canvas.actions.session.card(shown.last().id) ?: shown.last()
         canvas.actions.show(last.id)
@@ -931,6 +951,64 @@ private class ShowCallChainTool(
             problem?.let { " Stopped at step ${shown.size + 1}: $it" }.orEmpty() + "\n" +
             canvas.report(last, wasOpen = last.id in initially)
     }
+}
+
+/**
+ * Opens the cards of chain [ids] from [startId], each from the link to it in the previous card's source; returns the
+ * cards shown and why it stopped early, if it did. New cards count against [allowance]. With [anchorFirst], a first
+ * symbol the starting card does not link to is opened from where its name occurs there, else its first line.
+ */
+internal suspend fun CanvasToolContext.openChain(
+    startId: String,
+    ids: List<Int>,
+    allowance: CallAllowance,
+    anchorFirst: Boolean = false,
+): Pair<List<CanvasCard>, String?> {
+    var parentId = startId
+    val opened = mutableListOf<CanvasCard>()
+    for ((step, id) in ids.withIndex()) {
+        val parent = shown(parentId)
+        val range =
+            parent.source.links
+                .filter { id in it.targets }
+                .minByOrNull { it.range.first }
+                ?.range
+                ?: if (step == 0 && anchorFirst) {
+                    anchor(parent, null, actions.target(id)?.name?.substringBefore('('))
+                } else {
+                    null
+                }
+        if (range == null) {
+            val leads =
+                parent.source.links
+                    .flatMap { it.targets }
+                    .distinct()
+                    .take(40)
+                    .joinToString { "#$it ${actions.target(it)?.name ?: "?"}" }
+                    .ifEmpty { "nothing" }
+            val from = if (step == 0) name(parentId).lowercase() else "#${ids[step - 1]}'s card"
+            return opened to "#$id ${actions.target(id)?.name ?: ""} is not linked from $from. It links to: $leads."
+        }
+        val open =
+            actions.session.children(parentId).any { card ->
+                card.kind == CardKind.SYMBOL &&
+                    card.anchor.startOffset == range.first &&
+                    card.anchor.endOffset == range.last + 1 &&
+                    card.symbol?.name == actions.target(id)?.name
+            }
+        if (!open && allowance.used >= allowance.max) {
+            return opened to "this reply has opened ${allowance.max} cards, the most one reply may open."
+        }
+        val before =
+            actions.session.cards
+                .map { it.id }
+                .toSet()
+        val card = actions.openSymbol(parentId, range.first, range.last + 1, id)
+        if (card.id !in before) allowance.consume()
+        opened += card
+        parentId = card.id
+    }
+    return opened to null
 }
 
 private const val MAX_CHAIN = 15
@@ -953,7 +1031,7 @@ private fun parseSymbolId(value: JsonElement?): Int? =
         ?.takeIf { it >= 0 }
 
 /** The symbol id [name]; null only when it is missing and not [required]. */
-private fun JsonObject.symbolId(
+internal fun JsonObject.symbolId(
     name: String,
     required: Boolean = true,
 ): Int? {
@@ -962,7 +1040,7 @@ private fun JsonObject.symbolId(
     return parseSymbolId(value) ?: throw ToolInputException("$name must be a symbol id such as 12")
 }
 
-private fun clip(
+internal fun clip(
     text: String,
     max: Int,
 ) = if (text.length <= max) text else text.take(max - 1) + "…"

@@ -23,16 +23,16 @@ internal data class HeatExportEntry(
 
 /** The question and view settings an export answers. */
 internal data class HeatExportContext
-@JvmOverloads
-constructor(
-    val query: String,
-    val thresholdPercent: Int,
-    /** Blocks the heatmap shows, matched or not. */
-    val totalBlocks: Int,
-    val scopeLabel: String? = null,
-    val title: String = "Code heatmap",
-    val referenceLabel: String? = null,
-)
+    @JvmOverloads
+    constructor(
+        val query: String,
+        val thresholdPercent: Int,
+        /** Blocks the heatmap shows, matched or not. */
+        val totalBlocks: Int,
+        val scopeLabel: String? = null,
+        val title: String = "Code heatmap",
+        val referenceLabel: String? = null,
+    )
 
 /** The blocks of [files] at or above [threshold], best first, ready to export. */
 internal fun heatExportEntries(

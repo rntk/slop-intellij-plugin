@@ -139,7 +139,14 @@ internal const val CONSTRUCT_TOPIC_CONCURRENCY = 4
 internal const val CONSTRUCT_TOPIC_TOOL_ROUNDS = 8
 internal const val CONSTRUCT_TOPIC_ATTEMPTS = 3
 
-internal val CONSTRUCT_TOPIC_SYSTEM: String by lazy { PromptTemplates.render("construct-topic-system.md", mapOf("CODE_AS_DATA" to CODE_AS_DATA)) }
+internal val CONSTRUCT_TOPIC_SYSTEM: String by lazy {
+    PromptTemplates.render(
+        "construct-topic-system.md",
+        mapOf(
+            "CODE_AS_DATA" to CODE_AS_DATA,
+        ),
+    )
+}
 
 /** The shared topic pipeline with site evidence and [tools] for reading the project, such as list_files and read_file. */
 internal fun constructTopicGenerator(

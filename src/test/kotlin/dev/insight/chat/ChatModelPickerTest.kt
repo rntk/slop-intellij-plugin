@@ -36,6 +36,15 @@ class ChatModelPickerTest {
     }
 
     @Test
+    fun `a follow label names the null choice and only configured ids count`() {
+        val choices = chatModelChoices(state, null, followLabel = "Same as orchestrator")
+        assertEquals(listOf("Same as orchestrator", "Fast", "Deep", "Configure models…"), choices.map { it.label })
+        assertEquals("a", configuredModelId(state, "a"))
+        assertEquals(null, configuredModelId(state, "gone"))
+        assertEquals(null, configuredModelId(state, null))
+    }
+
+    @Test
     fun `replies are headed by the model that wrote them`() {
         assertEquals("Insight", chatReplyLabel(null))
         assertEquals("Insight · Fast", chatReplyLabel("Fast"))

@@ -42,4 +42,14 @@ class ToolDecoratorsTest {
             assertEquals("No more.", error.message)
             assertEquals(2, allowance.used)
         }
+
+    @Test fun `clipped tools cut long results with a note and pass short ones through`() =
+        runBlockingWithTimeout {
+            val tool = SourceTool("short")
+            val clipped = ClippedTool(tool, 10, "delegate broader reads")
+            assertEquals("short", clipped.call(JsonObject()))
+            tool.result = "x".repeat(25)
+            assertEquals("x".repeat(10) + "\n[Cut at 10 characters; delegate broader reads.]", clipped.call(JsonObject()))
+            assertEquals("source", clipped.definition.name)
+        }
 }

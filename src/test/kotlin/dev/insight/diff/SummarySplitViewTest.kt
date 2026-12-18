@@ -29,7 +29,6 @@ import java.awt.Container
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import javax.swing.JCheckBox
-import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JScrollPane

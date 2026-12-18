@@ -22,7 +22,9 @@ internal fun chooseCategorySubView(
     chooseView(tab, categoryLabel)
     val category = tab.categoryScreen(categoryKey)
     category.tileGrid.click(
-        category.tileGrid.tiles.single { it.title == subViewLabel }.id,
+        category.tileGrid.tiles
+            .single { it.title == subViewLabel }
+            .id,
     )
 }
 

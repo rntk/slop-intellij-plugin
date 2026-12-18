@@ -199,7 +199,9 @@ internal class DeepTopicsView(
         if (pages.isEmpty()) stop()
     }
 
-    private inner class Presentation(page: CanvasTabKey.DeepTopicsPage?) {
+    private inner class Presentation(
+        page: CanvasTabKey.DeepTopicsPage?,
+    ) {
         val component = Card()
         val cameraMemory = CameraMemory()
         val cameraKeys = CameraKeys(component)
@@ -499,7 +501,10 @@ internal class DeepTopicsView(
         presentations.values.forEach { render(it, content) }
     }
 
-    private fun render(presentation: Presentation, content: TopicsCard?) {
+    private fun render(
+        presentation: Presentation,
+        content: TopicsCard?,
+    ) {
         val component = presentation.component
         val cameraKeys = presentation.cameraKeys
         presentation.topicsCard.update(content)

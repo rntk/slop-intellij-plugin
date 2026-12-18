@@ -56,9 +56,8 @@ internal class CodeFileStructureBuilder(
         val psi = PsiManager.getInstance(project).findFile(virtual) ?: throw IllegalStateException("${file.path} cannot be parsed.")
         if (supports.none { it.supportsFile(psi) }) {
             throw IllegalStateException(
-                "File view follows calls in Java, Kotlin, Python, JavaScript/TypeScript, Go and Rust, and declarations in CSS; ${file.path.substringAfterLast(
-                    '/',
-                )} is not one of them.",
+                "File view follows calls in Java, Kotlin, Python, JavaScript/TypeScript, Go and Rust, and declarations in CSS; " +
+                    "${file.path.substringAfterLast('/')} is not one of them.",
             )
         }
         val text = psi.viewProvider.document?.text ?: psi.text

@@ -35,7 +35,11 @@ class ProjectToolsTest : BasePlatformTestCase() {
             scope.launch {
                 result =
                     runCatching {
-                        (tools ?: projectTools(project)).single { it.definition.name == name }.call(JsonParser.parseString(arguments).asJsonObject)
+                        (
+                            tools ?: projectTools(
+                                project,
+                            )
+                        ).single { it.definition.name == name }.call(JsonParser.parseString(arguments).asJsonObject)
                     }
             }
         try {
@@ -116,8 +120,18 @@ class ProjectToolsTest : BasePlatformTestCase() {
     fun `test credential filenames are excluded from project tools`() {
         val paths =
             listOf(
-                ".env.local", "app/ca.PEM", "app/signing.key", "app/id_rsa_backup", ".env.d/config.txt", ".ssh/id_ed25519",
-                ".aws/credentials", ".git/config", ".idea/workspace.xml", "app/.npmrc", "app/release.jks", "infra/prod.tfstate",
+                ".env.local",
+                "app/ca.PEM",
+                "app/signing.key",
+                "app/id_rsa_backup",
+                ".env.d/config.txt",
+                ".ssh/id_ed25519",
+                ".aws/credentials",
+                ".git/config",
+                ".idea/workspace.xml",
+                "app/.npmrc",
+                "app/release.jks",
+                "infra/prod.tfstate",
             )
         for (path in paths) myFixture.addFileToProject(path, "credential-marker")
         myFixture.addFileToProject("app/config.txt", "credential-marker")
@@ -158,7 +172,7 @@ class ProjectToolsTest : BasePlatformTestCase() {
             try {
                 val listed = call("list_files", "{}", tools)
                 assertEquals("alias.kt\napp/A.kt", listed)
-                for (path in listOf("leak.txt", "leak-dir/secret.txt", "up/outside/secret.txt", "${outside}/secret.txt")) {
+                for (path in listOf("leak.txt", "leak-dir/secret.txt", "up/outside/secret.txt", "$outside/secret.txt")) {
                     assertTrue(path, invalid("read_file", """{"path":"$path"}""", tools).contains("outside the project directory"))
                 }
                 assertTrue(invalid("list_files", """{"directory":"leak-dir"}""", tools).contains("outside the project directory"))
@@ -170,7 +184,10 @@ class ProjectToolsTest : BasePlatformTestCase() {
                     assertEquals("No matches for '$secret'.", call("search_text", """{"query":"$secret"}""", tools))
                 }
                 // Symlinks that stay inside the project and absolute paths inside it remain readable.
-                assertEquals("alias.kt (lines 1-1 of 2)\n1| fun a() = inside()", call("read_file", """{"path":"alias.kt","end_line":1}""", tools))
+                assertEquals(
+                    "alias.kt (lines 1-1 of 2)\n1| fun a() = inside()",
+                    call("read_file", """{"path":"alias.kt","end_line":1}""", tools),
+                )
                 assertEquals(
                     "app/A.kt (lines 1-1 of 2)\n1| fun a() = inside()",
                     call("read_file", """{"path":"${root.path}/app/A.kt","end_line":1}""", tools),

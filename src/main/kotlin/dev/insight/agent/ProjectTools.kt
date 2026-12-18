@@ -23,7 +23,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.nio.file.FileSystems
-import java.nio.file.Path
 import java.nio.file.PathMatcher
 import java.util.regex.PatternSyntaxException
 

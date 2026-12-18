@@ -23,7 +23,6 @@ import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
-import java.awt.Rectangle
 import java.awt.event.ActionEvent
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
@@ -493,6 +492,7 @@ internal class ChangeSummariesPanel(
                 override fun focusLost(e: FocusEvent) = updateRowFocusVisual(focusedIndex, focused = false)
             },
         )
+
         fun bind(
             key: Int,
             id: String,
@@ -506,6 +506,7 @@ internal class ChangeSummariesPanel(
                 },
             )
         }
+
         fun pageRows(): Int {
             val viewport = SwingUtilities.getAncestorOfClass(JViewport::class.java, this) as? JViewport ?: return 5
             val avg = (height / renderedRows.size.coerceAtLeast(1)).coerceAtLeast(scaled(32))

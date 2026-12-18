@@ -2,8 +2,6 @@ package dev.insight.codereview
 
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.FileEditorManagerEvent
-import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
@@ -225,7 +223,11 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         view.match("Same retry pattern?")
         waitFor { !view.isRunning() }
 
-        val block = view.files.single().blocks.first()
+        val block =
+            view.files
+                .single()
+                .blocks
+                .first()
         view.openChat(block)
         assertTrue(view.isChatOpen())
         assertEquals(block.key, view.shownChatKey())

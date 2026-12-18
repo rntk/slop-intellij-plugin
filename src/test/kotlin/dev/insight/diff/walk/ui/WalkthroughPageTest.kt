@@ -569,12 +569,21 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             assertFalse(firstGroup.expanded)
             page.list.selectedIndex = 0
             val event = java.awt.event.ActionEvent(page.list, 0, null)
-            page.list.actionMap.get("walkthrough-list-expand").actionPerformed(event)
+            page.list.actionMap
+                .get("walkthrough-list-expand")
+                .actionPerformed(event)
             assertTrue((page.listRows().first() as WalkListRow.Group).expanded)
-            page.list.actionMap.get("walkthrough-list-collapse").actionPerformed(event)
+            page.list.actionMap
+                .get("walkthrough-list-collapse")
+                .actionPerformed(event)
             assertFalse((page.listRows().first() as WalkListRow.Group).expanded)
-            page.list.actionMap.get("walkthrough-list-activate-enter").actionPerformed(event)
-            assertTrue(page.canvas.board.cards.isNotEmpty())
+            page.list.actionMap
+                .get("walkthrough-list-activate-enter")
+                .actionPerformed(event)
+            assertTrue(
+                page.canvas.board.cards
+                    .isNotEmpty(),
+            )
             assertTrue(
                 page.canvas.getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS).isNotEmpty(),
             )

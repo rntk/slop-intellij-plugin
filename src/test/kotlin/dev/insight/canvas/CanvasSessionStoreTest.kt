@@ -502,4 +502,25 @@ class CanvasSessionStoreTest {
         assertEquals(listOf("keep"), reopenedStore.list().map { it.id })
         assertNull(reopenedStore.load("drop"))
     }
+
+    @Test
+    fun `the assistant chat round trips, is left out while empty, and older files load without it`() {
+        val store = CanvasSessionStore(directory)
+        val empty = session("quiet", "src/Main.kt", 10)
+        assertTrue(store.save(empty))
+        assertFalse(Files.readString(directory.resolve("quiet.json")).contains("\"assistant\""))
+        assertEquals(CANVAS_ASSISTANT_CHAT, store.load("quiet")!!.assistant)
+
+        val chat = CANVAS_ASSISTANT_CHAT.copy(messages = listOf(SavedMessage(ChatRole.ASSISTANT, "In run.", "Fast")), draft = "next")
+        val talked = session("talked", "src/Main.kt", 20).copy(assistant = chat)
+        assertTrue(store.save(talked))
+        assertEquals(talked, store.load("talked"))
+        assertTrue(Files.readString(directory.resolve("talked.json")).startsWith("{\"version\":2,"))
+
+        Files.writeString(
+            directory.resolve("before.json"),
+            """{"version":2,"session":{"id":"before","rootPath":"src/A.kt","cards":[{"id":"root","kind":"ROOT","filePath":"src/A.kt"}]}}""",
+        )
+        assertEquals(CANVAS_ASSISTANT_CHAT, store.load("before")!!.assistant)
+    }
 }

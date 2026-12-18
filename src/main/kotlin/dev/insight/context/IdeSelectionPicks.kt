@@ -77,7 +77,15 @@ internal fun multiFilePick(
                 null,
                 SourceSide.CURRENT,
                 // The extra file past the limit makes exports note the omission; the preview states it up front.
-                (if (files.size > MAX_EXPORT_FILES) "… more than $MAX_EXPORT_FILES files selected; only the first $MAX_EXPORT_FILES are used.\n\n" else "") +
+                (
+                    if (files.size >
+                        MAX_EXPORT_FILES
+                    ) {
+                        "… more than $MAX_EXPORT_FILES files selected; only the first $MAX_EXPORT_FILES are used.\n\n"
+                    } else {
+                        ""
+                    }
+                ) +
                     filesPreview(sandbox, linked.map { it.path }.zip(files)),
                 files = linked.map { it.path },
             )

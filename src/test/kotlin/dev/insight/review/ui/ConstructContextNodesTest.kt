@@ -10,8 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ConstructContextNodesTest {
-    private fun file(path: String) =
-        FileConstructs(path, "/p/$path", listOf(ConstructRange(1, 1, ConstructKind.THROW_RAISE, "Throw", "")))
+    private fun file(path: String) = FileConstructs(path, "/p/$path", listOf(ConstructRange(1, 1, ConstructKind.THROW_RAISE, "Throw", "")))
 
     @Test fun `directory files are collected through nested folders in tree order`() {
         val a = file("src/a/One.kt")

@@ -19,15 +19,45 @@ object SandboxPaths {
     /** Directories whose whole subtree holds secrets or tool state rather than project source. */
     private val sensitiveDirectories =
         setOf(
-            ".ssh", ".gnupg", ".gpg", ".aws", ".azure", ".gcloud", ".kube", ".docker", ".password-store",
-            ".git", ".hg", ".svn", ".bzr", ".idea", ".terraform",
+            ".ssh",
+            ".gnupg",
+            ".gpg",
+            ".aws",
+            ".azure",
+            ".gcloud",
+            ".kube",
+            ".docker",
+            ".password-store",
+            ".git",
+            ".hg",
+            ".svn",
+            ".bzr",
+            ".idea",
+            ".terraform",
         )
 
     private val sensitiveFiles =
         setOf(
-            ".netrc", "_netrc", ".npmrc", ".yarnrc", ".pypirc", ".git-credentials", ".pgpass", ".htpasswd", ".dockercfg",
-            ".vault-token", ".boto", ".s3cfg", "credentials", "credentials.json", "known_hosts", "authorized_keys",
-            "passwd", "shadow", "gshadow", "master.passwd",
+            ".netrc",
+            "_netrc",
+            ".npmrc",
+            ".yarnrc",
+            ".pypirc",
+            ".git-credentials",
+            ".pgpass",
+            ".htpasswd",
+            ".dockercfg",
+            ".vault-token",
+            ".boto",
+            ".s3cfg",
+            "credentials",
+            "credentials.json",
+            "known_hosts",
+            "authorized_keys",
+            "passwd",
+            "shadow",
+            "gshadow",
+            "master.passwd",
         )
 
     private val sensitivePrefixes = listOf(".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")

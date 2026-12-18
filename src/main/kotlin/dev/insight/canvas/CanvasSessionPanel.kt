@@ -1,5 +1,6 @@
 package dev.insight.canvas
 
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -19,15 +20,18 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeGlassPane
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.JBColor
+import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
@@ -82,6 +86,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -213,6 +218,27 @@ internal class CanvasSessionPanel(
     private var wheelAnchor: Point? = null
     private val zoomFrame = Timer(16) { wheelZoom?.let { zoomTo(it, wheelAnchor) } }.apply { isRepeats = false }
     private val scrollMotion = CanvasMotion(VIEW_GLIDE_NANOS)
+
+    /** The canvas, with the board assistant beside it on the right while it is shown. */
+    private val assistantSplit =
+        OnePixelSplitter(false, ASSISTANT_SPLIT, 0.7f).apply {
+            firstComponent = scroll
+            name = "canvas-assistant-split"
+        }
+
+    /** The board assistant's panel, created when first shown; never when the session offers no assistant. */
+    internal var assistantView: CanvasAssistantView? = null
+        private set
+
+    /** Whether the board assistant is shown beside the canvas. */
+    internal val assistantOpen: Boolean get() = assistantView?.let { assistantSplit.secondComponent === it } == true
+
+    /**
+     * What the developer sees of the board, for the assistant's turns: kept on the EDT as the focus, trail, scroll,
+     * zoom and cards change, and read off it.
+     */
+    @Volatile internal var viewState = CanvasViewState()
+        private set
     private val scrollFrames: Timer =
         Timer(16) {
             val now = System.nanoTime()
@@ -291,8 +317,17 @@ internal class CanvasSessionPanel(
             keyboardReachable()
             addActionListener { loadMore() }
         }
+    private val assistantButton =
+        JButton("Assistant").apply {
+            name = "canvas-assistant-toggle"
+            keyboardReachable()
+            toolTipText = "Show or hide the board assistant, which answers about the whole board ($ASSISTANT_SHORTCUT_TEXT)"
+            isVisible = services.assistantBackend != null
+            addActionListener { toggleAssistant() }
+        }
     private val controls =
         FloatingPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+            add(assistantButton)
             add(sessions)
             add(sessionActions)
             add(findCard)
@@ -417,11 +452,12 @@ internal class CanvasSessionPanel(
                 viewSave.restart()
                 if (views.size > activeEditorLimit) viewportSync.restart()
             }
+            updateViewState()
         }
         // Earlier components paint on top, so the floating bars come before the canvas.
         add(controls)
         add(trailBar)
-        add(scroll)
+        add(assistantSplit)
         scroll.viewport.scrollMode = JViewport.SIMPLE_SCROLL_MODE
         listOf(scroll.horizontalScrollBar, scroll.verticalScrollBar).forEach { bar ->
             bar.addAdjustmentListener { if (it.valueIsAdjusting) stopGlides() }
@@ -460,7 +496,62 @@ internal class CanvasSessionPanel(
 
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }.registerCustomShortcutSet(CommonShortcuts.getFind(), this, this)
+        if (services.assistantBackend != null) {
+            // Anywhere in the session, the assistant's input included, so the same keys hide it again.
+            object : DumbAwareAction() {
+                override fun actionPerformed(e: AnActionEvent) = toggleAssistant()
+
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            }.registerCustomShortcutSet(CustomShortcutSet(KeyboardShortcut(ASSISTANT_SHORTCUT, null)), this, this)
+            if (PropertiesComponent.getInstance(project).getBoolean(ASSISTANT_OPEN, false)) toggleAssistant(open = true, focus = false)
+        }
         load()
+    }
+
+    /**
+     * Shows the board assistant beside the canvas, creating it the first time, or hides it, keeping its conversation;
+     * [focus] moves the keyboard into its input. Whether it is shown is remembered for the next sessions of the project.
+     */
+    internal fun toggleAssistant(
+        open: Boolean = !assistantOpen,
+        focus: Boolean = true,
+    ) {
+        val create = services.assistantBackend ?: return
+        if (open == assistantOpen || disposed) return
+        if (open) {
+            val view =
+                assistantView ?: CanvasAssistantView(
+                    project,
+                    scope,
+                    model,
+                    backend = { subagentModel -> create(actions, { viewState }, subagentModel) },
+                    navigator = { textNavigator(CANVAS_ROOT) },
+                    focusCard = { id -> scope.launch { runCatching { showCard(id) } } },
+                    onHide = { toggleAssistant(open = false) },
+                    onLeave = ::focusCanvas,
+                ).also {
+                    assistantView = it
+                    Disposer.register(this, it)
+                }
+            assistantSplit.secondComponent = view
+        } else {
+            assistantSplit.secondComponent = null
+        }
+        assistantButton.isSelected = open
+        PropertiesComponent.getInstance(project).setValue(ASSISTANT_OPEN, open, false)
+        revalidate()
+        repaint()
+        if (open && focus) {
+            assistantView?.focusInput()
+        } else if (!open) {
+            focusCanvas()
+        }
+    }
+
+    /** Takes a new [viewState] snapshot from the focus, trail, viewport and card bounds. */
+    private fun updateViewState() {
+        val bounds = views.filterValues { it.isVisible }.mapValues { it.value.bounds }
+        viewState = canvasViewState(focusedId, presentation.trail, bounds, scroll.viewport.viewRect)
     }
 
     private fun load() {
@@ -943,6 +1034,45 @@ internal class CanvasSessionPanel(
                     content.validate()
                     reveal(cardId)
                 }
+
+            override suspend fun focus(
+                cardId: String,
+                line: Int?,
+            ) = withContext(Dispatchers.EDT) {
+                checkReady()
+                ensureCardLoaded(cardId)
+                content.validate()
+                if (line == null) reveal(cardId) else revealLine(cardId, line - 1)
+            }
+
+            override suspend fun askCard(
+                cardId: String,
+                request: String,
+            ): String {
+                val view =
+                    withContext(Dispatchers.EDT) {
+                        checkReady()
+                        ensureCardLoaded(cardId)
+                        if (CardSection.CHAT in (model.card(cardId)?.folded ?: emptySet())) {
+                            model.setFolded(cardId, CardSection.CHAT, false)
+                        }
+                        content.validate()
+                        reveal(cardId)
+                        views[cardId] ?: throw ToolInputException("That card is not shown; try again shortly.")
+                    }
+                // The assistant's transcript shows the request running until the card's chat answers.
+                val waiting =
+                    withContext(Dispatchers.EDT) {
+                        "ask_card_chat · waiting for the chat of ${view.card.title}".also { assistantView?.activity = it }
+                    }
+                try {
+                    return view.chat.ask(request)
+                } finally {
+                    withContext(NonCancellable + Dispatchers.EDT) {
+                        assistantView?.takeIf { it.activity == waiting }?.activity = null
+                    }
+                }
+            }
 
             override val graph: CanvasGraph get() = controller.graph
 
@@ -1619,6 +1749,7 @@ internal class CanvasSessionPanel(
         val idx = cards.indexOfFirst { it.id == focusedId }
         content.accessibleContext.accessibleDescription =
             itemAnnouncement("Canvas", cards.getOrNull(idx)?.title, idx, cards.size)
+        updateViewState()
         content.repaint()
     }
 
@@ -1763,6 +1894,21 @@ internal class CanvasSessionPanel(
         scrollFrames.start()
     }
 
+    /**
+     * Moves the canvas to card [cardId] for the reader who followed a mention of it: loads it if need be, zooms in to at
+     * least 100% (never out, see [canvasCardFocusZoom]) and centres it, focusing and emphasising it as [moveTo] does.
+     */
+    private suspend fun showCard(cardId: String) {
+        if (!ensureCardLoaded(cardId) || disposed) return
+        withContext(Dispatchers.EDT) {
+            if (disposed || !ready) return@withContext
+            val target = canvasCardFocusZoom(zoom)
+            if (target != zoom) zoomTo(target)
+            content.validate()
+            moveTo(cardId)
+        }
+    }
+
     private fun openCardSearch() {
         if (!ready || disposed) return
         showCardSearch(findCard, model.cards.filter { it.kind != CardKind.ROOT }.map(::canvasCardCandidate)) { id ->
@@ -1803,6 +1949,7 @@ internal class CanvasSessionPanel(
     /** Makes [cardId] the card the trail leads to. */
     private fun select(cardId: String) {
         if (presentation.select(cardId)) refreshTrail()
+        updateViewState()
     }
 
     /** Shows the trail from the root file to the selected card. */
@@ -2496,8 +2643,8 @@ internal class CanvasSessionPanel(
     }
 
     override fun doLayout() {
-        scroll.setBounds(0, 0, width, height)
-        scroll.validate()
+        assistantSplit.setBounds(0, 0, width, height)
+        assistantSplit.validate()
         val view = SwingUtilities.convertRectangle(scroll, scroll.viewport.bounds, this)
         val gap = JBUI.scale(FLOATING_GAP)
         val size = controls.preferredSize
@@ -2714,6 +2861,8 @@ internal class CanvasSessionPanel(
             extent = Dimension(right, bottom)
             reserve(right.toLong(), bottom.toLong())
             selectionPane?.let { pane -> if (pane.isShowing) showSelectionButton(pane) else hideSelectionButton() }
+            // Cards opened, closed, resized or moved change what is in view.
+            updateViewState()
         }
 
         override fun paintChildren(g: Graphics) {
@@ -2840,5 +2989,11 @@ internal class CanvasSessionPanel(
         /** How long the view takes to glide to a card, line or zoom: long enough to follow, short enough not to wait. */
         const val VIEW_GLIDE_NANOS = 320_000_000L
         const val BASE_FONT = "insight.canvas.baseFont"
+
+        /** Project property: whether canvas sessions open with the board assistant shown. */
+        const val ASSISTANT_OPEN = "insight.canvas.assistant.open"
+        const val ASSISTANT_SPLIT = "insight.canvas.assistant.split"
+        val ASSISTANT_SHORTCUT: KeyStroke = KeyStroke.getKeyStroke(if (SystemInfo.isMac) "ctrl alt A" else "alt shift A")
+        val ASSISTANT_SHORTCUT_TEXT: String = KeymapUtil.getKeystrokeText(ASSISTANT_SHORTCUT)
     }
 }

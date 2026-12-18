@@ -34,7 +34,6 @@ import java.awt.event.MouseEvent
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
 import java.util.Locale
-import javax.swing.JComponent
 import javax.swing.JPopupMenu
 import javax.swing.SwingUtilities
 import kotlin.math.PI

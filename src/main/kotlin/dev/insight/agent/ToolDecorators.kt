@@ -36,3 +36,23 @@ class LimitedTool(
         return tool.call(arguments).also { allowance.consume() }
     }
 }
+
+/**
+ * Cuts the wrapped tool's results to [maxChars] with a note naming [instead], for tools a compact conversation may use
+ * only for quick checks, such as an orchestrator's project reads.
+ */
+class ClippedTool(
+    private val tool: ChatTool,
+    private val maxChars: Int,
+    private val instead: String,
+) : ChatTool by tool {
+    init {
+        require(maxChars > 0) { "Clipped result size must be positive" }
+    }
+
+    override suspend fun call(arguments: JsonObject): String {
+        val result = tool.call(arguments)
+        if (result.length <= maxChars) return result
+        return result.take(maxChars) + "\n[Cut at $maxChars characters; $instead.]"
+    }
+}

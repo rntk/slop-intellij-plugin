@@ -314,7 +314,8 @@ internal class DiffCanvasCards(
         listOfNotNull(
             content.wall?.let { CanvasTabKey.Wall to wallCard(it) },
             content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
-        ).toMap() + content.semantic?.let { result -> content.metricPages.associateWith { metricsCards.semanticCard(it, result) } }.orEmpty() +
+        ).toMap() +
+            content.semantic?.let { result -> content.metricPages.associateWith { metricsCards.semanticCard(it, result) } }.orEmpty() +
             listOfNotNull(content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) }).toMap() +
             content.wordPages.mapValues { (_, page) -> metricsCards.wordsCard(page) } +
             content.deepTopics?.let { evidence -> content.deepTopicsPages.associateWith { deepTopicsCard(it, evidence) } }.orEmpty()
@@ -329,7 +330,13 @@ internal class DiffCanvasCards(
         when (key) {
             is CanvasTabKey.DeepTopicsPage -> content.deepTopics?.takeIf { key in content.deepTopicsPages }?.let { deepTopicsCard(key, it) }
             is CanvasTabKey.DiffWordPage -> content.wordPages[key]?.let(metricsCards::wordsCard)
-            is CanvasTabKey.MetricPage -> content.semantic?.takeIf { key in content.metricPages }?.let { metricsCards.semanticCard(key, it) }
+            is CanvasTabKey.MetricPage ->
+                content.semantic?.takeIf { key in content.metricPages }?.let {
+                    metricsCards.semanticCard(
+                        key,
+                        it,
+                    )
+                }
             CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
             CanvasTabKey.Wall -> content.wall?.let(::wallCard)
             CanvasTabKey.Walkthrough -> content.walkthrough?.let(::walkthroughCard)
@@ -349,8 +356,10 @@ internal class DiffCanvasCards(
 
     internal fun deepTopicsStats(): List<ReviewTileStat> = if (deepTopicsView.isInitialized()) deepTopicsView.value.stats() else emptyList()
 
-    private fun deepTopicsCard(page: CanvasTabKey.DeepTopicsPage, evidence: DiffDeepTopicsEvidence): JPanel =
-        deepTopicsView.value.also { it.updateFiles(evidence.files, liveIndex = evidence.workingTree) }.component(page)
+    private fun deepTopicsCard(
+        page: CanvasTabKey.DeepTopicsPage,
+        evidence: DiffDeepTopicsEvidence,
+    ): JPanel = deepTopicsView.value.also { it.updateFiles(evidence.files, liveIndex = evidence.workingTree) }.component(page)
 
     /**
      * Opens [line] of the side Deep topics read for [file]: the native diff when both sides exist, else a read-only

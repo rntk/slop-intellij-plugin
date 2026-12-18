@@ -41,14 +41,14 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryNode
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.constructs.CategoryCheckState
-import dev.insight.review.constructs.ConstructCategory
-import dev.insight.review.constructs.ConstructSearchField
-import dev.insight.review.constructs.ConstructChatScope
 import dev.insight.review.constructs.ConstructAnalyzer
+import dev.insight.review.constructs.ConstructCategory
+import dev.insight.review.constructs.ConstructChatScope
 import dev.insight.review.constructs.ConstructKind
 import dev.insight.review.constructs.ConstructRange
 import dev.insight.review.constructs.ConstructReport
 import dev.insight.review.constructs.ConstructResult
+import dev.insight.review.constructs.ConstructSearchField
 import dev.insight.review.constructs.ConstructSide
 import dev.insight.review.constructs.FileConstructs
 import dev.insight.review.constructs.categoryCheckState
@@ -554,7 +554,10 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 !page.topicsTab.isRunning()
             }, 20)
             ApplicationManager.getApplication().invokeAndWait {
-                val status = descendants(page.topicsTab.component).filterIsInstance<JLabel>().single { it.name == "construct-topics-status" }
+                val status =
+                    descendants(
+                        page.topicsTab.component,
+                    ).filterIsInstance<JLabel>().single { it.name == "construct-topics-status" }
                 assertTrue(status.text, status.text.startsWith("$total of $total sites classified"))
                 val header = descendants(page.topicsTab.component).filterIsInstance<JLabel>().single { it.name == "topics-status" }
                 assertTrue(header.text, header.text.contains("$total of $total sites"))

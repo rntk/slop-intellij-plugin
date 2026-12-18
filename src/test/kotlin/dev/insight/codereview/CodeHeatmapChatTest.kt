@@ -159,15 +159,13 @@ class CodeHeatmapChatTest {
                 object : ChatTool {
                     override val definition = LlmTool("read_file", "Read lines", JsonObject())
 
-                    override suspend fun call(arguments: JsonObject): String =
-                        "121 | fun extraRetryHelper() = true"
+                    override suspend fun call(arguments: JsonObject): String = "121 | fun extraRetryHelper() = true"
                 }
             val listTool =
                 object : ChatTool {
                     override val definition = LlmTool("list_files", "List files", JsonObject())
 
-                    override suspend fun call(arguments: JsonObject): String =
-                        "src/demo/Service.kt\nsrc/demo/RetryPolicy.kt"
+                    override suspend fun call(arguments: JsonObject): String = "src/demo/Service.kt\nsrc/demo/RetryPolicy.kt"
                 }
 
             val backend =

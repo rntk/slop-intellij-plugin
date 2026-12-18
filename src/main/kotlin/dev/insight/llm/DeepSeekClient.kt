@@ -40,8 +40,7 @@ class DeepSeekClient(
         )
     override val endpoint: URI get() = http.endpoint
 
-    override suspend fun complete(request: CompletionRequest): Completion =
-        http.post(encodeRequest(request, model), LlmJson::decode)
+    override suspend fun complete(request: CompletionRequest): Completion = http.post(encodeRequest(request, model), LlmJson::decode)
 
     companion object {
         const val DEFAULT_BASE_URL = "https://api.deepseek.com/chat/completions"

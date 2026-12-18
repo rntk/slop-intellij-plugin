@@ -61,8 +61,7 @@ internal class ProjectSandbox(
     private fun home(): Path? = System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let { SandboxPaths.realRoot(Path.of(it)) }
 
     /** Path relative to the project directory; "." for the directory itself. */
-    fun display(file: VirtualFile): String =
-        projectDirectory()?.let { VfsUtilCore.getRelativePath(file, it)?.ifEmpty { "." } } ?: file.path
+    fun display(file: VirtualFile): String = projectDirectory()?.let { VfsUtilCore.getRelativePath(file, it)?.ifEmpty { "." } } ?: file.path
 
     /** Resolves a model-supplied path to an available project file or directory, or throws [ToolInputException]. */
     fun resolve(path: String): VirtualFile {
@@ -71,7 +70,17 @@ internal class ProjectSandbox(
         val file =
             (if (relative.isEmpty()) scope.root else scope.root.findFileByRelativePath(relative))
                 ?: throw ToolInputException("No project file or directory at '$path'.")
-        denial(file, scope, fresh = true)?.let { throw ToolInputException(if (it == NOT_CONTENT) "No project file or directory at '$path'." else it) }
+        denial(file, scope, fresh = true)?.let {
+            throw ToolInputException(
+                if (it ==
+                    NOT_CONTENT
+                ) {
+                    "No project file or directory at '$path'."
+                } else {
+                    it
+                },
+            )
+        }
         return file
     }
 
@@ -96,7 +105,10 @@ internal class ProjectSandbox(
         for (start in starts) {
             index.iterateContentUnderDirectory(start, { file ->
                 ProgressManager.checkCanceled()
-                if (!file.isDirectory && (matcher == null || matcher.matches(Path.of(file.name))) && denial(file, scope, fresh = false) == null) {
+                if (!file.isDirectory &&
+                    (matcher == null || matcher.matches(Path.of(file.name))) &&
+                    denial(file, scope, fresh = false) == null
+                ) {
                     found += file
                 }
                 true

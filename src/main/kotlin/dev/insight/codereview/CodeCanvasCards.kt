@@ -214,7 +214,8 @@ internal class CodeCanvasCards(
     override fun leadingCards(): Map<CanvasTabKey, JPanel> =
         listOfNotNull(
             wall?.let { CanvasTabKey.Wall to wallCard(it) },
-        ).toMap() + words.mapValues { (page, content) -> wordsCard(page, content) } + semantic?.let { result -> metricPages.associateWith { metricsCard.card(it, result, metricTrend) } }.orEmpty() +
+        ).toMap() + words.mapValues { (page, content) -> wordsCard(page, content) } +
+            semantic?.let { result -> metricPages.associateWith { metricsCard.card(it, result, metricTrend) } }.orEmpty() +
             deepTopicsPages.associateWith(::deepTopicsCard)
 
     override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> = emptyMap()

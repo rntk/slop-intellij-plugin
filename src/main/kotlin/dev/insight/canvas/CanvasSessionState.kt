@@ -70,6 +70,9 @@ data class CanvasChat(
     val draft: String = "",
 )
 
+/** The board assistant's conversation when a session has not used it yet. */
+val CANVAS_ASSISTANT_CHAT = CanvasChat(id = "assistant", title = "Assistant")
+
 /** What has chat tabs and folds: a card. */
 interface CanvasChatHolder {
     val chats: List<CanvasChat>
@@ -217,7 +220,8 @@ data class CanvasPendingFile(
  * the order they were opened (parents always before their children), starting with the [CardKind.ROOT] card of
  * [rootPath], and [view] the canvas position. [directoryInitialized] tells a directory's starting files were opened,
  * [directoryCursor] holds the last loaded relative path when more directory files remain to load, and [pendingFiles]
- * holds remaining linked or diff-connected files deferred past the initial chunk. Times are epoch millis.
+ * holds remaining linked or diff-connected files deferred past the initial chunk. [assistant] is the board assistant's
+ * conversation, which spans the whole session rather than one card. Times are epoch millis.
  */
 data class CanvasSession(
     val id: String,
@@ -230,6 +234,7 @@ data class CanvasSession(
     val directoryInitialized: Boolean = false,
     val directoryCursor: String? = null,
     val pendingFiles: List<CanvasPendingFile> = emptyList(),
+    val assistant: CanvasChat = CANVAS_ASSISTANT_CHAT,
 ) {
     init {
         require(
@@ -335,6 +340,11 @@ sealed interface CanvasChange {
 
     data class TitleChanged(
         val title: String,
+    ) : CanvasChange
+
+    /** The board assistant's messages or draft changed; [chat] is the new state. */
+    data class AssistantChanged(
+        val chat: CanvasChat,
     ) : CanvasChange
 }
 
@@ -680,6 +690,18 @@ class CanvasSessionModel(
         if (title == session.title || title.isBlank()) return
         session = session.copy(title = title, updated = clock())
         notify(CanvasChange.TitleChanged(title))
+    }
+
+    /** Replaces the board assistant's saved messages; see [savedMessages]. */
+    fun setAssistantMessages(messages: List<SavedMessage>) = updateAssistant { it.copy(messages = messages) }
+
+    fun setAssistantDraft(draft: String) = updateAssistant { it.copy(draft = draft) }
+
+    private fun updateAssistant(change: (CanvasChat) -> CanvasChat) {
+        val chat = change(session.assistant)
+        if (chat == session.assistant) return
+        session = session.copy(assistant = chat, updated = clock())
+        notify(CanvasChange.AssistantChanged(chat))
     }
 
     /** Calls [listener] after every change, on the mutating thread, until the returned disposable is disposed. */

@@ -78,9 +78,10 @@ internal class TopicsCanvasCard(
     private val reviewDestinations: () -> Map<dev.insight.context.ReviewDestination, () -> Unit> = { emptyMap() },
     private val fixedMode: ChangeTopicsMode? = null,
 ) : Disposable {
-    val view = ChangeTopicsViewState(vocabulary.foldLargeTopics, reviewed).apply {
-        fixedMode?.let { mode = it }
-    }
+    val view =
+        ChangeTopicsViewState(vocabulary.foldLargeTopics, reviewed).apply {
+            fixedMode?.let { mode = it }
+        }
     private var scrollPosition = Point()
 
     /** Where the Document camera is, kept across rebuilds of this card when no host keeps it. */

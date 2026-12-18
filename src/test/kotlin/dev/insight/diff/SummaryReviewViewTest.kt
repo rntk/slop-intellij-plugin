@@ -285,7 +285,10 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             val modes = if (isGrouping) CanvasTabKey.GroupingPage.entries.map { it.mode } else ChangeTopicsMode.entries
             for (mode in modes) {
                 val state = DiffReviewState().apply { update(ReviewSnapshot(files, emptyList())) }
-                val pages = CanvasTabKey.GroupingPage.entries.filter { isGrouping && it.mode == mode }.toSet()
+                val pages =
+                    CanvasTabKey.GroupingPage.entries
+                        .filter { isGrouping && it.mode == mode }
+                        .toSet()
                 val card = TopicsCard(topics, summaries, canRun = true, pages = pages)
                 val canvas =
                     NoteCanvas(
