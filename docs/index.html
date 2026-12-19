@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Insight Workbench: code and diff review plugin for JetBrains IDEs</title>
+  <meta name="description" content="Insight Workbench is a JetBrains IDE plugin for reading unfamiliar code and reviewing diffs: source-linked summaries, change grouping, diff walls, heatmaps, canvas sessions and a read-only chat.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="inner">
+    <a class="brand" href="#">Insight Workbench</a>
+    <nav>
+      <a href="#start">Getting started</a>
+      <a href="#diff-review">Diff review</a>
+      <a href="#exploring">Exploring code</a>
+      <a href="#canvas">Canvas</a>
+      <a href="#more">More views</a>
+      <a href="#install">Install</a>
+    </nav>
+    <a class="gh" href="https://github.com/rntk/slop-intellij-plugin">GitHub</a>
+  </div>
+</header>
+
+<main>
+
+  <h1>Insight Workbench</h1>
+  <p class="lead">
+    A plugin for IntelliJ IDEA and other JetBrains IDEs that helps you read unfamiliar code and
+    review changes. It combines IDE code analysis (PSI, VCS, call graphs) with LLM-written
+    summaries. Every summary links back to the source lines it describes.
+  </p>
+  <p>
+    The plugin has two review flows. Both run in a single tool window and share the same set of views:
+  </p>
+  <ul>
+    <li><strong>Code Review</strong>: get to know a project, folder or file through hierarchical summaries, topics, metrics and syntax constructs.</li>
+    <li><strong>Diff Review</strong>: review a working-tree or historical comparison (branches, commits) with change groups, a diffs wall, word changes, moved code and a step-by-step walkthrough.</li>
+  </ul>
+  <p>
+    Analyses run as background jobs that you start from the views. Results are saved per source
+    snapshot, so you can reopen a review later. The plugin supports Java, Kotlin, Python, Go, Rust,
+    JavaScript and TypeScript when the matching IDE language plugin is installed. You can configure
+    any OpenAI-compatible endpoint, including local ones such as llama.cpp.
+  </p>
+
+  <!-- ───────────────────────────── Getting started ───────────────────────────── -->
+  <h2 id="start">Getting started</h2>
+
+  <h3>Start page: pick what to review</h3>
+  <p>
+    The left side sets up a <strong>diff</strong>: choose a repository, a base and a target, then
+    check which files to include. The right side sets up a <strong>code</strong> review: pick a folder
+    or file and add exclude patterns. Large files are split into parts automatically. Tick the
+    analyses you want generated right away, or start empty and generate them later from the views.
+  </p>
+  <figure>
+    <a href="img/pick-scope.webp"><img src="img/pick-scope.webp" width="1600" height="853" alt="Start page with diff selection on the left and code scope selection on the right"></a>
+  </figure>
+
+  <h3>Views hub</h3>
+  <p>
+    Each review opens a hub of tiles, one per view, with a short AI summary of the change at the top.
+    The tiles show progress such as summaries written or files classified. The chat for the review
+    sits in the side panel.
+  </p>
+  <figure>
+    <a href="img/main-tiles.webp"><img src="img/main-tiles.webp" width="1600" height="853" alt="Diff review hub with tiles for Diff, Summaries, File tree, Topics, Grouping, Atoms, Charts, Constructs, Heatmap, Diffs wall, Words, Metrics, Moves and Walkthrough"></a>
+  </figure>
+
+  <!-- ───────────────────────────── Diff review ───────────────────────────── -->
+  <h2 id="diff-review">Diff review views</h2>
+
+  <h3>Grouping</h3>
+  <p>
+    Sorts the changed files into groups by the intent they share (for example "Keyboard navigation →
+    Hierarchy view → Card focus…"). Each file comes with a one-paragraph summary and a
+    <em>Reviewed</em> checkbox. File boundaries come from the code; the groups and summaries are the
+    model's interpretation.
+  </p>
+  <p class="use"><strong>Useful when:</strong> a pull request mixes several concerns and you want to review it one concern at a time instead of file by file.</p>
+  <figure>
+    <a href="img/grouping-hierarchy.webp"><img src="img/grouping-hierarchy.webp" loading="lazy" width="1600" height="853" alt="Grouping view showing nested change groups and per-file summaries"></a>
+  </figure>
+
+  <h3>File tree</h3>
+  <p>
+    The familiar folder structure, with added or removed line counts per node and each file's groups
+    or topics aligned next to it. Hover a file to see its diff summary. A search box finds changed
+    files by description, for example "error handling".
+  </p>
+  <p class="use"><strong>Useful when:</strong> you think in terms of modules and packages but still want to see what each change is about.</p>
+  <figure>
+    <a href="img/files-tree.webp"><img src="img/files-tree.webp" loading="lazy" width="1600" height="853" alt="File tree of a diff with line counts and change groups aligned to each file"></a>
+  </figure>
+
+  <h3>Atoms</h3>
+  <p>
+    <em>Experimental.</em> Breaks each file's diff into small "atoms": one-sentence descriptions of
+    individual hunks, each with its own checkbox. Hover or select an atom to see its exact diff.
+    Atoms are arranged on a zoomable canvas next to the groups they belong to.
+  </p>
+  <p class="use"><strong>Useful when:</strong> a single file holds a large rewrite and you want to check it claim by claim against the code.</p>
+  <div class="pair">
+    <figure>
+      <a href="img/atoms-summaries.webp"><img src="img/atoms-summaries.webp" loading="lazy" width="1600" height="853" alt="Atoms list with per-hunk summaries and groups"></a>
+      <figcaption>Per-hunk summaries with their groups.</figcaption>
+    </figure>
+    <figure>
+      <a href="img/atoms-diffs.webp"><img src="img/atoms-diffs.webp" loading="lazy" width="1600" height="853" alt="An atom with its diff shown alongside"></a>
+      <figcaption>The selected atom's diff, shown alongside.</figcaption>
+    </figure>
+  </div>
+  <figure>
+    <a href="img/atoms-document.webp"><img src="img/atoms-document.webp" loading="lazy" width="1600" height="853" alt="Zoomed-out atoms canvas showing files and group columns"></a>
+    <figcaption>Zoomed out: files on the left, group columns on the right.</figcaption>
+  </figure>
+
+  <h3>Diffs wall</h3>
+  <p>
+    Every changed file's raw diff appears as a movable block on one canvas, each with a short summary
+    on top. You can zoom out to skim the whole change or zoom in to read a single block. Mark blocks as
+    viewed, show only unviewed ones, or open a chat about any block.
+  </p>
+  <p class="use"><strong>Useful when:</strong> you want to see the whole change at once and how big each part is, without switching tabs.</p>
+  <div class="pair">
+    <figure>
+      <a href="img/diffs-wall-cards.webp"><img src="img/diffs-wall-cards.webp" loading="lazy" width="1600" height="853" alt="Diffs wall overview with all changed files as blocks"></a>
+      <figcaption>Overview at 60%.</figcaption>
+    </figure>
+    <figure>
+      <a href="img/diffs-wall-focus.webp"><img src="img/diffs-wall-focus.webp" loading="lazy" width="1600" height="853" alt="Diffs wall zoomed into a single file"></a>
+      <figcaption>Focused on one file at 150%.</figcaption>
+    </figure>
+  </div>
+
+  <h3>Words</h3>
+  <p>
+    Shows the vocabulary of the change: identifiers that were removed and added, as a word cloud or
+    as a two-sided chart with the added/deleted line balance and the share of words that appear on
+    both sides.
+  </p>
+  <p class="use"><strong>Useful when:</strong> you want a quick sense of what a change touches. Renames and new concepts tend to stand out before you read any code.</p>
+  <div class="pair">
+    <figure>
+      <a href="img/diff-words-cloud.webp"><img src="img/diff-words-cloud.webp" loading="lazy" width="1100" height="710" alt="Word cloud of removed and added identifiers"></a>
+      <figcaption>Removed (red) and added (green) words.</figcaption>
+    </figure>
+    <figure>
+      <a href="img/diff-words-chart.webp"><img src="img/diff-words-chart.webp" loading="lazy" width="1100" height="700" alt="Diff overview chart with deleted and added lines and word balance"></a>
+      <figcaption>Line and word balance.</figcaption>
+    </figure>
+  </div>
+
+  <!-- ───────────────────────────── Exploring code ───────────────────────────── -->
+  <h2 id="exploring">Finding things in code</h2>
+  <p>
+    These views work in both Code Review and Diff Review. In a diff review they search only the
+    changed files.
+  </p>
+
+  <h3>Constructs</h3>
+  <p>
+    Finds syntax constructs such as error handling, conditions, loops, returns, resources and async
+    code across the files in scope, with exact line ranges. You can browse them by path, filter them
+    with a fuzzy search, limit them to changed lines, rank them against a question, or export them.
+  </p>
+  <p class="use"><strong>Useful when:</strong> you want to review one kind of logic across the change, such as "every try/catch this PR adds or touches".</p>
+  <figure>
+    <a href="img/constructs.webp"><img src="img/constructs.webp" loading="lazy" width="1600" height="853" alt="Constructs view listing error-handling occurrences with the selected one highlighted in its diff"></a>
+  </figure>
+
+  <h3>Heatmap</h3>
+  <p>
+    Describe what you are looking for in plain words, for example <em>"rethrow exceptions?"</em>.
+    Every code block in scope is scored for relevance and painted as a heatmap with a histogram rail.
+    You can adjust the threshold, jump between hits, open a chat for a block, or export the matches.
+    <em>Code match</em> works the same way but uses a picked symbol or snippet as the reference.
+  </p>
+  <p class="use"><strong>Useful when:</strong> what you are looking for can't be found with grep, such as a pattern, a behavior or a code smell.</p>
+  <div class="pair narrow-first">
+    <figure>
+      <a href="img/heatmap.webp"><img src="img/heatmap.webp" loading="lazy" width="1100" height="974" alt="Heatmap overview of a file with one high-scoring block"></a>
+      <figcaption>Whole file zoomed out: the hot block stands out.</figcaption>
+    </figure>
+    <figure>
+      <a href="img/heatmap-zoom-in.webp"><img src="img/heatmap-zoom-in.webp" loading="lazy" width="1600" height="853" alt="Heatmap zoomed into source code with a 93% relevance block"></a>
+      <figcaption>Zoomed in on the 93% match.</figcaption>
+    </figure>
+  </div>
+
+  <!-- ───────────────────────────── Canvas ───────────────────────────── -->
+  <h2 id="canvas">Canvas sessions</h2>
+  <p>
+    Explore code as connected cards. Each card holds a file's summary, the usages that led you there
+    and its live source, along with its own chat box. Following a usage opens a new card linked to the
+    previous one, so the canvas records the path you took through the code. Layouts and conversations
+    are saved, and you can search and reopen them from <em>Canvas sessions</em>.
+  </p>
+  <p class="use"><strong>Useful when:</strong> you need to understand a call chain across several files, or come back to an investigation the next day.</p>
+  <figure>
+    <a href="img/canvas-session-card.webp"><img src="img/canvas-session-card.webp" loading="lazy" width="1600" height="853" alt="Canvas card with summary, usages, source and a chat input"></a>
+    <figcaption>A card: summary, usages, source and its own chat.</figcaption>
+  </figure>
+  <figure class="medium">
+    <a href="img/canvas-session-zoom-out.webp"><img src="img/canvas-session-zoom-out.webp" loading="lazy" width="1600" height="853" alt="Zoomed-out canvas showing a chain of linked file cards"></a>
+    <figcaption>Zoomed out: the path from <code>ChatContextWindow.kt</code> to <code>ReviewSummarizer.kt</code>.</figcaption>
+  </figure>
+
+  <!-- ───────────────────────────── More ───────────────────────────── -->
+  <h2 id="more">More views and tools</h2>
+  <p>These views are not shown above but are part of the same hub:</p>
+  <div class="grid">
+    <div class="card"><b>Summaries</b><span>Read the code or change top-down as hierarchical summaries, from the whole project to each file, in Split, Outline, Explorer or Tree layouts.</span></div>
+    <div class="card"><b>Topics &amp; Deep topics</b><span>Files, or functions, methods and types, grouped by topic from broad to specific.</span></div>
+    <div class="card"><b>Walkthrough</b><span>Step-by-step story of a diff: what caused each change and what it leads to, with every hunk accounted for.</span></div>
+    <div class="card"><b>Moves</b><span>Detects code removed from one file and added to another, and shows where it went.</span></div>
+    <div class="card"><b>Charts &amp; Metrics</b><span>Added/removed lines by directory, circles and radar charts, function complexity and commit-range trends.</span></div>
+    <div class="card"><b>Call graphs</b><span>Static caller/callee views and side-by-side source call chains.</span></div>
+    <div class="card"><b>Chat</b><span>Read-only assistant that uses tools, available per review, per card or per block. It runs in a project sandbox with a managed context budget, and you can switch models mid-conversation.</span></div>
+    <div class="card"><b>Report viewer &amp; API logs</b><span>Read Markdown reports with clickable project paths, and inspect raw LLM request and response traffic.</span></div>
+  </div>
+
+  <!-- ───────────────────────────── Install ───────────────────────────── -->
+  <h2 id="install">Install and configure</h2>
+  <p>
+    The plugin is built against IntelliJ Platform 2025.2 (build 252) and works with later IDE
+    versions. To build it from source you need JDK 21:
+  </p>
+  <pre><code>git clone https://github.com/rntk/slop-intellij-plugin.git
+cd slop-intellij-plugin
+./gradlew buildPlugin        # produces build/distributions/*.zip</code></pre>
+  <p>
+    In the IDE, open <em>Settings → Plugins → ⚙ → Install Plugin from Disk…</em> and choose the zip file.
+    Or run <code>./gradlew runIde</code> to try it in a sandbox IDE.
+  </p>
+  <p>
+    Then add one or more models under <em>Settings → Tools → Insight Chat</em>. For each one, set the
+    endpoint, model ID, API key and context window, and choose a default model for background jobs.
+    API keys are stored in the IDE password safe. Some scoring views (Heatmap, Code match) also
+    use the Decisions API, configured on the same page.
+  </p>
+
+</main>
+
+<footer>
+  Insight Workbench · <a href="https://github.com/rntk/slop-intellij-plugin">source on GitHub</a>
+</footer>
+
+</body>
+</html>
