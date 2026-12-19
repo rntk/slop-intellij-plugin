@@ -120,7 +120,8 @@ internal class ChangeSummaryActions(
     /** The tree the panel shows, for the Context picker of the files its summaries link to. */
     val summaryTree: ReviewSummaryTree? = null,
 ) {
-    private val linkScope by lazy { contextSources.map { it.path } }
+    /** Project files, not entry keys: a declaration's key is no file, and every unknown path makes links copy the project index. */
+    private val linkScope by lazy { contextSources.map { it.filePath }.distinct() }
     private val linkDiff by lazy { contextSources.any { it is PatchSource } }
 
     /**

@@ -92,6 +92,37 @@ internal data class PlainTextLinks(
 }
 
 /**
+ * [ReportProjectIndex.withExtraFiles] of one base index, built once per set of missing files: every text linked against
+ * the same scope shares the copy instead of rebuilding the whole project index for itself. A new base starts over.
+ */
+internal class ExtendedReportIndexes(
+    private val maxEntries: Int = 16,
+) {
+    private var base: ReportProjectIndex? = null
+    private val extended =
+        object : LinkedHashMap<List<String>, ReportProjectIndex>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<List<String>, ReportProjectIndex>) = size > maxEntries
+        }
+
+    fun setBase(index: ReportProjectIndex) {
+        if (base !== index) {
+            base = index
+            extended.clear()
+        }
+    }
+
+    /** [index] extended by [missing] files, which must be sorted and distinct so equal scopes share one copy. */
+    fun of(
+        index: ReportProjectIndex,
+        missing: List<String>,
+    ): ReportProjectIndex {
+        setBase(index)
+        if (missing.isEmpty()) return index
+        return extended.getOrPut(missing) { index.withExtraFiles(missing) }
+    }
+}
+
+/**
  * The project files and declared names that generated text, such as summaries and chat replies, links to, the way the
  * report viewer links a report. One per project, shared by every [LinkedTextPane]. While any pane is shown it is brought
  * up to date in the background when files are added, moved or removed or declarations change, after which the panes
@@ -127,6 +158,9 @@ internal class LinkedTextLinks(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RenderKey, PlainTextLinks>) = size > MAX_CACHED_PLAIN
         }
     private val plainPending = HashMap<RenderKey, Deferred<PlainTextLinks>>()
+
+    /** Scoped copies of [index], shared by texts with the same missing files; EDT. */
+    private val extendedIndexes = ExtendedReportIndexes()
 
     /** The scope links are followed in, for views without a scope of their own. */
     internal val coroutineScope: CoroutineScope get() = scope
@@ -197,7 +231,7 @@ internal class LinkedTextLinks(
             val resolved =
                 plainPending
                     .getOrPut(key) {
-                        val linkedIndex = if (key.missingExtras.isEmpty()) projectIndex else projectIndex.withExtraFiles(key.missingExtras)
+                        val linkedIndex = extendedIndexes.of(projectIndex, key.missingExtras)
                         lateinit var finding: Deferred<PlainTextLinks>
                         finding =
                             scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
@@ -220,7 +254,7 @@ internal class LinkedTextLinks(
 
     /** Renders [key]'s text in the background, caching it unless the links changed meanwhile. EDT. */
     private fun startRendering(key: RenderKey): Deferred<LinkedText> {
-        val linkedIndex = if (key.missingExtras.isEmpty()) index else index.withExtraFiles(key.missingExtras)
+        val linkedIndex = extendedIndexes.of(index, key.missingExtras)
         val names = symbols
         lateinit var rendering: Deferred<LinkedText>
         rendering =
@@ -340,6 +374,7 @@ internal class LinkedTextLinks(
         nextSymbols: SymbolNames,
     ) {
         if (project.isDisposed) return
+        extendedIndexes.setBase(nextIndex)
         index = nextIndex
         symbols = nextSymbols
         cache.clear()

@@ -5,6 +5,9 @@ interface ReviewSource {
     val path: String
     val absolutePath: String
 
+    /** The project file this source shows; differs from [path] when the source is part of a file, such as one declaration. */
+    val filePath: String get() = path
+
     /** Complete snapshot text for a source review; null when the evidence is a diff instead. */
     val text: String? get() = null
 

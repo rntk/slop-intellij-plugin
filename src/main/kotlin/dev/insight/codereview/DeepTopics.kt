@@ -48,7 +48,7 @@ internal const val UNKNOWN_GAP_UNIT = "unknown gap"
  */
 class DeepTopicSource internal constructor(
     override val path: String,
-    val filePath: String,
+    override val filePath: String,
     override val absolutePath: String,
     val qualifiedName: String,
     val symbolKind: RadarSymbolKind?,
