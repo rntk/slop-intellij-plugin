@@ -1,8 +1,10 @@
 package dev.insight.codereview
 
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.ui.InplaceButton
@@ -37,14 +39,17 @@ import dev.insight.review.ui.viewsEnabled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.awt.Container
+import java.awt.event.ActionEvent
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JRootPane
+import javax.swing.Timer
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.TreePath
 
@@ -656,18 +661,26 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             panel.setScope(myFixture.findFileInTempDir("review"))
+            PlatformTestUtil.waitWithEventsDispatching("The folder should be listed", {
+                panel.listing?.scope?.path == "review" && panel.status.text == "3 files in scope"
+            }, 20)
+            assertNull(panel.snapshot)
+            assertEquals(listOf("review/a.kt", "review/min.txt", "review/sub/b.kt"), panel.listedFiles())
+            val first = panel.review
+            assertEquals("Code Review: Split", first.canvasFile.name)
+            // The Start page opens first, where the scope is chosen; Start loads the scope and opens the hub, and the Scope tile opens the Start page again.
+            assertEquals("Review: Start", panel.start.file.name)
+            assertTrue(manager.isFileOpen(panel.start.file))
+            assertFalse(manager.isFileOpen(panel.hub.file))
+            panel.start.continueButton.doClick()
+            // Start opens the hub on the listing; the files load when a view needs them.
+            assertNull(panel.snapshot)
+            checkNotNull(panel.review.sourceLoader).start()
             PlatformTestUtil.waitWithEventsDispatching("The folder should load", {
                 panel.snapshot?.scope?.path == "review" && panel.status.text.endsWith("skipped")
             }, 20)
             assertEquals(listOf("review/a.kt", "review/sub/b.kt"), panel.listedFiles())
             assertEquals("2 files · 1 skipped", panel.status.text)
-            val first = panel.review
-            assertEquals("Code Review: Split", first.canvasFile.name)
-            // The Start page opens first, where the scope is chosen; Start opens the hub, and the Scope tile opens the Start page again.
-            assertEquals("Review: Start", panel.start.file.name)
-            assertTrue(manager.isFileOpen(panel.start.file))
-            assertFalse(manager.isFileOpen(panel.hub.file))
-            panel.start.continueButton.doClick()
             assertFalse(manager.isFileOpen(panel.start.file))
             assertEquals("Code Review: Views", panel.hub.file.name)
             assertTrue(manager.isFileOpen(panel.hub.file))
@@ -714,13 +727,343 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
+    fun testOpeningReviewDuringInitialListingWaitsForAViewToLoadTheScope() {
+        myFixture.addFileToProject("open-review/main.kt", "fun main() = 1\n")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            assertNull(panel.listing)
+            panel.openReview()
+            assertTrue(FileEditorManager.getInstance(project).isFileOpen(panel.hub.file))
+            val review = panel.review
+            assertNotNull("The hub waits for a view to load the scope", review.sourceLoader)
+            assertTrue("Views open while the scope is only listed", viewsEnabled(review))
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            assertNull("Opening the hub reads no files", panel.snapshot)
+            assertTrue(review.state.refreshing)
+
+            review.tileGrid.click(viewTileId(CanvasTabKey.Wall))
+            PlatformTestUtil.waitWithEventsDispatching("The view's tile should load the scope and open the view", {
+                review.state.snapshot.byPath.containsKey("open-review/main.kt") && review.state.wallScope != null
+            }, 20)
+            assertFalse(review.state.refreshing)
+            assertNull(review.sourceLoader)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testStartingAReviewWithAnalysesLoadsTheScopeAtOnce() {
+        myFixture.addFileToProject("start-review/main.kt", "fun main() = 1\n")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(myFixture.findFileInTempDir("start-review"))
+            panel.startReview(emptySet())
+            assertNotNull(panel.review.sourceLoader)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            assertNull(panel.snapshot)
+            panel.startReview(setOf(ReviewPipeline.SUMMARIES))
+            PlatformTestUtil.waitWithEventsDispatching("Analyses need the files", {
+                panel.review.state.snapshot.byPath.containsKey("start-review/main.kt")
+            }, 20)
+            assertNull(panel.review.sourceLoader)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testSavingDuringTheInitialLoadKeepsLoadingTheScope() {
+        val source = myFixture.addFileToProject("loading/main.kt", "fun main() = 1\n").virtualFile
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(myFixture.findFileInTempDir("loading"), load = true)
+            assertNull(panel.snapshot)
+            val updated = "fun main() = 2\n"
+            WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
+            val timer =
+                CodeReviewPanel::class.java
+                    .getDeclaredField("refreshTimer")
+                    .apply { isAccessible = true }
+                    .get(panel) as Timer
+            assertTrue("The save should schedule a refresh", timer.isRunning)
+            // Expire the debounce before giving the initial load a chance to publish on the EDT.
+            timer.stop()
+            timer.actionListeners.single().actionPerformed(ActionEvent(timer, ActionEvent.ACTION_PERFORMED, ""))
+            PlatformTestUtil.waitWithEventsDispatching("The initial load should publish the saved content", {
+                panel.review.state.snapshot.byPath["loading/main.kt"]?.text == updated
+            }, 20)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testSavingTheActiveScopeRefreshesItWhilePreviewingAnotherScope() {
+        val source = myFixture.addFileToProject("active/main.kt", "fun main() = 1\n").virtualFile
+        myFixture.addFileToProject("preview/example.kt", "fun example() = 2\n")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(myFixture.findFileInTempDir("active"), load = true)
+            PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
+                panel.review.state.snapshot.byPath.containsKey("active/main.kt")
+            }, 20)
+            panel.setScope(myFixture.findFileInTempDir("preview"))
+            PlatformTestUtil.waitWithEventsDispatching("The second scope should be listed", {
+                panel.listing?.paths == listOf("preview/example.kt")
+            }, 20)
+
+            val updated = "fun main() = 3\n"
+            WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
+            PlatformTestUtil.waitWithEventsDispatching("A save should refresh the active review", {
+                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+            }, 20)
+            assertEquals(listOf("preview/example.kt"), panel.listing?.paths)
+            assertEquals(listOf("preview/example.kt"), panel.listedFiles())
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testOpeningDeferredScopeCancelsInFlightRefreshOfActiveScope() {
+        val source = myFixture.addFileToProject("active/main.kt", "fun main() = 1\n").virtualFile
+        val preview = myFixture.addFileToProject("preview/example.kt", "fun example() = 2\n").virtualFile.parent
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(source.parent, load = true)
+            PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
+                panel.review.state.snapshot.scope.path == "active"
+            }, 20)
+            val previous = panel.review.state.snapshot
+            panel.setScope(preview)
+            PlatformTestUtil.waitWithEventsDispatching("The preview should be listed", { panel.listing?.scope?.path == "preview" }, 20)
+
+            val updated = "fun main() = 3\n"
+            WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
+            val timer =
+                CodeReviewPanel::class.java
+                    .getDeclaredField("activeRefreshTimer")
+                    .apply { isAccessible = true }
+                    .get(panel) as Timer
+            assertTrue("The save should schedule an active refresh", timer.isRunning)
+            timer.stop()
+            timer.actionListeners.single().actionPerformed(ActionEvent(timer, ActionEvent.ACTION_PERFORMED, ""))
+            val job =
+                CodeReviewPanel::class.java
+                    .getDeclaredField("activeRefreshJob")
+                    .apply { isAccessible = true }
+                    .get(panel) as Job
+
+            panel.startReview(emptySet())
+            val loader = checkNotNull(panel.review.sourceLoader)
+            PlatformTestUtil.waitWithEventsDispatching("The old refresh should finish", { job.isCompleted }, 20)
+            assertTrue(job.isCancelled)
+            assertSame(loader, panel.review.sourceLoader)
+            assertSame(previous, panel.review.state.snapshot)
+
+            loader.start()
+            val replacementJob =
+                CodeReviewPanel::class.java
+                    .getDeclaredField("refreshJob")
+                    .apply { isAccessible = true }
+                    .get(panel) as Job
+            replacementJob.cancel()
+            PlatformTestUtil.waitWithEventsDispatching("Cancelling the replacement should resume the active refresh", {
+                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+            }, 20)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testSupersededDeferredViewDoesNotOpenForTheReplacementScope() {
+        val first = myFixture.addFileToProject("first/main.kt", "fun main() = 1\n").virtualFile.parent
+        val second = myFixture.addFileToProject("second/example.kt", "fun example() = 2\n").virtualFile.parent
+        val replacement = codeScope(project, second)
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(first)
+            panel.startReview(emptySet())
+            val review = panel.review
+            review.tileGrid.click(viewTileId(CanvasTabKey.Wall))
+            assertTrue(checkNotNull(review.sourceLoader).isLoading())
+            // Supersede the tile's load in the same EDT turn, before it can publish.
+            panel.setScope(replacement, load = true)
+            PlatformTestUtil.waitWithEventsDispatching("The replacement should load", {
+                review.state.snapshot.scope.path == "second" && !review.state.refreshing
+            }, 20)
+            assertNull(review.state.wallScope)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testCancellingAScopeLoadRestoresTheActiveReview() {
+        val source = myFixture.addFileToProject("active/main.kt", "fun main() = 1\n").virtualFile
+        val replacement = myFixture.addFileToProject("replacement/other.kt", "fun other() = 2\n").virtualFile.parent
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(source.parent, load = true)
+            PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
+                panel.review.state.snapshot.byPath.containsKey("active/main.kt")
+            }, 20)
+            val previous = panel.review.state.snapshot
+            panel.setScope(replacement, load = true)
+            assertTrue(panel.review.state.refreshing)
+            val job =
+                CodeReviewPanel::class.java
+                    .getDeclaredField("refreshJob")
+                    .apply { isAccessible = true }
+                    .get(panel) as Job
+            job.cancel()
+            PlatformTestUtil.waitWithEventsDispatching("Cancellation should restore the active review", {
+                panel.status.text.contains("cancelled") && !panel.review.state.refreshing
+            }, 20)
+            assertSame(previous, panel.review.state.snapshot)
+
+            val updated = "fun main() = 3\n"
+            WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
+            PlatformTestUtil.waitWithEventsDispatching("A save should refresh the restored review", {
+                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+            }, 20)
+            assertEquals("replacement", panel.scope?.path)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun `test the Start page button loads a listed scope`() {
+        myFixture.addFileToProject("btn/a.kt", "fun a() = 1\n")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(myFixture.findFileInTempDir("btn"))
+            PlatformTestUtil.waitWithEventsDispatching("The folder should be listed", { panel.listing?.paths == listOf("btn/a.kt") }, 20)
+            assertNull(panel.snapshot)
+            val button = descendants(panel.start.page as Container).filterIsInstance<JButton>().single { it.text == "Refresh" }
+            button.doClick()
+            PlatformTestUtil.waitWithEventsDispatching("The button should load the files", {
+                panel.snapshot?.files?.map { it.path } == listOf("btn/a.kt")
+            }, 20)
+            assertNull(panel.listing)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun `test excluding on a loaded scope reloads the snapshot without the excluded file`() {
+        myFixture.addFileToProject("ld/a.kt", "fun a() = 1\n")
+        myFixture.addFileToProject("ld/b.kt", "fun b() = 2\n")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(myFixture.findFileInTempDir("ld"), load = true)
+            PlatformTestUtil.waitWithEventsDispatching("The folder should load", { panel.snapshot?.files?.size == 2 }, 20)
+            panel.exclude(listOf("ld/b.kt"))
+            PlatformTestUtil.waitWithEventsDispatching("The snapshot should reload without b.kt", {
+                panel.snapshot?.files?.map { it.path } == listOf("ld/a.kt")
+            }, 20)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun `test excluding on a listed scope only lists`() {
+        myFixture.addFileToProject("lst/a.kt", "fun a() = 1\n")
+        myFixture.addFileToProject("lst/b.kt", "fun b() = 2\n")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(myFixture.findFileInTempDir("lst"))
+            PlatformTestUtil.waitWithEventsDispatching("The folder should be listed", { panel.listedFiles().size == 2 }, 20)
+            panel.exclude(listOf("lst/b.kt"))
+            PlatformTestUtil.waitWithEventsDispatching("The listing should drop b.kt", { panel.listedFiles() == listOf("lst/a.kt") }, 20)
+            assertNull(panel.snapshot)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun `test listing a fixed file scope watches the absolute paths of its files`() {
+        val a = myFixture.addFileToProject("fix/a.kt", "fun a() = 1\n").virtualFile
+        myFixture.addFileToProject("fix/b.kt", "fun b() = 2\n")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            val root = myFixture.findFileInTempDir("fix")
+            panel.setScope(CodeScope("fix", root.path, filePaths = listOf("fix/a.kt", "fix/b.kt"), label = "two"))
+            PlatformTestUtil.waitWithEventsDispatching("The files should be listed", { panel.listing != null }, 20)
+            assertEquals(setOf(a.path, root.path + "/b.kt"), panel.listing?.dependencyPaths)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testSupersededPreviewPipelinesDoNotRunOnTheActiveReview() {
+        myFixture.addFileToProject("active/main.kt", "fun main() = 1\n")
+        myFixture.addFileToProject("first/example.kt", "fun example() = 2\n")
+        myFixture.addFileToProject("second/example.kt", "fun example() = 3\n")
+        val panel = CodeReviewPanel(project, complete = { error("A superseded pipeline must not request completion") })
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(myFixture.findFileInTempDir("active"), load = true)
+            PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
+                panel.review.state.snapshot.scope.path == "active"
+            }, 20)
+            val second = codeScope(project, myFixture.findFileInTempDir("second"))
+            assertTrue(panel.setScope(myFixture.findFileInTempDir("first")))
+            // Opening the hub can pump EDT events. Supersede the load in the same EDT turn as the request.
+            panel.startReview(setOf(ReviewPipeline.SUMMARIES))
+            panel.setScope(second)
+            assertTrue(panel.review.scheduledPipelines.isEmpty())
+            PlatformTestUtil.waitWithEventsDispatching("The active review should be restored beneath the second preview", {
+                panel.listing?.scope?.path == "second" &&
+                    panel.review.state.snapshot.scope.path == "active" &&
+                    !panel.review.state.refreshing
+            }, 20)
+            assertTrue(panel.review.scheduledPipelines.isEmpty())
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testSavingAnEntryFileDependencyRefreshesThePreview() {
+        val entry =
+            myFixture.addFileToProject("entry/Main.java", "package entry; class Main { void run() { Worker.work(); } }").virtualFile
+        val worker =
+            myFixture.addFileToProject("entry/Worker.java", "package entry; class Worker { static void work() {} }").virtualFile
+        myFixture.addFileToProject("entry/Helper.java", "package entry; class Helper { static void help() {} }")
+        val panel = CodeReviewPanel(project)
+        JRootPane().contentPane.add(panel)
+        try {
+            panel.setScope(entry)
+            PlatformTestUtil.waitWithEventsDispatching("The preview should list the entry and its dependency", {
+                panel.listing?.paths == listOf("entry/Main.java", "entry/Worker.java")
+            }, 20)
+
+            WriteAction.runAndWait<Throwable> {
+                VfsUtil.saveText(worker, "package entry; class Worker { static void work() { Helper.help(); } }")
+            }
+            PlatformTestUtil.waitWithEventsDispatching("The preview should list the newly reachable dependency", {
+                panel.listing?.paths == listOf("entry/Helper.java", "entry/Main.java", "entry/Worker.java")
+            }, 20)
+            assertNull(panel.snapshot)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
     fun `test View opens the selected file in File view with the files its calls reach`() {
         myFixture.addFileToProject("fv/Main.java", "package fv;\npublic class Main {\n    void run() {\n        Worker.work();\n    }\n}\n")
         myFixture.addFileToProject("fv/Worker.java", "package fv;\npublic class Worker { static void work() { } }\n")
         val panel = CodeReviewPanel(project)
         JRootPane().contentPane.add(panel)
         try {
-            panel.setScope(myFixture.findFileInTempDir("fv"))
+            panel.setScope(myFixture.findFileInTempDir("fv"), load = true)
             PlatformTestUtil.waitWithEventsDispatching(
                 "The folder should load",
                 { panel.listedFiles().size == 2 && panel.snapshot != null },
@@ -782,7 +1125,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(listOf("excl/sub/"), panel.excludeSelectionPatterns())
             panel.exclude(panel.excludeSelectionPatterns())
             PlatformTestUtil.waitWithEventsDispatching("The folder should reload", { panel.listedFiles() == listOf("excl/a.kt") }, 20)
-            assertEquals("1 file · 0 skipped · 1 excluded", panel.status.text)
+            assertEquals("1 file in scope · 1 excluded", panel.status.text)
             val exclude =
                 descendants(panel.start.page as Container).filterIsInstance<JBTextField>().single {
                     it.emptyText.text.startsWith("Nothing excluded")
@@ -1271,6 +1614,103 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(tree.isExpanded(TreePath(folder("src").path)))
             assertFalse(tree.isExpanded(TreePath(folder("nested").path)))
             assertFalse(tree.isExpanded(TreePath(folder("other").path)))
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun `test a loaded snapshot allows narrowing scope to a folder`() {
+        myFixture.addFileToProject("alpha/a.kt", "fun a() = 1\n")
+        myFixture.addFileToProject("zeta/z.kt", "fun z() = 2\n")
+        val panel = CodeReviewPanel(project)
+        try {
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The initial scope should finish listing",
+                { panel.listing != null },
+                20,
+            )
+            val renderFiles =
+                CodeReviewPanel::class.java
+                    .getDeclaredMethod("renderFiles", CodeSnapshot::class.java)
+                    .apply { isAccessible = true }
+            val snapshotField =
+                CodeReviewPanel::class.java
+                    .getDeclaredField("snapshot")
+                    .apply { isAccessible = true }
+            val tree = descendants(panel.start.page as Container).filterIsInstance<Tree>().single()
+            val useAsScopeButton = descendants(panel.start.page as Container).filterIsInstance<JButton>().single { it.text == "Use as Scope" }
+
+            val loaded =
+                codeSnapshot(codeFile("alpha/a.kt", "fun a() = 1\n"), codeFile("zeta/sub/y.kt", "fun y() = 3\n"), codeFile("zeta/z.kt", "fun z() = 2\n"))
+            snapshotField.set(panel, loaded)
+            renderFiles.invoke(panel, loaded)
+
+            assertEquals(listOf("alpha/a.kt", "zeta/sub/y.kt", "zeta/z.kt"), panel.listedFiles())
+
+            val zetaNode =
+                (tree.model.root as DefaultMutableTreeNode)
+                    .depthFirstEnumeration()
+                    .toList()
+                    .filterIsInstance<DefaultMutableTreeNode>()
+                    .single { (it.userObject as? FolderEntry)?.name == "zeta" }
+            tree.selectionPath = TreePath(zetaNode.path)
+
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Use as Scope should be enabled for the folder",
+                { useAsScopeButton.isEnabled },
+                5,
+            )
+            assertEquals(listOf(CodeExclusions.exact("zeta", directory = true)), panel.excludeSelectionPatterns())
+
+            assertTrue(panel.setScopePath("zeta"))
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The narrowed scope should load",
+                { panel.listedFiles() == listOf("zeta/z.kt") },
+                20,
+            )
+            assertEquals("zeta", panel.scope?.path)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun `test a failed scope load clears pending pipelines and restores the active review`() {
+        val source = myFixture.addFileToProject("active/main.kt", "fun main() = 1\n").virtualFile
+        val file = myFixture.addFileToProject("fail/a.kt", "fun a() = 1\n").virtualFile
+        val dir = file.parent
+        val panel = CodeReviewPanel(project)
+        try {
+            panel.setScope(source.parent, load = true)
+            PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
+                panel.review.state.snapshot.byPath.containsKey("active/main.kt")
+            }, 20)
+            val previous = panel.review.state.snapshot
+            panel.setScope(dir, load = false)
+            PlatformTestUtil.waitWithEventsDispatching("Scope listing should finish", { panel.listing?.scope?.path == "fail" }, 20)
+
+            WriteAction.runAndWait<Throwable> { dir.delete(this) }
+            panel.startReview(setOf(ReviewPipeline.SUMMARIES))
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Loading the deleted scope should fail",
+                { panel.status.text.startsWith("Could not load ") },
+                20,
+            )
+            val pendingField =
+                CodeReviewPanel::class.java
+                    .getDeclaredField("pendingScopePipelines")
+                    .apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val pending = pendingField.get(panel) as Set<ReviewPipeline>
+            assertTrue(pending.isEmpty())
+            assertFalse(panel.review.state.refreshing)
+            assertSame(previous, panel.review.state.snapshot)
+
+            val updated = "fun main() = 3\n"
+            WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
+            PlatformTestUtil.waitWithEventsDispatching("A save should refresh the restored review", {
+                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+            }, 20)
+            assertEquals("fail", panel.listing?.scope?.path)
         } finally {
             Disposer.dispose(panel)
         }

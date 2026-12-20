@@ -7,6 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReviewRadarTest {
+    @Test
+    fun chartsUseCapturedMetricsWithoutReadingSourceText() {
+        val captured = CodeFile("a.kt", "/repo/a.kt", "α\nb\n")
+        val file =
+            object : ReviewSource by captured {
+                override val text: String get() = error("Charts must not materialize the source")
+            }
+        assertEquals(2, summaryRadar(buildSummaryTree(listOf(file)), 1).total.source)
+        assertEquals(2L, LineChartMetric.LINES.value(file))
+        assertEquals(5L, LineChartMetric.SIZE.value(file))
+    }
+
     private fun diff(
         path: String,
         added: Int,

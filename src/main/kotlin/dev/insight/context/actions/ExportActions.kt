@@ -330,7 +330,7 @@ internal class ExportReader(
             if (captured != null || context.side == SourceSide.BEFORE) return captured
         } else {
             // A code review's captured text, as the picker previewed it, even when the file has changed or gone since.
-            request.data[CAPTURED_SOURCES]?.get(path)?.let { return StringUtil.convertLineSeparators(it) }
+            request.data[CAPTURED_SOURCES]?.invoke(path)?.let { return StringUtil.convertLineSeparators(it) }
         }
         val file =
             request.data[ContextKeys.VIRTUAL_FILE]?.takeIf { it.isValid && !it.isDirectory && path == context.path }

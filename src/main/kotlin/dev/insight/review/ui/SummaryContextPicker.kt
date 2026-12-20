@@ -450,9 +450,10 @@ internal fun putReviewSources(
     data.put(ContextKeys.LINKED_FILES, files.map { LinkedFile(it.path, it.absolutePath, lines(it)) })
     val diffs = files.filterIsInstance<ReviewFile>()
     if (diffs.isNotEmpty()) data.put(REVIEW_CONTEXT_FILES, diffs)
-    // Exports read the captured code, as the picker previews it, rather than the file as it is now.
-    val sources = files.filter { it !is PatchSource }.mapNotNull { source -> source.text?.let { source.path to it } }.toMap()
-    if (sources.isNotEmpty()) data.put(CAPTURED_SOURCES, sources)
+    // Exports read the captured code, as the picker previews it, rather than the file as it is now. Texts are read only
+    // when an export asks: a spilled text costs disk reads and inflation, and a whole scope's texts may not fit the heap.
+    val sources = files.filter { it !is PatchSource }.associateBy { it.path }
+    if (sources.isNotEmpty()) data.put(CAPTURED_SOURCES) { path -> sources[path]?.text }
 }
 
 internal fun putReviewWallOpeners(

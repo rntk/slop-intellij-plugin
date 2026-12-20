@@ -216,8 +216,14 @@ internal fun installAtomsEntryMenu(
     component: JComponent,
     build: () -> JPopupMenu,
 ) {
-    val shared by lazy(LazyThreadSafetyMode.NONE) { LazyPopupMenu(build) }
+    installAtomsEntryMenu(component, LazyPopupMenu(build))
+}
 
+/** A deferred preview inherits its loading placeholder's existing menu. */
+internal fun installAtomsEntryMenu(
+    component: JComponent,
+    shared: JPopupMenu,
+) {
     fun install(part: Component) {
         if (part is DiffFileEditor || part is DiffSourceEditor) return
         if (part is JComponent) {

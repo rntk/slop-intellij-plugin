@@ -18,12 +18,11 @@ import kotlinx.coroutines.ensureActive
 /**
  * The project files an entry file depends on, transitively: everything its imports, calls, type uses, inheritance and other
  * references resolve to, through the same PSI relations as the call graph. [files] is in discovery order, the entry first and
- * nearer files before farther ones. Library, excluded, ignored, generated and sandbox-withheld files are not followed; [beyond] counts files
- * found after [CodeLimits.maxFiles] that were not followed, [excluded] the files left out by the exclude patterns.
+ * nearer files before farther ones. Library, excluded, ignored, generated and sandbox-withheld files are not followed;
+ * [excluded] counts the files left out by the exclude patterns.
  */
 internal class CodeDependencies(
     val files: List<VirtualFile>,
-    val beyond: Int,
     val excluded: Int = 0,
 )
 
@@ -39,7 +38,6 @@ internal class CodeDependencyWalker(
      */
     suspend fun walk(
         entry: VirtualFile,
-        maxFiles: Int,
         excluded: (VirtualFile) -> Boolean = { false },
     ): CodeDependencies {
         val index = ProjectFileIndex.getInstance(project)
@@ -56,7 +54,6 @@ internal class CodeDependencyWalker(
                 !ProjectDataPaths.isInternal(file.path) &&
                 withheld(file) == null
         val found = LinkedHashSet<VirtualFile>().apply { add(entry) }
-        val beyond = HashSet<String>()
         val left = HashSet<String>()
         val queue = ArrayDeque(listOf(entry))
         while (queue.isNotEmpty()) {
@@ -80,19 +77,15 @@ internal class CodeDependencyWalker(
                     targets.filter { it != file && followed(it) }
                 }
             for (target in targets) {
-                if (target in found || target.path in beyond || target.path in left) continue
+                if (target in found || target.path in left) continue
                 if (excluded(target)) {
                     left += target.path
-                    continue
-                }
-                if (found.size >= maxFiles) {
-                    beyond += target.path
                     continue
                 }
                 found += target
                 queue += target
             }
         }
-        return CodeDependencies(found.toList(), beyond.size, left.size)
+        return CodeDependencies(found.toList(), left.size)
     }
 }

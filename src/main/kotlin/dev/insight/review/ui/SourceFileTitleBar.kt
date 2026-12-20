@@ -82,14 +82,15 @@ internal fun sourceFileCountFacts(
 ): List<JLabel> {
     if (file is PatchSource) {
         val (added, removed) =
-            indexes?.cachedPatchIndex(file.patch)?.let { it.addedLines to it.removedLines } ?: patchLineCounts(file.patch)
+            indexes?.cachedPatchIndex(file)?.let { it.addedLines to it.removedLines } ?: patchLineCounts(file.patch)
         return listOf(
             diffCountLabel("+$added", RadarSeries.ADDED, scale),
             diffCountLabel("−$removed", RadarSeries.REMOVED, scale),
         )
     }
-    val text = file.text ?: return emptyList()
-    val lines = indexes?.cachedTextIndex(text)?.lineCount ?: sourceLineCount(text)
+    val lines =
+        if (file.textNeedsMaterialization) file.lineCount
+        else indexes?.cachedTextIndex(file)?.lineCount ?: file.text?.let(::sourceLineCount) ?: return emptyList()
     return listOf(
         JLabel(pluralCount(lines, "line")).apply {
             font = JBFont.small().zoomed(scale)

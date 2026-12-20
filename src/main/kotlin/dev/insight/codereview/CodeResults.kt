@@ -75,20 +75,15 @@ internal fun codeOverview(
         snapshot.skipped
             .groupingBy { it.reason }
             .eachCount()
-            .toMutableMap()
-    // Only the first files over the limits are listed; the count covers all of them.
-    if (snapshot.overLimit > 0) skipped[SkipReason.LIMIT] = snapshot.overLimit
     if (skipped.isNotEmpty() ||
         snapshot.ignoredCount > 0 ||
-        snapshot.excludedCount > 0 ||
-        snapshot.truncated
+        snapshot.excludedCount > 0
     ) {
         result["skipped"] =
             buildMap {
                 SkipReason.entries.forEach { reason -> skipped[reason]?.let { put(reason.label, it) } }
                 if (snapshot.ignoredCount > 0) put("ignored files and folders", snapshot.ignoredCount)
                 if (snapshot.excludedCount > 0) put("excluded files and folders", snapshot.excludedCount)
-                if (snapshot.truncated) put("truncated", true)
             }
     }
 
@@ -486,7 +481,7 @@ internal fun resolveCodeSource(
 
 /**
  * Folders beneath [root] with their file counts, indented, as deep as fits in [chars]. When even the top level does not fit,
- * its first folders are listed with a count of the rest. Linear in the number of paths, so a 20,000-file scope stays cheap.
+ * its first folders are listed with a count of the rest. Linear in the number of paths, so a scope of any size stays cheap.
  */
 internal fun folderOutline(
     paths: Collection<String>,

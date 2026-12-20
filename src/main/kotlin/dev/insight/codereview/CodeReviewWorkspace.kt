@@ -210,6 +210,8 @@ internal class CodeReviewWorkspace(
     private val wordsJobs = mutableMapOf<CodeWordView, Job>()
     private var semanticJob: Job? = null
     private var semanticCounting: List<CodeFile>? = null
+    private var symbolsJob: Job? = null
+    private var symbolsCounting: List<CodeFile>? = null
     private var trendJob: Job? = null
     private var trendRunId = 0L
 
@@ -225,7 +227,7 @@ internal class CodeReviewWorkspace(
             val rawComplete = resolveCompletion(complete)
             val complete =
                 tracedFileCompletion(
-                    snapshot.files.map { TraceFile(it.path, source = it.text) },
+                    { snapshot.files.map { TraceFile(it.path, source = it.text) } },
                     rawComplete,
                 )
             createSummarizer(complete, CodeSummaryEvidence(snapshot))
@@ -441,7 +443,7 @@ internal class CodeReviewWorkspace(
         val context = withContext(Dispatchers.EDT) { captureContext() }
         val complete =
             tracedFileCompletion(
-                context.snapshot.files.map { TraceFile(it.path, source = it.text) },
+                { context.snapshot.files.map { TraceFile(it.path, source = it.text) } },
                 resolveCompletion(complete),
             )
         return when (pipeline) {
@@ -668,6 +670,8 @@ internal class CodeReviewWorkspace(
         val previousRevision = state.revision
         val previousNotes = state.notes.size
         state.update(snapshot)
+        // The review shows a loaded source now, whichever one it is.
+        sourceLoader = null
         if (state.revision != previousRevision) {
             atoms.onRevisionChanged()
             scopedSummaryFill.cancel()
@@ -755,6 +759,53 @@ internal class CodeReviewWorkspace(
         renderCanvas()
         showCanvas { canvas.focusCard(page) }
     }
+
+    /**
+     * Parses the files for symbol counts only while a page that compares symbols is shown: a Charts page, or the Radar of
+     * Topics or Grouping, whose topics hold the same file objects. The loader no longer parses, so a large scope can be
+     * summarized and classified without building a PSI tree per file. The canvas redraws when counting ends.
+     */
+    private fun countSymbols() {
+        val files = state.chartFiles
+        if (!showsSymbolCounts()) {
+            symbolsJob?.cancel()
+            symbolsJob = null
+            symbolsCounting = null
+            return
+        }
+        if (symbolsCounting === files) return
+        if (files.all { it.symbolsCounted }) {
+            symbolsJob?.cancel()
+            symbolsJob = null
+            symbolsCounting = null
+            return
+        }
+        symbolsJob?.cancel()
+        symbolsCounting = files
+        symbolsJob =
+            scope.launch {
+                try {
+                    withContext(Dispatchers.Default) { countCodeSymbols(project, files) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (e is ControlFlowException || e is VirtualMachineError) throw e
+                    LOG.warn("Chart symbol counting failed", e)
+                    files.forEach { if (!it.symbolsCounted) it.setSymbolCounts(null) }
+                } finally {
+                    if (symbolsJob === coroutineContext.job) {
+                        symbolsJob = null
+                        symbolsCounting = null
+                    }
+                }
+                if (!disposed && files === state.chartFiles) renderCanvas()
+            }
+    }
+
+    private fun showsSymbolCounts(): Boolean =
+        state.visibleChartPages.isNotEmpty() ||
+            CanvasTabKey.TopicPage.RADAR in state.visibleTopicPages ||
+            CanvasTabKey.GroupingPage.RADAR in state.visibleGroupingPages
 
     private fun countSemantic() {
         val files = state.snapshot.files
@@ -1100,8 +1151,21 @@ internal class CodeReviewWorkspace(
         )
     }
 
+    override fun sourceLoadChanged() = updateControls()
+
     private fun updateControls() {
         updateViewTiles()
+        sourceLoader?.takeIf { awaitsSourceLoad }?.let { loader ->
+            val status =
+                if (loader.isLoading()) {
+                    "loading the files; the view opens when they are loaded"
+                } else {
+                    "files not loaded yet; opening a view loads them"
+                }
+            scopeLabel.text = "${loader.label()} · $status"
+            scopeLabel.toolTipText = scopeLabel.text
+            return
+        }
         val snapshot = state.snapshot
         val files = "${snapshot.files.size} ${if (snapshot.files.size == 1) "file" else "files"}"
         scopeLabel.text = "Scope: ${snapshot.scope.displayName} · $files"
@@ -1117,6 +1181,7 @@ internal class CodeReviewWorkspace(
     }
 
     override fun renderCanvas() {
+        countSymbols()
         val snapshot = summarySnapshot()
         codeCards.words =
             state.visibleCodeWordPages.associateWith { page ->
@@ -1164,7 +1229,7 @@ internal class CodeReviewWorkspace(
         fun symbols() =
             ReviewSymbols(
                 project,
-                captured.files.map { SymbolFile(it.path, it.absolutePath, it.text) },
+                captured.files.map { file -> SymbolFile(file.path, file.absolutePath) { file.text } },
                 stale = { path ->
                     "$path changed since the code snapshot. Wait for the refresh, then retry or use a file note without symbol."
                 },
@@ -1291,6 +1356,7 @@ internal class CodeReviewWorkspace(
     override fun dispose() {
         wordsJobs.values.forEach { it.cancel() }
         semanticJob?.cancel()
+        symbolsJob?.cancel()
         trendJob?.cancel()
         holding = false
         pendingSnapshot = null

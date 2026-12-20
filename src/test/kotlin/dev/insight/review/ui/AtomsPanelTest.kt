@@ -14,6 +14,7 @@ import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.review.AtomGrouping
 import dev.insight.review.AtomScope
+import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
@@ -45,6 +46,8 @@ import java.awt.Point
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
 import javax.swing.JCheckBox
@@ -60,6 +63,30 @@ class AtomsPanelTest {
         @ClassRule
         @JvmField
         val application = ApplicationRule()
+    }
+
+    @Test
+    fun `opening the Atoms card does not read source text on the EDT`() {
+        val files =
+            List(12) { index ->
+                val file = CodeFile("F$index.kt", "/repo/F$index.kt", "val n = $index")
+                object : ReviewSource by file {
+                    override val textNeedsMaterialization = true
+                    override val text: String
+                        get() {
+                            check(!SwingUtilities.isEventDispatchThread()) { "Read $path on the EDT" }
+                            return file.text
+                        }
+                }
+            }
+        SwingUtilities.invokeAndWait {
+            val card = AtomsCanvasCard(ReviewVocabulary.CODE, null, { AtomsCanvasActions() }) {}
+            try {
+                card.card(AtomsContent(files, null, ReviewTopics(files)))
+            } finally {
+                card.dispose()
+            }
+        }
     }
 
     private val patchA =
@@ -632,6 +659,91 @@ class AtomsPanelTest {
     }
 
     @Test
+    fun `hovering atom topic cards previews only their atoms instead of whole files`() {
+        val created = mutableListOf<FakeViewer>()
+        val atomTopics =
+            mapOf(
+                write.key to "Pipeline > Writer",
+                parse.key to "Pipeline > Parser",
+                close.key to "Cleanup > Close",
+            )
+        val panel =
+            AtomsPanel(
+                AtomsContent(
+                    files,
+                    summaries(),
+                    ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output")),
+                    AtomGrouping.ATOM_TOPICS,
+                    atomTopics = atomTopics,
+                ),
+                AtomsReadingState(),
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+                nativeViewers = { FakeViewer().also(created::add) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            // Same file, two different atom topic cards: Parser (rows 1..6) vs Close (rows 7..9).
+            val parseKey = "atom:1:${fileA.path}#${parse.id}"
+            val closeKey = "atom:1:${fileA.path}#${close.id}"
+            val parseCard = panel.railCardOnScreen(parseKey)!!
+            hoverAt(panel, Point2D.Double(parseCard.centerX, parseCard.centerY))
+            assertEquals("card-summary:$parseKey", panel.shownNote()!!.name)
+            assertEquals(listOf((1..6).toList()), shownPatches(panel).map { it.shownRows() })
+            assertTrue(allDescendants(panel.shownNote()!!).none { it is FakeViewer })
+
+            val closeCard = panel.railCardOnScreen(closeKey)!!
+            hoverAt(panel, Point2D.Double(closeCard.centerX, closeCard.centerY))
+            assertEquals("card-summary:$closeKey", panel.shownNote()!!.name)
+            assertEquals(listOf((7..9).toList()), shownPatches(panel).map { it.shownRows() })
+            assertTrue(allDescendants(panel.shownNote()!!).none { it is FakeViewer })
+
+            // Cross-file atom topic card spanning Writer (fileB, rows 1..3) and Parser (fileA, rows 1..6).
+            val pipelineKey = "atom:0:${fileB.path}#${write.id}"
+            val pipelineCard = panel.railCardOnScreen(pipelineKey)!!
+            hoverAt(panel, Point2D.Double(pipelineCard.centerX, pipelineCard.centerY))
+            assertEquals("card-summary:$pipelineKey", panel.shownNote()!!.name)
+            assertEquals(listOf((1..3).toList(), (1..6).toList()), shownPatches(panel).map { it.shownRows() })
+            assertTrue(created.isEmpty())
+            assertTrue(shownPatches(panel).all { it.highlightedRows().isEmpty() })
+        } finally {
+            panel.dispose()
+        }
+
+        // File-level Topics cards still use the native viewer.
+        val fileCreated = mutableListOf<FakeViewer>()
+        val fileTopicsPanel =
+            AtomsPanel(
+                AtomsContent(
+                    files,
+                    summaries(),
+                    ReviewTopics(files, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output")),
+                    AtomGrouping.TOPICS,
+                ),
+                AtomsReadingState(),
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+                nativeViewers = { FakeViewer().also(fileCreated::add) },
+            ).apply {
+                animated = false
+                setSize(2600, 1400)
+                paintOnce(this)
+            }
+        try {
+            val coreCard = fileTopicsPanel.railCardOnScreen("0:core")!!
+            hoverAt(fileTopicsPanel, Point2D.Double(coreCard.centerX, coreCard.centerY))
+            assertEquals("card-summary:0:core", fileTopicsPanel.shownNote()!!.name)
+            assertEquals(2, fileCreated.size)
+            assertEquals(2, allDescendants(fileTopicsPanel.shownNote()!!).filterIsInstance<FakeViewer>().size)
+        } finally {
+            fileTopicsPanel.dispose()
+        }
+    }
+
+    @Test
     fun `files without summaries still appear with a placeholder`() {
         val panel = panel(summaries = null)
         assertEquals(2, panel.sectionCount)
@@ -695,7 +807,7 @@ class AtomsPanelTest {
         assertEquals(AtomSourceCards.INITIAL_FILES, allDescendants(component).filterIsInstance<SourceTextView>().size)
         val showLinks = allDescendants(component).filterIsInstance<ActionLink>().filter { it.name == "atom-file-show" }
         assertEquals(many.size - AtomSourceCards.INITIAL_FILES, showLinks.size)
-        assertNull(cache.cachedTextIndex(many.first().text))
+        assertNull(cache.cachedTextIndex(many.first()))
 
         showLinks.first().doClick()
         assertEquals(AtomSourceCards.INITIAL_FILES + 1, allDescendants(component).filterIsInstance<SourceTextView>().size)
@@ -762,12 +874,12 @@ class AtomsPanelTest {
         val cards = AtomSourceCards(null, null, indexes = cache) { 400 }
 
         cards.file(diffA, 600, 1.0)
-        assertNull(cache.cachedPatchIndex(patchA))
+        assertNull(cache.cachedPatchIndex(diffA))
 
         var count = 0
-        cache.prewarm(listOf(diffA, diffB)) { count++ > 0 }
-        assertNotNull(cache.cachedPatchIndex(patchA))
-        assertNull(cache.cachedPatchIndex(patchB))
+        cache.prewarmPatches(listOf(diffA, diffB)) { count++ > 0 }
+        assertNotNull(cache.cachedPatchIndex(diffA))
+        assertNull(cache.cachedPatchIndex(diffB))
     }
 
     @Test
@@ -821,18 +933,77 @@ class AtomsPanelTest {
         val old = CodeFile("src/A.kt", "/repo/src/A.kt", "val old = 0")
         val current = CodeFile(old.path, old.absolutePath, "val current = 1")
         val cache = AtomSourceIndexCache()
-        cache.prewarm(listOf(old, current, fileA, fileB))
-        val currentText = cache.cachedTextIndex(current.text)
-        val currentPatch = cache.cachedPatchIndex(fileA.patch)
+        cache.textIndex(old)
+        cache.textIndex(current)
+        cache.prewarmPatches(listOf(fileA, fileB)) { false }
+        val currentText = cache.cachedTextIndex(current)
+        val currentPatch = cache.cachedPatchIndex(fileA)
         assertNotNull(currentText)
         assertNotNull(currentPatch)
 
         cache.retain(listOf(current, fileA))
-        cache.prewarm(listOf(old, fileB))
-        assertNull(cache.cachedTextIndex(old.text))
-        assertNull(cache.cachedPatchIndex(fileB.patch))
-        assertSame(currentText, cache.cachedTextIndex(current.text))
-        assertSame(currentPatch, cache.cachedPatchIndex(fileA.patch))
+        cache.textIndex(old)
+        cache.prewarmPatches(listOf(fileB)) { false }
+        assertNull(cache.cachedTextIndex(old))
+        assertNull(cache.cachedPatchIndex(fileB))
+        assertSame(currentText, cache.cachedTextIndex(current))
+        assertSame(currentPatch, cache.cachedPatchIndex(fileA))
+    }
+
+    @Test
+    fun `source indexes survive new text instances and stay within the cache budget`() {
+        val file = CodeFile("A.kt", "/repo/A.kt", "a\nb\n")
+        var reads = 0
+        val deferred = object : ReviewSource by file {
+            override val text: String
+                get() {
+                    reads++
+                    return String(file.text.toCharArray())
+                }
+        }
+        val cache = AtomSourceIndexCache(budgetBytes = 180)
+        val other = CodeFile("B.kt", "/repo/B.kt", "c\nd\n")
+        cache.retain(listOf(deferred, other))
+        assertEquals(0, reads)
+        val original = cache.textIndex(deferred)
+        assertEquals("b", original?.slice(2..2))
+        assertSame(original, cache.textIndex(deferred))
+        assertSame(original, cache.textIndex(file))
+        assertEquals(1, reads)
+        cache.textIndex(other)
+        assertNull(cache.cachedTextIndex(deferred))
+        assertNotSame(original, cache.textIndex(deferred))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `a deferred source preview reads in the background and publishes on the EDT`() {
+        val file = CodeFile("A.kt", "/repo/A.kt", "val a = 1")
+        val deferred = object : ReviewSource by file {
+            override val textNeedsMaterialization = true
+            override val text: String
+                get() {
+                    check(!SwingUtilities.isEventDispatchThread())
+                    return file.text
+                }
+        }
+        val rendered = CountDownLatch(1)
+        val cards = AtomSourceCards(null, null, onSourceRendered = { rendered.countDown() }) { 500 }
+        lateinit var card: AtomSourceCard
+        try {
+            SwingUtilities.invokeAndWait {
+                card = cards.file(deferred, 600, 1.0)
+                installAtomsEntryMenu(card) { javax.swing.JPopupMenu() }
+                assertTrue(allDescendants(card).none { it is SourceTextView })
+            }
+            assertTrue("Source preview did not render", rendered.await(10, TimeUnit.SECONDS))
+            SwingUtilities.invokeAndWait {
+                val source = allDescendants(card).filterIsInstance<SourceTextView>().single()
+                assertSame(card.componentPopupMenu, source.componentPopupMenu)
+            }
+        } finally {
+            SwingUtilities.invokeAndWait { cards.dispose() }
+        }
     }
 
     @Test
@@ -1040,12 +1211,13 @@ class AtomsPanelTest {
         val codeFactsBefore = factTexts(cards.file(codeFile, 600, 1.0))
         assertTrue(diffFactsBefore.containsAll(listOf("+2", "−1")))
         assertTrue(codeFactsBefore.contains("3 lines"))
-        assertNull(cache.cachedPatchIndex(patch))
-        assertNull(cache.cachedTextIndex(codeFile.text))
+        assertNull(cache.cachedPatchIndex(diffFile))
+        assertNull(cache.cachedTextIndex(codeFile))
 
-        cache.prewarm(listOf(diffFile, codeFile))
-        assertNotNull(cache.cachedPatchIndex(patch))
-        assertNotNull(cache.cachedTextIndex(codeFile.text))
+        cache.prewarmPatches(listOf(diffFile)) { false }
+        cache.textIndex(codeFile)
+        assertNotNull(cache.cachedPatchIndex(diffFile))
+        assertNotNull(cache.cachedTextIndex(codeFile))
 
         val diffFactsAfter = factTexts(cards.file(diffFile, 600, 1.0))
         val codeFactsAfter = factTexts(cards.file(codeFile, 600, 1.0))

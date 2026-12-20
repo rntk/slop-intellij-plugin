@@ -11,6 +11,13 @@ interface ReviewSource {
     /** Complete snapshot text for a source review; null when the evidence is a diff instead. */
     val text: String? get() = null
 
+    /** Whether reading snapshot text may require disk I/O or decompression. */
+    val textNeedsMaterialization: Boolean get() = false
+
+    /** Snapshot metrics used by charts without having to materialize the source text. */
+    val lineCount: Int get() = sourceLineCount(text)
+    val utf8Size: Int get() = text?.toByteArray(Charsets.UTF_8)?.size ?: 0
+
     /** PSI counts for this captured text, or null for an unsupported language. */
     val symbolCounts: RadarSymbols? get() = null
 

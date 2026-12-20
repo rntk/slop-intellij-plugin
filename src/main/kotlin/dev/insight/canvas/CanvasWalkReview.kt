@@ -24,7 +24,6 @@ internal suspend fun loadCanvasWalk(
     val seen = hashSetOf<String>()
     val limits = CodeLimits()
     val roots = ProjectPaths.rootPathsSuspending(project)
-    var totalChars = 0L
     for (path in paths) {
         val file = findFile(path)?.takeIf { it.isValid && !it.isDirectory }
         if (file == null) {
@@ -33,19 +32,8 @@ internal suspend fun loadCanvasWalk(
         }
         if (!seen.add(file.path)) continue
         val reviewPath = ProjectPaths.relativeToRoots(file.path, roots)
-        if (files.size >= limits.maxFiles || totalChars >= limits.maxTotalChars) {
-            skipped += SkippedFile(reviewPath, SkipReason.LIMIT)
-            continue
-        }
         when (val result = loader.loadFile(reviewPath, file, limits)) {
-            is CodeReviewLoader.LoadResult.Loaded -> {
-                if (totalChars + result.file.text.length > limits.maxTotalChars) {
-                    skipped += SkippedFile(reviewPath, SkipReason.LIMIT)
-                } else {
-                    files += result.file
-                    totalChars += result.file.text.length
-                }
-            }
+            is CodeReviewLoader.LoadResult.Loaded -> files += result.file
             is CodeReviewLoader.LoadResult.Skipped -> skipped += SkippedFile(reviewPath, result.reason)
         }
     }

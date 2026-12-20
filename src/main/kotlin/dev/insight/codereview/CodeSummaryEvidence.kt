@@ -39,7 +39,7 @@ internal class CodeSummaryEvidence(
 ) : SummaryEvidence {
     override fun size(node: SummaryNode): Int {
         val file = node.file as? CodeFile ?: return 0
-        val lines = node.lines ?: return file.text.length
+        val lines = node.lines ?: return file.textLength
         return file.lines(lines).length
     }
 

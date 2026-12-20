@@ -49,7 +49,15 @@ class CodeReviewState(
     ) {
     var snapshot = CodeSnapshot.empty()
         private set
-    override val snapshotFiles: List<CodeFile> get() = snapshot.files
+    /**
+     * The file objects in this revision's trees rather than [CodeSnapshot.files]: an equal-content refresh replaces the
+     * snapshot's objects but keeps these, so topics generated again count symbols on the same objects as Charts.
+     */
+    override val snapshotFiles: List<CodeFile> get() = chartFiles
+
+    /** The file objects in this revision's trees, which Charts and the topic radars read for their lazy symbol counts. */
+    internal var chartFiles: List<CodeFile> = emptyList()
+        private set
 
     override fun hasFile(path: String): Boolean = path in snapshot.byPath
 
@@ -73,12 +81,22 @@ class CodeReviewState(
 
     /** Moves to [next], the panel's snapshot; summaries and topics of unchanged files are kept. */
     fun update(next: CodeSnapshot) {
-        if (next.files != snapshot.files || next.scope != snapshot.scope || revision == 0) {
+        // Equal-content reloads can leave the rendered trees holding an older deferred reader.
+        val previous = chartFiles
+        val filesChanged =
+            next.files.size != previous.size ||
+                next.files.indices.any { index ->
+                    val file = next.files[index]
+                    val old = previous[index]
+                    old.invalidated || file != old || file.fileTypeName != old.fileTypeName
+                }
+        if (filesChanged || next.scope != snapshot.scope || revision == 0) {
             val old = snapshot.byPath
             val fresh = next.byPath
 
             fun changed(path: String) = fresh[path] == null || fresh[path]?.fingerprint != old[path]?.fingerprint
             // The scope alone picks the cache slot; summaries and topics are never reset by a refresh.
+            chartFiles = next.files
             applyRevision(next.files, next.reviewCacheContext, reset = false, ::changed)
         }
         snapshot = next

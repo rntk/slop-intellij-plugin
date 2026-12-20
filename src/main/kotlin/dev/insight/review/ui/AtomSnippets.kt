@@ -132,7 +132,7 @@ internal fun contextBounds(unit: AtomUnit): IntRange = if (unit.kind == AtomKind
 
 /** Pre-indexed line offsets for a source file, built once per snapshot so hover slices don't split the whole file. */
 internal class TextLineIndex(
-    private val text: String,
+    val text: String,
 ) {
     private val lineStarts: IntArray
 

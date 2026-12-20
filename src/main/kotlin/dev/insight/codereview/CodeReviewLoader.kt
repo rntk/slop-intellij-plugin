@@ -14,15 +14,19 @@ import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.toNioPathOrNull
 import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.codeScopeRoots
 import dev.insight.core.ProjectFileIgnore
+import dev.insight.core.readSynchronously
+import dev.insight.review.reviewFingerprint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.nio.file.Files
 
 private val LOG = logger<CodeReviewLoader>()
 
@@ -35,7 +39,43 @@ private val LOG = logger<CodeReviewLoader>()
 internal class CodeReviewLoader(
     private val project: Project,
     private val sandbox: ProjectSandbox = ProjectSandbox(project),
+    /** Where loaded text is spilled; the heap keeps only metadata per file. */
+    private val store: CodeTextStore = CodeTextSpill.store(project),
+    /** What earlier loads learned about files, so an unchanged file on disk is not read again; null reads every file. */
+    private val fileIndex: CodeFileIndex? = CodeFileIndexService.index(project),
+    /** Files whose modification time can be trusted: those on disk. */
+    private val indexable: (VirtualFile) -> Boolean = { it.isInLocalFileSystem },
 ) {
+    /**
+     * Lists the project-relative paths in [scope] using only the VFS and project index, without reading file contents,
+     * checking generated-source filters, parsing symbols, or chunking.
+     */
+    suspend fun list(
+        scope: CodeScope,
+        limits: CodeLimits = CodeLimits(),
+        progress: (String, Int, Int) -> Unit = { _, _, _ -> },
+    ): CodeScopeListing =
+        withContext(Dispatchers.Default) {
+            progress(if (scope.entry) "Following entry-file dependencies…" else "Listing files in scope…", 0, 0)
+            val start = start(scope)
+            val found = if (scope.entry) dependencies(start, scope.exclusions) else enumerate(start, scope.exclusions)
+            val paths = found.files.map { it.first }
+            progress("Scope listed", paths.size, paths.size)
+            CodeScopeListing(
+                scope = scope,
+                paths = if (scope.entry) paths.sorted() else paths,
+                ignoredCount = found.ignored,
+                excludedCount = found.excluded,
+                limits = limits,
+                dependencyPaths = if (scope.entry) found.files.mapTo(hashSetOf()) { it.second.path } else emptySet(),
+            )
+        }
+
+    /**
+     * Reads every eligible file in [scope]. There is no file-count or total-size cap. Files retain their captured text
+     * in compressed form (see [CodeFile]); a file the [fileIndex] knows unchanged since an earlier load is not read until its
+     * text is needed.
+     */
     suspend fun load(
         scope: CodeScope,
         previous: CodeSnapshot?,
@@ -44,77 +84,60 @@ internal class CodeReviewLoader(
     ): CodeSnapshot =
         withContext(Dispatchers.Default) {
             progress(if (scope.entry) "Following entry-file dependencies…" else "Finding files in scope…", 0, 0)
-            val start =
-                readAction { findCodeScopeFile(project, scope.absolutePath, directory = !scope.entry) }
-                    ?: throw IllegalArgumentException(
-                        "The ${if (scope.entry) "file" else "folder"} ${scope.path.ifEmpty { "Project root" }} no longer exists.",
-                    )
-            sandbox.locationDenial(start)?.let { throw IllegalArgumentException("${scope.path.ifEmpty { "Project root" }}: $it") }
-            val found = if (scope.entry) dependencies(start, limits, scope.exclusions) else enumerate(start, scope.exclusions)
-            val reusable = previous?.takeIf { it.limits.chunk == limits.chunk }?.byPath.orEmpty()
+            val start = start(scope)
+            val found = if (scope.entry) dependencies(start, scope.exclusions) else enumerate(start, scope.exclusions)
+            // Deferred readers capture the per-file limit as well as the chunking options.
+            val reusable = previous?.takeIf { it.limits == limits }?.byPath.orEmpty()
             val files = mutableListOf<CodeFile>()
             val skipped = mutableListOf<SkippedFile>()
-            var totalChars = 0L
-            var overLimit = 0
             for ((index, entry) in found.files.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 val (path, file) = entry
                 progress("Reading $path", index, found.files.size)
-                val loaded =
-                    if (files.size >= limits.maxFiles) {
-                        null
-                    } else {
-                        when (val result = read(path, file, reusable[path], limits)) {
-                            is LoadResult.Skipped -> {
-                                skipped += SkippedFile(path, result.reason)
-                                continue
-                            }
-                            is LoadResult.Loaded -> result.file.takeIf { totalChars + it.text.length <= limits.maxTotalChars }
-                        }
-                    }
-                if (loaded == null) {
-                    // Stop at the limits; the rest are counted, and the first of them listed.
-                    overLimit = found.files.size - index
-                    found.files
-                        .subList(index, minOf(found.files.size, index + MAX_LISTED_OVER_LIMIT))
-                        .forEach { skipped += SkippedFile(it.first, SkipReason.LIMIT) }
-                    break
+                when (val result = read(path, file, reusable[path], limits)) {
+                    is LoadResult.Skipped -> skipped += SkippedFile(path, result.reason)
+                    is LoadResult.Loaded -> files += result.file
                 }
-                totalChars += loaded.text.length
-                files += loaded
             }
-            overLimit += found.beyond
+            fileIndex?.let { withContext(Dispatchers.IO) { it.saveIfDue() } }
             progress("Code snapshot loaded", found.files.size, found.files.size)
-            // Dependencies are read nearest first, so the limits cut the farthest; the snapshot is in path order.
+            // Dependencies are read nearest first; the snapshot is in path order.
             CodeSnapshot(
                 scope,
                 files.sortedBy { it.path },
                 skipped.sortedBy { it.path },
                 found.ignored,
-                overLimit > 0,
-                overLimit,
                 limits,
                 found.excluded,
             )
         }
 
-    /** [files] in the order they are read; [beyond] counts files that were found but not listed, [excluded] those excluded. */
+    /** The existing, readable scope folder or entry file of [scope]. */
+    private suspend fun start(scope: CodeScope): VirtualFile {
+        val start =
+            readAction { findCodeScopeFile(project, scope.absolutePath, directory = !scope.entry) }
+                ?: throw IllegalArgumentException(
+                    "The ${if (scope.entry) "file" else "folder"} ${scope.path.ifEmpty { "Project root" }} no longer exists.",
+                )
+        sandbox.locationDenial(start)?.let { throw IllegalArgumentException("${scope.path.ifEmpty { "Project root" }}: $it") }
+        return start
+    }
+
+    /** [files] in the order they are read; [excluded] counts those excluded. */
     private class Found(
         val files: List<Pair<String, VirtualFile>>,
         val ignored: Int,
-        val beyond: Int = 0,
         val excluded: Int = 0,
     )
 
     /** The entry file and the project files it depends on, nearest first; excluded files are not followed. */
     private suspend fun dependencies(
         entry: VirtualFile,
-        limits: CodeLimits,
         exclusions: CodeExclusions,
     ): Found {
         val roots = readAction { codeScopeRoots(project) }
-        val walked = CodeDependencyWalker(project, sandbox).walk(entry, limits.maxFiles) { exclusions.excludes(relativePath(roots, it)) }
-        return Found(walked.files.map { relativePath(roots, it) to it }, 0, walked.beyond, walked.excluded)
+        val walked = CodeDependencyWalker(project, sandbox).walk(entry) { exclusions.excludes(relativePath(roots, it)) }
+        return Found(walked.files.map { relativePath(roots, it) to it }, 0, walked.excluded)
     }
 
     internal sealed interface LoadResult {
@@ -268,43 +291,148 @@ internal class CodeReviewLoader(
         val stamp = file.modificationStamp
         // Unsaved text cannot be reused by disk metadata after edits are discarded.
         val length = if (unsaved == null) file.length else -1L
-        val unchanged = previous?.takeIf { it.absolutePath == file.path }
-        if (unsaved == null && unchanged != null && unchanged.stamp == stamp && unchanged.length == length) {
+        val fileTypeName = file.fileType.name
+        val unchanged = previous?.takeIf { it.absolutePath == file.path && !it.invalidated }
+        // Taken before reading, so a change while the file is read leaves facts that no longer match it.
+        val modified = file.timeStamp
+        // Modification times are meaningful only on disk; unsaved text is never indexed.
+        val index = fileIndex?.takeIf { unsaved == null && indexable(file) }
+        if (unsaved == null && unchanged != null && unchanged.stamp == stamp && unchanged.length == length &&
+            unchanged.fileTypeName == fileTypeName
+        ) {
+            if (unchanged.deferred) {
+                index?.lookup(file.path, modified, length, fileTypeName, limits)
+            } else {
+                index?.put(file.path, facts(unchanged, modified), limits)
+            }
             return LoadResult.Loaded(unchanged)
+        }
+        // A file the previous snapshot holds changed in this session; only a file new to it is looked up.
+        if (previous == null && index != null) {
+            index.lookup(file.path, modified, length, fileTypeName, limits)?.let { known ->
+                indexed(known, path, file, stamp, limits, index)?.let { return it }
+            }
         }
         val raw =
             unsaved ?: try {
                 withContext(Dispatchers.IO) { sandbox.loadText(file) } ?: return LoadResult.Skipped(SkipReason.UNREADABLE)
             } catch (e: IOException) {
                 LOG.warn("Could not read ${file.path}", e)
+                index?.remove(file.path)
                 return LoadResult.Skipped(SkipReason.UNREADABLE)
             }
         val text = StringUtil.convertLineSeparators(raw)
-        if (text.length > limits.maxFileChars) return LoadResult.Skipped(SkipReason.TOO_LARGE)
-        if (isMinified(text, limits.chunk)) return LoadResult.Skipped(SkipReason.MINIFIED)
-        // Same text: keep the parts and update whether the snapshot matches disk metadata.
-        if (unchanged != null && unchanged.text == text) {
-            return LoadResult.Loaded(
-                CodeFile(path, file.path, text, unchanged.fingerprint, unchanged.chunks, stamp, length, unchanged.symbolCounts),
-            )
+        val skip =
+            when {
+                text.length > limits.maxFileChars -> SkipReason.TOO_LARGE
+                isMinified(text, limits.chunk) -> SkipReason.MINIFIED
+                else -> null
+            }
+        if (skip != null) {
+            index?.put(file.path, CodeFileFacts(path, modified, length, fileTypeName, skip), limits)
+            return LoadResult.Skipped(skip)
         }
-        val symbols = readAction { codeSymbolCounts(project, file.name, file.fileType, text) }
+        val fingerprint = reviewFingerprint("code", path, text)
+        // Same text: keep the parts and update whether the snapshot matches disk metadata.
+        val loaded =
+            if (unchanged != null && unchanged.fingerprint == fingerprint) {
+                CodeFile(path, file.path, text, fingerprint, unchanged.chunks, stamp, length, null, store, fileTypeName).also { reused ->
+                    // Counts depend on the parser, so a changed file type invalidates them.
+                    if (unchanged.symbolsCounted && unchanged.fileTypeName == fileTypeName) reused.setSymbolCounts(unchanged.symbolCounts)
+                }
+            } else {
+                // No PSI here: summaries and topics need only the text and its parts. Charts count symbols on demand.
+                CodeFile(path, file.path, text, fingerprint, chunkSource(text, limits.chunk), stamp, length, null, store, fileTypeName)
+            }
+        index?.put(file.path, facts(loaded, modified), limits)
+        return LoadResult.Loaded(loaded)
+    }
+
+    /**
+     * The result [known] facts give for [file] at project-relative [path] without reading it, or null when they were taken
+     * under another path, whose fingerprint differs.
+     */
+    private fun indexed(
+        known: CodeFileFacts,
+        path: String,
+        file: VirtualFile,
+        stamp: Long,
+        limits: CodeLimits,
+        index: CodeFileIndex,
+    ): LoadResult? {
+        if (known.path != path) return null
+        known.skipped?.let { return LoadResult.Skipped(it) }
+        val absolutePath = file.path
         return LoadResult.Loaded(
-            CodeFile(
-                path,
-                file.path,
-                text,
-                chunks = chunkSource(text, limits.chunk),
+            CodeFile.deferred(
+                path = path,
+                absolutePath = absolutePath,
+                fingerprint = known.fingerprint,
+                chunks = known.chunks,
                 stamp = stamp,
-                length = length,
-                symbolCounts = symbols,
-            ),
+                length = known.length,
+                fileTypeName = known.fileTypeName,
+                lineCount = known.lineCount,
+                textLength = known.textLength,
+                utf8Size = known.utf8Size,
+                store = store,
+                onInvalidated = { index.remove(absolutePath, known) },
+            ) { readDeferredText(file, absolutePath, limits.maxFileChars) },
         )
     }
 
+    private fun readDeferredText(
+        file: VirtualFile,
+        absolutePath: String,
+        maxFileChars: Int,
+    ): String? {
+        val vfsLength =
+            readSynchronously {
+                if (!file.isValid || file.isDirectory || file.path != absolutePath) return@readSynchronously null
+                file.length.takeIf { it in 0..maxFileChars.toLong() }
+            } ?: return null
+        if (sandbox.locationDenial(file) != null) return null
+        return try {
+            // An external replacement can grow before the VFS sees it. Also cap the read if it grows after this check.
+            val byteLength =
+                if (file.fileSystem.protocol == LocalFileSystem.PROTOCOL) {
+                    Files.size(file.toNioPathOrNull() ?: return null)
+                } else {
+                    vfsLength
+                }
+            if (byteLength > maxFileChars) return null
+            if (readSynchronously { !file.isValid || file.path != absolutePath || file.fileType.isBinary }) return null
+            // VfsUtilCore.loadText limits decoded characters, so bound the stream before decoding multibyte text.
+            val bytes =
+                file.inputStream.use { input ->
+                    val data = input.readNBytes(byteLength.toInt())
+                    if (input.read() != -1) return null
+                    data
+                }
+            val text = String(bytes, file.charset)
+            if (text.length > maxFileChars) null else StringUtil.convertLineSeparators(text)
+        } catch (e: IOException) {
+            LOG.warn("Could not read $absolutePath", e)
+            null
+        }
+    }
+
+    private fun facts(
+        file: CodeFile,
+        modified: Long,
+    ) = CodeFileFacts(
+        path = file.path,
+        modified = modified,
+        length = file.length,
+        fileTypeName = file.fileTypeName.orEmpty(),
+        fingerprint = file.fingerprint,
+        lineCount = file.lineCount,
+        textLength = file.textLength,
+        utf8Size = file.utf8Size,
+        chunks = file.chunks,
+    )
+
     companion object {
-        /** Files beyond the limits are counted, and only this many are listed. */
-        const val MAX_LISTED_OVER_LIMIT = 1_000
         private const val PROJECT_STORE_FOLDER = ".idea"
     }
 }

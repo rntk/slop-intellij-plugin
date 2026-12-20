@@ -1542,7 +1542,7 @@ internal abstract class DocumentColumnsPanel(
     }
 
     /** A note holds its preview while the pointer is over it, including over its child controls. */
-    private fun installNoteHover(component: Component) {
+    protected fun installNoteHover(component: Component) {
         // Native viewers can be reused in the next note.
         component.removeMouseListener(noteHoverListener)
         component.addMouseListener(noteHoverListener)

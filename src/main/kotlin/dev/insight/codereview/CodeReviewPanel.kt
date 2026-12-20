@@ -6,6 +6,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -30,6 +31,7 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.ListSpeedSearch
 import com.intellij.ui.PopupHandler
+import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBList
@@ -47,6 +49,7 @@ import dev.insight.context.ContextPick
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.directoryScope
 import dev.insight.context.prepareContextPicker
+import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.readSynchronously
 import dev.insight.core.runCatchingReported
@@ -60,12 +63,12 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen
+import dev.insight.review.ui.ReviewSourceLoader
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.ReviewStartScreen
 import dev.insight.review.ui.ReviewStartText
 import dev.insight.review.ui.openFilesOnActivate
 import dev.insight.review.ui.putReviewSources
-import dev.insight.review.ui.selectedFilePaths
 import dev.insight.review.ui.selectedSourcesScope
 import dev.insight.review.ui.selectionAnchor
 import dev.insight.review.ui.showReviewFileLoading
@@ -73,10 +76,12 @@ import dev.insight.review.ui.sourcesOfEntries
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.util.Locale
@@ -169,7 +174,7 @@ class ReviewDirectoryAction : DumbAwareAction() {
         val project = e.project ?: return
         val target = target(e) ?: return
         // Choosing the folder or file here is the Start page's choice, so the review continues to the hub of its views.
-        withCodeReviewPanel(project) { if (it.setScope(target)) it.openReview(true) }
+        withCodeReviewPanel(project) { if (it.setScope(target, load = true)) it.openReview(true) }
     }
 
     private fun target(e: AnActionEvent): VirtualFile? {
@@ -276,22 +281,35 @@ internal class CodeReviewPanel(
     private val coroutines = uiCoroutineScope(project)
     private val reviewCache = ReviewDiskCache.forProject(project)
     private var pendingWall: VirtualFile? = null
+    private val pendingScopePipelines = linkedSetOf<ReviewPipeline>()
     private var disposed = false
     private var refreshJob: Job? = null
+    private var fullLoadRequested = false
+    private var activeRefreshJob: Job? = null
+    private var activeRefreshPending = false
 
     /** The applied folder; null until one is valid. */
     internal var scope: CodeScope? = null
         private set
 
-    /** The files of [scope]; null until the first load. */
+    /** The fast VFS listing of [scope] shown on the Start page before file contents are loaded. */
+    internal var listing: CodeScopeListing? = null
+        private set
+
+    /** The active review, which may differ from the scope being previewed. */
     internal var snapshot: CodeSnapshot? = null
         private set
 
-    /** The absolute path of the scope folder or entry file, read by the file listener on any thread. */
-    @Volatile private var scopeRoot: String? = null
+    /** Publish the scope and its file filters together to VFS listeners on any thread. */
+    private class Watch(
+        val scope: CodeScope,
+        val files: Set<String> = emptySet(),
+    ) {
+        val root = scope.absolutePath.trimEnd('/')
+    }
 
-    /** For an entry file, the absolute paths of the files in its snapshot; null for a folder. */
-    @Volatile private var watchedFiles: Set<String>? = null
+    @Volatile private var selectedWatch: Watch? = null
+    @Volatile private var activeWatch: Watch? = null
     private val tree = Tree(DefaultMutableTreeNode("Files"))
     private val skippedModel = DefaultListModel<String>()
     private val skippedList = JBList(skippedModel).apply { emptyText.text = "No skipped files" }
@@ -324,12 +342,18 @@ internal class CodeReviewPanel(
             status.text = message
             status.toolTipText = message
         }) { scope ->
-            setScope(scope)
+            // An explicit Load or Refresh reads the files; the other ways into a scope stop at the listing.
+            setScope(scope, load = true)
         }
     private val viewFile =
         JButton("View").apply {
             toolTipText = "Open the selected file in File view, with neighboring topics and summaries on hover"
             addActionListener { viewSelectedFile() }
+        }
+    private val useAsScope =
+        JButton(InsightBundle.message("action.inline.use.as.scope")).apply {
+            toolTipText = InsightBundle.message("action.inline.use.as.scope.description")
+            addActionListener { useSelectedFolderAsScope() }
         }
 
     /** The files in scope and the skipped files, above the status line and the selection's actions, below the scope on the Start page. */
@@ -344,7 +368,8 @@ internal class CodeReviewPanel(
                         JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
                             add(status, BorderLayout.CENTER)
                             add(
-                                JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+                                JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+                                    add(useAsScope)
                                     add(viewFile)
                                 },
                                 BorderLayout.EAST,
@@ -373,17 +398,66 @@ internal class CodeReviewPanel(
                     "A project folder, or an entry file with the project files it depends on. Leave the folder empty for the " +
                         "project root; Load reads the files below.",
                 files = "Files in scope",
-                filesHint = "Double-click a file to open it; files left out of the review are listed below the tree.",
+                filesHint =
+                    "Double-click a file to open it; select a folder and click Use as Scope (or right-click it) to narrow the review. " +
+                        "Files left out of the review are listed below the tree.",
             ),
             scopeControls,
             filesPanel,
             ReviewPipeline.code,
             openReportViewer = { review.openReportViewer() },
         ) { pipelines ->
-            review.schedule(pipelines)
+            startReview(pipelines)
             host.openDefault(true)
         }
-    private val refreshTimer = Timer(REFRESH_DELAY_MS) { refresh(stopRuns = false) }.apply { isRepeats = false }
+
+    /**
+     * Keep preview work out of the active review until the requested scope has loaded. Analyses to run load the scope now;
+     * without them the review waits on its listing until a view needs the files.
+     */
+    internal fun startReview(pipelines: Set<ReviewPipeline>) {
+        val current = scope ?: return
+        when {
+            snapshot?.let { sameScopeFiles(it.scope, current) } == true -> review.schedule(pipelines)
+            pipelines.isEmpty() -> deferLoad()
+            else -> {
+                pendingScopePipelines.addAll(pipelines)
+                if (!loadingFull()) refresh(stopRuns = true)
+            }
+        }
+    }
+
+    /** Whether the current scope is being read in full, rather than listed. */
+    private fun loadingFull(): Boolean = fullLoadRequested && refreshJob?.isActive == true
+
+    /**
+     * Moves the review to the current scope without reading it: the hub opens on the listing, and the first view that needs
+     * the files loads them. A review of another scope stops, as a load of this one would stop it.
+     */
+    private fun deferLoad() {
+        if (disposed || loadingFull()) return
+        pauseActiveRefresh()
+        if (snapshot != null && !review.state.refreshing) review.invalidate(stop = true)
+        review.sourceLoader =
+            ReviewSourceLoader(
+                label = ::deferredScopeLabel,
+                isLoading = ::loadingFull,
+                start = { if (!disposed && !loadingFull()) refresh(stopRuns = false) },
+            )
+    }
+
+    private fun deferredScopeLabel(): String {
+        val current = scope ?: return "Scope: none"
+        val listed = listing?.takeIf { sameScopeFiles(it.scope, current) }?.paths?.size
+        return "Scope: ${current.displayName}" + listed?.let { " · $it ${if (it == 1) "file" else "files"} listed" }.orEmpty()
+    }
+
+    private val refreshTimer =
+        Timer(REFRESH_DELAY_MS) {
+            if (fullLoadRequested) refresh(stopRuns = false) else scan()
+        }.apply { isRepeats = false }
+    private val activeRefreshTimer =
+        Timer(REFRESH_DELAY_MS) { refreshActiveReview() }.apply { isRepeats = false }
 
     /** The tool window's content: the review's chat. */
     private val pages = ReviewSidePages()
@@ -403,6 +477,7 @@ internal class CodeReviewPanel(
         TreeSpeedSearch.installOn(tree, true) { path ->
             when (val entry = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
                 is CodeFile -> entry.path
+                is ScopeFileEntry -> entry.path
                 is FolderEntry -> entry.path
                 else -> entry?.toString().orEmpty()
             }
@@ -473,10 +548,26 @@ internal class CodeReviewPanel(
                             icon = FileTypeManager.getInstance().getFileTypeByFileName(name).icon ?: AllIcons.FileTypes.Any_type
                             toolTipText = entry.path
                         }
-                        is FolderEntry -> {
+                        is ScopeFileEntry -> {
                             append(entry.name)
-                            icon = AllIcons.Nodes.Folder
+                            icon = FileTypeManager.getInstance().getFileTypeByFileName(entry.name).icon ?: AllIcons.FileTypes.Any_type
                             toolTipText = entry.path
+                        }
+                        is FolderEntry -> {
+                            fun fmt(n: Int) = String.format(Locale.US, "%,d", n)
+                            when {
+                                entry.listedFiles > 0 -> {
+                                    val label = if (entry.listedFiles == 1) "file" else "files"
+                                    append(entry.name)
+                                    append("  [${fmt(entry.listedFiles)} $label]", SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)
+                                    toolTipText = "${entry.path} — ${fmt(entry.listedFiles)} $label"
+                                }
+                                else -> {
+                                    append(entry.name)
+                                    toolTipText = entry.path
+                                }
+                            }
+                            icon = AllIcons.Nodes.Folder
                         }
                         else -> append(value?.toString().orEmpty())
                     }
@@ -487,14 +578,29 @@ internal class CodeReviewPanel(
             updateControls()
         }
         tree.openFilesOnActivate("openFile") {
-            selectedFile()?.let {
-                openFile(it.path, null)
+            selectedFilePath()?.let {
+                openFile(it, null)
                 true
             } ?: false
         }
         PopupHandler.installPopupMenu(
             tree,
             DefaultActionGroup(
+                object : DumbAwareAction(
+                    InsightBundle.message("action.inline.use.as.scope"),
+                    InsightBundle.message("action.inline.use.as.scope.description"),
+                    AllIcons.Nodes.Folder,
+                ) {
+                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                    override fun update(e: AnActionEvent) {
+                        e.presentation.isEnabledAndVisible = canUseSelectedFolderAsScope()
+                    }
+
+                    override fun actionPerformed(e: AnActionEvent) {
+                        useSelectedFolderAsScope()
+                    }
+                },
                 object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
@@ -611,14 +717,16 @@ internal class CodeReviewPanel(
                 VirtualFileManager.VFS_CHANGES,
                 object : BulkFileListener {
                     override fun after(events: List<VFileEvent>) {
-                        val root = scopeRoot ?: return
-                        if (events.any { affects(root, it) }) scheduleRefresh()
+                        val selected = selectedWatch
+                        val active = activeWatch
+                        if (selected != null && events.any { affects(selected, it) }) scheduleRefresh(selected)
+                        if (active != null && active !== selected && events.any { affects(active, it) }) scheduleRefresh(active)
                     }
                 },
             )
         }
         updateSkipped(null)
-        // Loading is bounded by the scope limits and runs in the background; summaries start only on request.
+        // Loading runs in the background; summaries start only on request.
         try {
             setScope(readSynchronously { codeScope(project, "") })
         } catch (e: IllegalArgumentException) {
@@ -628,12 +736,15 @@ internal class CodeReviewPanel(
     }
 
     /**
-     * Reviews the folder or entry file [file] with the current exclusions; an invalid one is reported in the status line and
-     * returns false.
+     * Sets the folder or entry file [file] with the current exclusions; an invalid one is reported in the status line and
+     * returns false. With [load] false, only lists the paths in scope without reading file contents.
      */
-    fun setScope(file: VirtualFile): Boolean {
+    fun setScope(
+        file: VirtualFile,
+        load: Boolean = false,
+    ): Boolean {
         try {
-            setScope(readSynchronously { codeScope(project, file) }.copy(excludes = scope?.excludes.orEmpty()))
+            setScope(readSynchronously { codeScope(project, file) }.copy(excludes = scope?.excludes.orEmpty()), load = load)
             return true
         } catch (e: IllegalArgumentException) {
             LOG.debug("Invalid code review scope", e)
@@ -643,18 +754,31 @@ internal class CodeReviewPanel(
         }
     }
 
-    /** Applies [scope] and loads it; applying the current scope again reloads it. Running work stops. */
-    fun setScope(scope: CodeScope) {
+    /**
+     * Applies [scope]. With [load] true (or when reloading the already loaded scope), reads file contents and updates the
+     * review; otherwise performs a fast VFS-only listing without reading file contents or running analysis.
+     */
+    fun setScope(
+        scope: CodeScope,
+        load: Boolean = false,
+    ) {
         if (disposed) return
         applyScope(scope)
-        refresh(stopRuns = true)
+        val alreadyLoaded = snapshot?.let { sameScopeFiles(it.scope, scope) } == true
+        if (load || alreadyLoaded) refresh(stopRuns = true) else scan()
     }
 
     private fun applyScope(scope: CodeScope) {
         pendingWall = null
+        if (this.scope?.let { sameScopeFiles(it, scope) } != true) {
+            pendingScopePipelines.clear()
+            review.dropViewAfterLoad()
+        }
         this.scope = scope
-        scopeRoot = scope.absolutePath.trimEnd('/')
-        watchedFiles = if (scope.entry) setOf(scope.absolutePath) else null
+        selectedWatch =
+            activeWatch?.takeIf { sameScopeFiles(it.scope, scope) }
+                ?: selectedWatch?.takeIf { sameScopeFiles(it.scope, scope) }
+                ?: Watch(scope)
         scopeControls.show(scope)
     }
 
@@ -666,11 +790,20 @@ internal class CodeReviewPanel(
         if (reviews(loaded)) return review
         refreshTimer.stop()
         refreshJob?.cancel()
+        refreshJob = null
+        fullLoadRequested = true
+        activeRefreshTimer.stop()
+        activeRefreshJob?.cancel()
         applyScope(loaded.scope)
         review.invalidate(stop = true)
         // The new files were not asked to run what the Start page scheduled for the previous scope.
         review.dropScheduledPipelines()
-        review.initializeSnapshot(loaded.reviewCacheContext) { apply(loaded) }
+        pendingScopePipelines.clear()
+        review.initializeSnapshot(loaded.reviewCacheContext) {
+            apply(loaded)
+            showFileLoading(false)
+            updateControls()
+        }
         return review
     }
 
@@ -684,18 +817,18 @@ internal class CodeReviewPanel(
     }
 
     private fun affects(
-        root: String,
+        watch: Watch,
         event: VFileEvent,
     ): Boolean {
         val path = event.path
         if (ProjectDataPaths.isInternal(path)) return false
-        watchedFiles?.let { watched -> return if (scope?.filePaths != null) path in watched else affectsDependencies(watched, event) }
+        val scope = watch.scope
+        if (scope.filePaths != null) return path in watch.files
+        if (scope.entry) return path == scope.absolutePath || affectsDependencies(watch.files, event)
+        val root = watch.root
         if (!isReviewablePath(root, path)) return false
-        scope?.let { scope ->
-            // Changes in excluded files and folders need no reload.
-            val relative = scopeRelativePath(scope.path, root, path)
-            if (path != root && scope.exclusions.excludes(relative, from = scope.path)) return false
-        }
+        val relative = scopeRelativePath(scope.path, root, path)
+        if (path != root && scope.exclusions.excludes(relative, from = scope.path)) return false
         val file = event.file ?: return true
         if (!file.isValid) return true
         // Excluded folders (build output) are not content; their changes need no reload.
@@ -710,7 +843,6 @@ internal class CodeReviewPanel(
         watched: Set<String>,
         event: VFileEvent,
     ): Boolean {
-        if (ProjectDataPaths.isInternal(event.path)) return false
         if (event.path in watched) return true
         if (event !is VFileCreateEvent && event !is VFileMoveEvent && event !is VFileCopyEvent) return false
         if ("/.idea/" in event.path) return false
@@ -718,56 +850,90 @@ internal class CodeReviewPanel(
         return file.isValid && ProjectFileIndex.getInstance(project).isInContent(file)
     }
 
-    private fun scheduleRefresh() {
-        if (SwingUtilities.isEventDispatchThread()) {
-            if (!disposed) refreshTimer.restart()
-        } else {
-            SwingUtilities.invokeLater { if (!disposed) refreshTimer.restart() }
+    private fun scheduleRefresh(watch: Watch) {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater { scheduleRefresh(watch) }
+            return
+        }
+        if (disposed) return
+        when {
+            selectedWatch?.let { sameScopeFiles(it.scope, watch.scope) } == true -> refreshTimer.restart()
+            activeWatch?.let { sameScopeFiles(it.scope, watch.scope) } == true -> activeRefreshTimer.restart()
         }
     }
 
-    /**
-     * Loads the scope in the background, reusing unchanged files of the current snapshot. [stopRuns] stops the review's replies
-     * and runs (a new scope or an explicit refresh); a reload after edits leaves runs going, and the review applies it afterwards.
-     */
-    private fun refresh(stopRuns: Boolean) {
+    /** A save in the active review leaves the Start page's independent listing and selection intact. */
+    private fun refreshActiveReview() {
+        val previous = snapshot ?: return
         if (disposed) return
+        // The review waits to load another scope; the snapshot it replaces need not follow edits.
+        if (review.sourceLoader != null) return
+        if (fullLoadRequested) {
+            activeRefreshPending = true
+            return
+        }
+        activeRefreshPending = false
+        activeRefreshJob?.cancel()
+        activeRefreshJob =
+            coroutines.launch {
+                runCatchingReported(LOG, "Could not reload ${previous.scope.displayName}") {
+                    val loaded = load(previous.scope, previous) { _, _, _ -> }
+                    coroutineContext.ensureActive()
+                    updateReview(loaded)
+                }
+            }
+    }
+
+    /** Holds refresh work for the active snapshot in case a replacement load fails and restores it. */
+    private fun pauseActiveRefresh() {
+        activeRefreshPending = activeRefreshPending || activeRefreshTimer.isRunning || activeRefreshJob?.isActive == true
+        activeRefreshTimer.stop()
+        activeRefreshJob?.cancel()
+    }
+
+    /**
+     * Lists the paths in [scope] on the background thread using only the VFS/index — no file contents are read,
+     * parsed, or chunked, and no running review is interrupted.
+     */
+    private fun scan() {
+        if (disposed) return
+        // Switching to a preview must preserve an edit already debouncing or reloading on the Start page.
+        if (fullLoadRequested) {
+            snapshot?.let { previous ->
+                if (activeRefreshPending || refreshTimer.isRunning || refreshJob?.isActive == true) activeRefreshTimer.restart()
+                if (review.state.refreshing) review.update(previous)
+            }
+        }
+        fullLoadRequested = false
+        pendingScopePipelines.clear()
         refreshTimer.stop()
         val scope = scope ?: return
         refreshJob?.cancel()
-        if (stopRuns) review.invalidate(stop = true)
-        status.text = "Loading ${scope.displayName}…"
+        status.text = "Listing ${scope.displayName}…"
         status.toolTipText = scope.absolutePath
-        val previous = snapshot
         showFileLoading(true)
         refreshJob =
             coroutines.launch(start = CoroutineStart.LAZY) {
                 try {
-                    runCatchingReported(LOG, "Could not load ${scope.displayName}") {
-                        val loaded =
-                            withBackgroundProgress(project, "Loading code review: ${scope.displayName}") {
-                                withPhaseProgress("Loading code review…", "files") { onProgress ->
-                                    load(scope, previous, onProgress)
+                    runCatchingReported(LOG, "Could not list ${scope.displayName}") {
+                        val listed =
+                            withBackgroundProgress(project, "Listing code scope: ${scope.displayName}") {
+                                withPhaseProgress("Listing code scope…", "files") { onProgress ->
+                                    listScope(scope, onProgress)
                                 }
                             }
-                        review.state.preloadCache(loaded.reviewCacheContext)
-                        apply(loaded)
-                        pendingWall?.let { target ->
-                            pendingWall = null
-                            val files =
-                                loaded.files.filter {
-                                    it.absolutePath == target.path ||
-                                        (target.isDirectory && it.absolutePath.startsWith(target.path.trimEnd('/') + "/"))
-                                }
-                            review.openCodeWall(files, target.name)
-                        }
+                        val treeRoot =
+                            withContext(Dispatchers.Default) {
+                                buildScopeListingTree(listed.paths, listed.baseFolder)
+                            }
+                        applyListing(listed, treeRoot)
                     }.onFailure {
-                        status.text = "Could not load ${scope.displayName}: ${describeFailure(it)}"
+                        status.text = "Could not list ${scope.displayName}: ${describeFailure(it)}"
                         status.toolTipText = status.text
                     }
                 } catch (e: CancellationException) {
                     coroutineContext.ensureActive()
-                    status.text = "Loading ${scope.displayName} cancelled. Click Load to retry."
+                    status.text = "Listing ${scope.displayName} cancelled. Click Load or Refresh to retry."
                     throw e
                 } finally {
                     if (refreshJob === coroutineContext[Job]) {
@@ -779,6 +945,116 @@ internal class CodeReviewPanel(
             }
         refreshJob?.start()
         updateControls()
+    }
+
+    private suspend fun listScope(
+        scope: CodeScope,
+        progress: (String, Int, Int) -> Unit,
+    ): CodeScopeListing =
+        scope.filePaths?.let { paths ->
+            val (excluded, kept) = paths.partition { scope.exclusions.excludes(it) }
+            // The files' absolute paths, so changes to them refresh the listing (see affects()).
+            val known = snapshot?.files.orEmpty().associate { it.path to it.absolutePath }
+            val absolute =
+                kept.mapNotNullTo(hashSetOf()) { path ->
+                    known[path] ?: readAction {
+                        (findSourceFile(project, path, null) ?: ProjectPaths.find(project, path))?.takeIf { it.isValid }?.path
+                    }
+                }
+            CodeScopeListing(scope = scope, paths = kept.sorted(), excludedCount = excluded.size, dependencyPaths = absolute)
+        } ?: CodeReviewLoader(project).list(scope, progress = progress)
+
+    /** Shows the fast VFS [listed] tree on the Start page without touching the active review (EDT). */
+    private fun applyListing(
+        listed: CodeScopeListing,
+        precomputedTree: DefaultMutableTreeNode,
+    ) {
+        listing = listed
+        selectedWatch = Watch(listed.scope, listed.dependencyPaths)
+        renderTree(precomputedTree)
+        updateSkipped(null)
+        status.text = codeListingStatusText(listed)
+        status.toolTipText = "${listed.scope.absolutePath}\n${status.text}" +
+            (if (listed.ignoredCount > 0) "\n${listed.ignoredCount} ignored files and folders were not read." else "") +
+            if (listed.scope.excludes.isNotEmpty()) "\nExcluded: ${CodeExclusions.format(listed.scope.excludes)}" else ""
+    }
+
+    /**
+     * Loads the scope in the background, reusing unchanged files of the current snapshot. [stopRuns] stops the review's replies
+     * and runs (a new scope or an explicit refresh); a reload after edits leaves runs going, and the review applies it afterwards.
+     */
+    private fun refresh(stopRuns: Boolean) {
+        if (disposed) return
+        fullLoadRequested = true
+        pauseActiveRefresh()
+        refreshTimer.stop()
+        val scope = scope ?: return
+        refreshJob?.cancel()
+        if (stopRuns) review.invalidate(stop = true)
+        status.text = "Loading ${scope.displayName}…"
+        status.toolTipText = scope.absolutePath
+        val previous = snapshot
+        showFileLoading(true)
+        var applied = false
+        var failure: Throwable? = null
+        val job =
+            coroutines.launch(start = CoroutineStart.LAZY) {
+                runCatchingReported(LOG, "Could not load ${scope.displayName}") {
+                    val loaded =
+                        withBackgroundProgress(project, "Loading code review: ${scope.displayName}") {
+                            withPhaseProgress("Loading code review…", "files") { onProgress ->
+                                load(scope, previous, onProgress)
+                            }
+                        }
+                    review.state.preloadCache(loaded.reviewCacheContext)
+                    val treeRoot =
+                        withContext(Dispatchers.Default) {
+                            buildCodeFileTree(loaded.files, loaded.baseFolder)
+                        }
+                    coroutineContext.ensureActive()
+                    apply(loaded, treeRoot)
+                    applied = true
+                    review.schedule(pendingScopePipelines)
+                    pendingScopePipelines.clear()
+                    pendingWall?.let { target ->
+                        pendingWall = null
+                        val files =
+                            loaded.files.filter {
+                                it.absolutePath == target.path ||
+                                    (target.isDirectory && it.absolutePath.startsWith(target.path.trimEnd('/') + "/"))
+                            }
+                        review.openCodeWall(files, target.name)
+                    }
+                    review.openViewAfterLoad()
+                }.onFailure { failure = it }
+            }
+        refreshJob = job
+        // The job can be cancelled before its coroutine body starts.
+        job.invokeOnCompletion { cause ->
+            coroutines.launch {
+                if (disposed || refreshJob !== job) return@launch
+                refreshJob = null
+                if (!applied) {
+                    fullLoadRequested = previous?.let { sameScopeFiles(it.scope, scope) } == true
+                    if (previous != null && review.state.refreshing) review.update(previous)
+                    if (activeRefreshPending && !fullLoadRequested) activeRefreshTimer.restart()
+                    pendingScopePipelines.clear()
+                    pendingWall = null
+                    review.dropViewAfterLoad()
+                }
+                val error = failure
+                when {
+                    error != null -> report("Could not load ${scope.displayName}: ${describeFailure(error)}")
+                    !applied && cause is CancellationException -> report("Loading ${scope.displayName} cancelled. Click Load or Refresh to retry.")
+                }
+                showFileLoading(false)
+                updateControls()
+                review.sourceLoadChanged()
+            }
+        }
+        job.start()
+        updateControls()
+        review.sourceLoadChanged()
     }
 
     /** Reads [scope]: a folder or an entry file and its dependencies, or a fixed list of files. */
@@ -795,19 +1071,30 @@ internal class CodeReviewPanel(
         } ?: CodeReviewLoader(project).load(scope, previous, progress = progress)
 
     /** Shows [loaded] on the Start page and moves the review to it (EDT). */
-    private fun apply(loaded: CodeSnapshot) {
-        snapshot = loaded
-        if (loaded.scope.entry || loaded.scope.filePaths != null) {
-            watchedFiles =
-                loaded.files.mapTo(hashSetOf()) { it.absolutePath }.apply { if (loaded.scope.entry) add(loaded.scope.absolutePath) }
-        }
-        val removed = review.update(loaded)
-        renderFiles(loaded)
+    private fun apply(
+        loaded: CodeSnapshot,
+        precomputedTree: DefaultMutableTreeNode? = null,
+    ) {
+        activeRefreshPending = false
+        listing = null
+        val removed = updateReview(loaded)
+        selectedWatch = activeWatch
+        if (precomputedTree != null) renderFiles(loaded, precomputedTree) else renderFiles(loaded)
         updateSkipped(loaded)
         status.text = codeStatusText(loaded) + if (removed > 0) " · $removed outdated notes removed" else ""
         status.toolTipText = "${loaded.scope.absolutePath}\n${status.text}" +
             (if (loaded.ignoredCount > 0) "\n${loaded.ignoredCount} ignored files and folders were not read." else "") +
             if (loaded.scope.excludes.isNotEmpty()) "\nExcluded: ${CodeExclusions.format(loaded.scope.excludes)}" else ""
+    }
+
+    private fun updateReview(loaded: CodeSnapshot): Int {
+        // A refresh can requeue the active run. It may resume only if we kept its scope.
+        if (snapshot?.let { !sameScopeFiles(it.scope, loaded.scope) } == true) review.dropScheduledPipelines()
+        snapshot = loaded
+        val paths =
+            if (loaded.scope.entry || loaded.scope.filePaths != null) loaded.files.mapTo(hashSetOf()) { it.absolutePath } else emptySet()
+        activeWatch = Watch(loaded.scope, paths)
+        return review.update(loaded)
     }
 
     private fun report(message: String) {
@@ -821,11 +1108,38 @@ internal class CodeReviewPanel(
 
     private fun updateControls() {
         viewFile.isEnabled = canViewSelectedFile()
+        useAsScope.isEnabled = canUseSelectedFolderAsScope()
     }
 
     /** File view shows one loaded file: a single file is selected and the review is not reloading. */
     private fun canViewSelectedFile(): Boolean =
-        snapshot != null && refreshJob?.isActive != true && tree.selectionCount == 1 && selectedFile() != null
+        snapshot != null &&
+            scope?.let { sameScopeFiles(snapshot!!.scope, it) } == true &&
+            refreshJob?.isActive != true &&
+            tree.selectionCount == 1 &&
+            selectedFile() != null
+
+    private fun canUseSelectedFolderAsScope(): Boolean =
+        (snapshot != null || listing != null) &&
+            refreshJob?.isActive != true &&
+            tree.selectionCount == 1 &&
+            selectedFolder() != null
+
+    internal fun setScopePath(path: String): Boolean {
+        try {
+            val next = readSynchronously { codeScope(project, path) }.copy(excludes = scope?.excludes.orEmpty())
+            setScope(next)
+            return true
+        } catch (e: IllegalArgumentException) {
+            LOG.debug("Invalid code review scope", e)
+            report(e.message ?: "Choose a project folder.")
+            return false
+        }
+    }
+
+    private fun useSelectedFolderAsScope() {
+        selectedFolder()?.takeIf { canUseSelectedFolderAsScope() }?.let { setScopePath(it.path) }
+    }
 
     /** Opens the selected file in the review's File view; a file that is not loaded yet is reported. */
     private fun viewSelectedFile() {
@@ -834,7 +1148,7 @@ internal class CodeReviewPanel(
     }
 
     fun openOnCodeWall(file: VirtualFile) {
-        if (setScope(file)) {
+        if (setScope(file, load = true)) {
             pendingWall = file
             review.openCanvas(true)
         }
@@ -844,8 +1158,10 @@ internal class CodeReviewPanel(
         host.openCanvas(focus)
     }
 
-    /** Opens the hub, with the review's views. */
+    /** Opens the hub, with the review's views; a scope that has only been listed loads when a view needs its files. */
     fun openReview(focus: Boolean = false) {
+        val current = scope
+        if (current != null && (snapshot == null || !sameScopeFiles(snapshot!!.scope, current))) deferLoad()
         host.openDefault(focus)
     }
 
@@ -954,8 +1270,35 @@ internal class CodeReviewPanel(
 
     private fun selectedFile(): CodeFile? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? CodeFile
 
-    /** Every file beneath the selected nodes. */
-    internal fun selectedPaths(): List<String> = tree.selectedFilePaths<CodeFile>()
+    private fun selectedFolder(): FolderEntry? = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? FolderEntry
+
+    private fun selectedFilePath(): String? =
+        when (val entry = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject) {
+            is CodeFile -> entry.path
+            is ScopeFileEntry -> entry.path
+            else -> null
+        }
+
+    /** Every loaded file beneath the selected nodes, skipping folders that have no loaded files. */
+    internal fun selectedPaths(): List<String> {
+        val result = LinkedHashSet<String>()
+
+        fun collect(node: DefaultMutableTreeNode) {
+            when (val entry = node.userObject) {
+                is CodeFile -> result += entry.path
+                is FolderEntry -> {
+                    if (entry.loadedFiles == 0) return
+                    for (i in 0 until node.childCount) {
+                        collect(node.getChildAt(i) as DefaultMutableTreeNode)
+                    }
+                }
+            }
+        }
+        tree.selectionPaths.orEmpty().forEach { path ->
+            collect(path.lastPathComponent as DefaultMutableTreeNode)
+        }
+        return result.toList()
+    }
 
     /** The selected files and folders, as a new tab's fixed scope. */
     private fun selectedEntries(): List<String> =
@@ -964,7 +1307,7 @@ internal class CodeReviewPanel(
             .mapNotNull { path ->
                 when (val entry = (path.lastPathComponent as DefaultMutableTreeNode).userObject) {
                     is CodeFile -> entry.path
-                    is FolderEntry -> entry.path
+                    is FolderEntry -> entry.path.takeIf { entry.loadedFiles > 0 }
                     else -> null
                 }
             }.distinct()
@@ -982,6 +1325,13 @@ internal class CodeReviewPanel(
                                 directory = false,
                             )
                         }
+                    is ScopeFileEntry ->
+                        entry.path.takeUnless { scope?.entry == true && it == scope?.path }?.let {
+                            CodeExclusions.exact(
+                                it,
+                                directory = false,
+                            )
+                        }
                     is FolderEntry -> CodeExclusions.exact(entry.path, directory = true)
                     else -> null
                 }
@@ -989,66 +1339,94 @@ internal class CodeReviewPanel(
 
     /** The folder and extension of the single selected file, for excluding every file of that type in its folder. */
     private fun selectedFileType(): Pair<String, String>? {
-        val file = selectedFile()?.takeIf { tree.selectionCount == 1 } ?: return null
-        val name = file.path.substringAfterLast('/')
+        val path = selectedFilePath()?.takeIf { tree.selectionCount == 1 } ?: return null
+        val name = path.substringAfterLast('/')
         val extension = name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && name.indexOf('.') > 0 } ?: return null
-        return file.path.substringBeforeLast('/', "") to extension
+        return path.substringBeforeLast('/', "") to extension
     }
 
     /** Applies the current scope with [patterns] added to its exclusions. */
     internal fun exclude(patterns: List<String>) {
         val scope = scope ?: return
         val excludes = (scope.excludes + patterns).distinct()
-        if (excludes != scope.excludes) setScope(scope.copy(excludes = excludes))
+        if (excludes == scope.excludes) return
+        // A loaded review reloads without the excluded files; an unloaded scope stays a listing.
+        val loaded = snapshot?.let { sameScopeFiles(it.scope, scope) } == true
+        setScope(scope.copy(excludes = excludes), load = loaded)
     }
 
-    /** The project-relative paths of the files listed in the tree. */
+    /** The project-relative paths of the files listed in the tree (loaded or listed). */
     internal fun listedFiles(): List<String> =
         (tree.model.root as DefaultMutableTreeNode)
             .depthFirstEnumeration()
             .toList()
-            .mapNotNull { ((it as DefaultMutableTreeNode).userObject as? CodeFile)?.path }
-            .sorted()
+            .mapNotNull {
+                when (val entry = (it as DefaultMutableTreeNode).userObject) {
+                    is CodeFile -> entry.path
+                    is ScopeFileEntry -> entry.path
+                    else -> null
+                }
+            }.sorted()
 
     /** Folders, then files, by path. Folders start folded; a reload keeps folders as the user left them. */
     private fun renderFiles(snapshot: CodeSnapshot) {
+        renderFiles(snapshot, buildCodeFileTree(snapshot.files, snapshot.baseFolder))
+    }
+
+    private fun renderFiles(
+        @Suppress("UNUSED_PARAMETER") snapshot: CodeSnapshot,
+        root: DefaultMutableTreeNode,
+    ) {
+        renderTree(root)
+    }
+
+    private fun renderTree(root: DefaultMutableTreeNode) {
         val oldRoot = tree.model.root as DefaultMutableTreeNode
         val expanded =
-            oldRoot
-                .depthFirstEnumeration()
-                .toList()
-                .mapNotNull { node ->
-                    ((node as DefaultMutableTreeNode).userObject as? FolderEntry)
-                        ?.takeIf { tree.isExpanded(TreePath(node.path)) }
-                        ?.path
-                }.toSet()
+            tree
+                .getExpandedDescendants(TreePath(oldRoot))
+                ?.toList()
+                .orEmpty()
+                .mapNotNull { ((it.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? FolderEntry)?.path }
+                .toSet()
         val selection =
             tree.selectionPaths
                 .orEmpty()
                 .mapNotNull { path ->
                     when (val entry = (path.lastPathComponent as DefaultMutableTreeNode).userObject) {
                         is CodeFile -> entry.path
+                        is ScopeFileEntry -> entry.path
                         is FolderEntry -> "${entry.path}/"
                         else -> null
                     }
                 }.toSet()
-        val root = buildCodeFileTree(snapshot.files, snapshot.baseFolder)
         tree.model = DefaultTreeModel(root)
-        val selected = mutableListOf<TreePath>()
-        // Parents come first, so a folder opens only inside an open parent (expanding a path would open its parents too).
-        for (node in root.preorderEnumeration().toList()) {
-            node as DefaultMutableTreeNode
-            when (val entry = node.userObject) {
-                is FolderEntry -> {
-                    val parent = node.parent as DefaultMutableTreeNode
-                    val open = entry.path in expanded
-                    if (open && (parent === root || tree.isExpanded(TreePath(parent.path)))) tree.expandPath(TreePath(node.path))
-                    if ("${entry.path}/" in selection) selected += TreePath(node.path)
+        if (expanded.isNotEmpty() || selection.isNotEmpty()) {
+            val selected = mutableListOf<TreePath>()
+
+            fun restore(
+                parent: DefaultMutableTreeNode,
+                parentPath: TreePath,
+            ) {
+                for (i in 0 until parent.childCount) {
+                    val child = parent.getChildAt(i) as DefaultMutableTreeNode
+                    val childPath = parentPath.pathByAddingChild(child)
+                    when (val entry = child.userObject) {
+                        is FolderEntry -> {
+                            if ("${entry.path}/" in selection) selected += childPath
+                            if (entry.path in expanded) {
+                                tree.expandPath(childPath)
+                                restore(child, childPath)
+                            }
+                        }
+                        is CodeFile -> if (entry.path in selection) selected += childPath
+                        is ScopeFileEntry -> if (entry.path in selection) selected += childPath
+                    }
                 }
-                is CodeFile -> if (entry.path in selection) selected += TreePath(node.path)
             }
+            restore(root, TreePath(root))
+            tree.selectionPaths = selected.toTypedArray()
         }
-        tree.selectionPaths = selected.toTypedArray()
     }
 
     private fun updateSkipped(snapshot: CodeSnapshot?) {
@@ -1081,6 +1459,7 @@ internal class CodeReviewPanel(
     override fun dispose() {
         disposed = true
         refreshTimer.stop()
+        activeRefreshTimer.stop()
         coroutines.cancel()
     }
 
@@ -1090,14 +1469,19 @@ internal class CodeReviewPanel(
     }
 }
 
-/** Skipped files, counting every file over the limits rather than only the listed ones. */
-internal fun skippedCount(snapshot: CodeSnapshot?): Int {
-    if (snapshot == null) return 0
-    val listedOverLimit = snapshot.skipped.count { it.reason == SkipReason.LIMIT }
-    return snapshot.skipped.size - listedOverLimit + snapshot.overLimit
+/** Files left out of the review. */
+internal fun skippedCount(snapshot: CodeSnapshot?): Int = snapshot?.skipped?.size ?: 0
+
+/** "N files in scope", and how many are excluded. */
+internal fun codeListingStatusText(listing: CodeScopeListing): String {
+    fun count(value: Number) = String.format(Locale.US, "%,d", value)
+    val files = listing.paths.size
+    var text = "${count(files)} ${if (files == 1) "file" else "files"} in scope"
+    if (listing.scope.excludes.isNotEmpty()) text += " · ${count(listing.excludedCount)} excluded"
+    return text
 }
 
-/** "N files · M skipped · K large files split into P parts", and a hint when the scope was cut at its limits. */
+/** "N files · M skipped · K large files split into P parts", and how many are excluded. */
 internal fun codeStatusText(snapshot: CodeSnapshot): String {
     fun count(value: Number) = String.format(Locale.US, "%,d", value)
     val files = snapshot.files.size
@@ -1109,10 +1493,6 @@ internal fun codeStatusText(snapshot: CodeSnapshot): String {
             "split into ${count(snapshot.partCount)} parts"
     }
     if (snapshot.scope.excludes.isNotEmpty()) text += " · ${count(snapshot.excludedCount)} excluded"
-    if (snapshot.truncated) {
-        text += " · Stopped at the scope limit: ${count(snapshot.overLimit)} files not loaded. " +
-            if (snapshot.scope.entry) "Choose an entry file with fewer dependencies." else "Choose a subdirectory."
-    }
     return text
 }
 

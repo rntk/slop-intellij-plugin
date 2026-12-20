@@ -3,6 +3,9 @@ package dev.insight.codereview
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.LineChartMetric
+import dev.insight.review.RadarSymbolKind
+import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewSummaries
@@ -12,6 +15,8 @@ import dev.insight.review.summarizeTopics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -58,6 +63,69 @@ class CodeReviewStateTest {
         state.update(codeSnapshot(a))
         assertEquals(2, state.revision)
         assertRejected("The files changed") { state.check(1) }
+    }
+
+    @Test fun `an equal reload replaces an invalidated reader in the rendered trees`() {
+        val deferred =
+            CodeFile.deferred(
+                a.path, a.absolutePath, a.fingerprint, a.chunks, a.stamp, a.length, a.fileTypeName,
+                a.lineCount, a.textLength, a.utf8Size, store = null,
+            ) { null }
+        val state = state(deferred)
+        state.update(codeSnapshot(a))
+        assertSame(deferred, state.chartFiles.single())
+        assertThrows(IllegalStateException::class.java) { deferred.text }
+
+        state.update(codeSnapshot(a))
+        assertSame(a, state.chartFiles.single())
+        assertSame(a, state.summaries.tree.files.single())
+    }
+
+    @Test fun `an equal replacement keeps an in-flight count on the rendered file`() {
+        val state = state(a)
+        val counting = state.chartFiles
+        val reloaded = codeFile(a.path, a.text)
+        assertEquals(a, reloaded)
+        state.update(codeSnapshot(reloaded))
+
+        assertEquals(1, state.revision)
+        assertSame(reloaded, state.snapshot.files.single())
+        assertSame(counting, state.chartFiles)
+        val counts = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 2))
+        val rendered = state.summaries.tree.files
+        assertTrue(LineChartMetric.lenses(rendered).isEmpty())
+        counting.single().setSymbolCounts(counts)
+        val lens = LineChartMetric.lenses(rendered).single()
+        assertEquals(RadarSymbolKind.FUNCTION, lens.symbol)
+        assertEquals(2L, lens.value(rendered.single()))
+    }
+
+    @Test fun `a file type change replaces the counted and rendered file and keeps its summary`() {
+        val state = state(a)
+        state.fill()
+        a.setSymbolCounts(RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 2)))
+        val retyped =
+            CodeFile(
+                path = a.path,
+                absolutePath = a.absolutePath,
+                text = a.text,
+                fingerprint = a.fingerprint,
+                chunks = a.chunks,
+                stamp = a.stamp,
+                length = a.length,
+                symbolCounts = null,
+                store = null,
+                fileTypeName = "PLAIN_TEXT",
+            )
+        assertEquals(a, retyped)
+        state.update(codeSnapshot(retyped))
+
+        assertEquals(2, state.revision)
+        assertEquals("file ${a.path}", state.text(a.path))
+        assertSame(retyped, state.chartFiles.single())
+        val rendered = state.summaries.tree.files.single()
+        assertSame(retyped, rendered)
+        assertNull(rendered.symbolCounts)
     }
 
     @Test fun `notes are validated against the scope and kept below the limit`() {

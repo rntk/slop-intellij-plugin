@@ -12,7 +12,12 @@ class CodeReviewPanelLogicTest {
     private fun outline(node: DefaultMutableTreeNode): List<String> =
         node.children().toList().flatMap { child ->
             child as DefaultMutableTreeNode
-            val line = child.userObject.let { if (it is FolderEntry) "${it.name}[${it.path}]" else (it as CodeFile).path }
+            val line =
+                when (val entry = child.userObject) {
+                    is FolderEntry -> "${entry.name}[${entry.path}]"
+                    is ScopeFileEntry -> "${entry.path}[listed]"
+                    else -> (entry as CodeFile).path
+                }
             listOf(line) + outline(child).map { "  $it" }
         }
 
@@ -34,6 +39,31 @@ class CodeReviewPanelLogicTest {
     @Test
     fun `an empty scope has an empty tree`() {
         assertEquals(0, buildCodeFileTree(emptyList(), "").childCount)
+    }
+
+    @Test
+    fun `scope listing tree lists all paths with folder counts and sorting`() {
+        val root =
+            buildScopeListingTree(
+                paths = listOf("src/b.kt", "src/a/one.kt", "src/a.kt", "tools/run.sh", "README.md"),
+                base = "src",
+            )
+        assertEquals(
+            listOf(
+                "a[src/a]",
+                "  src/a/one.kt[listed]",
+                "tools[tools]",
+                "  tools/run.sh[listed]",
+                "README.md[listed]",
+                "src/a.kt[listed]",
+                "src/b.kt[listed]",
+            ),
+            outline(root),
+        )
+        val a = (root.getChildAt(0) as DefaultMutableTreeNode).userObject as FolderEntry
+        assertEquals(FolderEntry("a", "src/a", loadedFiles = 0, listedFiles = 1), a)
+        val tools = (root.getChildAt(1) as DefaultMutableTreeNode).userObject as FolderEntry
+        assertEquals(FolderEntry("tools", "tools", loadedFiles = 0, listedFiles = 1), tools)
     }
 
     @Test

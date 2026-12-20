@@ -183,7 +183,7 @@ internal class AtomsController<S : ReviewSource>(
             cache = state.atomCache,
             current = { !isDisposed() && (!mode.stopOnRevisionChange || state.revision == revision) },
             extract = mode::extract,
-            completion = { tracedFileCompletion(mode.traceFiles(files), resolveCompletion(completionOverride)) },
+            completion = { tracedFileCompletion({ mode.traceFiles(files) }, resolveCompletion(completionOverride)) },
             decisions = { if (completionOverride == null) configuredDecisions() else null },
             fresh = fresh,
             confirm = { requests -> mode.confirmLargeRun(requests, scopeLabel, InsightBundle.message("atoms.runner.summary.kind")) },
@@ -235,7 +235,7 @@ internal class AtomsController<S : ReviewSource>(
                             if (!mode.confirmLargeRun(missing, scopeLabel, InsightBundle.message("atoms.topics.kind"))) {
                                 return@withFractionProgress
                             }
-                            val complete = tracedFileCompletion(mode.traceFiles(files), resolveCompletion(completionOverride))
+                            val complete = tracedFileCompletion({ mode.traceFiles(files) }, resolveCompletion(completionOverride))
                             val saved = topicLabels
                             val error =
                                 withContext(Dispatchers.Default) {

@@ -1,6 +1,10 @@
 package dev.insight.codereview
 
+import com.intellij.openapi.application.readAction
+import com.intellij.openapi.diagnostic.ControlFlowException
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileTypes.FileType
+import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.LanguageFileType
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
@@ -21,6 +25,9 @@ import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.SourceOutline
 import dev.insight.review.SourceStructure
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Parse the exact captured text in a background read action, including unsaved edits, without resolving references. */
 internal fun codeSymbolCounts(
@@ -29,6 +36,50 @@ internal fun codeSymbolCounts(
     type: FileType,
     text: String,
 ): RadarSymbols? = codeStructure(project, name, type, text, outline = false)?.symbols
+
+/** Files longer than this are not parsed for chart symbol counts; their PSI alone can take hundreds of megabytes. */
+internal const val MAX_SYMBOL_COUNT_CHARS = 500_000
+
+/**
+ * Fills [CodeFile.symbolCounts] for the [files] not counted yet, one short read action per file so only one PSI tree is
+ * alive at a time and writes are not blocked. Charts call this on demand; loading a scope never parses.
+ */
+internal suspend fun countCodeSymbols(
+    project: Project,
+    files: List<CodeFile>,
+) {
+    val types = FileTypeManager.getInstance()
+    for (file in files) {
+        currentCoroutineContext().ensureActive()
+        if (file.symbolsCounted) continue
+        if (file.textLength > MAX_SYMBOL_COUNT_CHARS) {
+            file.setSymbolCounts(null)
+            continue
+        }
+        val name = file.path.substringAfterLast('/')
+        // The type detected at load time honors content detection and the user's "Override File Type".
+        val type = file.fileTypeName?.let(types::findFileTypeByName) ?: types.getFileTypeByFileName(name)
+        if ((type as? LanguageFileType)?.language?.let { language ->
+                CallGraphLanguageSupport.EP_NAME.extensionList.any { it.supportsLanguage(language) }
+            } != true
+        ) {
+            file.setSymbolCounts(null)
+            continue
+        }
+        val text = file.text
+        val counts =
+            try {
+                readAction { codeSymbolCounts(project, name, type, text) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
+                logger<CodeFile>().warn("Could not count symbols in ${file.path}", e)
+                null
+            }
+        file.setSymbolCounts(counts)
+    }
+}
 
 /**
  * Counts every [RadarSymbolKind] in one PSI walk and, with [outline], nests the declarations a reader explores: types,

@@ -64,7 +64,7 @@ internal class HeatScopeModel {
     ): HeatScopeRequest? {
         this.scopeLabel = scopeLabel
         this.scopeNotice = scopeNotice
-        val key = ScopeKey(files.map { Triple(it.path, it.absolutePath, it.text) }, targetLines, targetName)
+        val key = ScopeKey(files.map { Triple(it.path, it.absolutePath, it.fingerprint) }, targetLines, targetName)
         if (key == lastKey) return null
         lastKey = key
         this.files = emptyList()

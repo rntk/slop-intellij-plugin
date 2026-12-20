@@ -439,9 +439,18 @@ internal class FileTrace(
 internal suspend fun tracedFileCompletion(
     files: List<TraceFile>,
     complete: CompletionFn,
+): CompletionFn = tracedFileCompletion({ files }, complete)
+
+/**
+ * Like the list overload, but [files] is called only while a trace is recording, so an untraced run never reads the
+ * source of every file in scope.
+ */
+internal suspend fun tracedFileCompletion(
+    files: () -> List<TraceFile>,
+    complete: CompletionFn,
 ): CompletionFn {
     val trace = currentCoroutineContext()[FileTraceContext]?.trace ?: return complete
-    trace.register(files)
+    trace.register(files())
     return { request -> trace.complete(request, complete) }
 }
 

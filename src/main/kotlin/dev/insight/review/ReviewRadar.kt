@@ -162,10 +162,8 @@ fun radarLines(file: ReviewSource): RadarLines =
             }
             RadarLines(added = added, removed = removed)
         }
-        else -> RadarLines(source = file.text?.let(::countTextLines) ?: 0, symbols = file.symbolCounts ?: RadarSymbols())
+        else -> RadarLines(source = file.lineCount, symbols = file.symbolCounts ?: RadarSymbols())
     }
-
-private fun countTextLines(text: String): Int = if (text.isEmpty()) 0 else text.count { it == '\n' } + if (text.endsWith('\n')) 0 else 1
 
 /** Parsed source categories; diffs retain added/removed line polygons. */
 fun radarSeries(

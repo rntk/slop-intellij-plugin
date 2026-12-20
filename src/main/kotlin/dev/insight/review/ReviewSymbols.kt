@@ -45,12 +45,19 @@ data class ReviewSymbolEvidence(
     val calls: Set<String> = emptySet(),
 )
 
-/** A file whose declarations can be looked up: [text] is the reviewed current source, or null when there is none (deleted or binary). */
-internal data class SymbolFile(
+/**
+ * A file whose declarations can be looked up: [text] is the reviewed current source, or null when there is none (deleted or
+ * binary). [read] runs only for the files a lookup touches, so building the index never reads every file in scope.
+ */
+internal class SymbolFile(
     val path: String,
     val absolutePath: String,
-    val text: String?,
-)
+    private val read: () -> String?,
+) {
+    constructor(path: String, absolutePath: String, text: String?) : this(path, absolutePath, { text })
+
+    val text: String? get() = read()
+}
 
 /** Uses the same declarations and resolved relations as the application graph, without building the whole project.
  * All methods run in a background read action. Each source file must still match its reviewed [SymbolFile.text];

@@ -156,6 +156,10 @@ internal class AtomsPanel(
             installFileMenu = { component, file -> installEntryMenu(component, EntryTarget.OfFile(file), null) },
             summaryPane = ::summaryPane,
             onSummaryRendered = ::relayoutNote,
+            onSourceRendered = { body ->
+                installNoteHover(body)
+                relayoutNote()
+            },
         ) { atomCardMaxHeight(height, cardMargin, JBUI.scale(MIN_CARD_HEIGHT)) }
 
     private fun summaryPane(
@@ -255,10 +259,11 @@ internal class AtomsPanel(
             revealOnFirstFrame = revealed
             transitionTimer.start()
         }
-        if (outline.files.isNotEmpty()) {
+        val patchFiles = outline.files.take(sectionCount).filterIsInstance<PatchSource>()
+        if (patchFiles.isNotEmpty()) {
             prewarmTask =
                 AppExecutorUtil.getAppExecutorService().submit {
-                    indexes.prewarm(outline.files) { disposed.get() || Thread.currentThread().isInterrupted }
+                    indexes.prewarmPatches(patchFiles) { disposed.get() || Thread.currentThread().isInterrupted }
                 }
         }
     }
@@ -1168,7 +1173,15 @@ internal class AtomsPanel(
         item: RailItem,
         width: Int,
     ): JComponent {
-        val files = itemFiles(item)
+        val span = item.anchor as? AtomTopicSpan
+        val files =
+            if (span != null) {
+                val byPath = outline.files.associateBy { it.path }
+                span.entriesByPath.keys.mapNotNull { byPath[it] }
+            } else {
+                itemFiles(item)
+            }
+        val unitsByPath = span?.entriesByPath?.mapValues { (_, entries) -> entries.map { it.unit } }.orEmpty()
         return sources.files(
             item.title,
             listOfNotNull(item.tooltip, item.countText, countLabel(files.size)).joinToString(" · "),
@@ -1184,6 +1197,7 @@ internal class AtomsPanel(
                 } else {
                     chatButton({ topicChatFocus(item) }, InsightBundle.message("atoms.chat.about.topic", card.grouping.noun))
                 },
+            unitsByPath = unitsByPath,
             onTabChanged = { tab ->
                 view.previewTab = tab
                 relayoutNote()
@@ -1259,7 +1273,7 @@ internal class AtomsPanel(
                                     ref.unit,
                                     rows,
                                     actions.contextHost,
-                                    (file as? PatchSource)?.let { indexes.patchIndex(it.patch) },
+                                    (file as? PatchSource)?.let { indexes.patchIndex(it) },
                                 )
                             }
                         }

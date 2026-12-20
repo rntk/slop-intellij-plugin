@@ -90,6 +90,8 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
                     .getDeclaredField("host")
                     .apply { isAccessible = true }
                     .get(panel) as ReviewHost<*>
+            // Code Review opens the hub on the listing; a view loads the files.
+            review.sourceLoader?.start()
             PlatformTestUtil.waitWithEventsDispatching("The review should load", { !review.state.refreshing }, 10)
             host.openCanvas(true)
             assertTrue(manager.isFileOpen(original))

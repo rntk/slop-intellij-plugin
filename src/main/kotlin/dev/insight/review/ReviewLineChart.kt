@@ -23,11 +23,7 @@ internal class LineChartMetric private constructor(
         when {
             symbol != null -> (file.symbolCounts?.get(symbol) ?: 0).toLong()
             this == LINES -> radarLines(file).source.toLong()
-            this == SIZE ->
-                file.text
-                    ?.toByteArray(Charsets.UTF_8)
-                    ?.size
-                    ?.toLong() ?: 0L
+            this == SIZE -> file.utf8Size.toLong()
             this == ITEMS -> 1L
             this == ADDED -> radarLines(file).added.toLong()
             this == REMOVED -> radarLines(file).removed.toLong()

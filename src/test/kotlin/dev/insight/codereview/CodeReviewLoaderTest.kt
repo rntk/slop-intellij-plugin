@@ -17,15 +17,50 @@ import kotlinx.coroutines.launch
 
 @Suppress("ktlint:standard:function-naming")
 class CodeReviewLoaderTest : BasePlatformTestCase() {
-    fun testSnapshotCapturesAndReusesSymbolCounts() {
+    fun testLoadDoesNotParseAndSymbolCountsAreCountedOnDemandAndReused() {
         myFixture.addFileToProject("scope/a.kt", "const val LIMIT = 1\nfun work() = LIMIT\n")
         myFixture.addFileToProject("scope/notes.txt", "some notes")
         val first = load(scope("scope"))
         val file = first.byPath.getValue("scope/a.kt")
+        // Loading reads text only; summaries and topics never need PSI.
+        assertFalse(file.symbolsCounted)
+        assertNull(file.symbolCounts)
+        runLoader { countCodeSymbols(project, first.files) }
         assertEquals(1, file.symbolCounts!![dev.insight.review.RadarSymbolKind.FUNCTION])
         assertEquals(1, file.symbolCounts!![dev.insight.review.RadarSymbolKind.CONSTANT])
-        assertNull(first.byPath.getValue("scope/notes.txt").symbolCounts)
-        assertSame(file, load(scope("scope"), first).byPath.getValue(file.path))
+        val notes = first.byPath.getValue("scope/notes.txt")
+        assertTrue(notes.symbolsCounted)
+        assertNull(notes.symbolCounts)
+        val reloaded = load(scope("scope"), first).byPath.getValue(file.path)
+        assertTrue(reloaded.symbolsCounted)
+        assertEquals(file.symbolCounts, reloaded.symbolCounts)
+    }
+
+    fun `test fast path reuse invalidates cached file type and symbol counts when file type changes`() {
+        val virtual = myFixture.addFileToProject("retyped/a.kt", "fun work() = 1\n").virtualFile
+        val scope = scope("retyped")
+        val initial = load(scope)
+        val loaded = initial.byPath.getValue("retyped/a.kt")
+        val stale =
+            CodeFile(
+                path = loaded.path,
+                absolutePath = loaded.absolutePath,
+                text = loaded.text,
+                fingerprint = loaded.fingerprint,
+                chunks = loaded.chunks,
+                stamp = loaded.stamp,
+                length = loaded.length,
+                symbolCounts = null,
+                store = null,
+                fileTypeName = "DifferentType",
+            ).apply {
+                setSymbolCounts(dev.insight.review.RadarSymbols())
+            }
+        assertEquals(virtual.path, stale.absolutePath)
+        val reloaded = load(scope, initial.copy(files = listOf(stale))).byPath.getValue("retyped/a.kt")
+        assertNotSame(stale, reloaded)
+        assertEquals(loaded.fileTypeName, reloaded.fileTypeName)
+        assertFalse(reloaded.symbolsCounted)
     }
 
     fun `test generated review cache is pruned while authored prompt sibling remains`() {
@@ -59,7 +94,6 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
             ),
             snapshot.skipped.toSet(),
         )
-        assertFalse(snapshot.truncated)
 
         val small = snapshot.byPath.getValue("scope/a.kt")
         assertEquals("fun a() = 1\n", small.text)
@@ -133,19 +167,24 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         assertSame(discarded.files.single(), load(scope, discarded).files.single())
     }
 
-    fun `test limits truncate in path order`() {
-        for (name in listOf("c", "a", "b", "d")) myFixture.addFileToProject("limited/$name.kt", "fun $name() = 1\n")
-        val scope = scope("limited")
-        val byCount = load(scope, limits = CodeLimits(maxFiles = 2))
-        assertEquals(listOf("limited/a.kt", "limited/b.kt"), byCount.files.map { it.path })
-        assertTrue(byCount.truncated)
-        assertEquals(2, byCount.overLimit)
-        assertEquals(listOf("limited/c.kt", "limited/d.kt"), byCount.skipped.filter { it.reason == SkipReason.LIMIT }.map { it.path })
+    fun `test scopes have no file-count or size cap and recover cached snapshot text`() {
+        for (name in listOf("c", "a", "b", "d")) myFixture.addFileToProject("unlimited/$name.kt", "fun $name() = 1\n")
+        val snapshot = load(scope("unlimited"))
+        assertEquals(listOf("unlimited/a.kt", "unlimited/b.kt", "unlimited/c.kt", "unlimited/d.kt"), snapshot.files.map { it.path })
+        val file = snapshot.files.first()
+        // Loaded text lives in the project's spill store, not on the heap.
+        assertTrue(snapshot.files.all { it.spilled })
+        file.dropText()
+        assertEquals("fun a() = 1\n", file.text)
+        assertEquals("fun a() = 1", file.lines(1..1))
+        assertEquals("fun a() = 1\n".length.toLong(), snapshot.totalChars / 4)
+    }
 
-        val byChars = load(scope, limits = CodeLimits(maxTotalChars = "fun a() = 1\n".length * 3L))
-        assertEquals(3, byChars.files.size)
-        assertTrue(byChars.truncated)
-        assertEquals(1, byChars.overLimit)
+    fun `test list returns all folder paths`() {
+        for (name in listOf("c", "a", "b", "d")) myFixture.addFileToProject("listAll/$name.kt", "fun $name() = 1\n")
+        val listed = runLoader { CodeReviewLoader(project).list(scope("listAll")) }
+        assertEquals(listOf("listAll/a.kt", "listAll/b.kt", "listAll/c.kt", "listAll/d.kt"), listed.paths)
+        assertEquals("4 files in scope", codeListingStatusText(listed))
     }
 
     fun `test excluded folders are skipped and cannot be a scope`() {
@@ -187,16 +226,7 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
             listOf("app/Main.java", "app/util/Base.java", "app/util/Helper.java", "app/util/Model.java"),
             snapshot.files.map { it.path },
         )
-        assertEquals("app", snapshot.baseFolder)
-        assertFalse(snapshot.truncated)
-
-        val limited = load(scope, limits = CodeLimits(maxFiles = 2))
-        // The nearest files are kept: the entry and what it uses directly.
-        assertEquals(listOf("app/Main.java", "app/util/Helper.java"), limited.files.map { it.path })
-        assertTrue(limited.truncated)
-        // Model is found from Helper but not followed, so Base is never reached.
-        assertEquals(1, limited.overLimit)
-    }
+        assertEquals("app", snapshot.baseFolder)    }
 
     fun `test an entry file does not follow excluded files`() {
         myFixture.addFileToProject("walk/Entry.java", "package walk;\npublic class Entry { walk.gen.Out o; }\n")
@@ -266,6 +296,55 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         assertThrows(IllegalArgumentException::class.java) { scope("valid/../valid") }
     }
 
+    fun `test a later load reuses indexed facts without reading unchanged files`() {
+        val original = "fun a() = 1 // αβγ\n"
+        myFixture.addFileToProject("indexed/a.kt", original)
+        myFixture.addFileToProject("indexed/big.kt", bigText())
+        myFixture.addFileToProject("indexed/min.txt", "var a=1;".repeat(1_000))
+        val changing = myFixture.addFileToProject("indexed/b.kt", "fun b() = 2\n").virtualFile
+        val index = CodeFileIndex(java.nio.file.Files.createTempDirectory("code-index").resolve("code-files.idx"))
+        val scope = scope("indexed")
+        val first = runLoader { indexedLoader(index).load(scope, null) }
+        assertTrue(first.files.none { it.deferred })
+        assertEquals(listOf("indexed/min.txt"), first.skipped.filter { it.reason == SkipReason.MINIFIED }.map { it.path })
+
+        WriteAction.runAndWait<Throwable> { VfsUtil.saveText(changing, "fun b() = 22\n") }
+        // A new index instance stands for the next IDE session: it reads what the first load saved.
+        val second = runLoader { indexedLoader(CodeFileIndex(index.file)).load(scope, null) }
+        val a = second.byPath.getValue("indexed/a.kt")
+        val big = second.byPath.getValue("indexed/big.kt")
+        val b = second.byPath.getValue("indexed/b.kt")
+        assertTrue(a.deferred)
+        assertTrue(big.deferred)
+        assertFalse("changed files are read", b.deferred)
+        assertEquals(first.byPath.getValue("indexed/big.kt").chunks, big.chunks)
+        assertEquals(first.byPath.getValue("indexed/big.kt").fingerprint, big.fingerprint)
+        assertEquals(original, a.text)
+        assertEquals(bigText().lines().size - 1, big.lineCount)
+        assertEquals("fun b() = 22\n", b.text)
+        assertEquals(first.skipped, second.skipped)
+        assertEquals(first.files.map { it.path }, second.files.map { it.path })
+
+        val smallerLimit = CodeLimits(maxFileChars = 100)
+        val third = runLoader { indexedLoader(index).load(scope, second, smallerLimit) }
+        assertFalse("A deferred reader cannot keep its old size limit", third.byPath.getValue("indexed/a.kt").deferred)
+    }
+
+    fun `test unsaved edits are read rather than taken from the index`() {
+        val virtual = myFixture.addFileToProject("unsavedIndexed/a.kt", "fun a() = 1\n").virtualFile
+        val index = CodeFileIndex(java.nio.file.Files.createTempDirectory("code-index").resolve("code-files.idx"))
+        val scope = scope("unsavedIndexed")
+        runLoader { indexedLoader(index).load(scope, null) }
+        WriteCommandAction.runWriteCommandAction(project) {
+            FileDocumentManager.getInstance().getDocument(virtual)!!.setText("fun a() = 2\n")
+        }
+        val loaded = runLoader { indexedLoader(index).load(scope, null) }.byPath.getValue("unsavedIndexed/a.kt")
+        assertFalse(loaded.deferred)
+        assertEquals("fun a() = 2\n", loaded.text)
+    }
+
+    private fun indexedLoader(index: CodeFileIndex) = CodeReviewLoader(project, fileIndex = index, indexable = { true })
+
     private fun scope(path: String): CodeScope = ReadAction.compute<CodeScope, Throwable> { codeScope(project, path) }
 
     private fun binary() {
@@ -285,14 +364,16 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         scope: CodeScope,
         previous: CodeSnapshot? = null,
         limits: CodeLimits = CodeLimits(),
-    ): CodeSnapshot {
+    ): CodeSnapshot = runLoader { CodeReviewLoader(project).load(scope, previous, limits) }
+
+    private fun <T> runLoader(block: suspend () -> T): T {
         val coroutines = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        var result: CodeSnapshot? = null
+        var result: T? = null
         var failure: Throwable? = null
         val job =
             coroutines.launch {
                 try {
-                    result = CodeReviewLoader(project).load(scope, previous, limits)
+                    result = block()
                 } catch (e: Throwable) {
                     failure = e
                 }
@@ -300,7 +381,8 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         try {
             PlatformTestUtil.waitWithEventsDispatching("Loading should finish", { job.isCompleted }, 20)
             failure?.let { throw it }
-            return result!!
+            @Suppress("UNCHECKED_CAST")
+            return result as T
         } finally {
             coroutines.cancel()
         }

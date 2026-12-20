@@ -2,6 +2,8 @@ package dev.insight.codereview
 
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.EscapingProject
@@ -107,6 +109,55 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
             assertTrue(path, result is CodeReviewLoader.LoadResult.Skipped)
         }
         assertTrue(onEdt { loader.loadFile("app/A.kt", disk.file("app/A.kt")) } is CodeReviewLoader.LoadResult.Loaded)
+    }
+
+    fun `test deferred text rechecks disk size before the VFS sees a replacement`() {
+        val path = "app/A.kt"
+        val virtual = disk.file(path)
+        val diskPath = disk.directory.resolve(path)
+        val limits = CodeLimits(maxFileChars = Files.size(diskPath).toInt())
+        val index = CodeFileIndex(disk.directory.resolve("test-index").resolve("code-files.idx"))
+        val loader = CodeReviewLoader(project, disk.sandbox(project), fileIndex = index)
+        val scope = scopeOf("app")
+        onEdt { loader.load(scope, null, limits) }
+        val snapshot = onEdt { loader.load(scope, null, limits) }
+        val deferred = snapshot.byPath.getValue(path)
+        assertTrue(deferred.deferred)
+        val modified = virtual.timeStamp
+        val original = Files.readString(diskPath)
+
+        // The fingerprint is unchanged after normalization, but the bytes now exceed this review's limit.
+        Files.writeString(diskPath, original.replace("\n", "\r\n"))
+        assertEquals(limits.maxFileChars.toLong(), virtual.length)
+        Assert.assertThrows(IllegalStateException::class.java) { deferred.text }
+        assertTrue(deferred.invalidated)
+        assertNull(
+            index.lookup(virtual.path, modified, deferred.length, deferred.fileTypeName.orEmpty(), limits),
+        )
+
+        Files.writeString(diskPath, original)
+        val reloaded = onEdt { loader.load(scope, snapshot, limits) }.byPath.getValue(path)
+        assertFalse(reloaded.deferred)
+        assertEquals(original, reloaded.text)
+    }
+
+    fun `test snapshot text survives a rename to a protected path`() {
+        val source = disk.file("app/A.kt")
+        val manager = FileDocumentManager.getInstance()
+        val document = checkNotNull(manager.getDocument(source))
+        val original = "// before the rename αβγ\n".repeat(50) + "fun a() = 3\n"
+        WriteCommandAction.runWriteCommandAction(project) { document.setText(original) }
+        val file = load(scopeOf("app")).byPath.getValue("app/A.kt")
+        assertEquals(original, file.text)
+
+        WriteCommandAction.runWriteCommandAction(project) {
+            source.rename(this, ".env.kt")
+            document.setText("TOKEN=changed\n")
+        }
+        assertTrue(manager.isDocumentUnsaved(document))
+        file.dropText()
+        assertEquals("fun a() = 3", file.lines(51..51))
+        assertEquals(original, file.text)
     }
 
     fun `test source lookup for review paths stays inside the project`() {

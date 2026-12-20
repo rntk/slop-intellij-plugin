@@ -413,8 +413,60 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             ReviewViewOption(page, page.label, hint)
         }
 
+    /**
+     * Loads the review's source when a view needs it, set by the panel while the source is only listed. Cleared once the
+     * review shows a loaded source; null for a review whose source loads as soon as it is chosen.
+     */
+    var sourceLoader: ReviewSourceLoader? = null
+        set(value) {
+            field = value
+            if (!disposed) sourceLoadChanged()
+        }
+
+    /** The view to open once the source the hub waits for has loaded; see [openViewAfterLoad]. */
+    private var viewAfterLoad: CanvasTabKey? = null
+
+    /** Whether the hub waits for its source to be loaded on demand: tiles stay enabled and start the load. */
+    protected val awaitsSourceLoad: Boolean get() = state.refreshing && sourceLoader != null
+
+    /** The source started or stopped loading, or [sourceLoader] changed (EDT). */
+    open fun sourceLoadChanged() = updateViewTiles()
+
+    /** Starts loading the source the hub waits for, unless it is loading already. */
+    protected fun startSourceLoad() {
+        val loader = sourceLoader?.takeIf { awaitsSourceLoad } ?: return
+        if (!loader.isLoading()) loader.start()
+        sourceLoadChanged()
+    }
+
+    /** Opens [key], first loading the source when the hub waits for it and the view reads the files. */
+    private fun requestView(key: CanvasTabKey) {
+        if (awaitsSourceLoad && readsSource(key)) {
+            viewAfterLoad = key
+            startSourceLoad()
+        } else {
+            openView(key)
+        }
+    }
+
+    /** Whether the page of [key] reads the source; category screens only show their subviews' tiles. */
+    protected open fun readsSource(key: CanvasTabKey): Boolean = key !is CanvasTabKey.CategoryKey && key != CanvasTabKey.ReportViewer
+
+    /** Opens the view whose tile started the load that has now applied (EDT). */
+    fun openViewAfterLoad() {
+        val key = viewAfterLoad ?: return
+        viewAfterLoad = null
+        if (!disposed && !state.refreshing) openView(key)
+    }
+
+    /** Forgets the view waiting for a load that failed or was cancelled. */
+    fun dropViewAfterLoad() {
+        viewAfterLoad = null
+    }
+
     /** Whether the view tiles open, and why not (null while they do); the one place the reason is dropped when enabled. */
     private fun tileAvailability(): Pair<Boolean, String?> {
+        if (awaitsSourceLoad) return true to null
         val enabled = !state.refreshing && state.snapshotFiles.isNotEmpty()
         val reason = if (state.refreshing) "Loading the files; the views open once they are loaded" else vocabulary.noFiles
         return enabled to reason.takeUnless { enabled }
@@ -428,7 +480,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             isDisposed = { disposed },
             enabledState = ::tileAvailability,
             selectedCanvasKey = { canvas.selectedKey },
-            onOpenView = ::openView,
+            onOpenView = ::requestView,
             onSelectCategory = { key -> tileGrid.setSelected(viewTileId(key)) },
             onBackToHub = { onOpenHub() },
             viewsProvider = { views },
@@ -444,10 +496,14 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                 views.map { option ->
                     ReviewTile(viewTileId(option.key), option.label, option.tooltip) {
                         tileGrid.setSelected(viewTileId(option.key))
-                        openView(option.key)
+                        requestView(option.key)
                     }
                 } +
-                ReviewTile(CHAT_TILE, "Open chat", vocabulary.chatHint) { onOpenChat() },
+                ReviewTile(CHAT_TILE, "Open chat", vocabulary.chatHint) {
+                    // The chat's tools read the files.
+                    startSourceLoad()
+                    onOpenChat()
+                },
             accessibleName = "${vocabulary.canvasTitle} views",
         ).apply { setSelected(viewTileId(views.first().key)) }
     }
@@ -497,7 +553,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             )
         }
 
-    /** View tiles open only while the review has files and is not refreshing; the reason shows on the disabled tiles. */
+    /**
+     * View tiles open only while the review has files and is not refreshing, or while it waits for an on-demand load that
+     * they start; the reason shows on the disabled tiles.
+     */
     protected fun updateViewTiles() {
         val (enabled, reason) = tileAvailability()
         views.forEach {
@@ -537,8 +596,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         if (disposed) return
         onOverviewChanged(overviewSummary())
         val grid = tileGrid
-        grid.setStats(SOURCE_TILE, sourceStats())
-        views.forEach { grid.setStats(viewTileId(it.key), it.stats()) }
+        // While the hub waits for its source, the state still describes the previous one, if any.
+        val waiting = awaitsSourceLoad
+        grid.setStats(SOURCE_TILE, if (waiting) emptyList() else sourceStats())
+        views.forEach { grid.setStats(viewTileId(it.key), if (waiting) emptyList() else it.stats()) }
         // Questions and answers only: the welcome, notices and tool steps are not counted.
         grid.setStats(
             CHAT_TILE,

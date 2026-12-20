@@ -26,7 +26,7 @@ internal class TopicFilesBody(
     private val files: List<ReviewSource>,
     private val scale: Double,
     private val maxHeight: () -> Int,
-    private val fileBlock: (ReviewSource, Double, () -> Int) -> Pair<JComponent, Int>,
+    private val fileBlock: (ReviewSource, Double, () -> Int, (Int) -> Unit) -> Pair<JComponent, Int>,
     private val fileTitle: (ReviewSource, Double) -> JComponent,
     private val onWantedWidthChanged: (() -> Unit)?,
 ) {
@@ -65,7 +65,12 @@ internal class TopicFilesBody(
     }
 
     private fun buildBlock(file: ReviewSource): JComponent {
-        val (block, width) = fileBlock(file, scale, ::blockCap)
+        val (block, width) = fileBlock(file, scale, ::blockCap) { width ->
+            val previousWidth = wantedWidth
+            wantedWidth = maxOf(wantedWidth, width)
+            refreshColumn()
+            notifyWidthChange(previousWidth)
+        }
         wantedWidth = maxOf(wantedWidth, width)
         return block
     }

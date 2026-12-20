@@ -320,7 +320,7 @@ internal class DeepTopicsView(
         liveIndex: Boolean = true,
     ) {
         this.scopeLabel = scopeLabel
-        val request = Triple(files.map { Triple(it.path, it.absolutePath, it.text) }, targetLines, targetName) to liveIndex
+        val request = Triple(files.map { Triple(it.path, it.absolutePath, it.fingerprint) }, targetLines, targetName) to liveIndex
         if (request == lastRequest && (extractJob?.isActive == true || topics != null)) return
         lastRequest = request
         if (liveIndex != this.liveIndex) {

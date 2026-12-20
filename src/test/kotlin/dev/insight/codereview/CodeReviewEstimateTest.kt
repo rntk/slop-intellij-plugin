@@ -207,16 +207,13 @@ class CodeReviewEstimateTest {
         Assert.assertNull(sourceBlockRange(codeFile("src/Empty.kt", ""), null))
     }
 
-    @Test fun `status line counts files skipped files and parts and suggests a subdirectory when cut`() {
+    @Test fun `status line counts files skipped files and parts`() {
         val loaded =
             snapshot.copy(
-                skipped = listOf(SkippedFile("src/a.png", SkipReason.BINARY), SkippedFile("src/z.kt", SkipReason.LIMIT)),
-                truncated = true,
-                overLimit = 1_200,
+                skipped = listOf(SkippedFile("src/a.png", SkipReason.BINARY), SkippedFile("src/z.kt", SkipReason.MINIFIED)),
             )
         Assert.assertEquals(
-            "32 files · 1,201 skipped · 1 large file split into ${big.chunks.size} parts · Stopped at the scope limit: " +
-                "1,200 files not loaded. Choose a subdirectory.",
+            "32 files · 2 skipped · 1 large file split into ${big.chunks.size} parts",
             codeStatusText(loaded),
         )
     }

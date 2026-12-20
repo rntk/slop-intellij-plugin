@@ -2,6 +2,8 @@ package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.ui.InplaceButton
@@ -9,12 +11,14 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
+import dev.insight.review.atoms.AtomUnit
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -30,6 +34,10 @@ import java.awt.Graphics
 import java.awt.LayoutManager
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.io.IOException
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
 import javax.swing.ButtonGroup
 import javax.swing.Icon
 import javax.swing.JComponent
@@ -387,10 +395,13 @@ internal class AtomSourceCards(
     private val installFileMenu: ((JComponent, ReviewSource) -> Unit)? = null,
     private val summaryPane: ((String, Int, String?, List<String>) -> AtomSummaryPane?)? = null,
     private val onSummaryRendered: (() -> Unit)? = null,
+    private val onSourceRendered: ((JComponent) -> Unit)? = null,
     private val maxHeight: () -> Int,
 ) : Disposable {
     private val viewers = ViewerLru<ViewerKey, JComponent>(KEPT_VIEWERS)
     private val activeViewers = HashSet<ViewerKey>()
+    private val sourceLoads = mutableMapOf<JPanel, Future<*>>()
+    private var sourceWorker: ExecutorService? = null
 
     /** The rows [rows] stand for in [file], each window padded with a little context, separated by "…". */
     fun snippet(
@@ -403,19 +414,19 @@ internal class AtomSourceCards(
         chat: JComponent? = null,
     ): AtomSourceCard {
         activeViewers.clear()
-        val total =
-            when (file) {
-                is PatchSource -> indexes.patchIndex(file.patch).lineCount
-                else -> file.text?.let { indexes.textIndex(it).lineCount } ?: 0
+        fun snippetBody(index: TextLineIndex?): JComponent = column(scale).apply {
+            val total = if (file is PatchSource) indexes.patchIndex(file).lineCount else index?.lineCount ?: 0
+            val windows = snippetWindows(rows.rows, ATOM_SNIPPET_CONTEXT, total, rows.bounds)
+            val highlighted = rowSet(rows.rows)
+            if (windows.isEmpty()) add(hint(InsightBundle.message("atoms.preview.no.source"), scale))
+            windows.forEachIndexed { i, window ->
+                if (i > 0) add(hint("…", scale))
+                add(paintedView(file, window, highlighted, scale, index))
             }
-        val windows = snippetWindows(rows.rows, ATOM_SNIPPET_CONTEXT, total, rows.bounds)
-        val highlighted = rowSet(rows.rows)
-        val body = column(scale)
-        if (windows.isEmpty()) body.add(hint(InsightBundle.message("atoms.preview.no.source"), scale))
-        windows.forEachIndexed { index, window ->
-            if (index > 0) body.add(hint("…", scale))
-            body.add(paintedView(file, window, highlighted, scale))
         }
+        val body =
+            if (file.textNeedsMaterialization) deferredSource(file, scale, ::snippetBody)
+            else snippetBody(if (file is PatchSource) null else indexes.textIndex(file))
         val facts =
             listOf(
                 dim(
@@ -434,8 +445,7 @@ internal class AtomSourceCards(
                 listOfNotNull(sentence?.let { wrapped(it.trim(), width, JBFont.label().deriveFont(Font.ITALIC), scale) }),
                 scale,
             )
-        val wanted = wantedWidth(body, scale, file is PatchSource)
-        return card(header, body, null, { wanted }, scale).apply { name = "atom-snippet" }
+        return card(header, body, null, { wantedWidth(body, scale, file is PatchSource) }, scale).apply { name = "atom-snippet" }
     }
 
     /** The whole of [file]: its complete source or its diff, with an optional Summary tab when [summary] is given. */
@@ -471,6 +481,12 @@ internal class AtomSourceCards(
                 scale,
             )
         val tab = summaryTab(summary, summaryLabel, "atom-file-summary", width, scale, listOf(file), file.path)
+        if (file.textNeedsMaterialization) {
+            val body = DeferredWholeFile(file, scale)
+            return card(header, body.component, body::naturalHeight, body::wantedWidth, scale, tab, initialTab, onTabChanged).apply {
+                this.name = "atom-file"
+            }
+        }
         val native = nativeViewer(file, scale)
         val body = native ?: column(scale).apply { add(wholeView(file, scale)) }
         val naturalHeight = native?.let { { SourcePreviewViewers.naturalHeight(it) } }
@@ -502,6 +518,7 @@ internal class AtomSourceCards(
         initialTab: AtomPreviewTab = AtomPreviewTab.SOURCE,
         onTabChanged: ((AtomPreviewTab) -> Unit)? = null,
         chat: JComponent? = null,
+        unitsByPath: Map<String, List<AtomUnit>> = emptyMap(),
         onWantedWidthChanged: (() -> Unit)? = null,
     ): AtomSourceCard {
         activeViewers.clear()
@@ -513,7 +530,15 @@ internal class AtomSourceCards(
                 emptyList(),
                 scale,
             )
-        val body = TopicFilesBody(files, scale, maxHeight, ::fileBlock, ::fileTitle, onWantedWidthChanged)
+        val body =
+            TopicFilesBody(
+                files,
+                scale,
+                maxHeight,
+                { file, s, cap, onWidth -> fileBlock(file, unitsByPath[file.path].orEmpty(), s, cap, onWidth) },
+                ::fileTitle,
+                onWantedWidthChanged,
+            )
         val tab = summaryTab(topicSummary, summaryLabel, "atom-topic-summary", width, scale, files)
         return card(header, body.component, null, { body.wantedWidth }, scale, tab, initialTab, onTabChanged).apply {
             name = "atom-files"
@@ -523,10 +548,19 @@ internal class AtomSourceCards(
 
     /** Releases the viewers the last card used and has not kept for the next. */
     fun released(card: JComponent) {
-        if (card is AtomSourceCard) viewers.trim(activeViewers)
+        if (card !is AtomSourceCard) return
+        sourceLoads.entries.removeIf { (component, task) ->
+            if (!SwingUtilities.isDescendingFrom(component, card)) return@removeIf false
+            task.cancel(true)
+            true
+        }
+        viewers.trim(activeViewers)
     }
 
     override fun dispose() {
+        sourceLoads.values.forEach { it.cancel(true) }
+        sourceLoads.clear()
+        sourceWorker?.shutdownNow()
         viewers.clear()
         activeViewers.clear()
     }
@@ -534,42 +568,73 @@ internal class AtomSourceCards(
     /** One topic file as a bordered block under its title, no taller than [blockCap], and the width it wants. */
     private fun fileBlock(
         file: ReviewSource,
+        units: List<AtomUnit>,
         scale: Double,
         blockCap: () -> Int,
+        onWidth: (Int) -> Unit,
     ): Pair<JComponent, Int> {
         val title = fileTitle(file, scale)
         val cap = { (blockCap() - title.preferredSize.height - 2).coerceAtLeast(zoomScaled(MIN_HEIGHT, scale) / 2) }
-        val native = nativeViewer(file, scale)
-        val content: JComponent
-        val wanted: Int
-        if (native != null) {
-            content =
-                object : JPanel(BorderLayout()) {
-                    override fun getPreferredSize() =
-                        Dimension(zoomScaled(200, scale), SourcePreviewViewers.naturalHeight(native).coerceAtMost(cap()))
-                }.apply {
-                    isOpaque = false
-                    add(native, BorderLayout.CENTER)
+        fun capped(body: JComponent, naturalHeight: () -> Int) =
+            object : JPanel(BorderLayout()) {
+                override fun getPreferredSize() = Dimension(zoomScaled(200, scale), naturalHeight().coerceAtMost(cap()))
+            }.apply {
+                isOpaque = false
+                add(body, BorderLayout.CENTER)
+            }
+        fun cappedScroll(view: JComponent) =
+            object : JBScrollPane(view) {
+                override fun getPreferredSize(): Dimension {
+                    val wide = viewport.width > 0 && view.preferredSize.width > viewport.width
+                    val bar = if (wide) horizontalScrollBar.preferredSize.height else 0
+                    return Dimension(zoomScaled(200, scale), (view.preferredSize.height + bar).coerceAtMost(cap()))
                 }
-            wanted = nativeWantedWidth(native, scale, file is PatchSource)
-        } else {
-            val view = wholeView(file, scale)
-            wanted = wantedWidth(view, scale, file is PatchSource)
-            content =
-                object : JBScrollPane(view) {
-                    override fun getPreferredSize(): Dimension {
-                        val wide = viewport.width > 0 && view.preferredSize.width > viewport.width
-                        val bar = if (wide) horizontalScrollBar.preferredSize.height else 0
-                        return Dimension(zoomScaled(200, scale), (view.preferredSize.height + bar).coerceAtMost(cap()))
+            }.apply {
+                border = null
+                isOpaque = false
+                viewport.isOpaque = false
+                verticalScrollBar.unitIncrement = zoomScaled(16, scale)
+                horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
+            }
+        val (content, wanted) =
+            if (units.isNotEmpty()) {
+                fun unitsBody(index: TextLineIndex?): JComponent =
+                    column(scale).apply {
+                        val total = if (file is PatchSource) indexes.patchIndex(file).lineCount else index?.lineCount ?: 0
+                        val windows =
+                            mergeRows(units.flatMap { unit -> snippetWindows(unitRows(unit), ATOM_SNIPPET_CONTEXT, total, contextBounds(unit)) })
+                        if (windows.isEmpty()) add(hint(InsightBundle.message("atoms.preview.no.source"), scale))
+                        windows.forEachIndexed { i, window ->
+                            if (i > 0) add(hint("…", scale))
+                            add(paintedView(file, window, emptySet(), scale, index))
+                        }
                     }
-                }.apply {
-                    border = null
-                    isOpaque = false
-                    viewport.isOpaque = false
-                    verticalScrollBar.unitIncrement = zoomScaled(16, scale)
-                    horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
+                if (file.textNeedsMaterialization) {
+                    var loaded: JComponent? = null
+                    val deferred =
+                        deferredSource(file, scale, { index -> unitsBody(index).also { loaded = it } }) {
+                            loaded?.let { onWidth(wantedWidth(it, scale, false)) }
+                        }
+                    cappedScroll(deferred) to wantedWidth(deferred, scale, false)
+                } else {
+                    val view = unitsBody(if (file is PatchSource) null else indexes.textIndex(file))
+                    cappedScroll(view) to wantedWidth(view, scale, file is PatchSource)
                 }
-        }
+            } else {
+                val native = if (file.textNeedsMaterialization) null else nativeViewer(file, scale)
+                when {
+                    file.textNeedsMaterialization -> {
+                        val body = DeferredWholeFile(file, scale) { onWidth(it.wantedWidth()) }
+                        capped(body.component, body::naturalHeight) to body.wantedWidth()
+                    }
+                    native != null ->
+                        capped(native) { SourcePreviewViewers.naturalHeight(native) } to nativeWantedWidth(native, scale, file is PatchSource)
+                    else -> {
+                        val view = wholeView(file, scale)
+                        cappedScroll(view) to wantedWidth(view, scale, file is PatchSource)
+                    }
+                }
+            }
         val block =
             JPanel(BorderLayout()).apply {
                 name = "atom-file-block:${file.path}"
@@ -600,6 +665,76 @@ internal class AtomSourceCards(
         return viewers.getOrCreate(key) { nativeViewers.invoke(file) }.also { SourcePreviewViewers.zoom(it, scale) }
     }
 
+    /** The painted or native body of a whole-file preview, once its snapshot has been read. */
+    private inner class DeferredWholeFile(
+        file: ReviewSource,
+        private val scale: Double,
+        onLoaded: (DeferredWholeFile) -> Unit = {},
+    ) {
+        private var viewer: JComponent? = null
+        private var painted: JComponent? = null
+        val component = deferredSource(file, scale, { index ->
+            val snapshot = object : ReviewSource by file {
+                override val text: String = index.text
+            }
+            nativeViewer(snapshot, scale)?.also { viewer = it } ?: paintedView(snapshot, null, emptySet(), scale).let { view ->
+                JBScrollPane(view).apply {
+                    border = null
+                    verticalScrollBar.unitIncrement = zoomScaled(16, scale)
+                    horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
+                    painted = view
+                }
+            }
+        }) { onLoaded(this) }
+
+        fun naturalHeight(): Int =
+            viewer?.let(SourcePreviewViewers::naturalHeight) ?: painted?.preferredSize?.height ?: component.preferredSize.height
+
+        fun wantedWidth(): Int =
+            viewer?.let { nativeWantedWidth(it, scale, false) } ?: wantedWidth(painted ?: component, scale, false)
+    }
+
+    private fun deferredSource(
+        file: ReviewSource,
+        scale: Double,
+        render: (TextLineIndex) -> JComponent,
+        onLoaded: () -> Unit = {},
+    ): JComponent {
+        indexes.cachedTextIndex(file)?.let { return render(it) }
+        val placeholder = JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(hint(InsightBundle.message("atoms.preview.loading.source"), scale), BorderLayout.CENTER)
+        }
+        val worker = sourceWorker ?: AppExecutorUtil.createBoundedApplicationPoolExecutor("Insight Atoms Source Preview", 1).also {
+            sourceWorker = it
+        }
+        sourceLoads[placeholder] = worker.submit {
+            val index =
+                try {
+                    indexes.textIndex(file) { Thread.currentThread().isInterrupted }
+                } catch (e: IOException) {
+                    logger<AtomSourceCards>().warn("Cannot load captured source for ${file.path}", e)
+                    null
+                } catch (_: ProcessCanceledException) {
+                    return@submit
+                } catch (_: CancellationException) {
+                    return@submit
+                }
+            SwingUtilities.invokeLater {
+                if (sourceLoads.remove(placeholder) == null || project?.isDisposed == true) return@invokeLater
+                placeholder.removeAll()
+                val body = index?.let(render) ?: hint(InsightBundle.message("atoms.preview.no.text"), scale)
+                placeholder.componentPopupMenu?.let { installAtomsEntryMenu(body, it) }
+                placeholder.add(body, BorderLayout.CENTER)
+                placeholder.revalidate()
+                placeholder.repaint()
+                onLoaded()
+                onSourceRendered?.invoke(body)
+            }
+        }
+        return placeholder
+    }
+
     /** How wide a native viewer would like to be: its longest line for a source, the widest diff otherwise. */
     private fun nativeWantedWidth(
         viewer: JComponent,
@@ -626,7 +761,7 @@ internal class AtomSourceCards(
         scale: Double,
     ): JComponent {
         if (file !is PatchSource) return paintedView(file, null, emptySet(), scale)
-        val index = indexes.cachedPatchIndex(file.patch)
+        val index = indexes.cachedPatchIndex(file)
         var limit = PatchView.MAX_LINES
         val initial = PatchView(file.patch, 0, scale, maxLines = limit, index = index).apply { enableNavigation(project, file) }
         if (initial.hiddenLines <= 0) return initial
@@ -660,7 +795,7 @@ internal class AtomSourceCards(
                                         0,
                                         scale,
                                         maxLines = limit,
-                                        index = indexes.cachedPatchIndex(file.patch) ?: index,
+                                        index = indexes.cachedPatchIndex(file) ?: index,
                                     ).apply {
                                         enableNavigation(project, file)
                                     }
@@ -694,15 +829,16 @@ internal class AtomSourceCards(
         window: IntRange?,
         highlighted: Set<Int>,
         scale: Double,
+        textIndex: TextLineIndex? = null,
     ): JComponent {
         if (file is PatchSource) {
             if (window == null) return wholeView(file, scale)
-            val index = indexes.patchIndex(file.patch)
+            val index = indexes.patchIndex(file)
             return PatchView(file.patch, 0, scale, window, highlighted, maxLines = window.count(), index = index).apply {
                 enableNavigation(project, file)
             }
         }
-        val text = file.text ?: return hint(InsightBundle.message("atoms.preview.no.text"), scale)
+        val text = textIndex?.text ?: file.text ?: return hint(InsightBundle.message("atoms.preview.no.text"), scale)
         if (window == null) {
             return SourceTextView(text, 0, scale, firstLine = 1, digits = 0).apply {
                 highlightedLines = highlighted
@@ -710,7 +846,7 @@ internal class AtomSourceCards(
                 highlights?.attach(file.path, text, this)
             }
         }
-        val index = indexes.textIndex(text)
+        val index = checkNotNull(textIndex)
         val slice = index.slice(window)
         return SourceTextView(slice, 0, scale, firstLine = window.first, digits = lineDigits(index.lineCount)).apply {
             highlightedLines = highlighted

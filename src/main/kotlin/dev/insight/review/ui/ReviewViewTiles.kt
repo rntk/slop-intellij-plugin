@@ -105,3 +105,13 @@ internal fun chatStats(
 
 /** How long a review waits after a change before it updates its tiles' stats, so a burst of changes updates them once. */
 internal const val TILE_REFRESH_MS = 200
+
+/**
+ * Loads a review's source on demand while the hub shows only its listing: [start] begins the load, [isLoading] tells
+ * whether one is running, and [label] describes the source for the hub's scope line.
+ */
+internal class ReviewSourceLoader(
+    val label: () -> String,
+    val isLoading: () -> Boolean,
+    val start: () -> Unit,
+)

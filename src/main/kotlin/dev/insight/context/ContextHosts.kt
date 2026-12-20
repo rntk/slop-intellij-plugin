@@ -23,8 +23,11 @@ import java.util.concurrent.Callable
 /** Full source behind the picker scopes, whose previews may be truncated. */
 internal val SUMMARY_SOURCE_TEXT = ContextKey<String>("summarySourceText")
 
-/** The complete source texts a multi-file review pick captured, by project-relative path; exports prefer them to live files. */
-internal val CAPTURED_SOURCES = ContextKey<Map<String, String>>("capturedSources")
+/**
+ * Looks up the complete source text a multi-file review pick captured, by project-relative path; exports prefer it to the
+ * live file. A lookup rather than a map, so a pick reads (possibly spilled) texts only when an export needs them.
+ */
+internal val CAPTURED_SOURCES = ContextKey<(String) -> String?>("capturedSources")
 
 private object ContextPickerPreparation
 
