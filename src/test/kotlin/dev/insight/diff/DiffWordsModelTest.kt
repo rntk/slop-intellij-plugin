@@ -137,4 +137,29 @@ class DiffWordsModelTest {
         model.reset()
         assertEquals("", model.scope.path)
     }
+
+    @Test
+    fun `a new snapshot drops cached counts and shows the last words while refreshing`() {
+        val model = DiffWordsModel()
+        val oldFiles = listOf(file("a.kt"), file("b.kt"))
+        model.updateFiles(oldFiles)
+        val allReq = model.pendingWordCount()!!
+        val allCounts = wordChanges(oldFiles)
+        assertTrue(model.setWordCount(allReq.files, allReq.scope, allCounts))
+        assertTrue(model.selectScope(WordScope("b.kt", false, 1)))
+        val scopedReq = model.pendingWordCount()!!
+        val scopedCounts = wordChanges(oldFiles.drop(1))
+        assertTrue(model.setWordCount(scopedReq.files, scopedReq.scope, scopedCounts))
+
+        model.updateFiles(listOf(file("a.kt"), file("b.kt")))
+        assertNull(model.countedAllWords)
+        val refreshing = model.page(DiffWordView.CHANGES)
+        assertSame(scopedCounts, refreshing.words)
+        assertTrue(refreshing.updating)
+
+        // Returning to the earlier list instance does not revive its counts: they were released.
+        model.updateFiles(oldFiles)
+        assertNull(model.countedAllWords)
+        assertSame(oldFiles, model.pendingWordCount()!!.files)
+    }
 }

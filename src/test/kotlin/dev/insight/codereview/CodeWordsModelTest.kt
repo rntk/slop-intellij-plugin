@@ -127,4 +127,23 @@ class CodeWordsModelTest {
         model.complete(retry, words)
         assertEquals(words, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
     }
+
+    @Test
+    fun `a new snapshot drops cached results and pending requests but keeps the displayed words`() {
+        val model = CodeWordsModel()
+        val allWords = requireNotNull(model.begin(files, all, CodeWordView.WORDS))
+        model.complete(allWords, words)
+        val scoped = requireNotNull(model.begin(files, src, CodeWordView.WORDS))
+
+        val next = files.toList()
+        model.updateFiles(next)
+        assertNull(model.pending(CodeWordView.WORDS))
+        assertNull(model.countedWords(files, all))
+        model.complete(scoped, constructs)
+        assertNull(model.countedWords(files, src))
+
+        assertNotNull(model.begin(next, all, CodeWordView.WORDS))
+        assertEquals(CodeWordCountState.Refreshing(words), model.count(CodeWordView.WORDS))
+        assertNotNull("the earlier snapshot is counted again", model.begin(files, all, CodeWordView.WORDS))
+    }
 }

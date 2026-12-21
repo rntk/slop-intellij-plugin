@@ -41,7 +41,11 @@ internal class CodeWordCountRequest(
     ) = this.files === files && this.scope == scope && this.view == view
 }
 
-/** EDT-owned state. The scope is shared; each view keeps its own pending request, displayed count, and all-files count. */
+/**
+ * EDT-owned state. The scope is shared; each view keeps its own pending request, displayed count, and all-files count.
+ * Cached results hold the snapshot they counted, so a new snapshot drops them and any pending request; only the displayed
+ * words survive, as a refreshing placeholder.
+ */
 internal class CodeWordsModel(
     private val allFilesLabel: String = "All files in scope",
 ) {
@@ -51,6 +55,7 @@ internal class CodeWordsModel(
     )
 
     private val last = mutableMapOf<CodeWordView, Result>()
+    private val shown = mutableMapOf<CodeWordView, CodeWords>()
     private val allFiles = mutableMapOf<CodeWordView, Result>()
     private val pendings = mutableMapOf<CodeWordView, CodeWordCountRequest>()
     private val counts = mutableMapOf<CodeWordView, CodeWordCountState>()
@@ -69,6 +74,7 @@ internal class CodeWordsModel(
 
     /** Lists the scopes again when the snapshot changed; a scope whose files are gone falls back to every file. */
     fun updateFiles(files: List<CodeFile>) {
+        forget(files)
         if (scopesOf === files) return
         scopesOf = files
         scopes = pathWordScopes(files.map { it.path }, allFilesLabel)
@@ -81,6 +87,17 @@ internal class CodeWordsModel(
         if (resolved == scope) return false
         scope = resolved
         return true
+    }
+
+    private var cachedFor: List<CodeFile>? = null
+
+    /** Drops results and requests of an earlier snapshot so its files are not retained; keeps only the displayed words. */
+    private fun forget(files: List<CodeFile>) {
+        if (cachedFor === files) return
+        cachedFor = files
+        last.clear()
+        allFiles.clear()
+        pendings.clear()
     }
 
     private fun resolve(candidate: WordScope) =
@@ -102,15 +119,17 @@ internal class CodeWordsModel(
         scope: WordScope,
         view: CodeWordView,
     ): CodeWordCountRequest? {
+        forget(files)
         if (pendings[view]?.matches(files, scope, view) == true) return null
         val cached = cached(files, scope, view)
         if (cached != null) {
             pendings.remove(view)
             last[view] = cached
+            shown[view] = cached.words
             counts[view] = CodeWordCountState.Ready(cached.words)
             return null
         }
-        counts[view] = last[view]?.let { CodeWordCountState.Refreshing(it.words) } ?: CodeWordCountState.Counting
+        counts[view] = shown[view]?.let { CodeWordCountState.Refreshing(it) } ?: CodeWordCountState.Counting
         return CodeWordCountRequest(files, scope, view).also { pendings[view] = it }
     }
 
@@ -121,6 +140,7 @@ internal class CodeWordsModel(
         if (pendings[request.view] !== request) return
         val result = Result(request, words)
         last[request.view] = result
+        shown[request.view] = words
         if (request.scope.path.isEmpty()) allFiles[request.view] = result
         counts[request.view] = CodeWordCountState.Ready(words)
         pendings.remove(request.view)

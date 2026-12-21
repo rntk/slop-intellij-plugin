@@ -7,11 +7,19 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys
 import com.intellij.testFramework.FileEditorManagerTestCase
+import com.intellij.testFramework.LeakHunter
 import dev.insight.agent.TraceDocument
 import dev.insight.agent.TraceKey
 
 @Suppress("ktlint:standard:function-naming")
 class FileTraceNavigatorTest : FileEditorManagerTestCase() {
+    fun `test open snapshot does not retain the trace document`() {
+        val trace = TraceDocument(TraceKey("src/read.txt", "Before"), "first\n")
+        FileTraceNavigator(project).open(trace, 1..1)
+        val snapshot = FileEditorManager.getInstance(project).openFiles.single()
+        LeakHunter.checkLeak(snapshot, TraceDocument::class.java) { it === trace }
+    }
+
     fun `test navigation acquires read access from an unlocked EDT callback`() {
         val source = myFixture.addFileToProject("src/read.txt", "first\nsecond\nthird\n").virtualFile
         val navigator = FileTraceNavigator(project)
@@ -72,7 +80,11 @@ class FileTraceNavigatorTest : FileEditorManagerTestCase() {
         manager.closeFile(snapshot)
         WriteCommandAction.runWriteCommandAction(project) { source.delete(this) }
         navigator.open(trace, 3..3)
-        assertEquals(listOf(snapshot), manager.openFiles.toList())
+        // A closed snapshot is released; reopening builds a fresh one with the same historical text.
+        val reopened = manager.openFiles.single()
+        assertNotSame(snapshot, reopened)
+        assertFalse(reopened.isWritable)
+        assertEquals(text, manager.selectedTextEditor!!.document.text)
         assertEquals("third", manager.selectedTextEditor!!.selectionModel.selectedText)
     }
 

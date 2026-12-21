@@ -78,6 +78,9 @@ internal class DiffWordsModel {
         if (files === nextFiles) return
         files = nextFiles
         scopesReady = false
+        // Counts of the previous snapshot hold its files; drop them and keep only the displayed words while refreshing.
+        allWords = null
+        scopedWords = null
     }
 
     fun selectScope(next: WordScope): Boolean {
