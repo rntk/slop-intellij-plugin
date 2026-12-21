@@ -1,5 +1,6 @@
 package dev.insight.agent
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.llm.LlmMessage
 
 /**
@@ -191,7 +192,7 @@ private fun clip(
     text: String,
     max: Int,
 ): String {
-    val flat = text.replace(Regex("\\s+"), " ").trim()
+    val flat = text.replace(WHITESPACE_RUN, " ").trim()
     if (flat.length <= max) return flat
     val cut = flat.take(max.coerceAtLeast(1))
     val word = cut.lastIndexOf(' ')

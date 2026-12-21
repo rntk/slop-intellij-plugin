@@ -109,16 +109,18 @@ data class LlmConfiguration(
             }
         if (contextWindowTokens == 0) return configured
 
+        // Encode once. Fitting only lowers maxTokens, which can only shorten the encoded number,
+        // so this length stays an upper bound for the fitted request.
+        val inputChars = requestChars(configured)
         val requestedOutput = configured.maxTokens
         if (configured.fitOutputToContext && requestedOutput != null) {
-            // Estimate using the original budget. Reducing it can only shorten the encoded number.
-            val inputTokens = (requestChars(configured).toLong() + 3) / 4
+            val inputTokens = (inputChars.toLong() + 3) / 4
             val available = contextWindowTokens.toLong() - inputTokens
             if (available <= 0) throw contextLimitException()
             configured = configured.copy(maxTokens = minOf(requestedOutput, available.toInt()))
         }
         val outputTokens = configured.maxTokens ?: defaultOutputTokens
-        if (outputTokens >= contextWindowTokens || requestChars(configured) > contextInputChars(contextWindowTokens, outputTokens)) {
+        if (outputTokens >= contextWindowTokens || inputChars > contextInputChars(contextWindowTokens, outputTokens)) {
             throw contextLimitException()
         }
         return configured

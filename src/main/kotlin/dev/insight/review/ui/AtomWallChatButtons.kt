@@ -42,6 +42,18 @@ internal class AtomWallChatButtons(
         name = "atoms-chat-strip:${body.path}"
         isOpaque = false
         isFocusable = false
+    }
+
+    private var materialized = false
+
+    /**
+     * Creates a button for every row; they follow their rows on the next [place]. A page calls this only for the files near
+     * the screen, so a long page does not hold a button for every sentence.
+     */
+    fun materialize() {
+        if (materialized) return
+        materialized = true
+        zoom = 0.0
         for (block in body.blocks) {
             val title = unitTitle(block.entry.unit)
             val noun = atomKindLabel(block.entry.unit.kind).lowercase()
@@ -83,6 +95,7 @@ internal class AtomWallChatButtons(
                     },
                 )
             }
+        button.revealed = hit == active
         rows += Row(hit, button)
         add(button)
     }

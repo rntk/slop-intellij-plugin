@@ -125,6 +125,9 @@ internal class SummariesCanvasCards(
                 refresh = { refreshSummaries(this) },
             )
 
+        /** One rebuild per pause in typing; [view] takes the text at once so a rebuild never reverts the field. */
+        val searchRefresh = TypingDebounce { refreshSummaries(this) }
+
         /** Kept across rebuilds of the card, so typing never loses focus or caret. */
         val searchField =
             SearchTextField(false).apply {
@@ -137,7 +140,7 @@ internal class SummariesCanvasCards(
                         override fun textChanged(e: DocumentEvent) {
                             if (view.fuzzy == text) return
                             view.fuzzy = text
-                            refreshSummaries(this@SummariesTab)
+                            searchRefresh.changed(typing = textEditor.isFocusOwner)
                         }
                     },
                 )
@@ -1205,6 +1208,7 @@ internal class SummariesCanvasCards(
     }
 
     private fun disposeTab(tab: SummariesTab) {
+        tab.searchRefresh.stop()
         tab.diffPanel?.let(Disposer::dispose)
         tab.diffPanel = null
         tab.trace.stop()

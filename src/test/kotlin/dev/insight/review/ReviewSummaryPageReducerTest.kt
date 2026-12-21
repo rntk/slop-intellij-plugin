@@ -7,6 +7,7 @@ import dev.insight.llm.CompletionRequest
 import dev.insight.review.SummarySource.Claim
 import dev.insight.review.SummarySource.Rows
 import dev.insight.testing.runBlockingWithTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -68,6 +69,8 @@ class ReviewSummaryPageReducerTest {
     @Test fun `multi page reduction bounds group size propagates evidence kind and resolves citations`() =
         runBlockingWithTimeout {
             val pages = (1..5).map { page(it) }
+            val active = mutableMapOf<String, Int>()
+            val peak = mutableMapOf<String, Int>()
             val requests = mutableListOf<CompletionRequest>()
             val reducer = ReviewSummaryPageReducer(attempts = 3, maxGroupSize = 2)
 
@@ -81,6 +84,11 @@ class ReviewSummaryPageReducerTest {
                 ) { request ->
                     requests += request
                     val systemPrompt = request.messages.first().content
+                    val inFlight = active.getOrDefault(systemPrompt, 0) + 1
+                    active[systemPrompt] = inFlight
+                    peak[systemPrompt] = maxOf(peak.getOrDefault(systemPrompt, 0), inFlight)
+                    yield()
+                    active[systemPrompt] = active.getValue(systemPrompt) - 1
                     val node =
                         JsonParser
                             .parseString(request.messages.last().content)
@@ -116,6 +124,7 @@ class ReviewSummaryPageReducerTest {
 
             // 5 pages -> 5 leaf calls, then [2, 2, 1] -> 2 reductions -> [2, 1] -> 1 reduction -> [2] -> 1 reduction = 9 total calls.
             assertEquals(9, requests.size)
+            assertEquals(mapOf("leaf-system" to 2, "branch-system" to 2), peak)
             assertEquals(listOf(Rows(1, 1), Rows(2, 2), Rows(3, 3), Rows(4, 4), Rows(5, 5)), summary.segments.single().sources)
         }
 

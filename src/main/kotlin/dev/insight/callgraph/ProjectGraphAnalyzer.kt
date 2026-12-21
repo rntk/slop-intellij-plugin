@@ -16,12 +16,14 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.PsiReference
+import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import dev.insight.agent.ProjectDataPaths
 import dev.insight.core.PsiLines
+import dev.insight.core.sortedByKeyOnce
 import dev.insight.core.textPrefix
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
@@ -109,10 +111,24 @@ object ProjectGraphAnalyzer {
                                     null
                                 }
                             val site = RelationSite(element, enclosing, symbol, relation)
-                            if (commentDepth == 0) sites += site
+                            if (commentDepth == 0 && matters(element, symbol)) sites += site
                             parents.addLast(site)
                             super.visitElement(element)
                         }
+
+                        /**
+                         * Call sites and imports are always composite PSI, so a leaf (whitespace, keyword, punctuation,
+                         * identifier) only yields relations as a declaration or through its own references. Skipping
+                         * the rest keeps most of the file's elements out of the cached list.
+                         */
+                        private fun matters(
+                            element: PsiElement,
+                            symbol: SymbolKind?,
+                        ): Boolean =
+                            element === file ||
+                                element.firstChild != null ||
+                                symbol != null ||
+                                (element !is PsiWhiteSpace && element.navigationReferences(languageSupports).isNotEmpty())
 
                         override fun elementFinished(element: PsiElement) {
                             parents.removeLast()
@@ -348,7 +364,7 @@ object ProjectGraphAnalyzer {
             if (manager.findFile(virtualFile)?.let { file -> supports.any { it.supportsFile(file) } } == true) files += virtualFile
             true
         }
-        return files.sortedBy { it.path }
+        return files.sortedByKeyOnce { it.path }
     }
 
     /**
@@ -432,7 +448,7 @@ object ProjectGraphAnalyzer {
                 (virtual == null || !ProjectDataPaths.isInternal(virtual.path)) && supports.any { it.supportsFile(file) }
             } ?: projectFiles(project).mapNotNull(manager::findFile)
         val builder = ProjectGraphBuilder(project, selectedFiles != null, foldFunctions, lineRange)
-        for (file in files.sortedBy { it.virtualFile.path }) {
+        for (file in files.sortedByKeyOnce { it.virtualFile.path }) {
             progress("Reading declarations: ${file.virtualFile.path}")
             builder.addDeclarations(file)
         }

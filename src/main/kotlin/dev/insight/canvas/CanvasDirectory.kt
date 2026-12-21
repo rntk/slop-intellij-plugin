@@ -14,6 +14,7 @@ import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.ProjectSandbox
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.core.ProjectPaths
+import dev.insight.core.sortedByKeyOnce
 import dev.insight.graph.SymbolKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,7 +40,7 @@ internal suspend fun directoryCanvasFiles(
             roots
                 .flatMap { root -> contentFilesUnder(index, root, withheld) }
                 .distinct()
-                .sortedBy { ProjectPaths.relativeToRoots(it.path, rootPaths) }
+                .sortedByKeyOnce { ProjectPaths.relativeToRoots(it.path, rootPaths) }
         }
     return withContext(Dispatchers.IO) {
         val withheld = ProjectSandbox(project).locationDenials(fresh = true)

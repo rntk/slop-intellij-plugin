@@ -1,6 +1,7 @@
 package dev.insight.review.constructs
 
 import com.google.gson.JsonObject
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
@@ -32,7 +33,7 @@ fun rankCaseId(
         .joinToString("|")
 
 /** Normalizes a user question so trivial whitespace edits reuse cached answers. */
-fun normalizeRankQuestion(question: String): String = question.trim().replace(Regex("\\s+"), " ")
+fun normalizeRankQuestion(question: String): String = question.trim().replace(WHITESPACE_RUN, " ")
 
 /**
  * Builds the case for [range]: the site's lines plus [contextLines] around them, numbered, with the site's own lines

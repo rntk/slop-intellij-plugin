@@ -184,7 +184,7 @@ internal class CanvasSessionPanel(
     private val views = LinkedHashMap<String, CanvasCardView>()
     internal val cardViews: Map<String, CanvasCardView> get() = views
     private val presentation = CanvasSessionPresentation(model, loadChunk)
-    private val loading = CanvasSessionLoading(model, controller, presentation, directory, loadChunk, ::requestSave)
+    private val loading = CanvasSessionLoading(model, controller, presentation, directory, loadChunk) { requestSave() }
 
     /** Inline continuation stubs by synthetic `more:<parentId>` id. */
     private val moreViews = LinkedHashMap<String, CanvasMoreCard>()
@@ -216,7 +216,14 @@ internal class CanvasSessionPanel(
     private val zoomLevel = JLabel("100%")
     private var wheelZoom: Double? = null
     private var wheelAnchor: Point? = null
-    private val zoomFrame = Timer(16) { wheelZoom?.let { zoomTo(it, wheelAnchor) } }.apply { isRepeats = false }
+    private val zoomFrame = Timer(16) { wheelZoom?.let { zoomLevelTo(it, wheelAnchor, deferOffscreenEditors = true) } }.apply { isRepeats = false }
+
+    /** While a wheel or glide zoom step runs, the area (content coordinates, before the step) whose editors re-font at once. */
+    private var editorZoomArea: Rectangle? = null
+
+    /** Cards whose editors still have the font of an earlier zoom; [editorZoomSync] re-fonts them once zooming pauses. */
+    private val staleEditorZoom = LinkedHashSet<CanvasCardView>()
+    private val editorZoomSync = Timer(150) { syncEditorZoom() }.apply { isRepeats = false }
     private val scrollMotion = CanvasMotion(VIEW_GLIDE_NANOS)
 
     /** The canvas, with the board assistant beside it on the right while it is shown. */
@@ -258,7 +265,7 @@ internal class CanvasSessionPanel(
                     ((System.nanoTime() - zoomStarted).toDouble() / VIEW_GLIDE_NANOS).coerceIn(0.0, 1.0)
                 }
             val eased = UiMotion.easeOutCubic(t)
-            zoomLevelTo(if (t >= 1) zoomTarget else zoomFrom + (zoomTarget - zoomFrom) * eased, null)
+            zoomLevelTo(if (t >= 1) zoomTarget else zoomFrom + (zoomTarget - zoomFrom) * eased, null, deferOffscreenEditors = true)
             if (t >= 1) zoomFrames.stop()
         }
     private val viewSave = Timer(400) { saveView() }.apply { isRepeats = false }
@@ -663,12 +670,12 @@ internal class CanvasSessionPanel(
         content.repaint()
     }
 
-    private fun requestSave() {
-        if (persist) autosave?.request(model.session)
+    private fun requestSave(deferred: Boolean = false) {
+        if (persist) autosave?.request(model.session, deferred = deferred)
     }
 
     private fun changed(change: CanvasChange) {
-        requestSave()
+        requestSave(deferred = change.deferred)
         if (!ready) return
         when (change) {
             is CanvasChange.CardOpened -> {
@@ -2356,10 +2363,14 @@ internal class CanvasSessionPanel(
         zoomLevelTo(requested, anchor)
     }
 
-    /** One step of [zoomTo] that leaves a zoom glide running, so the glide's frames can use it. */
+    /**
+     * One step of [zoomTo] that leaves a zoom glide running, so the glide's frames can use it. With
+     * [deferOffscreenEditors], only editors on or near the screen re-font now; the rest follow once zooming pauses.
+     */
     private fun zoomLevelTo(
         requested: Double,
         anchor: Point?,
+        deferOffscreenEditors: Boolean = false,
     ) {
         zoomFrame.stop()
         wheelZoom = null
@@ -2376,7 +2387,26 @@ internal class CanvasSessionPanel(
         content.scaleOrigin(ratio)
         zoom = next
         zoomLevel.text = canvasZoomLabel(zoom)
-        applyZoom(content)
+        // What the viewport shows before and after the step, in content coordinates before it.
+        editorZoomArea =
+            if (deferOffscreenEditors) {
+                Rectangle(previous, viewport.size).union(
+                    Rectangle(
+                        (previous.x + point.x - point.x / ratio).toInt(),
+                        (previous.y + point.y - point.y / ratio).toInt(),
+                        (viewport.width / ratio).toInt() + 1,
+                        (viewport.height / ratio).toInt() + 1,
+                    ),
+                )
+            } else {
+                null
+            }
+        try {
+            applyZoom(content)
+        } finally {
+            editorZoomArea = null
+        }
+        if (staleEditorZoom.isEmpty()) editorZoomSync.stop() else editorZoomSync.restart()
         content.revalidate()
         scroll.validate()
         layoutZoomContent(content)
@@ -2412,8 +2442,22 @@ internal class CanvasSessionPanel(
         if (component is CanvasSourcePane || component is CanvasDiffPane) return
         if (component is JComponent) (component.getClientProperty(BASE_FONT) as? Font)?.let { component.font = it.zoomed(zoom) }
         (component as? Container)?.components?.forEach(::applyZoom)
-        if (component is CanvasCardView) component.applyZoom()
+        if (component is CanvasCardView) {
+            val area = editorZoomArea
+            val now = area == null || component.parent !== content || component.bounds.intersects(area)
+            component.applyZoom(editors = now)
+            if (now) staleEditorZoom.remove(component) else staleEditorZoom.add(component)
+        }
         if (component is CanvasMoreCard) component.applyZoom(zoom)
+    }
+
+    /** Re-fonts the editors that [zoomLevelTo] left at an earlier zoom. */
+    private fun syncEditorZoom() {
+        if (disposed || staleEditorZoom.isEmpty()) return
+        staleEditorZoom.filter { views[it.id] === it }.forEach { it.applyEditorZoom() }
+        staleEditorZoom.clear()
+        content.revalidate()
+        content.repaint()
     }
 
     override fun <T : JComponent> zoomFont(
@@ -2671,6 +2715,8 @@ internal class CanvasSessionPanel(
         loadMoreJob = null
         viewportSync.stop()
         zoomFrame.stop()
+        editorZoomSync.stop()
+        staleEditorZoom.clear()
         content.stopMotion()
         stopGlides()
         viewSave.stop()

@@ -19,7 +19,9 @@ import dev.insight.prompts.PromptTemplates
 import dev.insight.review.ReviewSummaryCodec.Citations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -167,6 +169,14 @@ class ReviewSummarizer internal constructor(
         // Why a node's last answer was rejected, shown on its next request so a retry knows what to fix.
         val feedback = ConcurrentHashMap<Int, String>()
         val requests = AtomicInteger()
+        // Batches and their page reducers share the same budget for model calls.
+        val requestPermits = Semaphore(options.concurrency.coerceAtLeast(1))
+        val counted: CompletionFn = { input ->
+            requestPermits.withPermit {
+                requests.incrementAndGet()
+                complete(input)
+            }
+        }
         var error: String? = null
         val mutex = Mutex()
         val context =
@@ -227,7 +237,7 @@ class ReviewSummarizer internal constructor(
             ) {
                 val texts =
                     try {
-                        request(system, branchSystem, batch, current, requests, feedback, onToolCall)
+                        request(system, branchSystem, batch, current, counted, feedback, onToolCall)
                     } catch (e: LlmTruncatedException) {
                         if (batch.size > 1) {
                             LOG.debug("Summary output truncated; retrying in halves", e)
@@ -277,14 +287,10 @@ class ReviewSummarizer internal constructor(
         branchSystem: String,
         batch: List<SummaryNode>,
         summaries: ReviewSummaries,
-        requests: AtomicInteger,
+        counted: CompletionFn,
         feedback: MutableMap<Int, String>,
         onToolCall: suspend (ToolCallEvent) -> Unit,
     ): Map<Int, Summary> {
-        val counted: CompletionFn = {
-            requests.incrementAndGet()
-            complete(it)
-        }
         if (batch.size == 1 && batch.single().children.isEmpty()) {
             val node = batch.single()
             evidence.pages(node, options.patchChars)?.let { pages ->

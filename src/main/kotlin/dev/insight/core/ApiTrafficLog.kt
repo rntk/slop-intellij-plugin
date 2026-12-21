@@ -5,14 +5,18 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.logger
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.net.URI
 import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Instant
+import java.util.PriorityQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
@@ -41,8 +45,9 @@ data class ApiExchange(
 /**
  * Records raw API traffic for debugging: request and response bodies, paired per HTTP attempt.
  * Keeps the newest [maxEntries] in memory and appends completed exchanges to [file] as JSON lines,
- * reloading them on construction. Sensitive request and response headers (credentials, API keys, cookies)
- * and URL query strings or user-info are never recorded.
+ * reloading them on first use (reading [entries] or recording a call), so a log that never records stays unread.
+ * Sensitive request and response headers (credentials, API keys, cookies) and URL query strings or user-info are
+ * never recorded.
  * Thread-safe; listeners run on the recording thread.
  */
 class ApiTrafficLog(
@@ -68,12 +73,31 @@ class ApiTrafficLog(
     /** Whether the last write failed, so an unwritable log is reported once rather than on every exchange. */
     private var writeFailed = false
 
+    /** Whether [file] was read into memory; written under [ioLock]. */
+    @Volatile private var loaded = file == null
+
     init {
         require(maxEntries > 0) { "maxEntries must be positive" }
-        file?.let(::load)
     }
 
-    fun entries(): List<ApiExchange> = snapshot
+    /** Loads persisted history from disk if not already loaded; call off the EDT before reading [entries] on the UI thread. */
+    fun preload() {
+        ensureLoaded()
+    }
+
+    fun entries(): List<ApiExchange> {
+        ensureLoaded()
+        return snapshot
+    }
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        synchronized(ioLock) {
+            if (loaded) return
+            file?.let { path -> synchronized(stateLock) { load(path) } }
+            loaded = true
+        }
+    }
 
     internal fun beginIfEnabled(
         request: HttpRequest,
@@ -87,6 +111,7 @@ class ApiTrafficLog(
         body: String,
         attempt: Int,
     ): ApiCall {
+        ensureLoaded()
         val exchange =
             synchronized(stateLock) {
                 val exchange =
@@ -116,6 +141,8 @@ class ApiTrafficLog(
     fun clear() {
         synchronized(ioLock) {
             file?.let { Files.deleteIfExists(it) }
+            // Nothing is left to load, and IDs may restart because the old file is gone.
+            loaded = true
             persisted = 0
             writeFailed = false
             synchronized(stateLock) {
@@ -166,7 +193,7 @@ class ApiTrafficLog(
             Files.createDirectories(path.toAbsolutePath().parent)
             // Compact the file once it holds twice the retained history, so it never grows without bound.
             if (compactionSnapshot != null) {
-                Files.write(path, compactionSnapshot.map(::toJsonLine))
+                replaceAtomically(path, compactionSnapshot)
                 persisted = compactionSnapshot.size
             } else {
                 Files.writeString(path, toJsonLine(exchange) + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
@@ -184,28 +211,61 @@ class ApiTrafficLog(
         }
     }
 
-    private fun load(path: Path) {
-        if (!Files.isRegularFile(path)) return
-        val lines =
-            try {
-                Files.readAllLines(path)
-            } catch (e: IOException) {
-                LOG.warn("Could not read API traffic log $path", e)
-                emptyList()
-            }
-        val loaded =
-            lines.mapNotNull { line ->
-                try {
-                    fromJson(JsonParser.parseString(line).asJsonObject)
-                } catch (e: RuntimeException) {
-                    LOG.debug("Skipping unreadable API traffic log line in $path", e)
-                    null
+    /** Writes [snapshot] to a sibling temp file and moves it over [path], so a crash never leaves a truncated log. */
+    private fun replaceAtomically(
+        path: Path,
+        snapshot: List<ApiExchange>,
+    ) {
+        val temp = path.resolveSibling("${path.fileName}.tmp")
+        try {
+            Files.newBufferedWriter(temp).use { writer ->
+                for (exchange in snapshot) {
+                    writer.write(toJsonLine(exchange))
+                    writer.newLine()
                 }
             }
-        entries += loaded.sortedBy { it.id }.takeLast(maxEntries)
+            try {
+                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: IOException) {
+            runCatching { Files.deleteIfExists(temp) }
+            throw e
+        }
+    }
+
+    /** Streams [path] line by line, keeping only the [maxEntries] highest IDs rather than the whole file. */
+    private fun load(path: Path) {
+        if (!Files.isRegularFile(path)) return
+        val newest = PriorityQueue<ApiExchange>(compareBy { it.id })
+        var lines = 0
+        var maxId = 0L
+        try {
+            Files.newBufferedReader(path).useLines { sequence ->
+                for (line in sequence) {
+                    lines++
+                    val exchange =
+                        try {
+                            fromJson(JsonParser.parseString(line).asJsonObject)
+                        } catch (e: RuntimeException) {
+                            LOG.debug("Skipping unreadable API traffic log line in $path", e)
+                            continue
+                        }
+                    maxId = maxOf(maxId, exchange.id)
+                    newest += exchange
+                    if (newest.size > maxEntries) newest.poll()
+                }
+            }
+        } catch (e: IOException) {
+            LOG.warn("Could not read API traffic log $path", e)
+        } catch (e: UncheckedIOException) {
+            LOG.warn("Could not read API traffic log $path", e)
+        }
+        entries += newest.sortedBy { it.id }
         snapshot = entries.toList()
-        persisted = lines.size
-        ids.set(loaded.maxOfOrNull { it.id } ?: 0)
+        persisted = lines
+        ids.set(maxId)
     }
 
     companion object {

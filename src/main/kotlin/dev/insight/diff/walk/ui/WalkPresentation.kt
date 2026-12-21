@@ -1,5 +1,6 @@
 package dev.insight.diff.walk.ui
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.LinkDirection
@@ -424,12 +425,17 @@ internal fun walkPlainText(markdown: String): String =
         .lines()
         .joinToString("\n") { line ->
             line
-                .replace(Regex("^\\s{0,3}#{1,6}\\s+"), "")
-                .replace(Regex("^(\\s*)[-*+]\\s+"), "$1• ")
-                .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
-                .replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
+                .replace(PLAIN_HEADING, "")
+                .replace(PLAIN_BULLET, "$1• ")
+                .replace(PLAIN_LINK, "$1")
+                .replace(PLAIN_EMPHASIS, "$2")
                 .replace("`", "")
         }.trim()
+
+private val PLAIN_HEADING = Regex("^\\s{0,3}#{1,6}\\s+")
+private val PLAIN_BULLET = Regex("^(\\s*)[-*+]\\s+")
+private val PLAIN_LINK = Regex("\\[([^\\]]+)]\\([^)]*\\)")
+private val PLAIN_EMPHASIS = Regex("(\\*\\*|__)(.+?)\\1")
 
 /**
  * [text] wrapped to lines [width] wide as [measure] measures them, breaking at spaces and, for a word wider than a line,
@@ -449,7 +455,7 @@ internal fun walkWrap(
             continue
         }
         var line = ""
-        for (word in paragraph.trim().split(Regex("\\s+"))) {
+        for (word in paragraph.trim().split(WHITESPACE_RUN)) {
             val candidate = if (line.isEmpty()) word else "$line $word"
             if (measure(candidate) <= width || line.isEmpty() && word.length <= 1) {
                 line = candidate

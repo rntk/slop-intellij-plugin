@@ -82,7 +82,7 @@ internal class AtomsCanvasCard(
         stale = false
         reviewedRevision = reviewed?.revision
         val scopeChanged = this.content != null && this.content?.scope != content.scope
-        val focusedMark = if (scopeChanged) null else panel?.focusedMarkIndex()
+        val focusedMark = if (scopeChanged) null else panel?.focusedMarkKey()
         this.content = content
         panel?.dispose()
         indexCache.retain(content.files)

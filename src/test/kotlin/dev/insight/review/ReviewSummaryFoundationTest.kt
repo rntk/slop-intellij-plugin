@@ -71,6 +71,26 @@ class ReviewSummaryFoundationTest {
         assertNull(summaries.tree.scopeNode("missing.kt"))
     }
 
+    @Test fun `assign reuses the first spelling of a topic and forgets spellings no file keeps`() {
+        val base = ReviewTopics(listOf(Source("a.kt"), Source("b.kt"), Source("c.kt")))
+        val topics = base.assign("a.kt", "Auth > Login").assign("b.kt", "auth >  LOGIN")
+        assertEquals("Auth > Login", topics.labels["b.kt"])
+        // Snapshots share the index; an older one must not see spellings assigned after it.
+        val other = base.assign("a.kt", "Auth > Logout")
+        assertEquals("Auth > Logout", other.assign("b.kt", "AUTH > LOGOUT").labels["b.kt"])
+        assertEquals("auth > logout", topics.assign("c.kt", "auth > logout").labels["c.kt"])
+
+        val renamed = ReviewTopics(listOf(Source("a.kt"), Source("b.kt"))).assign("a.kt", "Auth > Login").assign("a.kt", "Data > Read")
+        assertEquals("AUTH > LOGIN", renamed.assign("b.kt", "AUTH > LOGIN").labels["b.kt"])
+    }
+
+    @Test fun `assign matches spellings with the same Unicode case folding as equals ignoreCase`() {
+        val base = ReviewTopics(listOf(Source("a.kt"), Source("b.kt")))
+        assertTrue("API > İndex".equals("API > index", ignoreCase = true))
+        assertEquals("API > İndex", base.assign("a.kt", "API > İndex").assign("b.kt", "API > index").labels["b.kt"])
+        assertEquals("API > index", base.assign("a.kt", "API > index").assign("b.kt", "API > İndex").labels["b.kt"])
+    }
+
     @Test fun `fillTarget ignores topic branches and empty trees`() {
         val topics = ReviewTopics(listOf(Source("a.kt"))).assign("a.kt", "Auth > Login")
         val topicTree = buildTopicSummaryTree(topics)

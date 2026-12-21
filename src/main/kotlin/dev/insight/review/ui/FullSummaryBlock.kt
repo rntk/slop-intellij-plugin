@@ -40,8 +40,10 @@ internal class FullSummaryBlock(
     private val front: () -> Unit,
     /** The new top-left corner in screen pixels; the canvas decides whether to rebuild. */
     private val onMove: (Point) -> Unit,
-    /** The new size in screen pixels. */
+    /** The new size in screen pixels, once per drag event. */
     private val onResize: (Dimension) -> Unit,
+    /** The resize drag ended. */
+    private val onResizeEnd: () -> Unit,
     close: () -> Unit,
 ) : JPanel(BorderLayout()) {
     private val title = JLabel()
@@ -133,6 +135,7 @@ internal class FullSummaryBlock(
                         }
 
                         override fun mouseReleased(e: MouseEvent) {
+                            if (pressed != null) onResizeEnd()
                             pressed = null
                         }
                     }

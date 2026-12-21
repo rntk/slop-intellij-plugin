@@ -9,6 +9,7 @@ import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.context.installContextKeys
 import dev.insight.review.ui.ContextualLinkedTextNavigator
@@ -23,6 +24,7 @@ import dev.insight.ui.heading
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.FlowLayout
 import java.awt.event.ActionEvent
 import javax.swing.AbstractAction
@@ -55,6 +57,7 @@ class ChatPanel(
     internal var linkNavigator: LinkedTextNavigator? = null
         set(value) {
             field = value
+            rows.clear()
             render()
         }
     private val fileTrace = if (showFileTrace) FileTracePanel(project) else null
@@ -77,6 +80,8 @@ class ChatPanel(
     private val modelPicker = ChatModelPicker(project, service)
     private val subscription: Disposable
     private var forceScrollToBottom = false
+    private val rows = TranscriptRows<ChatMessage>(transcript)
+    private val busyRow = ChatBusyRow("Preparing response…")
 
     init {
         border = JBUI.Borders.empty(12)
@@ -181,65 +186,59 @@ class ChatPanel(
         val stickToBottom = isScrollAtBottom(scroll)
         val shouldScroll = stickToBottom || forceScrollToBottom
         forceScrollToBottom = false
-        transcript.removeAll()
-        val messages = service.messages
-        messages.forEach { message ->
-            if (message.role == ChatRole.TOOL) {
-                transcript.add(
-                    ChatToolRow(
-                        summary = message.text,
-                        tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
-                        detail = message.toolCall?.result,
-                        compact = compactTools,
-                    ),
-                )
-                return@forEach
-            }
-            if (message.role == ChatRole.NOTICE) {
-                transcript.add(
-                    ChatMessageCard(
-                        role = ChatRole.NOTICE,
-                        body = plainTextArea(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
-                    ),
-                )
-                return@forEach
-            }
-            val body =
-                if (message.role == ChatRole.ASSISTANT) {
-                    LinkedTextPane(project, scope).apply {
-                        navigator = linkNavigator
-                        border = JBUI.Borders.empty(2, 0)
-                        onRendered = { onMessageRendered() }
-                        markdown = message.text
-                    }
-                } else {
-                    plainTextArea(message.text).also(::linkUserText)
-                }
-            transcript.add(
-                ChatMessageCard(
-                    role = message.role,
-                    body = body,
-                    rawMarkdown = message.text,
-                    idPrefix = "chat",
-                    author = message.model,
-                ),
-            )
-        }
-        if (service.busy) transcript.add(ChatBusyRow("Preparing response…"))
+        // A long agent turn sends hundreds of events; only new or changed messages get new rows.
+        val changed = rows.sync(service.messages, trailing = listOfNotNull(busyRow.takeIf { service.busy }), create = ::row)
         send.isEnabled = !service.busy
         stop.isEnabled = service.busy
         clear.isEnabled = !service.busy
         status.text = if (service.busy) "Preparing response…" else "Ctrl/⌘+Enter to send"
         modelPicker.sync()
-        transcript.revalidate()
-        scroll.revalidate()
-        transcript.repaint()
+        if (changed) {
+            transcript.revalidate()
+            scroll.revalidate()
+            transcript.repaint()
+        }
         if (shouldScroll) {
             SwingUtilities.invokeLater {
                 if (disposed) return@invokeLater
                 scroll.verticalScrollBar.value = scroll.verticalScrollBar.maximum
             }
         }
+    }
+
+    private fun row(message: ChatMessage): Component {
+        if (message.role == ChatRole.TOOL) {
+            return ChatToolRow(
+                summary = message.text,
+                tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
+                detail = message.toolCall?.result,
+                compact = compactTools,
+            )
+        }
+        if (message.role == ChatRole.NOTICE) {
+            return ChatMessageCard(
+                role = ChatRole.NOTICE,
+                body = plainTextArea(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
+            )
+        }
+        val body =
+            if (message.role == ChatRole.ASSISTANT) {
+                LinkedTextPane(project, scope).apply {
+                    navigator = linkNavigator
+                    border = JBUI.Borders.empty(2, 0)
+                    onRendered = { onMessageRendered() }
+                    markdown = message.text
+                }
+            } else {
+                plainTextArea(message.text).also(::linkUserText)
+            }
+        return ChatMessageCard(
+            role = message.role,
+            body = body,
+            rawMarkdown = message.text,
+            idPrefix = "chat",
+            author = message.model,
+        )
     }
 
     private fun onMessageRendered() {
@@ -292,7 +291,7 @@ class ChatPanel(
         filePicker.dispose()
         subscription.dispose()
         scope.cancel()
-        transcript.removeAll()
+        rows.clear()
         input.text = ""
     }
 }

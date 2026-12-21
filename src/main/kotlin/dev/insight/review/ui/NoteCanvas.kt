@@ -365,9 +365,10 @@ internal class NoteCanvas(
     }
 
     fun showNotes(state: CanvasState) {
-        val hierarchyFocus = stickyTargets.entries.firstNotNullOfOrNull { (key, panel) ->
-            panel.captureCardFocus()?.let { key to it }
-        }
+        val hierarchyFocus =
+            stickyTargets.entries.firstNotNullOfOrNull { (key, panel) ->
+                panel.captureCardFocus()?.let { key to it }
+            }
         if (state.topics == null) summarySession.stopTopics(CanvasTabKey.Topics)
         if (state.grouping == null) summarySession.stopTopics(CanvasTabKey.Grouping)
         val sameFile = state.fileView?.file?.path == fileView?.file?.path

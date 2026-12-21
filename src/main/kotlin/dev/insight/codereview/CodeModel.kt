@@ -256,7 +256,9 @@ class CodeFile private constructor(
         private val budgetBytes: Long,
     ) {
         // Cache each capture independently so another snapshot cannot mask an unavailable file.
-        class Key(val store: CodeTextStore?)
+        class Key(
+            val store: CodeTextStore?,
+        )
 
         private val entries = LinkedHashMap<Key, Content>(64, 0.75f, true)
         private var bytes = 0L

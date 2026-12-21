@@ -367,6 +367,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         component: Component,
         dx: Int,
         dy: Int,
+        release: Boolean = true,
     ) {
         fun event(
             id: Int,
@@ -387,7 +388,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         )
         component.dispatchEvent(event(java.awt.event.MouseEvent.MOUSE_PRESSED, 100, 100))
         component.dispatchEvent(event(java.awt.event.MouseEvent.MOUSE_DRAGGED, 100 + dx, 100 + dy))
-        component.dispatchEvent(event(java.awt.event.MouseEvent.MOUSE_RELEASED, 100 + dx, 100 + dy))
+        if (release) component.dispatchEvent(event(java.awt.event.MouseEvent.MOUSE_RELEASED, 100 + dx, 100 + dy))
     }
 
     fun testFullSummaryBlockOpensOnTopMovesAndSurvivesRebuilds() {
@@ -445,7 +446,24 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             assertEquals(java.awt.Point(stored.x + 60, stored.y + 30), bounds.location)
             assertTrue(panel.preferredSize.width >= block.x + block.width)
 
-            drag(descendants(block).single { it.name?.startsWith("summary-full-resize:") == true }, 100, 0)
+            val corner = descendants(block).single { it.name?.startsWith("summary-full-resize:") == true }
+            drag(corner, 100, 0)
+            assertEquals(620, bounds.width)
+            // A resize drag moves the block at once but lays the tree out again only once it ends.
+            val part = button("a")
+            drag(corner, 20, 0, release = false)
+            assertEquals(640, bounds.width)
+            assertEquals(
+                com.intellij.util.ui.JBUI
+                    .scale(640),
+                block.width,
+            )
+            assertSame(part, button("a"))
+            corner.dispatchEvent(
+                java.awt.event.MouseEvent(corner, java.awt.event.MouseEvent.MOUSE_RELEASED, 0, 0, 120, 100, 1, false, 1),
+            )
+            assertNotSame(part, button("a"))
+            drag(corner, -20, 0)
             assertEquals(620, bounds.width)
             val size = java.awt.Dimension(block.size)
             val font =

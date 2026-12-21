@@ -373,19 +373,34 @@ internal class CodeHeatmapDocumentPanel
             heat = scores
             for (item in laid) {
                 item.view.marks = item.file.blocks.map { SourceTextView.LineBand(it.lines, markColor(it)) }
-                item.view.bands =
-                    item.file.blocks.mapNotNull { block ->
-                        val score = heat.scores[block.id]
-                        when {
-                            block === hovered -> SourceTextView.LineBand(block.lines, HOVER)
-                            block.key == heat.current -> SourceTextView.LineBand(block.lines, CURRENT)
-                            score != null && score >= heat.threshold -> SourceTextView.LineBand(block.lines, heatColor(score, BAND_ALPHA))
-                            else -> null
-                        }
-                    }
+                item.view.bands = bandsOf(item)
             }
             repaint()
         }
+
+        private fun bandsOf(item: Laid): List<SourceTextView.LineBand> =
+            item.file.blocks.mapNotNull { block ->
+                val score = heat.scores[block.id]
+                when {
+                    block === hovered -> SourceTextView.LineBand(block.lines, HOVER)
+                    block.key == heat.current -> SourceTextView.LineBand(block.lines, CURRENT)
+                    score != null && score >= heat.threshold -> SourceTextView.LineBand(block.lines, heatColor(score, BAND_ALPHA))
+                    else -> null
+                }
+            }
+
+        /** Re-tints only the files of the blocks hovered before and now; scores and gutter marks are unchanged by a hover. */
+        private fun applyHover(block: HeatBlock?) {
+            val previous = hovered
+            hovered = block
+            for (path in setOfNotNull(previous?.absolutePath, block?.absolutePath)) {
+                laid.firstOrNull { it.file.absolutePath == path }?.let { it.view.bands = bandsOf(it) }
+            }
+            repaint()
+        }
+
+        /** The laid file whose section holds document row [y]; sections are laid top to bottom without overlap. */
+        private fun laidAt(y: Double): Laid? = laid.sectionAt(y) { it.section }
 
         /** The code of [block] in document pixels, across its file's code column and its lines. */
         fun blockBounds(block: HeatBlock): Rectangle? {
@@ -523,7 +538,7 @@ internal class CodeHeatmapDocumentPanel
         internal fun chatButtonBounds(block: HeatBlock): Rectangle2D? = chatButtons.firstOrNull { it.second === block }?.first
 
         private fun blockAt(document: Point2D): HeatBlock? {
-            val item = laid.firstOrNull { document.y >= it.section.y && document.y < it.section.y + it.section.height } ?: return null
+            val item = laidAt(document.y) ?: return null
             val inCode = document.x >= item.section.x && document.x < item.section.x + item.section.width
             // The chat button sits right of the rail; its zone belongs to the block so the pointer can reach it without losing the hover.
             val chatReach = if (onChat != null) JBUI.scale(CHAT_BUTTON_GAP + CHAT_BUTTON_SIZE) / camera.zoom else 0.0
@@ -536,7 +551,7 @@ internal class CodeHeatmapDocumentPanel
         private fun locationAt(screen: Point): ReviewCodeLocation? {
             if (headerAt(screen) != null) return null
             val document = camera.toDocument(screen)
-            val item = laid.firstOrNull { document.y >= it.codeTop && document.y < it.section.y + it.section.height } ?: return null
+            val item = laidAt(document.y)?.takeIf { document.y >= it.codeTop } ?: return null
             val row = item.view.lineAt((document.y - item.codeTop).toInt()) ?: return null
             val column = item.view.columnAt(row, (document.x - item.section.x - 1).toInt() + item.scroll) ?: return null
             return ReviewCodeLocation(item.file.filePath, item.file.text, row, column, item.file.absolutePath, SourceSide.CURRENT, null)
@@ -551,8 +566,7 @@ internal class CodeHeatmapDocumentPanel
             val block = if (screen == null || document == null || headerAt(screen) != null) null else (chatHover ?: blockAt(document))
             cursor = if (link || block != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
             if (block === hovered) return
-            hovered = block
-            applyScores(heat)
+            applyHover(block)
         }
 
         override fun click(

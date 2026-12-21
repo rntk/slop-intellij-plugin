@@ -162,7 +162,12 @@ internal class CanvasSourcePane(
         add(editor.component, BorderLayout.CENTER)
     }
 
+    /** The zoom the editor's font was last sized for; re-fonting relays out the whole editor, so an unchanged zoom is skipped. */
+    private var fontZoom = Double.NaN
+
     fun applyZoom(zoom: Double) {
+        if (zoom == fontZoom) return
+        fontZoom = zoom
         editor.setFontSize((baseFontSize * zoom).toFloat())
         // Gap summaries wrap and measure in the editor's font, so they resize with it.
         gapInlays.forEach { it.update() }

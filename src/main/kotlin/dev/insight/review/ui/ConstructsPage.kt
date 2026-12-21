@@ -581,6 +581,35 @@ internal class ConstructsPage(
     private var rankingNotice: String? = null
     private var rankingRun = 0
 
+
+    /** Set when a ranking batch arrived while [rankingRefresh] held the tree rebuild back. */
+    private var rankingRefreshPending = false
+
+    /** Throttles the tree rebuilds of a ranking run, as each saved batch rebuilds the tree, to one per [RANKING_REFRESH_MS]. */
+    private val rankingRefresh =
+        Timer(RANKING_REFRESH_MS) { event ->
+            if (rankingRefreshPending && !disposed) {
+                rankingRefreshPending = false
+                rebuildTreeAndSelection()
+            } else {
+                (event.source as Timer).stop()
+            }
+        }
+
+    /** Rebuilds the tree after a ranking batch: at once, then at most once per [RANKING_REFRESH_MS] while batches keep coming. */
+    private fun refreshRankingTree() {
+        if (rankingRefresh.isRunning) {
+            rankingRefreshPending = true
+        } else {
+            rebuildTreeAndSelection()
+            rankingRefresh.start()
+        }
+    }
+
+    private fun stopRankingRefresh() {
+        rankingRefresh.stop()
+        rankingRefreshPending = false
+    }
     /**
      * Occurrences scored one at a time for the asked question: the requests in flight, and failures with their reason. Both
      * belong to [askedQuestion] only; [stopScoring] drops them when the question changes or is cleared.
@@ -956,6 +985,7 @@ internal class ConstructsPage(
         rankingJob?.cancel()
         rankingRun++
         rankingJob = null
+        stopRankingRefresh()
         rankingProgress = null
         askedQuestion = null
         rankingFailures.clear()
@@ -1049,7 +1079,7 @@ internal class ConstructsPage(
                         done += result.scores.size + result.failures.size
                         progress?.fraction(done.toDouble() / pending.size)
                         rankingProgress = done to pending.size
-                        rebuildTreeAndSelection()
+                        refreshRankingTree()
                     }
                 }
 
@@ -1068,6 +1098,7 @@ internal class ConstructsPage(
                     if (current()) {
                         rankingProgress = null
                         rankingJob = null
+                        stopRankingRefresh()
                         rebuildTreeAndSelection()
                     }
                 }
@@ -2170,6 +2201,7 @@ internal class ConstructsPage(
     override fun dispose() {
         disposed = true
         searchDebounce.stop()
+        stopRankingRefresh()
         kindChooser.dispose()
         chatPanels.values.forEach(Disposer::dispose)
         chatPanels.clear()
@@ -2233,6 +2265,9 @@ internal class ConstructsPage(
     companion object {
         private const val SNIPPET_CONTEXT_LINES = 5
         private const val SEARCH_DEBOUNCE_MS = 200
+
+        /** At most one tree rebuild per this interval while a ranking run saves batches. */
+        private const val RANKING_REFRESH_MS = 400
 
         /** Label of the search-fields button, e.g. `In: Construct, Code line, Path`. */
         private fun searchFieldsText(fields: Set<ConstructSearchField>): String =

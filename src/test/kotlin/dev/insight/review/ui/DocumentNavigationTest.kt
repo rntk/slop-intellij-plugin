@@ -12,10 +12,23 @@ import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextField
 import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 
 class DocumentNavigationTest {
+    /**
+     * Runs [body] on the EDT, where key bindings run. Off the EDT, the scroll panes' viewport and scroll bar updates could
+     * interleave with events that earlier platform tests left on the queue.
+     */
+    private fun onEdt(body: () -> Unit) {
+        try {
+            SwingUtilities.invokeAndWait(body)
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            throw e.cause ?: e
+        }
+    }
+
     @Test
-    fun testOverviewKeysMoveCanvas() {
+    fun testOverviewKeysMoveCanvas() = onEdt {
         val fixture = Fixture()
         fixture.press("DOWN")
         val step = fixture.canvas.viewport.viewPosition.y
@@ -40,7 +53,7 @@ class DocumentNavigationTest {
     }
 
     @Test
-    fun testFocusedBodyOwnsBothAxesIncludingAtEdges() {
+    fun testFocusedBodyOwnsBothAxesIncludingAtEdges() = onEdt {
         val fixture = Fixture()
 
         fun press(stroke: String) {
@@ -74,7 +87,7 @@ class DocumentNavigationTest {
     }
 
     @Test
-    fun testUnscrollableBodyAxisMovesCanvasAndScrollableAxisStaysInBody() {
+    fun testUnscrollableBodyAxisMovesCanvasAndScrollableAxisStaysInBody() = onEdt {
         val fixture = Fixture(bodyHeight = 200)
         fixture.press("DOWN", fixture.body.viewport.view)
         assertTrue(fixture.canvas.viewport.viewPosition.y > 0)
@@ -85,7 +98,7 @@ class DocumentNavigationTest {
     }
 
     @Test
-    fun testOuterPageHandlesOverflowWhenDocumentDoesNotScrollOnThatAxis() {
+    fun testOuterPageHandlesOverflowWhenDocumentDoesNotScrollOnThatAxis() = onEdt {
         val fixture = Fixture()
         fixture.canvas.viewport.viewSize = fixture.canvas.viewport.extentSize
         val outer = JScrollPane(fixture.canvas)
@@ -97,7 +110,7 @@ class DocumentNavigationTest {
     }
 
     @Test
-    fun testInitiallyFocusedEditorPageMovesDocument() {
+    fun testInitiallyFocusedEditorPageMovesDocument() = onEdt {
         val fixture = Fixture()
         fixture.navigation.install(fixture.canvas)
         fixture.press("PAGE_DOWN", fixture.canvas)
@@ -106,7 +119,7 @@ class DocumentNavigationTest {
     }
 
     @Test
-    fun testTextInputsKeepTheirKeysAndNestedScrollBindingsAreInstalled() {
+    fun testTextInputsKeepTheirKeysAndNestedScrollBindingsAreInstalled() = onEdt {
         val fixture = Fixture()
         val text = JTextField()
         fixture.section.add(text)

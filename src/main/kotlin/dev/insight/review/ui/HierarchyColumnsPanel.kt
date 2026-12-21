@@ -445,7 +445,10 @@ internal abstract class HierarchyColumnsPanel(
         }
     }
 
-    internal data class CardFocus(val path: List<String>, val onFoldControl: Boolean)
+    internal data class CardFocus(
+        val path: List<String>,
+        val onFoldControl: Boolean,
+    )
 
     fun captureCardFocus(): CardFocus? {
         val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner

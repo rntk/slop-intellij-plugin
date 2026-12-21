@@ -597,7 +597,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
                     setSize(1000, 700)
                     doLayout()
                 }
-            board.addNotify()
+            addTestPeer(board, testRootDisposable)
             board.toggleSummary("src/A.kt")
 
             try {

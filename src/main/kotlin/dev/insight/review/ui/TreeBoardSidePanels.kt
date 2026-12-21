@@ -9,6 +9,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.review.TreeRailModel
 import dev.insight.review.TreeRailPlacement
 import dev.insight.review.treeRailColumnLefts
@@ -466,7 +467,27 @@ internal class TreeBoardRail(
         }
     }
 
-    fun hitTest(point: Point): TreeRailPlacement? = allPlacementBounds().firstOrNull { (_, rect) -> rect.contains(point) }?.first
+    /**
+     * The placement under [point]. Runs on every mouse move, so it finds the column first and resolves row bounds only
+     * for that column's placements instead of building [allPlacementBounds].
+     */
+    fun hitTest(point: Point): TreeRailPlacement? {
+        if (placements.isEmpty() || model.visibleDepth <= 0) return null
+        val s = scale()
+        val widths = baseColumnWidths
+        val lefts = treeRailColumnLefts(startX(), widths, JBUI.scale(COLUMN_GAP), s)
+        val column =
+            widths.indices.firstOrNull { column ->
+                val left = lefts[column].roundToInt()
+                point.x >= left && point.x < left + (widths[column] * s).roundToInt()
+            } ?: return null
+        return placements.firstOrNull { placement ->
+            if (placement.column != column) return@firstOrNull false
+            val top = rowScreenY(placement.firstRow).first.roundToInt() + 2
+            val bottom = rowScreenY(placement.lastRow).second.roundToInt() - 2
+            point.y >= top && point.y < top + (bottom - top).coerceAtLeast(4)
+        }
+    }
 
     fun tooltip(placement: TreeRailPlacement): String = "${placement.card.fullPath} · ${countText(placement)}"
 
@@ -608,7 +629,7 @@ internal class TreeBoardRail(
         maxWidth: Int,
         maxLines: Int,
     ): List<String> {
-        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = text.trim().split(WHITESPACE_RUN).filter { it.isNotEmpty() }
         if (words.isEmpty()) return emptyList()
         val lines = mutableListOf<String>()
         var current = StringBuilder()

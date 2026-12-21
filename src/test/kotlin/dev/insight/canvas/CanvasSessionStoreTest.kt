@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,6 +94,28 @@ class CanvasSessionStoreTest {
         assertEquals(CanvasSessionStore.DeleteResult.FAILED, store.delete("../escape"))
         assertNull(store.load("old"))
         assertTrue(Files.list(directory).use { files -> files.noneMatch { it.fileName.toString().endsWith(".tmp") } })
+    }
+
+    @Test
+    fun `listing reads again only the files that changed`() {
+        val store = CanvasSessionStore(directory)
+        store.save(session("kept", "src/Main.kt", 10))
+        store.save(session("saved", "src/Main.kt", 20))
+        assertEquals(listOf("saved", "kept"), store.list().map { it.id })
+
+        // Same file, size and time: the cached entry stands, so the file was not parsed again.
+        val kept = directory.resolve("kept.json")
+        val modified = Files.getLastModifiedTime(kept)
+        Files.writeString(kept, "x".repeat(Files.size(kept).toInt()))
+        Files.setLastModifiedTime(kept, modified)
+        store.save(session("saved", "src/Main.kt", 5))
+        assertEquals(
+            listOf(CanvasSessionEntry("kept", "src/Main.kt", "Main", 10, 2), CanvasSessionEntry("saved", "src/Main.kt", "Main", 5, 2)),
+            store.list(),
+        )
+
+        store.delete("saved")
+        assertEquals(listOf("kept"), store.list().map { it.id })
     }
 
     @Test
@@ -298,6 +321,30 @@ class CanvasSessionStoreTest {
     }
 
     @Test
+    fun `autosave saves when its context starts the worker immediately`() =
+        runBlockingWithTimeout {
+            val store = CanvasSessionStore(directory)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            try {
+                val autosave =
+                    CanvasSessionAutosave(store, scope, context = Dispatchers.Unconfined, debounceFor = { ms ->
+                        if (ms > 1_000) awaitCancellation()
+                    })
+                autosave.request(session("s", "a", 1))
+                assertFalse(autosave.dirty)
+                assertEquals(1L, store.load("s")!!.updated)
+
+                autosave.request(session("s", "a", 2), deferred = true)
+                assertTrue(autosave.dirty)
+                autosave.request(session("s", "a", 3))
+                assertFalse(autosave.dirty)
+                assertEquals(3L, store.load("s")!!.updated)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
     fun `autosave writes only the latest requested state, once`() =
         runBlockingWithTimeout {
             val store = CanvasSessionStore(directory)
@@ -355,6 +402,41 @@ class CanvasSessionStoreTest {
                 autosave.join()
                 assertEquals(listOf(1L, 2L, 3L), written.toList())
                 assertEquals(3L, store.load("s")!!.updated)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a request during a flushAsync write is saved after it`() =
+        runBlockingWithTimeout {
+            val store = CanvasSessionStore(directory)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val gate = CompletableDeferred<Unit>()
+                val entered = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val written = CopyOnWriteArrayList<Long>()
+                val autosave =
+                    CanvasSessionAutosave(store, scope, saver = { session ->
+                        written += session.updated
+                        if (session.updated == 1L) {
+                            entered.countDown()
+                            assertTrue(release.await(10, TimeUnit.SECONDS))
+                        }
+                        store.save(session)
+                    }, debounce = { gate.await() })
+                autosave.request(session("s", "a", 1), deferred = true)
+                val flushJob = autosave.flushAsync(scope)!!
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                autosave.request(session("s", "a", 2))
+                release.countDown()
+                gate.complete(Unit)
+                flushJob.join()
+                autosave.join()
+                assertFalse(autosave.dirty)
+                assertEquals(listOf(1L, 2L), written.toList())
+                assertEquals(2L, store.load("s")!!.updated)
             } finally {
                 scope.cancel()
             }
@@ -523,4 +605,128 @@ class CanvasSessionStoreTest {
         )
         assertEquals(CANVAS_ASSISTANT_CHAT, store.load("before")!!.assistant)
     }
+
+    @Test
+    fun `resaving caches unchanged card encodings and round trips all fields`() {
+        val store = CanvasSessionStore(directory)
+        val base = session("cached", "src/Main.kt", 10)
+        val withAttachment =
+            base.copy(
+                cards =
+                    base.cards +
+                        CanvasCard(
+                            "img",
+                            CANVAS_ROOT,
+                            CardKind.ATTACHMENT,
+                            CardAnchor(0, 0, 0),
+                            null,
+                            "diagram.png",
+                            0,
+                            "",
+                            attachment = CanvasAttachment("image/png", 12, "aGVsbG8="),
+                        ),
+                pendingFiles = listOf(CanvasPendingFile("src/Next.kt", "src/Main.kt", 4, 2)),
+            )
+        assertTrue(store.save(withAttachment))
+        assertEquals(withAttachment.cards.size, store.cardEncodeCount)
+        assertEquals(withAttachment, store.load("cached"))
+
+        // Changing only the view reuses every card's cached JSON encoding.
+        val panned = withAttachment.copy(view = CanvasView(2.0, 100, -50), updated = 20)
+        assertTrue(store.save(panned))
+        assertEquals(withAttachment.cards.size, store.cardEncodeCount)
+        assertEquals(panned, store.load("cached"))
+
+        // Editing one card re-encodes only that card.
+        val updatedCard = panned.cards[1].copy(summary = "Updated summary.")
+        val edited = panned.copy(cards = listOf(panned.cards[0], updatedCard) + panned.cards.drop(2), updated = 30)
+        assertTrue(store.save(edited))
+        assertEquals(withAttachment.cards.size + 1, store.cardEncodeCount)
+        assertEquals(edited, store.load("cached"))
+
+        // Deleting forgets the cache so saving the same instance again re-encodes every card.
+        assertEquals(CanvasSessionStore.DeleteResult.DELETED, store.delete("cached"))
+        assertTrue(store.save(edited))
+        assertEquals(withAttachment.cards.size * 2 + 1, store.cardEncodeCount)
+    }
+
+    @Test
+    fun `large pictures are re-encoded on each save instead of cached`() {
+        val store = CanvasSessionStore(directory)
+        val base = session("large", "src/Main.kt", 10)
+        val picture = "A".repeat(CanvasSessionStore.MAX_CACHED_IMAGE_CHARS + 4)
+        val withPicture =
+            base.copy(
+                cards =
+                    base.cards +
+                        CanvasCard(
+                            "img",
+                            CANVAS_ROOT,
+                            CardKind.ATTACHMENT,
+                            CardAnchor(0, 0, 0),
+                            null,
+                            "photo.png",
+                            0,
+                            "",
+                            attachment = CanvasAttachment("image/png", 12, picture),
+                        ),
+            )
+        assertTrue(store.save(withPicture))
+        assertEquals(withPicture.cards.size, store.cardEncodeCount)
+
+        // Only the picture card is encoded again; the others come from the cache.
+        assertTrue(store.save(withPicture.copy(updated = 20)))
+        assertEquals(withPicture.cards.size + 1, store.cardEncodeCount)
+        assertEquals(picture, store.load("large")!!.cards.last().attachment!!.imageBase64)
+    }
+
+    @Test
+    fun `autosave defers low priority changes and upgrades when an urgent change arrives`() =
+        runBlockingWithTimeout {
+            val store = CanvasSessionStore(directory)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val delays = CopyOnWriteArrayList<Long>()
+                val deferredStarted = CountDownLatch(1)
+                val deferredGate = CompletableDeferred<Unit>()
+                val urgentGate = CompletableDeferred<Unit>()
+                val autosave =
+                    CanvasSessionAutosave(
+                        store,
+                        scope,
+                        delayMs = 1_000,
+                        deferredDelayMs = 10_000,
+                        debounceFor = { ms ->
+                            delays += ms
+                            if (ms == 10_000L) {
+                                deferredStarted.countDown()
+                                deferredGate.await()
+                            } else {
+                                urgentGate.await()
+                            }
+                        },
+                    )
+                autosave.request(session("d", "a", 1), deferred = true)
+                assertTrue(deferredStarted.await(10, TimeUnit.SECONDS))
+                assertEquals(listOf(10_000L), delays.toList())
+
+                // A non-deferred request cancels the deferred wait and schedules at delayMs.
+                autosave.request(session("d", "a", 2), deferred = false)
+                urgentGate.complete(Unit)
+                autosave.join()
+                assertEquals(listOf(10_000L, 1_000L), delays.toList())
+                assertFalse(autosave.dirty)
+                assertEquals(2L, store.load("d")!!.updated)
+
+                // flush persists a deferred save immediately.
+                val flushAutosave = CanvasSessionAutosave(store, scope, delayMs = 60_000, deferredDelayMs = 120_000)
+                flushAutosave.request(session("d", "a", 3), deferred = true)
+                assertTrue(flushAutosave.dirty)
+                flushAutosave.flush()
+                assertFalse(flushAutosave.dirty)
+                assertEquals(3L, store.load("d")!!.updated)
+            } finally {
+                scope.cancel()
+            }
+        }
 }

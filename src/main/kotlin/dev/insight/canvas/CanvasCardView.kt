@@ -586,7 +586,7 @@ internal class CanvasCardView(
                 savedScrollX = 0
                 savedScrollY = 0
                 cachedAnchorYs = emptyMap()
-                sourceBody.removeAll()
+                clearSourceBody()
                 sourceBody.add(hibernatedPlaceholder)
             } else {
                 hibernated = false
@@ -606,7 +606,7 @@ internal class CanvasCardView(
         }
         if ((sourceChanged || !rendered) && next.kind == CardKind.ATTACHMENT && next.attachment?.imageBase64 != null) {
             hibernated = false
-            sourceBody.removeAll()
+            clearSourceBody()
             sourceBody.add(CanvasImagePreview(next.attachment.imageBase64) { host.zoom })
         }
         rendered = true
@@ -718,7 +718,7 @@ internal class CanvasCardView(
         diffPane = null
         hibernated = true
         sourceSection.setDiff(null, "")
-        sourceBody.removeAll()
+        clearSourceBody()
         sourceBody.add(hibernatedPlaceholder)
         hibernatedPlaceholder.isVisible = CardSection.SOURCE !in card.folded
         revalidate()
@@ -828,7 +828,7 @@ internal class CanvasCardView(
         card: CanvasCard,
         fresh: CanvasSource?,
     ): CanvasSourcePane? {
-        sourceBody.removeAll()
+        clearSourceBody()
         val pane = fresh?.takeIf { it.text.isNotEmpty() }?.let { CanvasSourcePane(host.project, id, it, host.sourceListener) }
         val image = card.attachment?.imageBase64
         when {
@@ -1113,13 +1113,21 @@ internal class CanvasCardView(
             scaled(policy.min),
         ) + insets.left + insets.right
 
-    /** Sizes beyond fonts, at the current zoom. */
-    fun applyZoom() {
+    /**
+     * Sizes beyond fonts, at the current zoom. Without [editors], the source and diff editors keep their font until
+     * [applyEditorZoom]: re-fonting an editor relays it out, too slow for every card on every frame of a zoom glide.
+     */
+    fun applyZoom(editors: Boolean = true) {
         titleLabel.showSecondary = host.zoom >= SECONDARY_MIN_ZOOM
         updateBorder()
+        if (editors) applyEditorZoom()
+        if (hibernated) hibernatedPlaceholder.revalidate()
+    }
+
+    /** Sizes the source and diff editors' fonts for the current zoom. */
+    fun applyEditorZoom() {
         sourcePane?.applyZoom(host.zoom)
         diffPane?.applyZoom(host.zoom)
-        if (hibernated) hibernatedPlaceholder.revalidate()
     }
 
     private fun updateBorder() {
@@ -1184,6 +1192,17 @@ internal class CanvasCardView(
         Disposer.dispose(chat)
         sourcePane?.let(Disposer::dispose)
         diffPane?.let(Disposer::dispose)
+        disposeImagePreviews()
+    }
+
+    /** Empties the source body, cancelling the queued decode of an image preview it held. */
+    private fun clearSourceBody() {
+        disposeImagePreviews()
+        sourceBody.removeAll()
+    }
+
+    private fun disposeImagePreviews() {
+        sourceBody.components.filterIsInstance<CanvasImagePreview>().forEach(CanvasImagePreview::dispose)
     }
 
     private fun scaled(value: Int) = zoomScaled(value, host.zoom)

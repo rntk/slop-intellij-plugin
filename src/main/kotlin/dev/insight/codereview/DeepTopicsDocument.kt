@@ -23,11 +23,12 @@ internal data class DeepTopicSpan(
     val path: List<String>?,
     val atoms: List<DeepTopicSource>,
 ) {
-    val lines: IntRange get() = atoms.first().lines.first..atoms.maxOf { it.lines.last }
+    // Computed once: hit testing and painting read these for every card.
+    val lines: IntRange = atoms.first().lines.first..atoms.maxOf { it.lines.last }
 
     /** Equal to the [dev.insight.review.TopicNode.identity] of the topic, so selection is shared with the other views. */
-    val identity: String? get() = path?.joinToString(" > ")?.lowercase()
-    val key: String get() = "$file:$level:${lines.first}"
+    val identity: String? = path?.joinToString(" > ")?.lowercase()
+    val key: String = "$file:$level:${lines.first}"
 }
 
 /** The files of the Document view in scope order, and the rail cards beside their atoms. */
@@ -36,8 +37,16 @@ internal class DeepTopicDocument(
     val spans: List<DeepTopicSpan>,
     private val labels: Map<String, String>,
 ) {
+    /** [atomsOf] by level and identity; the document never changes, and hovering asks for the same topics again and again. */
+    private val atomsByTopic = HashMap<Pair<Int, String?>, Set<String>>()
+
     /** Every atom under the topic [identity] at [level], in any file; a null [identity] gives the atoms awaiting a topic. */
     fun atomsOf(
+        level: Int,
+        identity: String?,
+    ): Set<String> = synchronized(atomsByTopic) { atomsByTopic.getOrPut(level to identity) { collectAtoms(level, identity) } }
+
+    private fun collectAtoms(
         level: Int,
         identity: String?,
     ): Set<String> =

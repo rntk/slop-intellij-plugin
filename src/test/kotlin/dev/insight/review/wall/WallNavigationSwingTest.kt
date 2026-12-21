@@ -14,6 +14,7 @@ import dev.insight.review.ui.AtomRowTransitions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -692,6 +693,30 @@ class WallNavigationSwingTest {
                     .block.lines.size,
             )
             assertEquals(JViewport.BLIT_SCROLL_MODE, pane.viewport.scrollMode)
+        } finally {
+            Disposer.dispose(wall)
+        }
+    }
+
+    @Test
+    fun testUpdatingOneBlockKeepsUnchangedCardsAttached() {
+        val wall = wall()
+        try {
+            val scope = WallScope(null, "All changes")
+            val first = WallBlock("a.kt", "a.kt", "", listOf(WallLine.source(1, "val a = 1")), 0)
+            val second = WallBlock("b.kt", "b.kt", "", listOf(WallLine.source(1, "val b = 1")), 0)
+            wall.show(WallContent(scope, listOf(first, second)))
+            val (firstView, secondView) = wall.blocks
+            val surface = secondView.parent
+
+            val edited = first.copy(lines = listOf(WallLine.source(1, "val a = 2")))
+            wall.show(WallContent(scope, listOf(edited, second)))
+
+            assertEquals(listOf(edited, second), wall.blocks.map { it.block })
+            assertNotSame(firstView, wall.blocks.first())
+            assertNull(firstView.parent)
+            assertSame(secondView, wall.blocks.last())
+            assertSame(surface, secondView.parent)
         } finally {
             Disposer.dispose(wall)
         }

@@ -22,6 +22,7 @@ import dev.insight.review.ui.ChangeTopicHierarchyPanel
 import dev.insight.review.ui.ChangeTopicsMode
 import dev.insight.review.ui.ChangeTopicsPanel
 import dev.insight.review.ui.ChangeTopicsViewState
+import dev.insight.review.ui.HierarchyPreviewPanel
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryCanvasActions
@@ -393,6 +394,8 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
 
             val srcCard = descendants(canvas).single { it.name == "node:directory:src" }
             srcCard.dispatchEvent(java.awt.event.MouseEvent(srcCard, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 2, 2, 0, false))
+            // Hover previews wait for the pointer to rest; show the pending one now instead of waiting.
+            descendants(canvas).filterIsInstance<HierarchyPreviewPanel>().single().flushHover()
 
             fun previewedPaths() =
                 descendants(canvas)

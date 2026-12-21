@@ -1,5 +1,6 @@
 package dev.insight.codereview
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.normalizeTopic
@@ -52,7 +53,7 @@ private val IMPORT_SEGMENT = Regex("""[^./:\\]+""")
 internal fun deepTopicImportPath(text: String): String {
     val flat =
         text
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_RUN, " ")
             .trim()
             .removeSuffix(";")
             .trim()

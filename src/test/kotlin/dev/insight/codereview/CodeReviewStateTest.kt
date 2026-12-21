@@ -68,8 +68,17 @@ class CodeReviewStateTest {
     @Test fun `an equal reload replaces an invalidated reader in the rendered trees`() {
         val deferred =
             CodeFile.deferred(
-                a.path, a.absolutePath, a.fingerprint, a.chunks, a.stamp, a.length, a.fileTypeName,
-                a.lineCount, a.textLength, a.utf8Size, store = null,
+                a.path,
+                a.absolutePath,
+                a.fingerprint,
+                a.chunks,
+                a.stamp,
+                a.length,
+                a.fileTypeName,
+                a.lineCount,
+                a.textLength,
+                a.utf8Size,
+                store = null,
             ) { null }
         val state = state(deferred)
         state.update(codeSnapshot(a))
@@ -78,7 +87,11 @@ class CodeReviewStateTest {
 
         state.update(codeSnapshot(a))
         assertSame(a, state.chartFiles.single())
-        assertSame(a, state.summaries.tree.files.single())
+        assertSame(
+            a,
+            state.summaries.tree.files
+                .single(),
+        )
     }
 
     @Test fun `an equal replacement keeps an in-flight count on the rendered file`() {
@@ -123,7 +136,9 @@ class CodeReviewStateTest {
         assertEquals(2, state.revision)
         assertEquals("file ${a.path}", state.text(a.path))
         assertSame(retyped, state.chartFiles.single())
-        val rendered = state.summaries.tree.files.single()
+        val rendered =
+            state.summaries.tree.files
+                .single()
         assertSame(retyped, rendered)
         assertNull(rendered.symbolCounts)
     }

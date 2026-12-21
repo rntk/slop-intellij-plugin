@@ -99,8 +99,14 @@ internal fun matchDeepTopics(
 internal class DeepTopicsIndexCore(
     private val load: (String) -> DeepTopicFileEntries?,
     private val save: (String, DeepTopicFileEntries?) -> Unit,
+    /** Files kept in memory. Bound it only when [load] returns every value [save] was given, including unwritten ones. */
+    private val maxFiles: Int = Int.MAX_VALUE,
 ) {
-    private val files = HashMap<String, DeepTopicFileEntries>()
+    /** Recently used files, least recent first; an evicted file is loaded again on demand. */
+    private val files =
+        object : LinkedHashMap<String, DeepTopicFileEntries>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DeepTopicFileEntries>) = size > maxFiles
+        }
     private val misses = LinkedHashSet<String>()
 
     @Volatile
@@ -300,6 +306,8 @@ internal class DeepTopicsIndex(
                 dirty[path] = value
                 writeRequested.trySend(Unit)
             },
+            // Loads read unwritten saves from dirty, which flush clears only after the write.
+            maxFiles = MAX_CACHED_FILES,
         )
 
     init {
@@ -433,6 +441,9 @@ internal class DeepTopicsIndex(
         /** Bump when [DeepTopicEntry] or [deepTopicHash] change. */
         private const val FORMAT = "1"
         private const val WRITE_BATCH_MS = 300L
+
+        /** Files whose topics stay in memory; enough for the views of a large scope, without holding a whole project. */
+        private const val MAX_CACHED_FILES = 2_048
 
         fun getInstance(project: Project): DeepTopicsIndex = project.service()
     }

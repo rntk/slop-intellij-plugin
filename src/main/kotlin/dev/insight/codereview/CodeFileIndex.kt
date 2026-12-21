@@ -56,6 +56,7 @@ internal class CodeFileIndex(
     )
 
     private val lock = Any()
+
     /** Serializes writes, so an older snapshot never replaces a newer one. */
     private val ioLock = Any()
 

@@ -9,7 +9,10 @@ import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.packBatches
+import dev.insight.llm.forEachConcurrently
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -31,6 +34,8 @@ data class AtomMergeOptions(
     val stateChars: Int = 24_000,
     /** Decision requests per run; pairs beyond stay separate. */
     val maxRequests: Int = 60,
+    /** Decision requests in flight at once. */
+    val concurrency: Int = 4,
 )
 
 /** Merged units in file and row order, the decision requests made, and why some pairs fell back to staying separate. */
@@ -59,8 +64,7 @@ class AtomMerger(
         if (decide == null || plan.candidates.isEmpty()) return AtomMergeResult(plan.apply(emptySet(), options), 0, emptyList())
         val decisions = Decisions(decide, plan.candidates.size, onProgress)
         onProgress(0, plan.candidates.size)
-        // Sequential so request limits and progress stay simple; each request holds many pairs.
-        for (batch in mergeBatches(plan.candidates, options)) decisions.ask(batch)
+        forEachConcurrently(mergeBatches(plan.candidates, options), options.concurrency) { decisions.ask(it) }
         return AtomMergeResult(plan.apply(decisions.approved, options), decisions.requests, decisions.warnings())
     }
 
@@ -70,6 +74,8 @@ class AtomMerger(
         private val total: Int,
         private val onProgress: suspend (done: Int, total: Int) -> Unit,
     ) {
+        // Batches are asked concurrently; the counters below are guarded by this, and progress is reported in order under it.
+        private val lock = Mutex()
         val approved = HashSet<MergeCandidate>()
         var requests = 0
             private set
@@ -80,11 +86,17 @@ class AtomMerger(
 
         /** Asks about [batch] in one request, halving it on a context-limit failure; beyond the request limit it is skipped. */
         suspend fun ask(batch: List<MergeCandidate>) {
-            if (requests >= options.maxRequests) {
-                skipped += batch.size
-                return
-            }
-            requests++
+            val allowed =
+                lock.withLock {
+                    if (requests >= options.maxRequests) {
+                        skipped += batch.size
+                        false
+                    } else {
+                        requests++
+                        true
+                    }
+                }
+            if (!allowed) return
             try {
                 val questions =
                     batch.indices.associate { index ->
@@ -98,10 +110,12 @@ class AtomMerger(
                             )
                     }
                 val response = decide.invoke(DecisionRequest(state(batch), questions))
-                batch.forEachIndexed { index, candidate ->
-                    val noul = (response.answers[ref(index)] as? DecisionAnswer.Noul)?.noul
-                    if (noul != null && noul >= options.threshold) approved += candidate
-                }
+                val accepted =
+                    batch.filterIndexed { index, _ ->
+                        val noul = (response.answers[ref(index)] as? DecisionAnswer.Noul)?.noul
+                        noul != null && noul >= options.threshold
+                    }
+                lock.withLock { approved += accepted }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LlmContextLimitException) {
@@ -109,15 +123,18 @@ class AtomMerger(
                     batch.chunked((batch.size + 1) / 2).forEach { ask(it) }
                     return
                 }
-                fail(e)
+                lock.withLock { fail(e) }
             } catch (e: Exception) {
-                fail(e)
+                lock.withLock { fail(e) }
                 LOG.warn("Atom merge decisions failed", e)
             }
-            done += batch.size
-            onProgress(done.coerceAtMost(total), total)
+            lock.withLock {
+                done += batch.size
+                onProgress(done.coerceAtMost(total), total)
+            }
         }
 
+        /** Call under [lock]. */
         private fun fail(e: Exception) {
             failures++
             lastError = e.message ?: e.javaClass.simpleName

@@ -6,6 +6,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.diff.DiffFileEditor
 import dev.insight.diff.ReviewFile
@@ -25,6 +26,7 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 
 /** Keeps evidence beside the chart or directory list, with an independent reading position and one viewer per file. */
 internal class HierarchyPreviewPanel(
@@ -47,9 +49,21 @@ internal class HierarchyPreviewPanel(
             isOpaque = false
             border = JBUI.Borders.empty(8)
         }
-    private val editors = mutableListOf<Disposable>()
+
+    /** One viewer per file [showFiles] shows; a narrower or overlapping scope keeps the viewers it shares. */
+    private val viewers = ViewerLru<ReviewSource, JComponent>(keepIdle = 0)
+
+    /** The viewer [showLines] created. */
+    private val lineEditors = mutableListOf<Disposable>()
     private var paths: List<String>? = null
     private var disposed = false
+
+    /** The scope the pointer rests on, shown once it stays there for [HOVER_DELAY_MS]. */
+    private var pendingHover: List<ReviewSource>? = null
+    private val hoverTimer =
+        Timer(HOVER_DELAY_MS) {
+            pendingHover?.let(::showFiles)
+        }.apply { isRepeats = false }
 
     constructor(
         chart: HierarchyColumnsPanel,
@@ -63,7 +77,12 @@ internal class HierarchyPreviewPanel(
         for ((component, files) in chart.previewScopes) {
             val listener =
                 object : MouseAdapter() {
-                    override fun mouseEntered(e: MouseEvent) = showFiles(files)
+                    override fun mouseEntered(e: MouseEvent) = hoverFiles(files)
+
+                    override fun mouseExited(e: MouseEvent) {
+                        val point = SwingUtilities.convertPoint(e.component, e.point, component)
+                        if (!component.visibleRect.contains(point)) cancelHover(files)
+                    }
 
                     override fun mousePressed(e: MouseEvent) {
                         if (SwingUtilities.isLeftMouseButton(e)) showFiles(files)
@@ -121,33 +140,46 @@ internal class HierarchyPreviewPanel(
         )
     }
 
+    /** Shows [files] once the pointer rests on them, so sweeping across the chart doesn't build editors on the way. */
+    private fun hoverFiles(files: List<ReviewSource>) {
+        if (disposed) return
+        if (paths == files.distinctBy { it.path }.map { it.path }) {
+            pendingHover = null
+            hoverTimer.stop()
+            return
+        }
+        if (pendingHover === files && hoverTimer.isRunning) return
+        pendingHover = files
+        hoverTimer.restart()
+    }
+
+    private fun cancelHover(files: List<ReviewSource>) {
+        if (pendingHover === files) {
+            pendingHover = null
+            hoverTimer.stop()
+        }
+    }
+
+    /** Shows a pending hover now; tests use it in place of waiting. */
+    internal fun flushHover() {
+        if (hoverTimer.isRunning) pendingHover?.let(::showFiles)
+    }
+
     internal fun showFiles(files: List<ReviewSource>) {
+        hoverTimer.stop()
+        pendingHover = null
         if (disposed) return
         val unique = files.distinctBy { it.path }
         val next = unique.map { it.path }
         if (paths == next) return
         paths = next
         remember(next)
-        releaseEditors()
+        releaseLineEditors()
         blocks.removeAll()
         if (unique.isEmpty()) blocks.add(JLabel(emptyText))
-        for (file in unique) {
-            val viewer =
-                createViewer?.invoke(file) ?: if (file is ReviewFile) {
-                    DiffFileEditor(file, project).apply { resizeFor(JBUI.scale(600), 1.0) }
-                } else {
-                    val text = file.text.orEmpty()
-                    DiffSourceEditor(
-                        ReviewSourceBlock(
-                            ReviewSourceRange(file.path, 1, maxOf(1, text.lines().size), SourceSide.CURRENT),
-                            text,
-                            fullText = text,
-                            absolutePath = file.absolutePath,
-                        ),
-                        project,
-                    ).apply { resizeFor(JBUI.scale(600), 1.0) }
-                }
-            (viewer as? Disposable)?.let(editors::add)
+        val shown = unique.take(MAX_FILES)
+        for (file in shown) {
+            val viewer = viewers.getOrCreate(file) { viewer(file) }
             blocks.add(
                 JPanel(BorderLayout()).apply {
                     name = "hierarchy-preview:${file.path}"
@@ -168,9 +200,36 @@ internal class HierarchyPreviewPanel(
                 },
             )
         }
+        viewers.trim(shown.toSet())
+        val hidden = unique.size - shown.size
+        if (hidden > 0) {
+            blocks.add(
+                JLabel("+ $hidden more ${if (hidden == 1) "file" else "files"} · choose a narrower item to see them").apply {
+                    name = "hierarchy-preview-more"
+                    foreground = UIUtil.getContextHelpForeground()
+                    border = JBUI.Borders.empty(2, 4)
+                },
+            )
+        }
         blocks.revalidate()
         blocks.repaint()
     }
+
+    private fun viewer(file: ReviewSource): JComponent =
+        createViewer?.invoke(file) ?: if (file is ReviewFile) {
+            DiffFileEditor(file, project).apply { resizeFor(JBUI.scale(600), 1.0) }
+        } else {
+            val text = file.text.orEmpty()
+            DiffSourceEditor(
+                ReviewSourceBlock(
+                    ReviewSourceRange(file.path, 1, maxOf(1, text.lines().size), SourceSide.CURRENT),
+                    text,
+                    fullText = text,
+                    absolutePath = file.absolutePath,
+                ),
+                project,
+            ).apply { resizeFor(JBUI.scale(600), 1.0) }
+        }
 
     /** Shows only [lines] (1-based, inclusive) of [file], titled by [title], such as one declaration. */
     internal fun showLines(
@@ -178,12 +237,15 @@ internal class HierarchyPreviewPanel(
         lines: IntRange,
         title: String,
     ) {
+        hoverTimer.stop()
+        pendingHover = null
         if (disposed) return
         val key = listOf("${file.path}:${lines.first}-${lines.last}")
         if (paths == key) return
         paths = key
         remember(listOf(file.path))
-        releaseEditors()
+        viewers.clear()
+        releaseLineEditors()
         blocks.removeAll()
         val text = file.text.orEmpty()
         val all = text.lines()
@@ -200,7 +262,7 @@ internal class HierarchyPreviewPanel(
                 ),
                 project,
             ).apply { resizeFor(JBUI.scale(600), 1.0) }
-        editors += viewer
+        lineEditors += viewer
         blocks.add(
             JPanel(BorderLayout()).apply {
                 name = "hierarchy-preview:${file.path}:$first"
@@ -224,14 +286,25 @@ internal class HierarchyPreviewPanel(
         blocks.repaint()
     }
 
-    private fun releaseEditors() {
-        editors.forEach(Disposer::dispose)
-        editors.clear()
+    private fun releaseLineEditors() {
+        lineEditors.forEach(Disposer::dispose)
+        lineEditors.clear()
     }
 
     override fun dispose() {
         disposed = true
-        releaseEditors()
+        hoverTimer.stop()
+        pendingHover = null
+        viewers.clear()
+        releaseLineEditors()
+    }
+
+    companion object {
+        /** How long the pointer rests on a topic or summary before its files load. */
+        const val HOVER_DELAY_MS = 170
+
+        /** How many files one scope shows; broader scopes list the rest as a count. */
+        const val MAX_FILES = 8
     }
 }
 

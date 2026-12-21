@@ -3,6 +3,7 @@ package dev.insight.review.wall
 import com.intellij.openapi.project.Project
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
+import dev.insight.core.SLASH_RUN
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
 import dev.insight.links.symbolCandidateSiteLabel
@@ -108,7 +109,7 @@ internal fun normalizeWallPath(path: String): String =
     path
         .trim()
         .replace('\\', '/')
-        .replace(Regex("/+"), "/")
+        .replace(SLASH_RUN, "/")
         .removePrefix("./")
         .trim('/')
 

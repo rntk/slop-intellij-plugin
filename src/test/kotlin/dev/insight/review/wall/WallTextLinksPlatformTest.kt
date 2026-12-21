@@ -26,6 +26,7 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.review.ui.addTestPeer
 import dev.insight.review.ui.chooseView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +80,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         pane: LinkedTextPane,
         predicate: (LinkedTextPane) -> Boolean = { it.renderedLinks.isNotEmpty() },
     ) {
-        if (!pane.isDisplayable) pane.addNotify()
+        addTestPeer(pane, testRootDisposable)
         PlatformTestUtil.waitWithEventsDispatching("LinkedTextPane should resolve links", {
             predicate(pane)
         }, 10)

@@ -134,7 +134,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
             val panes =
                 ApplicationManager.getApplication().invokeAndWait<List<LinkedTextPane>> {
                     descendants(page.chatsTab.component).filterIsInstance<LinkedTextPane>().onEach {
-                        if (!it.isDisplayable) it.addNotify()
+                        addTestPeer(it, testRootDisposable)
                     }
                 }
             assertEquals(2, panes.size)
@@ -172,10 +172,17 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
                 assertEquals(1, assistantMessages.size)
                 assertTrue(assistantMessages[0].content.contains("Swallowed at src/demo/Alpha.kt:L5-L7."))
 
-                // Filter and group toggles work cleanly.
+                // Filter and group toggles work cleanly, and keep the cards they hide and show again.
+                val cardsBefore = page.chatsTab.visibleCases().associate { it.id to page.chatsTab.cardView(it.id) }
                 page.chatsTab.filterField.text = "Beta"
+                page.chatsTab.flushFilter()
                 assertEquals(1, page.chatsTab.cardCount())
+                val betaId = page.chatsTab.visibleCases().single().id
+                assertSame(cardsBefore[betaId], page.chatsTab.cardView(betaId))
                 page.chatsTab.filterField.text = ""
+                page.chatsTab.flushFilter()
+                cardsBefore.forEach { (id, card) -> assertSame(card, page.chatsTab.cardView(id)) }
+                assertNotNull(page.chatsTab.cardAnswerText(alphaCase.id))
                 page.chatsTab.groupByFileCheckBox.isSelected = false
                 page.chatsTab.groupByFileCheckBox.actionListeners.forEach {
                     it.actionPerformed(java.awt.event.ActionEvent(page.chatsTab.groupByFileCheckBox, 0, ""))
@@ -498,6 +505,88 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }
         assertEquals(0, page.chatsTab.activeSourceEditorCount())
+    }
+
+    fun `test reused parked card expands after collapse all filter expand all and clear filter`() {
+        val alphaSource =
+            """
+            package demo
+            fun alpha() {
+                try {
+                    step()
+                } catch (e: Exception) {
+                    println(e)
+                }
+            }
+            """.trimIndent() + "\n"
+        val betaSource =
+            """
+            package demo
+            fun beta(x: String?) {
+                requireNotNull(x)
+            }
+            """.trimIndent() + "\n"
+
+        myFixture.addFileToProject("src/demo/Alpha.kt", alphaSource)
+        myFixture.addFileToProject("src/demo/Beta.kt", betaSource)
+
+        val files =
+            listOf(
+                codeFile("src/demo/Alpha.kt", alphaSource),
+                codeFile("src/demo/Beta.kt", betaSource),
+            )
+        val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
+        val alphaCase = buildBatchChatCase(report.files[0], report.files[0].ranges[0], files[0], isDiff = false)
+        val page =
+            ConstructsPage(
+                project = project,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                completion = {
+                    { Completion("Answered.", model = "BatchModel") }
+                },
+                chatTools = { emptyList() },
+            )
+
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
+                page.mainTabs.selectedComponent = page.chatsTab.component
+                page.chatsTab.ask("Does this swallow?")
+            }
+
+            PlatformTestUtil.waitWithEventsDispatching("Batch chat requests should finish", {
+                !page.chatsTab.isRunning()
+            }, 20)
+
+            ApplicationManager.getApplication().invokeAndWait {
+                val alphaCard = page.chatsTab.cardView(alphaCase.id)!!
+                assertTrue(descendants(alphaCard).any { it is LinkedTextPane })
+
+                page.chatsTab.expandToggleButton.doClick()
+                assertEquals("Expand all", page.chatsTab.expandToggleButton.text)
+                assertFalse(descendants(alphaCard).any { it is LinkedTextPane })
+
+                page.chatsTab.filterField.text = "Beta"
+                page.chatsTab.flushFilter()
+                assertEquals(1, page.chatsTab.cardCount())
+
+                page.chatsTab.expandToggleButton.doClick()
+                assertEquals("Collapse all", page.chatsTab.expandToggleButton.text)
+
+                page.chatsTab.filterField.text = ""
+                page.chatsTab.flushFilter()
+                assertEquals(2, page.chatsTab.cardCount())
+                val restoredAlpha = page.chatsTab.cardView(alphaCase.id)!!
+                assertSame(alphaCard, restoredAlpha)
+                assertTrue(
+                    "Parked card should expand after Expand all and clearing filter",
+                    descendants(restoredAlpha).any { it is LinkedTextPane },
+                )
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
     }
 
     private fun <T> com.intellij.openapi.application.Application.invokeAndWait(block: () -> T): T {

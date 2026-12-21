@@ -89,8 +89,11 @@ internal fun sourceFileCountFacts(
         )
     }
     val lines =
-        if (file.textNeedsMaterialization) file.lineCount
-        else indexes?.cachedTextIndex(file)?.lineCount ?: file.text?.let(::sourceLineCount) ?: return emptyList()
+        if (file.textNeedsMaterialization) {
+            file.lineCount
+        } else {
+            indexes?.cachedTextIndex(file)?.lineCount ?: file.text?.let(::sourceLineCount) ?: return emptyList()
+        }
     return listOf(
         JLabel(pluralCount(lines, "line")).apply {
             font = JBFont.small().zoomed(scale)

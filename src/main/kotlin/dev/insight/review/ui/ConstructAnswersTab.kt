@@ -51,6 +51,7 @@ import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
 import dev.insight.chat.scrollBarCanScroll
 import dev.insight.context.installContextKeys
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.diff.ReviewFile
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
@@ -123,6 +124,7 @@ import javax.swing.JPopupMenu
 import javax.swing.JProgressBar
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 
 /**
@@ -154,6 +156,20 @@ internal class ConstructAnswersTab(
         RESPONSE,
         SOURCE,
     }
+
+    private data class RenderedState(
+        val question: String?,
+        val answer: BatchChatAnswer?,
+        val failure: String?,
+        val running: Boolean,
+        val pending: Boolean,
+        val toolNote: String?,
+        val collapsed: Boolean,
+        val tab: CardTab,
+        val fullFileSource: Boolean,
+        val batchRunning: Boolean,
+        val followUps: Int,
+    )
 
     private val scope = lazy { uiCoroutineScope(project) }
     private var disposed = false
@@ -248,6 +264,9 @@ internal class ConstructAnswersTab(
             setCopyable(true)
         }
 
+    /** Rebuilds the cards once typing in [filterField] pauses, as each rebuild remakes every card. */
+    private val filterDebounce = Timer(FILTER_DEBOUNCE_MS) { if (!disposed) rebuildCards() }.apply { isRepeats = false }
+
     internal val filterField =
         JBTextField(16).apply {
             name = "construct-answers-filter"
@@ -256,7 +275,7 @@ internal class ConstructAnswersTab(
             document.addDocumentListener(
                 object : DocumentAdapter() {
                     override fun textChanged(e: DocumentEvent) {
-                        rebuildCards()
+                        filterDebounce.restart()
                     }
                 },
             )
@@ -303,6 +322,9 @@ internal class ConstructAnswersTab(
         }
 
     private val cardViews = LinkedHashMap<String, ResultCard>()
+
+    /** Cards the filter or grouping hides now, kept so showing them again re-adds them instead of rendering their answers anew. */
+    private val parkedCards = HashMap<String, ResultCard>()
     private val groupHeaders = HashMap<String, FileGroupHeader>()
     internal var onVisibleCasesChanged: () -> Unit = {}
 
@@ -460,6 +482,9 @@ internal class ConstructAnswersTab(
     internal fun activeChatPanel(): WallChatPanel? = shownChatKey?.let { chatPanels[it] }
 
     internal fun cardCount(): Int = cardViews.size
+
+    /** The card shown for [caseId]; for tests. */
+    internal fun cardView(caseId: String): JComponent? = cardViews[caseId]
 
     internal fun visibleCases(): List<BatchChatCase> = cardViews.keys.map { casesById.getValue(it) }
 
@@ -624,6 +649,7 @@ internal class ConstructAnswersTab(
     private fun revealCase(caseId: String) {
         if (caseId !in cardViews) {
             if (filterField.text.isNotEmpty()) filterField.text = ""
+            flushFilter()
             if (stateFilterCombo.selectedItem != StateFilter.ALL) stateFilterCombo.selectedItem = StateFilter.ALL
         }
         val card = cardViews[caseId] ?: return
@@ -926,13 +952,63 @@ internal class ConstructAnswersTab(
     private fun disposeCards() {
         cardViews.values.forEach { it.dispose() }
         cardViews.clear()
+        parkedCards.values.forEach { it.dispose() }
+        parkedCards.clear()
+    }
+
+    /**
+     * The card for [case]: one shown or parked before for the same case and title, brought up to date, else a new one. Reusing
+     * cards keeps filter, grouping and answer changes from re-rendering every answer's markdown.
+     */
+    private fun cardFor(
+        case: BatchChatCase,
+        showFileName: Boolean,
+        previous: Map<String, ResultCard>,
+    ): ResultCard {
+        val reused =
+            listOfNotNull(previous[case.id], parkedCards[case.id])
+                .firstOrNull { it.case == case && it.showFileName == showFileName }
+                ?: return ResultCard(case, showFileName)
+        if (parkedCards[case.id] === reused) parkedCards.remove(case.id)
+        reused.refreshIfStale()
+        return reused
+    }
+
+    /** Parks the cards of [previous] that are no longer shown while their case is current, and releases the rest. */
+    private fun retireCards(previous: Map<String, ResultCard>) {
+        for ((id, card) in previous) {
+            if (cardViews[id] === card) continue
+            if (casesById[id] == card.case) {
+                parkedCards.put(id, card)?.takeIf { it !== card }?.dispose()
+                card.park()
+            } else {
+                card.dispose()
+            }
+        }
+        val stale = parkedCards.filter { (id, card) -> casesById[id] != card.case }
+        stale.forEach { (id, card) ->
+            parkedCards.remove(id)
+            card.dispose()
+        }
+    }
+
+    /** Applies a typed filter now, as revealing a card or a test needs, instead of after the typing pause. */
+    internal fun flushFilter() {
+        if (filterDebounce.isRunning) rebuildCards()
     }
 
     private fun rebuildCards() {
+        filterDebounce.stop()
         listPanel.removeAll()
-        disposeCards()
+        val previous = LinkedHashMap(cardViews)
+        cardViews.clear()
         groupHeaders.clear()
         listHost.removeAll()
+        buildCardList(previous)
+        retireCards(previous)
+    }
+
+    private fun buildCardList(previous: Map<String, ResultCard>) {
 
         val question = activeQuestion
         val report = filteredReport
@@ -975,14 +1051,14 @@ internal class ConstructAnswersTab(
                 groupHeaders[path] = header
                 listPanel.add(header)
                 for (case in fileCases) {
-                    val card = ResultCard(case, showFileName = false)
+                    val card = cardFor(case, showFileName = false, previous)
                     cardViews[case.id] = card
                     listPanel.add(card)
                 }
             }
         } else {
             for (case in visible) {
-                val card = ResultCard(case, showFileName = true)
+                val card = cardFor(case, showFileName = true, previous)
                 cardViews[case.id] = card
                 listPanel.add(card)
             }
@@ -1093,6 +1169,7 @@ internal class ConstructAnswersTab(
 
     override fun dispose() {
         disposed = true
+        filterDebounce.stop()
         activeRun++
         activeJob?.cancel()
         activeJob = null
@@ -1184,8 +1261,8 @@ internal class ConstructAnswersTab(
      * Uses [WidthPropagatingStackLayout] so wrapped Markdown/links measure accurately at the card width.
      */
     private inner class ResultCard(
-        private val case: BatchChatCase,
-        private val showFileName: Boolean,
+        val case: BatchChatCase,
+        val showFileName: Boolean,
     ) : JPanel(WidthPropagatingStackLayout(0)) {
         var answer: BatchChatAnswer? = null
             private set
@@ -1259,6 +1336,9 @@ internal class ConstructAnswersTab(
         private var sourceEditor: EditorEx? = null
         private var sourceEditorFullFile: Boolean = false
         private var sourceContainer: JComponent? = null
+
+        /** What the card was last rendered from; [refreshIfStale] skips rendering while it still matches. */
+        private var renderedState: RenderedState? = null
 
         init {
             name = "construct-answers-card:${case.id}"
@@ -1382,7 +1462,7 @@ internal class ConstructAnswersTab(
                     if (case.range.summary.isNotBlank()) {
                         val trimmed =
                             case.range.summary
-                                .replace(Regex("\\s+"), " ")
+                                .replace(WHITESPACE_RUN, " ")
                                 .trim()
                         add(
                             JBLabel(trimmed).apply {
@@ -1477,7 +1557,37 @@ internal class ConstructAnswersTab(
             )
         }
 
+        private fun currentState(): RenderedState {
+            val question = activeQuestion
+            return RenderedState(
+                question = question,
+                answer = question?.let { cache.answers(it)[case.id] },
+                failure = failures[case.id],
+                running = case.id in runningIds,
+                pending = case.id in pendingIds,
+                toolNote = runningToolNote[case.id],
+                collapsed = case.id in collapsedIds,
+                tab = activeTab(),
+                fullFileSource = case.id in fullFileSourceIds,
+                batchRunning = isRunning(),
+                followUps = followUpCount(case.id),
+            )
+        }
+
+        /** Renders the card again only if its answer, run state or view changed since it was last rendered. */
+        fun refreshIfStale() {
+            if (renderedState != currentState()) refreshState()
+        }
+
+        /** Releases the source viewer while the card is hidden; showing the card again renders it anew. */
+        fun park() {
+            if (!hasLiveSourceEditor()) return
+            releaseSourceEditor()
+            renderedState = null
+        }
+
         fun refreshState() {
+            renderedState = currentState()
             val question = activeQuestion
             answer = question?.let { cache.answers(it)[case.id] }
             val error = failures[case.id]
@@ -1499,6 +1609,7 @@ internal class ConstructAnswersTab(
 
         fun refreshBadge() {
             val followUps = followUpCount(case.id)
+            renderedState = renderedState?.copy(followUps = followUps)
             val isRunningCase = case.id in runningIds
             val isPendingCase = case.id in pendingIds
             val error = failures[case.id]
@@ -1539,7 +1650,10 @@ internal class ConstructAnswersTab(
         fun renderedLinks(): List<ReportLink> = linkedPane?.renderedLinks.orEmpty()
 
         fun updateBusyLabel(text: String) {
-            busyRow?.setLabel(text)
+            busyRow?.let {
+                it.setLabel(text)
+                renderedState = renderedState?.copy(toolNote = text)
+            }
         }
 
         private fun syncTabButtons() {
@@ -1558,6 +1672,18 @@ internal class ConstructAnswersTab(
             busyRow = null
             syncTabButtons()
             val collapsed = case.id in collapsedIds
+            renderedState =
+                renderedState?.copy(
+                    answer = currentAnswer,
+                    failure = error,
+                    running = isRunningCase,
+                    pending = isPendingCase,
+                    toolNote = runningToolNote[case.id],
+                    collapsed = collapsed,
+                    tab = activeTab(),
+                    fullFileSource = case.id in fullFileSourceIds,
+                    batchRunning = isRunning(),
+                )
             toggleButton.icon = if (collapsed) AllIcons.General.ArrowRight else AllIcons.General.ArrowDown
 
             if (collapsed) {
@@ -2045,6 +2171,9 @@ internal class ConstructAnswersTab(
     }
 
     private companion object {
+        /** How long typing in the filter pauses before the cards are rebuilt. */
+        const val FILTER_DEBOUNCE_MS = 250
+
         const val SOURCE_SNIPPET_CONTEXT_LINES = 8
         val CARD_BG = JBColor(Color(0xFA, 0xFB, 0xFD), Color(0x2B, 0x2E, 0x33))
         val CARD_HOVER_BG = JBColor(Color(0xF3, 0xF6, 0xFB), Color(0x31, 0x35, 0x3B))

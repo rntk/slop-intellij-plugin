@@ -102,4 +102,23 @@ class ApiLogExchangeViewTest {
         assertTrue(prepared.rawText.contains("REQUEST POST https://example.test/v1"))
         assertEquals("Request", ApiLogPart.REQUEST.title)
     }
+
+    @Test fun `summary cache parses each request once and follows body and pruning`() {
+        var calls = 0
+        val cache =
+            ExchangeSummaryCache {
+                calls++
+                "s$calls"
+            }
+        val pending = exchange(requestBody = String(charArrayOf('{', '}')), durationMs = null, status = null)
+        val done = pending.copy(durationMs = 5, status = 200)
+        assertEquals("s1", cache(pending))
+        assertEquals("s1", cache(done))
+        assertEquals("s1", cache(done))
+        assertEquals(1, calls)
+        // A cleared log can reuse the id with another request.
+        assertEquals("s2", cache(exchange(requestBody = String(charArrayOf('{', '}')))))
+        cache.retain(emptyList())
+        assertEquals(0, cache.size)
+    }
 }

@@ -7,6 +7,7 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.ToolRegistry
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmApiException
@@ -47,8 +48,23 @@ data class ReviewTopics(
     @Volatile private var knownPaths: Set<String>? = null
     private val paths: Set<String> get() = knownPaths ?: files.mapTo(HashSet()) { it.path }.also { knownPaths = it }
 
-    private constructor(files: List<ReviewSource>, labels: Map<String, String>, paths: Set<String>) : this(files, labels) {
+    /** [spellingKey] of a label to its first-assigned spelling; built on first use and extended by [assign] like [knownPaths]. */
+    @Volatile private var knownSpellings: Map<String, String>? = null
+    private val spellings: Map<String, String>
+        get() =
+            knownSpellings ?: HashMap<String, String>().also { index ->
+                for (value in labels.values) index.putIfAbsent(spellingKey(value), value)
+                knownSpellings = index
+            }
+
+    private constructor(
+        files: List<ReviewSource>,
+        labels: Map<String, String>,
+        paths: Set<String>,
+        spellings: Map<String, String>?,
+    ) : this(files, labels) {
         knownPaths = paths
+        knownSpellings = spellings
     }
 
     fun assign(
@@ -58,8 +74,17 @@ data class ReviewTopics(
         if (path !in paths) throw ToolInputException("$path is not included in this review")
         val normalized =
             normalizeTopic(label) ?: throw ToolInputException("A topic needs 2–5 nonempty levels of at most 60 characters each")
-        val canonical = labels.values.firstOrNull { it.equals(normalized, ignoreCase = true) } ?: normalized
-        return ReviewTopics(files, labels + (path to canonical), paths)
+        val index = spellings
+        val key = spellingKey(normalized)
+        val canonical = index[key] ?: normalized
+        val next =
+            when {
+                // Replacing a label may drop the only use of a spelling; rebuild the index on next use instead.
+                path in labels -> null
+                key in index -> index
+                else -> HashMap(index).apply { put(key, canonical) }
+            }
+        return ReviewTopics(files, labels + (path to canonical), paths, next)
     }
 
     fun retainedIn(next: List<ReviewSource>): ReviewTopics {
@@ -171,7 +196,7 @@ internal fun topicOutline(topics: ReviewTopics): TopicOutline {
 }
 
 internal fun normalizeTopic(value: String): String? {
-    val parts = value.split('>').map { it.trim().replace(Regex("\\s+"), " ") }
+    val parts = value.split('>').map { it.trim().replace(WHITESPACE_RUN, " ") }
     if (parts.size !in 2..5 || parts.any { it.isEmpty() || it.length > 60 || ':' in it || it.any(Char::isISOControl) }) return null
     return parts.joinToString(" > ")
 }
@@ -400,3 +425,18 @@ internal fun incompleteTopicsReport(
         grouping -> groupingReply(run)
         else -> topicsReply(run)
     }
+
+/**
+ * Folds [label] per code point the way [String.equals] with `ignoreCase = true` compares, so two labels share a key
+ * exactly when they matched before; unlike [String.lowercase], it never expands a character (such as `İ`).
+ */
+internal fun spellingKey(label: String): String {
+    val key = StringBuilder(label.length)
+    var i = 0
+    while (i < label.length) {
+        val codePoint = label.codePointAt(i)
+        key.appendCodePoint(Character.toLowerCase(Character.toUpperCase(codePoint)))
+        i += Character.charCount(codePoint)
+    }
+    return key.toString()
+}

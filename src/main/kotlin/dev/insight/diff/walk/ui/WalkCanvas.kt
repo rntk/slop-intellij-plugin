@@ -32,6 +32,7 @@ import dev.insight.links.SymbolMention
 import dev.insight.review.FileSummaries
 import dev.insight.review.ReportLink
 import dev.insight.review.ReportTargetKind
+import dev.insight.review.WrappedSummaryLine
 import dev.insight.review.formatLinkLocation
 import dev.insight.review.lineLinkSpans
 import dev.insight.review.ui.ContextualLinkedTextNavigator
@@ -74,6 +75,8 @@ import javax.swing.Timer
 import javax.swing.ToolTipManager
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** What the walkthrough canvas asks its page to do. */
@@ -267,6 +270,50 @@ internal class WalkCanvas(
         val chips = small.height + JBUI.scale(10)
         val width = (pad + gutter + char * 84 + pad) * 6 / 5
         val noteLines = 12
+
+        /** Wrapped lines by text, width and line limit, so painting and measuring don't re-wrap and re-measure each frame. */
+        private val wraps = WrapCache<List<String>>()
+        private val linkedWraps = WrapCache<List<WrappedSummaryLine>>()
+
+        /** [text] (as plain text when [plain]) wrapped by [walkWrap] in the UI font. */
+        fun wrap(
+            text: String,
+            width: Int,
+            maxLines: Int = Int.MAX_VALUE,
+            plain: Boolean = false,
+        ): List<String> =
+            wraps.get(text, width, maxLines, plain) {
+                walkWrap(if (plain) walkPlainText(text) else text, width, ui::stringWidth, maxLines)
+            }
+
+        /** [text] wrapped by [wrapSummaryText] in the UI font. */
+        fun linkedWrap(
+            text: String,
+            width: Int,
+        ): List<WrappedSummaryLine> = linkedWraps.get(text, width, Int.MAX_VALUE, false) { wrapSummaryText(text, width, ui::stringWidth) }
+    }
+
+    /** A small least-recently-used cache of wrapped text, dropped with its [Metrics] when fonts change. */
+    private class WrapCache<V : Any> {
+        private data class Key(
+            val text: String,
+            val width: Int,
+            val maxLines: Int,
+            val plain: Boolean,
+        )
+
+        private val map =
+            object : LinkedHashMap<Key, V>(64, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, V>): Boolean = size > WRAP_CACHE_SIZE
+            }
+
+        fun get(
+            text: String,
+            width: Int,
+            maxLines: Int,
+            plain: Boolean,
+            compute: () -> V,
+        ): V = map.getOrPut(Key(text, width, maxLines, plain), compute)
     }
 
     private fun metrics(): Metrics = metricsCache ?: Metrics().also { metricsCache = it }
@@ -1062,7 +1109,10 @@ internal class WalkCanvas(
     private fun moved(e: MouseEvent) {
         val hit = hitAt(e)
         if (hit != hover) {
+            val old = hover
             hover = hit
+            repaintHover(old)
+            repaintHover(hit)
             cursor =
                 when (hit) {
                     is Hit.Chip,
@@ -1078,8 +1128,22 @@ internal class WalkCanvas(
                     -> Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                     else -> Cursor.getDefaultCursor()
                 }
-            repaint()
         }
+    }
+
+    /**
+     * Repaints the screen area of [hit] when its look depends on hover (chips and edges); cards and rows don't change. The
+     * paint still lays out every visible card, so [hits] stays complete; only the clip shrinks.
+     */
+    private fun repaintHover(hit: Hit?) {
+        if (hit == null || hit is Hit.Card || hit is Hit.Row) return
+        val margin = JBUI.scale(if (hit is Hit.Edge) 12 else 2)
+        val r = hit.rect
+        val x = floor((r.x - margin - cameraX) * zoom).toInt()
+        val y = floor((r.y - margin - cameraY) * zoom).toInt()
+        val w = ceil((r.width + 2 * margin) * zoom).toInt() + 2
+        val h = ceil((r.height + 2 * margin) * zoom).toInt() + 2
+        repaint(x, y, w, h)
     }
 
     private fun wheel(e: MouseWheelEvent) {
@@ -1192,8 +1256,8 @@ internal class WalkCanvas(
         textWidth: Int,
     ): Int {
         val m = metrics()
-        summaryLinks?.content(path)?.let { return wrapSummaryText(it.text, textWidth, m.ui::stringWidth).size }
-        summaries.text(path)?.let { return walkWrap(walkPlainText(it), textWidth, m.ui::stringWidth).size }
+        summaryLinks?.content(path)?.let { return m.linkedWrap(it.text, textWidth).size }
+        summaries.text(path)?.let { return m.wrap(it, textWidth, plain = true).size }
         return if (summaries.isPending(path)) 1 else 0
     }
 
@@ -1228,7 +1292,7 @@ internal class WalkCanvas(
 
     private fun captionLines(caption: WalkCaption): List<String> {
         val m = metrics()
-        return walkWrap("${caption.lead}  ${caption.text}", m.width - 2 * m.pad - JBUI.scale(12), m.ui::stringWidth, CAPTION_LINES)
+        return m.wrap("${caption.lead}  ${caption.text}", m.width - 2 * m.pad - JBUI.scale(12), CAPTION_LINES)
     }
 
     private fun captionBandHeight(caption: WalkCaption?): Int =
@@ -1240,7 +1304,7 @@ internal class WalkCanvas(
     ): List<String> {
         val m = metrics()
         val step = walkthrough.step(stepId) ?: return emptyList()
-        return walkWrap(walkPlainText(step.explanation), m.width - 2 * m.pad, m.ui::stringWidth, maxLines)
+        return m.wrap(step.explanation, m.width - 2 * m.pad, maxLines, plain = true)
     }
 
     private fun measureNote(stepId: String): WalkSize {
@@ -1693,7 +1757,7 @@ internal class WalkCanvas(
         if (text != null) {
             g2.font = uiFont
             g2.color = UIUtil.getLabelForeground()
-            walkWrap(walkPlainText(text), textWidth, m.ui::stringWidth).forEachIndexed { index, line ->
+            m.wrap(text, textWidth, plain = true).forEachIndexed { index, line ->
                 g2.drawString(line, textLeft, textTop + index * m.ui.height + m.ui.ascent)
             }
             return
@@ -1958,7 +2022,7 @@ internal class WalkCanvas(
         hit: (ReportLink, Rectangle) -> Hit,
     ) {
         val fm = metrics().ui
-        val lines = wrapSummaryText(content.text, right - left, fm::stringWidth)
+        val lines = metrics().linkedWrap(content.text, right - left)
         lines.take(maxLines).forEachIndexed { index, line ->
             val y = top + index * fm.height
             val baseline = y + fm.ascent
@@ -2031,6 +2095,7 @@ internal class WalkCanvas(
         const val SEGMENTS = 24
         const val MIN_TEXT_SIZE = 4.5f
         const val MAX_TOOLTIP_REASONS = 12
+        const val WRAP_CACHE_SIZE = 512
 
         /** Lines of a card caption before it is cut; the tooltip and chats keep the whole note. */
         const val CAPTION_LINES = 3

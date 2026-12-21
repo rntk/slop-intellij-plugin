@@ -16,6 +16,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileFilter
 import com.intellij.openapi.vfs.toNioPathOrNull
 import dev.insight.core.ProjectFileIgnore
+import dev.insight.core.sortedByKeyOnce
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.InvalidPathException
@@ -114,7 +115,7 @@ internal class ProjectSandbox(
                 true
             }, prune)
         }
-        return found.distinct().sortedBy { display(it) }
+        return found.distinct().sortedByKeyOnce(::display)
     }
 
     /**

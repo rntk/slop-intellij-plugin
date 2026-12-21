@@ -744,7 +744,9 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
 
             review.tileGrid.click(viewTileId(CanvasTabKey.Wall))
             PlatformTestUtil.waitWithEventsDispatching("The view's tile should load the scope and open the view", {
-                review.state.snapshot.byPath.containsKey("open-review/main.kt") && review.state.wallScope != null
+                review.state.snapshot.byPath
+                    .containsKey("open-review/main.kt") &&
+                    review.state.wallScope != null
             }, 20)
             assertFalse(review.state.refreshing)
             assertNull(review.sourceLoader)
@@ -765,7 +767,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertNull(panel.snapshot)
             panel.startReview(setOf(ReviewPipeline.SUMMARIES))
             PlatformTestUtil.waitWithEventsDispatching("Analyses need the files", {
-                panel.review.state.snapshot.byPath.containsKey("start-review/main.kt")
+                panel.review.state.snapshot.byPath
+                    .containsKey("start-review/main.kt")
             }, 20)
             assertNull(panel.review.sourceLoader)
         } finally {
@@ -792,7 +795,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             timer.stop()
             timer.actionListeners.single().actionPerformed(ActionEvent(timer, ActionEvent.ACTION_PERFORMED, ""))
             PlatformTestUtil.waitWithEventsDispatching("The initial load should publish the saved content", {
-                panel.review.state.snapshot.byPath["loading/main.kt"]?.text == updated
+                panel.review.state.snapshot.byPath["loading/main.kt"]
+                    ?.text == updated
             }, 20)
         } finally {
             Disposer.dispose(panel)
@@ -807,7 +811,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             panel.setScope(myFixture.findFileInTempDir("active"), load = true)
             PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
-                panel.review.state.snapshot.byPath.containsKey("active/main.kt")
+                panel.review.state.snapshot.byPath
+                    .containsKey("active/main.kt")
             }, 20)
             panel.setScope(myFixture.findFileInTempDir("preview"))
             PlatformTestUtil.waitWithEventsDispatching("The second scope should be listed", {
@@ -817,7 +822,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val updated = "fun main() = 3\n"
             WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
             PlatformTestUtil.waitWithEventsDispatching("A save should refresh the active review", {
-                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+                panel.review.state.snapshot.byPath["active/main.kt"]
+                    ?.text == updated
             }, 20)
             assertEquals(listOf("preview/example.kt"), panel.listing?.paths)
             assertEquals(listOf("preview/example.kt"), panel.listedFiles())
@@ -871,7 +877,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     .get(panel) as Job
             replacementJob.cancel()
             PlatformTestUtil.waitWithEventsDispatching("Cancelling the replacement should resume the active refresh", {
-                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+                panel.review.state.snapshot.byPath["active/main.kt"]
+                    ?.text == updated
             }, 20)
         } finally {
             Disposer.dispose(panel)
@@ -909,7 +916,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             panel.setScope(source.parent, load = true)
             PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
-                panel.review.state.snapshot.byPath.containsKey("active/main.kt")
+                panel.review.state.snapshot.byPath
+                    .containsKey("active/main.kt")
             }, 20)
             val previous = panel.review.state.snapshot
             panel.setScope(replacement, load = true)
@@ -928,7 +936,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val updated = "fun main() = 3\n"
             WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
             PlatformTestUtil.waitWithEventsDispatching("A save should refresh the restored review", {
-                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+                panel.review.state.snapshot.byPath["active/main.kt"]
+                    ?.text == updated
             }, 20)
             assertEquals("replacement", panel.scope?.path)
         } finally {
@@ -1638,10 +1647,17 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     .getDeclaredField("snapshot")
                     .apply { isAccessible = true }
             val tree = descendants(panel.start.page as Container).filterIsInstance<Tree>().single()
-            val useAsScopeButton = descendants(panel.start.page as Container).filterIsInstance<JButton>().single { it.text == "Use as Scope" }
+            val useAsScopeButton =
+                descendants(
+                    panel.start.page as Container,
+                ).filterIsInstance<JButton>().single { it.text == "Use as Scope" }
 
             val loaded =
-                codeSnapshot(codeFile("alpha/a.kt", "fun a() = 1\n"), codeFile("zeta/sub/y.kt", "fun y() = 3\n"), codeFile("zeta/z.kt", "fun z() = 2\n"))
+                codeSnapshot(
+                    codeFile("alpha/a.kt", "fun a() = 1\n"),
+                    codeFile("zeta/sub/y.kt", "fun y() = 3\n"),
+                    codeFile("zeta/z.kt", "fun z() = 2\n"),
+                )
             snapshotField.set(panel, loaded)
             renderFiles.invoke(panel, loaded)
 
@@ -1682,7 +1698,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             panel.setScope(source.parent, load = true)
             PlatformTestUtil.waitWithEventsDispatching("The active review should load", {
-                panel.review.state.snapshot.byPath.containsKey("active/main.kt")
+                panel.review.state.snapshot.byPath
+                    .containsKey("active/main.kt")
             }, 20)
             val previous = panel.review.state.snapshot
             panel.setScope(dir, load = false)
@@ -1699,6 +1716,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 CodeReviewPanel::class.java
                     .getDeclaredField("pendingScopePipelines")
                     .apply { isAccessible = true }
+
             @Suppress("UNCHECKED_CAST")
             val pending = pendingField.get(panel) as Set<ReviewPipeline>
             assertTrue(pending.isEmpty())
@@ -1708,7 +1726,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val updated = "fun main() = 3\n"
             WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
             PlatformTestUtil.waitWithEventsDispatching("A save should refresh the restored review", {
-                panel.review.state.snapshot.byPath["active/main.kt"]?.text == updated
+                panel.review.state.snapshot.byPath["active/main.kt"]
+                    ?.text == updated
             }, 20)
             assertEquals("fail", panel.listing?.scope?.path)
         } finally {

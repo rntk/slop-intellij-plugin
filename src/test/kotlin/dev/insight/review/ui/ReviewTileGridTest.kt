@@ -102,6 +102,19 @@ class ReviewTileGridTest {
     }
 
     @Test
+    fun statsWithTheSameLabelsUpdateTheirValuesInPlace() {
+        val g = grid()
+        val tile = g.tileComponents.getValue("t1")
+        g.setStats("t1", listOf(ReviewTileStat("12", "files"), ReviewTileStat("3", "topics")))
+        val shown = descendants(tile).filterIsInstance<JLabel>()
+        g.setStats("t1", listOf(ReviewTileStat("12", "files"), ReviewTileStat("3", "topics")))
+        g.setStats("t1", listOf(ReviewTileStat("13", "files"), ReviewTileStat("4", "topics")))
+        assertEquals(listOf("13", "files", "4", "topics"), labels(tile))
+        assertEquals(shown, descendants(tile).filterIsInstance<JLabel>())
+        assertTrue(tile.accessibleContext.accessibleDescription.contains("13 files, 4 topics"))
+    }
+
+    @Test
     fun tilesWrapToRowsOfEqualHeight() {
         val g = grid(3) { if (it == 1) "A much longer hint ".repeat(12) else "Short" }
         g.setSize(twoColumnWidth(), 1000)

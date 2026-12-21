@@ -25,11 +25,10 @@ internal class AtomSummaryCache(
         disk.preload(slot)
         return withContext(Dispatchers.IO) {
             val entries =
-                disk
-                    .results(slot) { results ->
-                        val saved = results.getValue(ReviewDiskCache.ATOMS)
-                        files.mapNotNull { file -> saved[key(file)]?.let { file to it } }
-                    }.orEmpty()
+                disk.read(slot) { results ->
+                    val saved = results.getValue(ReviewDiskCache.ATOMS)
+                    files.mapNotNull { file -> saved[key(file)]?.let { file to it } }
+                }
             buildMap {
                 for ((file, encoded) in entries) {
                     ensureActive()

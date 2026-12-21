@@ -1279,6 +1279,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         scope.cancel()
         clearSnapshot()
         state.clearNotes()
+        state.closeCache()
         state.refreshing = true
         canvas.showNotes(CanvasState(emptyList()))
         canvas.removeAll()

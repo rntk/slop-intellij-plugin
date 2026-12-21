@@ -708,7 +708,7 @@ internal class WallView(
             highlightedTarget = null
             stopHighlightTimer()
         }
-        buildViews(reuse = !scopeChanged && filteringChangedViews)
+        buildViews(reuse = !scopeChanged)
         if (scopeChanged || wasEmpty || (activePath != null && activeBlock == null)) {
             activePath = null
             views.firstOrNull()?.let(::activate)
@@ -3096,6 +3096,45 @@ internal class WallView(
         internal fun rowTop(index: Int): Int =
             ((metrics.headerHeight + metrics.padding + lead - offset + index * metrics.lineHeight) * zoom).roundToInt()
 
+        /** Header text widths at one zoom, font and render context; paints and pointer moves lay the header out many times. */
+        private inner class HeaderWidths(
+            val zoom: Double,
+            val font: Font,
+            val frc: FontRenderContext,
+        ) {
+            private val titleFont = font.deriveFont(font.size2D * zoom.toFloat())
+            private val controlFont = cardHeaderControlFont().let { it.deriveFont(it.size2D * zoom.toFloat()) }
+            private val titles = HashMap<String, Float>()
+            private val controls = HashMap<String, Float>()
+
+            fun title(text: String): Float = titles.getOrPut(text) { titleFont.getStringBounds(text, frc).width.toFloat() }
+
+            fun control(text: String): Float = controls.getOrPut(text) { controlFont.getStringBounds(text, frc).width.toFloat() }
+        }
+
+        private var headerWidths: HeaderWidths? = null
+
+        /**
+         * Widths measured in [paintContext], or, outside a paint, in the last paint's context; before the first paint, in the
+         * display transform with the same text hints as paintComponent.
+         */
+        private fun headerWidths(
+            z: Double,
+            paintContext: FontRenderContext?,
+        ): HeaderWidths {
+            val font = headerFont()
+            headerWidths
+                ?.takeIf { it.zoom == z && it.font == font && (paintContext == null || it.frc == paintContext) }
+                ?.let { return it }
+            val frc =
+                paintContext ?: FontRenderContext(
+                    getFontMetrics(font.deriveFont(font.size2D * z.toFloat())).fontRenderContext.transform,
+                    AntialiasingType.getKeyForCurrentScope(false),
+                    if (z == 1.0) UISettings.getPreferredFractionalMetricsValue() else RenderingHints.VALUE_FRACTIONALMETRICS_ON,
+                )
+            return HeaderWidths(z, font, frc).also { headerWidths = it }
+        }
+
         /** Where the header's title, stats and switches sit at the current zoom, or null while the header is sketched. */
         private fun headerLayout(
             top: Int = stickyTop,
@@ -3103,15 +3142,7 @@ internal class WallView(
         ): WallHeaderLayout? {
             val z = zoom
             if (isSketch()) return null
-            val titleFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
-            val controlFont = cardHeaderControlFont().let { it.deriveFont(it.size2D * z.toFloat()) }
-            // Before a paint, use the display transform with the same text hints as paintComponent.
-            val frc =
-                paintContext ?: FontRenderContext(
-                    getFontMetrics(titleFont).fontRenderContext.transform,
-                    AntialiasingType.getKeyForCurrentScope(false),
-                    if (z == 1.0) UISettings.getPreferredFractionalMetricsValue() else RenderingHints.VALUE_FRACTIONALMETRICS_ON,
-                )
+            val widths = headerWidths(z, paintContext)
             val controls =
                 buildList {
                     if (canCompact()) add(WallHeaderControl.Kind.COMPACT to compactText())
@@ -3129,8 +3160,8 @@ internal class WallView(
                 width = (blockWidth * z).toFloat(),
                 top = top,
                 height = headerHeightPx,
-                titleWidth = { titleFont.getStringBounds(it, frc).width.toFloat() },
-                controlWidth = { controlFont.getStringBounds(it, frc).width.toFloat() },
+                titleWidth = widths::title,
+                controlWidth = widths::control,
                 slack = JBUI.scale(2),
                 menuPadding = JBUI.scale(4),
             )

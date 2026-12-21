@@ -6,6 +6,7 @@ import com.intellij.openapi.project.Project
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.projectContextTools
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmMessage
@@ -397,7 +398,7 @@ internal fun oneLineBrief(
             .filter { it.isNotEmpty() }
             .joinToString(" ")
             .replace("**", "")
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_RUN, " ")
             .trim()
             .removeSurrounding("\"")
             .trim()

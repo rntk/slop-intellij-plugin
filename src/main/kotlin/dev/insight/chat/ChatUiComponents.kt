@@ -495,3 +495,48 @@ internal class ChatToolRow(
 
 /** The heading of an assistant reply: who wrote it, when the model is known. */
 internal fun chatReplyLabel(model: String?): String = if (model.isNullOrBlank()) "Insight" else "Insight · $model"
+
+/**
+ * The rows a transcript shows for its messages. A session event usually appends a message or changes the last one, so [sync]
+ * keeps the rows of the unchanged leading messages and creates rows only for the rest, instead of rebuilding every row.
+ */
+internal class TranscriptRows<T>(
+    private val panel: Container,
+) {
+    private val shown = mutableListOf<Pair<T, Component>>()
+
+    /**
+     * Shows a row for each of [items], made by [create] when the item is new or changed, followed by [trailing] (e.g. a busy row).
+     * [reset] recreates every row, as when the transcript switches to another conversation. Returns whether the rows changed.
+     */
+    fun sync(
+        items: List<T>,
+        trailing: List<Component> = emptyList(),
+        reset: Boolean = false,
+        create: (T) -> Component,
+    ): Boolean {
+        var kept = 0
+        if (!reset) {
+            val limit = minOf(items.size, shown.size)
+            while (kept < limit && shown[kept].first.let { it === items[kept] || it == items[kept] }) kept++
+        }
+        val unchangedTail =
+            kept == items.size && kept == shown.size && panel.componentCount == kept + trailing.size &&
+                trailing.indices.all { panel.getComponent(kept + it) === trailing[it] }
+        if (unchangedTail) return false
+        while (panel.componentCount > kept) panel.remove(panel.componentCount - 1)
+        while (shown.size > kept) shown.removeAt(shown.size - 1)
+        for (index in kept until items.size) {
+            val row = create(items[index])
+            shown += items[index] to row
+            panel.add(row)
+        }
+        trailing.forEach(panel::add)
+        return true
+    }
+
+    fun clear() {
+        shown.clear()
+        panel.removeAll()
+    }
+}

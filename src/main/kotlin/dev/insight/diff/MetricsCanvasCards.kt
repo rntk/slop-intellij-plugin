@@ -522,16 +522,16 @@ internal class MetricsCanvasCards(
      * Code removed from one file and added to another; all source files at once, or one of them fanning out by share.
      * Beside the chart, the diffs of the chosen move show the code where it left and where it arrived.
      */
-    fun movesCard(moves: CodeMoves): JPanel {
+    fun movesCard(moves: CodeMoves?): JPanel {
         val width = scaled(MOVES_WIDTH)
-        if (moves.sources.none { it.path == moveFocus }) moveFocus = null
+        if (moves != null && moves.sources.none { it.path == moveFocus }) moveFocus = null
         val header =
             JPanel(BorderLayout()).apply {
                 isOpaque = false
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
                 add(
                     JLabel(
-                        if (moves.sources.isEmpty()) {
+                        if (moves == null || moves.sources.isEmpty()) {
                             "Moved code"
                         } else {
                             "Moved code · ${files(moves.sources.size)} moved " +
@@ -549,7 +549,7 @@ internal class MetricsCanvasCards(
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
                         isOpaque = false
-                        if (moves.sources.isNotEmpty()) {
+                        if (moves != null && moves.sources.isNotEmpty()) {
                             add(
                                 PillComboBox(
                                     listOf<String?>(null) + moves.sources.map { it.path },
@@ -578,6 +578,10 @@ internal class MetricsCanvasCards(
             JPanel(BorderLayout(scaled(PADDING), 0)).apply {
                 isOpaque = false
                 border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
+                if (moves == null) {
+                    add(note("Finding moved code…").apply { name = "moves-loading" }, BorderLayout.CENTER)
+                    return@apply
+                }
                 if (moves.sources.isEmpty()) {
                     add(
                         JLabel("No code was moved between the changed files.").apply { foreground = UIUtil.getContextHelpForeground() },

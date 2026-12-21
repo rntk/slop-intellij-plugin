@@ -9,6 +9,7 @@ import dev.insight.agent.ChatConversation
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.FileTrace
 import dev.insight.agent.FileTraceContext
+import dev.insight.agent.TraceTextPool
 import dev.insight.settings.ChatModelSelection
 import dev.insight.settings.ChatSettings
 import kotlinx.coroutines.CancellationException
@@ -51,6 +52,7 @@ open class ChatSession(
     final override val busy: Boolean get() = state.busy
     final override val messages: List<ChatMessage> get() = state.messages
     internal val fileTraces = mutableListOf<FileTrace>()
+    private val traceTexts = TraceTextPool()
 
     /**
      * The id of the model this conversation's next turns use; null follows the default model in settings, as does an id no longer
@@ -77,7 +79,7 @@ open class ChatSession(
         val turnModel = this.model?.let { ChatTurnModel(it.id, it.label) }
         val started = state.beginTurn(text, turnModel) ?: return
         val fileTrace =
-            FileTrace(started.prompt) {
+            FileTrace(started.prompt, traceTexts) {
                 withContext(NonCancellable + Dispatchers.EDT) { if (!state.discarded) notifyViews() }
             }
         fileTraces += fileTrace
@@ -133,6 +135,7 @@ open class ChatSession(
         backendFactory.clear()
         onClear()
         fileTraces.clear()
+        traceTexts.clear()
         notifyViews()
     }
 
@@ -143,6 +146,7 @@ open class ChatSession(
         backendFactory.clear()
         onClear()
         fileTraces.clear()
+        traceTexts.clear()
         notifyViews()
     }
 
@@ -153,6 +157,7 @@ open class ChatSession(
         turn?.cancel()
         turn = null
         fileTraces.clear()
+        traceTexts.clear()
         listeners.clear()
     }
 

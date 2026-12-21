@@ -226,7 +226,8 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
             listOf("app/Main.java", "app/util/Base.java", "app/util/Helper.java", "app/util/Model.java"),
             snapshot.files.map { it.path },
         )
-        assertEquals("app", snapshot.baseFolder)    }
+        assertEquals("app", snapshot.baseFolder)
+    }
 
     fun `test an entry file does not follow excluded files`() {
         myFixture.addFileToProject("walk/Entry.java", "package walk;\npublic class Entry { walk.gen.Out o; }\n")
@@ -302,7 +303,12 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         myFixture.addFileToProject("indexed/big.kt", bigText())
         myFixture.addFileToProject("indexed/min.txt", "var a=1;".repeat(1_000))
         val changing = myFixture.addFileToProject("indexed/b.kt", "fun b() = 2\n").virtualFile
-        val index = CodeFileIndex(java.nio.file.Files.createTempDirectory("code-index").resolve("code-files.idx"))
+        val index =
+            CodeFileIndex(
+                java.nio.file.Files
+                    .createTempDirectory("code-index")
+                    .resolve("code-files.idx"),
+            )
         val scope = scope("indexed")
         val first = runLoader { indexedLoader(index).load(scope, null) }
         assertTrue(first.files.none { it.deferred })
@@ -332,7 +338,12 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
 
     fun `test unsaved edits are read rather than taken from the index`() {
         val virtual = myFixture.addFileToProject("unsavedIndexed/a.kt", "fun a() = 1\n").virtualFile
-        val index = CodeFileIndex(java.nio.file.Files.createTempDirectory("code-index").resolve("code-files.idx"))
+        val index =
+            CodeFileIndex(
+                java.nio.file.Files
+                    .createTempDirectory("code-index")
+                    .resolve("code-files.idx"),
+            )
         val scope = scope("unsavedIndexed")
         runLoader { indexedLoader(index).load(scope, null) }
         WriteCommandAction.runWriteCommandAction(project) {

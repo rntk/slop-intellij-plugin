@@ -3,6 +3,7 @@ package dev.insight.canvas
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonWriter
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
@@ -10,17 +11,22 @@ import dev.insight.agent.ChatRole
 import dev.insight.storage.InsightPaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.isRegularFile
@@ -49,6 +55,33 @@ class CanvasSessionStore
         private val legacyDirectory: Path? = null,
     ) {
         @Volatile private var migrated = legacyDirectory == null
+
+        /**
+         * Listed entries by file, with the attributes they were read at. A save replaces the file, which changes its key,
+         * time or size, so a refresh of the sessions list reads only the files that changed. Damaged files stay cached too,
+         * so they are not read and logged again on every refresh.
+         */
+        private val entries = ConcurrentHashMap<Path, Pair<FileStamp, CanvasSessionEntry?>>()
+
+        /**
+         * Cached JSON encoding of each card instance per saved session id, keyed by identity so unchanged immutable
+         * cards are reused verbatim across autosaves without re-serializing their text, chats, or base64 images.
+         */
+        private val encodedCards =
+            object : LinkedHashMap<String, IdentityHashMap<CanvasCard, String>>(16, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, IdentityHashMap<CanvasCard, String>>): Boolean =
+                    size > MAX_CACHED_SESSIONS
+            }
+
+        /** Number of times a card was serialized to JSON (not served from [encodedCards]); for tests. */
+        internal var cardEncodeCount: Int = 0
+            private set
+
+        private data class FileStamp(
+            val key: Any?,
+            val modified: Long,
+            val size: Long,
+        )
 
         private fun migrateLegacyIfNeeded() {
             if (migrated) return
@@ -87,9 +120,20 @@ class CanvasSessionStore
                         rethrowCancellation(it)
                         LOG.warn("Could not list canvas sessions in $directory", it)
                     }.getOrDefault(emptyList())
-            return files
-                .filter { it.isRegularFile() }
-                .mapNotNull { file -> read(file)?.let(::entry) }
+            val listed =
+                files.mapNotNull { file ->
+                    val attributes =
+                        runCatching { Files.readAttributes(file, BasicFileAttributes::class.java) }
+                            .onFailure(::rethrowCancellation)
+                            .getOrNull()
+                            ?.takeIf { it.isRegularFile } ?: return@mapNotNull null
+                    val stamp = FileStamp(attributes.fileKey(), attributes.lastModifiedTime().toMillis(), attributes.size())
+                    val cached = entries[file]?.takeIf { it.first == stamp }
+                    file to (cached ?: (stamp to read(file)?.let(::entry)).also { entries[file] = it }).second
+                }
+            entries.keys.retainAll(listed.mapTo(HashSet()) { it.first })
+            return listed
+                .mapNotNull { it.second }
                 .filter { rootPath == null || it.rootPath == rootPath }
                 .sortedWith(compareByDescending<CanvasSessionEntry> { it.updated }.thenBy { it.id })
         }
@@ -105,17 +149,24 @@ class CanvasSessionStore
             synchronized(this) {
                 migrateLegacyIfNeeded()
                 val file = file(session.id) ?: return false
+                val previousCards = encodedCards[session.id]
+                val nextCards = IdentityHashMap<CanvasCard, String>(session.cards.size)
                 runCatching {
                     Files.createDirectories(directory)
                     val temp = Files.createTempFile(directory, "canvas-", ".tmp")
                     try {
-                        Files.writeString(temp, json.toJson(encode(session)))
+                        Files.newBufferedWriter(temp, StandardCharsets.UTF_8).use { out ->
+                            json.newJsonWriter(out).use { writer ->
+                                writeSession(writer, session, previousCards, nextCards)
+                            }
+                        }
                         try {
                             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                         } catch (e: AtomicMoveNotSupportedException) {
                             LOG.debug("Atomic move not supported; falling back to a plain move", e)
                             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
                         }
+                        encodedCards[session.id] = nextCards
                     } finally {
                         Files.deleteIfExists(temp)
                     }
@@ -131,6 +182,7 @@ class CanvasSessionStore
         fun delete(id: String): DeleteResult =
             synchronized(this) {
                 migrateLegacyIfNeeded()
+                encodedCards.remove(id)
                 val file = file(id) ?: return DeleteResult.FAILED
                 runCatching { if (Files.deleteIfExists(file)) DeleteResult.DELETED else DeleteResult.NOT_FOUND }
                     .onFailure {
@@ -174,64 +226,92 @@ class CanvasSessionStore
                 CanvasSessionEntry(it.id, it.rootPath, it.title, it.updated, it.cards.count { card -> card.kind != CardKind.ROOT })
             }
 
-        private fun encode(session: CanvasSession): JsonObject =
-            JsonObject().apply {
-                addProperty("version", VERSION)
-                add(
-                    "session",
-                    json.toJsonTree(
-                        StoredSession(
-                            session.id,
-                            session.rootPath,
-                            session.title,
-                            session.created,
-                            session.updated,
-                            session.cards.map { card ->
-                                StoredCard(
-                                    card.id,
-                                    card.parentId,
-                                    card.kind.name,
-                                    card.anchor.startOffset,
-                                    card.anchor.endOffset,
-                                    card.anchor.line,
-                                    card.symbol?.let { StoredSymbol(it.filePath, it.name, it.kind, it.container, it.offset, it.line) },
-                                    // The root's source is read from its file each time; it keeps no snapshot.
-                                    card.filePath,
-                                    card.firstLine,
-                                    card.text.takeIf { card.kind != CardKind.ROOT },
-                                    card.textTruncated,
-                                    card.summary,
-                                    card.summaryError,
-                                    card.folded.map { it.name }.sorted(),
-                                    null,
-                                    null,
-                                    card.wholeFile,
-                                    encodeChats(card.chats),
-                                    card.activeChatId,
-                                    card.openedBy.name,
-                                    card.attachment,
-                                    encodeGaps(card.gapSummaries),
-                                    card.usages?.let { usages ->
-                                        StoredUsages(usages.targetName, usages.sites.map { StoredSite(it.line, it.call, it.owner) })
-                                    },
-                                    card.size?.width,
-                                    card.size?.height,
-                                )
-                            },
-                            session.view.zoom,
-                            session.view.x,
-                            session.view.y,
-                            null,
-                            session.directoryInitialized.takeIf { it },
-                            session.directoryCursor.takeIf { session.directoryInitialized },
-                            encodePendingFiles(session.pendingFiles),
-                            session.assistant
-                                .takeIf { it.messages.isNotEmpty() || it.draft.isNotEmpty() }
-                                ?.let { encodeChats(listOf(it)).single() },
-                        ),
-                    ),
-                )
+        private fun encodeCard(card: CanvasCard): String {
+            cardEncodeCount++
+            return json.toJson(
+                StoredCard(
+                    card.id,
+                    card.parentId,
+                    card.kind.name,
+                    card.anchor.startOffset,
+                    card.anchor.endOffset,
+                    card.anchor.line,
+                    card.symbol?.let { StoredSymbol(it.filePath, it.name, it.kind, it.container, it.offset, it.line) },
+                    // The root's source is read from its file each time; it keeps no snapshot.
+                    card.filePath,
+                    card.firstLine,
+                    card.text.takeIf { card.kind != CardKind.ROOT },
+                    card.textTruncated,
+                    card.summary,
+                    card.summaryError,
+                    card.folded.map { it.name }.sorted(),
+                    null,
+                    null,
+                    card.wholeFile,
+                    encodeChats(card.chats),
+                    card.activeChatId,
+                    card.openedBy.name,
+                    card.attachment,
+                    encodeGaps(card.gapSummaries),
+                    card.usages?.let { usages ->
+                        StoredUsages(usages.targetName, usages.sites.map { StoredSite(it.line, it.call, it.owner) })
+                    },
+                    card.size?.width,
+                    card.size?.height,
+                ),
+            )
+        }
+
+        private fun writeSession(
+            writer: JsonWriter,
+            session: CanvasSession,
+            previousCards: IdentityHashMap<CanvasCard, String>?,
+            nextCards: IdentityHashMap<CanvasCard, String>,
+        ) {
+            writer.beginObject()
+            writer.name("version").value(VERSION)
+            writer.name("session")
+            writer.beginObject()
+            writer.name("id").value(session.id)
+            writer.name("rootPath").value(session.rootPath)
+            writer.name("title").value(session.title)
+            writer.name("created").value(session.created)
+            writer.name("updated").value(session.updated)
+            writer.name("cards")
+            writer.beginArray()
+            for (card in session.cards) {
+                val encoded = previousCards?.get(card) ?: encodeCard(card)
+                // A large picture would be held twice (base64 in the card, and again in its JSON), and kept alive for
+                // every recently saved session, closed ones included. Rewriting it is a plain copy of the same bytes the
+                // save writes anyway, so it is not worth caching.
+                if ((card.attachment?.imageBase64?.length ?: 0) <= MAX_CACHED_IMAGE_CHARS) nextCards[card] = encoded
+                writer.jsonValue(encoded)
             }
+            writer.endArray()
+            writer.name("zoom").value(session.view.zoom)
+            writer.name("x").value(session.view.x)
+            writer.name("y").value(session.view.y)
+            if (session.directoryInitialized) {
+                writer.name("directoryInitialized").value(true)
+                session.directoryCursor?.let { writer.name("directoryCursor").value(it) }
+            }
+            encodePendingFiles(session.pendingFiles)?.let { pending ->
+                writer.name("pendingFiles")
+                writer.beginArray()
+                for (item in pending) {
+                    json.toJson(item, StoredPendingFile::class.java, writer)
+                }
+                writer.endArray()
+            }
+            session.assistant
+                .takeIf { it.messages.isNotEmpty() || it.draft.isNotEmpty() }
+                ?.let { assistant ->
+                    writer.name("assistant")
+                    json.toJson(encodeChats(listOf(assistant)).single(), StoredChat::class.java, writer)
+                }
+            writer.endObject()
+            writer.endObject()
+        }
 
         private fun encodePendingFiles(files: List<CanvasPendingFile>) =
             files
@@ -534,6 +614,10 @@ class CanvasSessionStore
              * Optional fields added since (such as the assistant chat) need no bump: files without them still load.
              */
             private const val VERSION = 2
+            private const val MAX_CACHED_SESSIONS = 16
+
+            /** Cards with a larger base64 image are re-encoded on each save instead of cached; see [writeSession]. */
+            internal const val MAX_CACHED_IMAGE_CHARS = 64 * 1024
             private const val SUFFIX = ".json"
             private val ID = Regex("[A-Za-z0-9_-]{1,64}")
             private val json = GsonBuilder().disableHtmlEscaping().create()
@@ -553,9 +637,10 @@ class CanvasSessionStore
     }
 
 /**
- * Saves the latest requested state of a session at most once per [delayMs], so dragging, scrolling and typing do not
- * write on every change. [request] may be called from any thread (normally the EDT, after each model change); saves
- * run in [scope] on [context]. Call [flush] when the view closes so the last change is not lost.
+ * Saves the latest requested state of a session at most once per [delayMs] (or [deferredDelayMs] for low-priority
+ * changes such as drafts, panning, and streaming messages), so dragging, scrolling and typing do not write on every
+ * change. [request] may be called from any thread (normally the EDT, after each model change); saves run in [scope]
+ * on [context]. Call [flush] when the view closes so the last change is not lost.
  */
 class CanvasSessionAutosave(
     private val store: CanvasSessionStore,
@@ -565,34 +650,83 @@ class CanvasSessionAutosave(
     /** The write, replaceable in tests to block or observe it. */
     private val saver: (CanvasSession) -> Boolean = store::save,
     /** The debounce wait, replaceable in tests to avoid real-time delays. */
-    private val debounce: suspend () -> Unit = { delay(delayMs) },
+    private val debounce: (suspend () -> Unit)? = null,
+    private val deferredDelayMs: Long = 10_000,
+    /** Delay-aware debounce wait, replaceable in tests to observe or control the chosen delay. */
+    private val debounceFor: (suspend (Long) -> Unit)? = null,
 ) {
     private val pending = AtomicReference<CanvasSession?>(null)
     private val lock = Any()
     private var job: Job? = null
+    private var nextDelayMs: Long = delayMs
+    private var waitingDeferred: Boolean = false
+
+    private val wait: suspend (Long) -> Unit = { ms ->
+        when {
+            debounceFor != null -> debounceFor(ms)
+            debounce != null -> debounce()
+            else -> delay(ms)
+        }
+    }
 
     /** Orders writes: the session taken from [pending] last is always written last. */
     private val writing = Any()
 
     /** Schedules saving [session]; a later request before the save replaces it. */
-    fun request(session: CanvasSession) {
+    fun request(
+        session: CanvasSession,
+        deferred: Boolean = false,
+    ) {
+        val requestedDelay = if (deferred) deferredDelayMs else delayMs
         pending.set(session)
         synchronized(lock) {
-            if (job?.isActive == true) return
-            job = scope.launch(context) { drain() }
+            if (job?.isActive == true) {
+                if (!deferred && waitingDeferred) {
+                    job?.cancel()
+                    waitingDeferred = false
+                    nextDelayMs = delayMs
+                    startWorker()
+                } else {
+                    nextDelayMs = minOf(nextDelayMs, requestedDelay)
+                }
+                return
+            }
+            nextDelayMs = requestedDelay
+            startWorker()
         }
+    }
+
+    /**
+     * Publishes a new worker as [job] before it runs, so its identity check in [drain] holds even when [context]
+     * runs it immediately (such as [Dispatchers.Unconfined]); called under [lock].
+     */
+    private fun startWorker() {
+        val worker = scope.launch(context, start = CoroutineStart.LAZY) { drain() }
+        job = worker
+        worker.start()
     }
 
     /**
      * The scheduled worker: writes the pending state after the debounce delay, and retires only when, under [lock]
      * (which [request] also takes after setting [pending]), nothing new is pending. A request that arrived during a
      * write is therefore written by another round here instead of being left behind. A worker that was cancelled or
-     * replaced by [flush] or [flushAsync] leaves without touching [job].
+     * replaced by [flush], [flushAsync] or a higher-priority [request] leaves without touching [job].
      */
     private suspend fun drain() {
         val self = currentCoroutineContext()[Job]
         while (true) {
-            debounce()
+            val delayToUse =
+                synchronized(lock) {
+                    if (job !== self) return
+                    nextDelayMs.also {
+                        nextDelayMs = Long.MAX_VALUE
+                        waitingDeferred = it > delayMs
+                    }
+                }
+            wait(delayToUse)
+            synchronized(lock) {
+                if (job === self) waitingDeferred = false
+            }
             write()
             synchronized(lock) {
                 if (job !== self) return
@@ -612,6 +746,7 @@ class CanvasSessionAutosave(
         synchronized(lock) {
             job?.cancel()
             job = null
+            waitingDeferred = false
         }
         write()
     }
@@ -625,8 +760,25 @@ class CanvasSessionAutosave(
         synchronized(lock) {
             job?.cancel()
             job = null
+            waitingDeferred = false
             if (pending.get() == null) return@synchronized null
-            targetScope.launch(context) { write() }.also { job = it }
+            val flusher =
+                targetScope.launch(context, start = CoroutineStart.LAZY) {
+                    write()
+                    // A request during the write saw this job active and started no worker, so its state is scheduled here.
+                    val self = currentCoroutineContext()[Job]
+                    synchronized(lock) {
+                        if (job !== self) return@launch
+                        job = null
+                        if (pending.get() != null) {
+                            if (nextDelayMs == Long.MAX_VALUE) nextDelayMs = delayMs
+                            startWorker()
+                        }
+                    }
+                }
+            job = flusher
+            flusher.start()
+            flusher
         }
 
     /** Waits for a scheduled save, for tests. */

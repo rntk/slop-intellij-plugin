@@ -3,6 +3,7 @@ package dev.insight.llm
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.insight.core.Hashing
+import dev.insight.core.WHITESPACE_RUN
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -209,6 +210,6 @@ internal fun JsonObject.jsonText(key: String): String? =
 
 /** A one-line, length-limited rendering of model text or code for prompts and labels. */
 internal fun String.clipLine(max: Int): String {
-    val line = replace(Regex("\\s+"), " ").trim()
+    val line = replace(WHITESPACE_RUN, " ").trim()
     return if (line.length <= max) line else line.take(max - 1).trimEnd() + "…"
 }

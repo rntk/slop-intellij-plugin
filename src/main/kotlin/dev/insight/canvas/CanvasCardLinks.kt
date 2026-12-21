@@ -1,5 +1,6 @@
 package dev.insight.canvas
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
 import dev.insight.review.CARD_LINK_PREFIX
@@ -47,7 +48,7 @@ fun canvasLinkCardMentions(
                     match.value
                         .trim('[', ']')
                         .replace("`", "")
-                        .replace(Regex("\\s+"), " ")
+                        .replace(WHITESPACE_RUN, " ")
                         .trim()
             }
         "[$label]($CARD_LINK_PREFIX${card.id})"

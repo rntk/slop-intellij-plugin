@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import javax.swing.Timer
 
 /** Mode-specific behavior supplied by a review to its [AtomsController]. */
 internal interface AtomsMode<S : ReviewSource> {
@@ -136,10 +137,52 @@ internal class AtomsController<S : ReviewSource>(
         )
     }
 
-    /** Updates the Atoms page and tile after a run's progress or saved batch, without rebuilding the canvas. */
+    /** Set when a run changed while [cardTimer] held the page update back. */
+    private var cardPending = false
+
+    /**
+     * Throttles a run's page updates, as each saved batch rebuilds the Atoms page: to one per [CARD_REFRESH_MS], or fewer once
+     * rebuilding the page gets slow ([atomsCardRefreshDelay]).
+     */
+    private val cardTimer =
+        Timer(CARD_REFRESH_MS) { event ->
+            if (cardPending && !isDisposed()) {
+                cardPending = false
+                pushCard()
+            } else {
+                (event.source as Timer).stop()
+            }
+        }
+
+    /** Updates the page and spaces the next throttled update by how long this one took. */
+    private fun pushCard() {
+        val content = content() ?: return
+        val started = System.nanoTime()
+        updateCard(content)
+        val delay = atomsCardRefreshDelay((System.nanoTime() - started) / 1_000_000)
+        cardTimer.initialDelay = delay
+        cardTimer.delay = delay
+    }
+
+    /**
+     * Updates the Atoms page and tile after a run's progress or saved batch, without rebuilding the canvas. While a run is
+     * going, the page updates at most once per [CARD_REFRESH_MS], or less often while rebuilding it is slow; the run's end
+     * updates it at once.
+     */
     fun changed() {
         if (isDisposed()) return
-        content()?.let(updateCard)
+        when {
+            !runner.running -> {
+                cardTimer.stop()
+                cardPending = false
+                content()?.let(updateCard)
+            }
+            cardTimer.isRunning -> cardPending = true
+            else -> {
+                pushCard()
+                cardTimer.start()
+            }
+        }
         onChanged()
     }
 
@@ -317,8 +360,29 @@ internal class AtomsController<S : ReviewSource>(
         }
 
     override fun dispose() {
+        cardTimer.stop()
         topicJob?.cancel()
         restoreJob?.cancel()
         runner.reset()
     }
+
+    internal companion object {
+        const val CARD_REFRESH_MS = 400
+    }
 }
+
+/** Page rebuilds may take at most this share of the UI thread while a run is going. */
+private const val CARD_REFRESH_BUSY_SHARE = 0.1
+
+/** The longest a run's page waits between updates, however slow rebuilding it gets. */
+private const val CARD_REFRESH_MAX_MS = 5_000
+
+/**
+ * How long a run's Atoms page waits before its next update after one took [buildMs]: [AtomsController.CARD_REFRESH_MS], or
+ * long enough that rebuilding the growing page takes at most [CARD_REFRESH_BUSY_SHARE] of the UI thread.
+ */
+internal fun atomsCardRefreshDelay(buildMs: Long): Int =
+    (buildMs / CARD_REFRESH_BUSY_SHARE)
+        .toLong()
+        .coerceIn(AtomsController.CARD_REFRESH_MS.toLong(), CARD_REFRESH_MAX_MS.toLong())
+        .toInt()

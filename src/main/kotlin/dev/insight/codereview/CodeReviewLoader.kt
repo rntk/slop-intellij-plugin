@@ -297,7 +297,10 @@ internal class CodeReviewLoader(
         val modified = file.timeStamp
         // Modification times are meaningful only on disk; unsaved text is never indexed.
         val index = fileIndex?.takeIf { unsaved == null && indexable(file) }
-        if (unsaved == null && unchanged != null && unchanged.stamp == stamp && unchanged.length == length &&
+        if (unsaved == null &&
+            unchanged != null &&
+            unchanged.stamp == stamp &&
+            unchanged.length == length &&
             unchanged.fileTypeName == fileTypeName
         ) {
             if (unchanged.deferred) {

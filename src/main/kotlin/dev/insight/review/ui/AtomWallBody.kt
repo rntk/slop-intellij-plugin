@@ -42,13 +42,24 @@ internal class AtomWallBody(
     val summaryPane: AtomSummaryPane? = null,
     private val topics: Map<String, String> = emptyMap(),
 ) : JComponent() {
-    /** One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. */
+    /**
+     * One summary sentence in a block, laid out on its own line from [top] to [bottom] in this body's pixels. Its wrapped
+     * [text] component is created on first use (painting or highlighting), so only rows that come on screen get one.
+     */
     class Item(
         val segment: Int,
-        val text: WrappedText,
+        /** The sentence shown. */
+        val value: String,
         /** The row's height while fully shown. */
         val rowHeight: Int,
+        createText: () -> WrappedText,
     ) {
+        private val lazyText = lazy(LazyThreadSafetyMode.NONE, createText)
+        val text: WrappedText by lazyText
+
+        /** Whether [text] has been created yet. */
+        internal val textCreated: Boolean get() = lazyText.isInitialized()
+
         var top: Int = 0
             internal set
         var bottom: Int = 0
@@ -127,7 +138,7 @@ internal class AtomWallBody(
                 blocks
                     .firstOrNull { it.entry.unit.id == id }
                     ?.items
-                    ?.forEach { it.text.highlighter.removeAllHighlights() }
+                    ?.forEach { if (it.textCreated) it.text.highlighter.removeAllHighlights() }
             }
             field = value
             value?.let(::highlight)
@@ -151,10 +162,11 @@ internal class AtomWallBody(
                     if (summary != null) {
                         val items =
                             entry.sentenceIndices().filterNot { onlyUnviewed && viewed.viewed(entry, it) == true }.map { segmentIndex ->
-                                val itemText = wrapped(summary.segments[segmentIndex].text.trim(), textFont, null, itemTextWidth)
-                                val itemHeight = itemText.preferredSize.height
-                                itemText.setSize(itemTextWidth, itemHeight)
-                                Item(segmentIndex, itemText, maxOf(itemHeight, marks.iconHeight))
+                                val value = summary.segments[segmentIndex].text.trim()
+                                val itemHeight = measuredHeight(value, textFont, itemTextWidth)
+                                Item(segmentIndex, value, maxOf(itemHeight, marks.iconHeight)) {
+                                    wrapped(value, textFont, null, itemTextWidth).also { it.setSize(itemTextWidth, itemHeight) }
+                                }
                             }
                         Block(entry, items, null)
                     } else {
@@ -319,21 +331,13 @@ internal class AtomWallBody(
         font: Font,
         color: Color?,
         wrapWidth: Int = textWidth,
-    ) = WrappedText(value, wrapWidth).apply {
-        isEditable = false
-        isOpaque = false
-        lineWrap = true
-        wrapStyleWord = true
-        border = null
-        this.font = font
-        color?.let { foreground = it }
-    }
+    ) = wrappedText(value, font, color, wrapWidth)
 
     private fun highlight(active: Pair<String, Int?>) {
         val (id, segment) = active
         val block = blocks.firstOrNull { it.entry.unit.id == id } ?: return
         val item = segment?.let { seg -> block.items.firstOrNull { it.segment == seg } } ?: return
-        val length = item.text.text.length
+        val length = item.value.length
         if (length <= 0) return
         runCatching {
             item.text.highlighter.addHighlight(0, length, DefaultHighlighter.DefaultHighlightPainter(sentenceColor()))
@@ -432,6 +436,7 @@ internal class AtomWallBody(
         }
         // A folding block shows only as much of itself as it still takes room for.
         g2.clipRect(0, block.top, width, block.bottom - block.top)
+        val clip = g2.clipBounds ?: java.awt.Rectangle(0, block.top, width, block.bottom - block.top)
         val dim = dimViewed && viewed.viewed(block.entry, null) == true
         val metrics = g2.getFontMetrics(titleFont)
         g2.font = titleFont
@@ -446,6 +451,7 @@ internal class AtomWallBody(
                 val itemDim = dimViewed && viewed.viewed(block.entry, item.segment) == true
                 val itemAlpha = alpha(key) * (if (itemDim) DIM_ALPHA else 1.0)
                 if (itemAlpha <= 0.0) continue
+                if (item.bottom < clip.y || item.top > clip.y + clip.height) continue
                 withAlpha(g2, itemAlpha) { inner ->
                     inner.clipRect(0, item.top, width, item.bottom - item.top)
                     inner.translate(textLeft, item.top)
@@ -504,7 +510,7 @@ internal class AtomWallBody(
                 val id = block.entry.unit.id
                 val body =
                     if (block.items.isNotEmpty()) {
-                        block.items.filter { shown(itemKey(id, it.segment)) > 0.0 }.joinToString("\n") { it.text.text }
+                        block.items.filter { shown(itemKey(id, it.segment)) > 0.0 }.joinToString("\n") { it.value }
                     } else {
                         block.emptyText?.text.orEmpty()
                     }
@@ -542,5 +548,63 @@ internal class AtomWallBody(
 
         /** The transition key of [path]'s whole section. */
         fun fileKey(path: String) = "$path#file"
+
+        private fun wrappedText(
+            value: String,
+            font: Font,
+            color: Color?,
+            wrapWidth: Int,
+        ) = WrappedText(value, wrapWidth).apply {
+            isEditable = false
+            isOpaque = false
+            lineWrap = true
+            wrapStyleWord = true
+            border = null
+            this.font = font
+            color?.let { foreground = it }
+        }
+
+        /** How many sentence heights [measuredHeight] remembers across rebuilds. */
+        private const val HEIGHT_CACHE_SIZE = 4096
+
+        private data class HeightKey(
+            val text: String,
+            val font: Font,
+            val width: Int,
+        )
+
+        /**
+         * Sentence heights by text, font and wrap width. A run rebuilds the page on every update, and most sentences are
+         * unchanged between rebuilds, so each is measured once rather than once per rebuild. EDT only.
+         */
+        private val heightCache =
+            object : LinkedHashMap<HeightKey, Int>(HEIGHT_CACHE_SIZE, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<HeightKey, Int>) = size > HEIGHT_CACHE_SIZE
+            }
+
+        /** One text area reused to measure every sentence; recreated when the look and feel changes. */
+        private var measurer: WrappedText? = null
+        private var measurerLookAndFeel: javax.swing.LookAndFeel? = null
+
+        /** The height [value] wraps to at [width] in [font], as the row's own text area would measure it. */
+        internal fun measuredHeight(
+            value: String,
+            font: Font,
+            width: Int,
+        ): Int {
+            val lookAndFeel = javax.swing.UIManager.getLookAndFeel()
+            if (lookAndFeel !== measurerLookAndFeel) {
+                measurer = null
+                measurerLookAndFeel = lookAndFeel
+                heightCache.clear()
+            }
+            val key = HeightKey(value, font, width)
+            heightCache[key]?.let { return it }
+            val area = measurer ?: wrappedText("", font, null, width).also { measurer = it }
+            area.font = font
+            area.wrapAt(width)
+            area.text = value
+            return area.preferredSize.height.also { heightCache[key] = it }
+        }
     }
 }

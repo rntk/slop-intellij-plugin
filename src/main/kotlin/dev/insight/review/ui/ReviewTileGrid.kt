@@ -219,7 +219,7 @@ internal class ReviewTileGrid(
         stats: List<ReviewTileStat>,
     ) {
         val card = cards[id] ?: return
-        card.setStats(stats)
+        if (!card.setStats(stats)) return
         revalidate()
         repaint()
     }
@@ -384,6 +384,9 @@ private class TileCard(
     private var hoverProgress = 0f
     private var disabledReason: String? = null
     private var currentStats: List<ReviewTileStat> = emptyList()
+
+    /** The value label of each shown stat, in order. */
+    private val statValues = mutableListOf<JLabel>()
 
     private val hoverTimer =
         Timer(HOVER_FRAME_MS) {
@@ -612,18 +615,30 @@ private class TileCard(
         repaint()
     }
 
-    fun setStats(stats: List<ReviewTileStat>) {
+    /**
+     * Shows [stats]; false when they equal the shown ones. Runs refresh every tile several times a second, so only
+     * new values are set in place, and the row is rebuilt only when its stats change in number or label.
+     */
+    fun setStats(stats: List<ReviewTileStat>): Boolean {
+        if (stats == currentStats) return false
+        val sameShape = stats.size == currentStats.size && stats.indices.all { stats[it].label == currentStats[it].label }
         currentStats = stats
-        statsPanel.removeAll()
-        for ((index, stat) in stats.withIndex()) {
-            if (index > 0) statsPanel.add(Box.createHorizontalStrut(JBUI.scale(16)))
-            statsPanel.add(statView(stat))
+        if (sameShape) {
+            stats.forEachIndexed { index, stat -> statValues[index].text = stat.value }
+        } else {
+            statsPanel.removeAll()
+            statValues.clear()
+            for ((index, stat) in stats.withIndex()) {
+                if (index > 0) statsPanel.add(Box.createHorizontalStrut(JBUI.scale(16)))
+                statsPanel.add(statView(stat))
+            }
+            statsPanel.isVisible = stats.isNotEmpty()
         }
-        statsPanel.isVisible = stats.isNotEmpty()
         updateAccessibleDescription()
         statsPanel.revalidate()
         revalidate()
         repaint()
+        return true
     }
 
     private fun updateAccessibleDescription() {
@@ -644,6 +659,7 @@ private class TileCard(
         value.font = JBFont.label().asBold().biggerOn(8f)
         value.foreground = textColor()
         value.alignmentY = BOTTOM_ALIGNMENT
+        statValues += value
         val label = JLabel(stat.label)
         label.name = "review-tile-stat-label"
         label.font = JBFont.small()

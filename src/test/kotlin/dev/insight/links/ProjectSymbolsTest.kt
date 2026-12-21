@@ -1,6 +1,7 @@
 package dev.insight.links
 
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.util.ModificationTracker
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
@@ -63,5 +64,26 @@ class ProjectSymbolsTest : LightJavaCodeInsightFixtureTestCase() {
         val updated = ProjectSymbols.namesNow(project, filter = null)
         assertNotSame(original, updated)
         assertTrue("AddedDeclaration" in updated)
+    }
+
+    fun `test edits inside function bodies keep names cached`() {
+        myFixture.configureByText("BodyEdits.java", "class BodyEdits { void run() { int a = 1; } }")
+
+        fun stamp() = ProjectSymbols.namesDependencies(project).sumOf { (it as ModificationTracker).modificationCount }
+        val before = stamp()
+        val document = myFixture.editor.document
+
+        fun edit(text: String) =
+            WriteCommandAction.runWriteCommandAction(project) {
+                document.setText(text)
+                PsiDocumentManager.getInstance(project).commitDocument(document)
+            }
+
+        edit("class BodyEdits { void run() { int a = 2; run(); } }")
+        assertEquals(before, stamp())
+
+        edit("class BodyEdits { void run() { int a = 2; run(); } void added() {} }")
+        assertTrue(stamp() != before)
+        assertTrue("added" in ProjectSymbols.namesNow(project, filter = null))
     }
 }

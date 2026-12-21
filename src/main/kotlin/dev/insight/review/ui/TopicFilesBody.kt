@@ -65,12 +65,13 @@ internal class TopicFilesBody(
     }
 
     private fun buildBlock(file: ReviewSource): JComponent {
-        val (block, width) = fileBlock(file, scale, ::blockCap) { width ->
-            val previousWidth = wantedWidth
-            wantedWidth = maxOf(wantedWidth, width)
-            refreshColumn()
-            notifyWidthChange(previousWidth)
-        }
+        val (block, width) =
+            fileBlock(file, scale, ::blockCap) { width ->
+                val previousWidth = wantedWidth
+                wantedWidth = maxOf(wantedWidth, width)
+                refreshColumn()
+                notifyWidthChange(previousWidth)
+            }
         wantedWidth = maxOf(wantedWidth, width)
         return block
     }

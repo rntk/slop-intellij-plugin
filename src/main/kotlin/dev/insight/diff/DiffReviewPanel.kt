@@ -556,6 +556,7 @@ internal class DiffReviewPanel(
         status.text = "Loading ${request.mode.title.lowercase()}…"
         val selected = included.toSet()
         val selectedRequest = request
+        val previousFiles = state.snapshot.files
         showFileLoading(true)
         refreshJob =
             scope.launch(start = CoroutineStart.LAZY) {
@@ -563,7 +564,7 @@ internal class DiffReviewPanel(
                     runCatchingReported(LOG, "Could not load diff") {
                         val snapshot =
                             withBackgroundProgress(project, "Loading diff review: ${selectedRequest.mode.title}") {
-                                withContext(Dispatchers.IO) { DiffReviewLoader(project).load(selected, selectedRequest) }
+                                withContext(Dispatchers.IO) { DiffReviewLoader(project).load(selected, selectedRequest, previousFiles) }
                             }
                         state.preloadCache(snapshot.comparison.request)
                         val removed = review.update(snapshot)

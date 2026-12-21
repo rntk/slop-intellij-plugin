@@ -28,6 +28,7 @@ import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditor
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
@@ -98,10 +99,41 @@ import javax.swing.Scrollable
 import javax.swing.SwingConstants
 
 class SourceCallChainFile(
-    val result: CallGraphResult,
-    val chain: SourceCallChain,
+    result: CallGraphResult,
+    chain: SourceCallChain,
     val rootName: String,
-) : LightVirtualFile("Side by side: $rootName")
+) : LightVirtualFile("Side by side: $rootName") {
+    internal class Content(
+        val result: CallGraphResult,
+        val chain: SourceCallChain,
+    )
+
+    /**
+     * The project graph shown in this tab; null once its last editor closed. The IDE's recent-file and navigation history
+     * keeps closed files alive, so a closed tab must not keep a whole-project call graph with it.
+     */
+    @Volatile internal var content: Content? = Content(result, chain)
+        private set
+
+    /** Editors showing this file; EDT only. */
+    private var editors = 0
+
+    internal fun acquire(): Content {
+        editors++
+        return checkNotNull(content) { "Side-by-side tab was already released" }
+    }
+
+    internal fun release(project: Project) {
+        if (--editors > 0) return
+        // Moving a tab to another window disposes its editor before reopening it; release only a tab that stays closed.
+        ApplicationManager.getApplication().invokeLater {
+            if (editors == 0 && (project.isDisposed || !FileEditorManager.getInstance(project).isFileOpen(this))) {
+                content = null
+                setValid(false)
+            }
+        }
+    }
+}
 
 fun openSourceCallChain(
     project: Project,
@@ -223,7 +255,7 @@ class SourceCallChainEditorProvider :
     override fun accept(
         project: Project,
         file: VirtualFile,
-    ) = file is SourceCallChainFile
+    ) = file is SourceCallChainFile && file.content != null
 
     override fun createEditor(
         project: Project,
@@ -236,11 +268,11 @@ class SourceCallChainEditorProvider :
 }
 
 private class SourceCallChainEditor(
-    project: Project,
+    private val project: Project,
     private val file: SourceCallChainFile,
 ) : UserDataHolderBase(),
     FileEditor {
-    private val panel = SourceCallChainPanel(project, file)
+    private val panel = SourceCallChainPanel(project, file, file.acquire())
 
     override fun getComponent(): JComponent = panel
 
@@ -260,7 +292,13 @@ private class SourceCallChainEditor(
 
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
 
-    override fun dispose() = panel.dispose()
+    override fun dispose() {
+        try {
+            panel.dispose()
+        } finally {
+            file.release(project)
+        }
+    }
 }
 
 /**
@@ -270,14 +308,16 @@ private class SourceCallChainEditor(
 internal class SourceCallChainPanel(
     private val project: Project,
     private val file: SourceCallChainFile,
+    content: SourceCallChainFile.Content,
 ) : JPanel(BorderLayout()) {
-    private val graph = file.result.graph
+    private val result = content.result
+    private val graph = content.result.graph
     private val index = CallIndex(graph)
     private val hierarchy by lazy { graph.hierarchy() }
     private val nodesByPath by lazy { graph.nodes.groupBy({ it.filePath }, { it.id }) }
 
     /** The shown columns; grows and shrinks as functions are opened and closed. */
-    private var chain = file.chain
+    private var chain = content.chain
     private var numbers = emptyMap<Int, Int>()
     private var calls = emptyMap<Int, List<CallGraphEdge>>()
     private var calledBy = emptyMap<Int, List<CallGraphEdge>>()
@@ -432,7 +472,7 @@ internal class SourceCallChainPanel(
     ) {
         val name = graph.nodes[id].name
         val title = chainTabTitle(name, direction)
-        openSourceCallChain(project, file.result, hierarchy.sourceCallChain(id, direction = direction, index = index), title)
+        openSourceCallChain(project, result, hierarchy.sourceCallChain(id, direction = direction, index = index), title)
     }
 
     private fun move(delta: Int) {
@@ -510,7 +550,7 @@ internal class SourceCallChainPanel(
                 nodesByPath[key.first]
                     .orEmpty()
                     .firstOrNull { id ->
-                        file.result.pointers
+                        result.pointers
                             .getOrNull(id)
                             ?.element
                             ?.let(ProjectGraphAnalyzer::key) == key
@@ -558,7 +598,7 @@ internal class SourceCallChainPanel(
             }
             val element =
                 target?.let {
-                    file.result.pointers
+                    result.pointers
                         .getOrNull(it)
                         ?.element
                 }
@@ -667,7 +707,7 @@ internal class SourceCallChainPanel(
             showPicker = { at ->
                 showElementContext(
                     project,
-                    file.result.pointers
+                    result.pointers
                         .getOrNull(target())
                         ?.element,
                     this@SourceCallChainPanel,
@@ -808,7 +848,7 @@ internal class SourceCallChainPanel(
         private fun source(): Triple<VirtualFile, Int, Int>? =
             readSynchronously {
                 val element =
-                    file.result.pointers
+                    result.pointers
                         .getOrNull(id)
                         ?.element
                         ?.takeIf { it.isValid } ?: return@readSynchronously null

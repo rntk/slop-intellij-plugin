@@ -116,12 +116,20 @@ class DiffReviewState(
         metricTrend = result
     }
 
-    /** The moved-code chart's moves, found from the current snapshot's patches when first needed. */
+    /** The moved-code chart's moves, computed off the EDT by the workspace when the Moves card is shown. */
     private val found = SnapshotBound<CodeMoves> { snapshot.files }
-    internal val moves: CodeMoves get() = found.getOrPut { codeMoves(snapshot.files) }
 
-    /** [moves] when already found for the current snapshot, else null; it never searches, so a hub tile may read it. */
+    /** Whether the moved-code chart is wanted by a visible card. */
+    internal val movesWanted: Boolean get() = isShown(CanvasTabKey.Moves)
+
+    /** [moves] when already found for the current snapshot, else null; it never searches, so the EDT and hub tiles stay quick. */
     internal val foundMoves: CodeMoves? get() = found.current
+
+    /** Keeps [result] unless the snapshot changed since [files] were searched. */
+    internal fun setMoves(
+        files: List<ReviewFile>,
+        result: CodeMoves,
+    ): Boolean = found.set(files, result)
 
     private var walked: Walkthrough? = null
     private var walkedRevision = -1
@@ -187,7 +195,14 @@ class DiffReviewState(
     /** The walkthrough the page shows: the selected scoped one, else [walkthroughOrPending]. */
     internal val shownWalkthrough: Walkthrough get() = walkSelection?.let(scopedWalkthroughs::get) ?: walkthroughOrPending
 
-    fun update(next: ReviewSnapshot) {
+    fun update(loaded: ReviewSnapshot) {
+        // An equal reload keeps the current instances, so identity-keyed caches (metrics, words, moves) stay valid.
+        val next =
+            when {
+                loaded == snapshot -> snapshot
+                loaded.files == snapshot.files -> loaded.copy(files = snapshot.files)
+                else -> loaded
+            }
         val comparisonChanged = next.comparison != snapshot.comparison
         val requestChanged = next.comparison.request != snapshot.comparison.request
         // Moving refs invalidate captured tool metadata; only a new request discards unchanged file evidence.

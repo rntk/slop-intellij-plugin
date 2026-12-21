@@ -39,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
@@ -48,6 +49,7 @@ import javax.swing.JPopupMenu
 import javax.swing.SwingConstants
 
 private val LOG = logger<ConstructTopicsTab>()
+private const val RENDER_BATCH_MS = 250L
 
 /**
  * The Topics tab of the Constructs page: each construct site in the current filter is classified by the model
@@ -87,6 +89,7 @@ internal class ConstructTopicsTab(
     private var shown: List<ConstructSiteSource> = emptyList()
     private var shownFor: Pair<List<ConstructSiteSource>, ConstructReport?>? = null
     private var card: TopicsCard? = null
+    private var renderQueued = false
 
     private val topicsCard: TopicsCanvasCard =
         TopicsCanvasCard(
@@ -284,6 +287,23 @@ internal class ConstructTopicsTab(
         render()
     }
 
+    /** Coalesces a run's saved topics into one render per [RENDER_BATCH_MS]; the run's end renders once more. */
+    private fun scheduleRender() {
+        card = null
+        if (renderQueued) return
+        renderQueued = true
+        scope.value.launch(Dispatchers.EDT) {
+            try {
+                delay(RENDER_BATCH_MS)
+            } finally {
+                renderQueued = false
+            }
+            if (disposed) return@launch
+            card = null
+            render()
+        }
+    }
+
     private fun stop() {
         run++
         job?.cancel()
@@ -338,8 +358,7 @@ internal class ConstructTopicsTab(
                                         if (current()) {
                                             // A rescan may have dropped the site; its topic then has nowhere to go.
                                             topics = topics?.let { known -> runCatching { known.assign(path, topic) }.getOrDefault(known) }
-                                            card = null
-                                            render()
+                                            scheduleRender()
                                         }
                                         running
                                     }

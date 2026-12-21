@@ -114,6 +114,51 @@ class ConstructModelTest {
     }
 
     @Test
+    fun `extractSnippet matches whole-file line splitting`() {
+        fun reference(
+            text: String,
+            startLine: Int,
+            endLine: Int,
+            context: Int,
+        ): ConstructSnippet {
+            val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+            if (normalized.isEmpty()) return ConstructSnippet("", 1, 1, 1, 1)
+            val raw = normalized.split('\n')
+            val lines = if (normalized.endsWith('\n')) raw.dropLast(1) else raw
+            val start = startLine.coerceIn(1, lines.size)
+            val end = endLine.coerceIn(start, lines.size)
+            val first = (start - context.coerceAtLeast(0)).coerceAtLeast(1)
+            val last = (end + context.coerceAtLeast(0)).coerceAtMost(lines.size)
+            return ConstructSnippet(lines.subList(first - 1, last).joinToString("\n"), first, last, start, end)
+        }
+        val sources =
+            listOf(
+                "",
+                "\n",
+                "\n\n",
+                "a",
+                "a\n",
+                "a\n\nb\n\n",
+                "a\r\nb\rc\r\n",
+                (1..40).joinToString("\n") { "line $it" },
+                (1..40).joinToString("\n") { "line $it" } + "\n",
+            )
+        for (source in sources) {
+            for (start in -1..45) {
+                for (end in listOf(start - 2, start, start + 1, start + 7, Int.MAX_VALUE)) {
+                    for (context in listOf(-1, 0, 2, 5, 1000)) {
+                        assertEquals(
+                            "source=${source.take(12)} start=$start end=$end context=$context",
+                            reference(source, start, end, context),
+                            extractSnippet(source, start, end, context),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `ConstructIgnore parses gitignore-style patterns, comments, and rejects invalid patterns`() {
         val ignore =
             ConstructIgnore.parse(

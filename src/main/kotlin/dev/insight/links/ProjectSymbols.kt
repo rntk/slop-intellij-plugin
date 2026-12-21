@@ -11,14 +11,15 @@ import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.stubs.StubIndex
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
-import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.util.indexing.FindSymbolParameters
 import com.intellij.util.indexing.IdFilter
 import dev.insight.callgraph.ProjectGraphAnalyzer
@@ -29,7 +30,7 @@ import dev.insight.core.ProjectPaths
  * indexes. [names] is the cheap set that decides what links; [find] looks up the declarations of one name when a link is followed.
  */
 object ProjectSymbols {
-    /** Names declared in project sources, cached until PSI changes. Empty while the project is indexing. */
+    /** Names declared in project sources, cached until declarations or project roots change. Empty while the project is indexing. */
     suspend fun names(project: Project): SymbolNames = smartReadAction(project) { namesNow(project) }
 
     /**
@@ -43,8 +44,16 @@ object ProjectSymbols {
     ): SymbolNames =
         CachedValuesManager.getManager(project).getCachedValue(project) {
             val names = project.service<ProjectSymbolNames>().stableNames(collectNames(project, filter))
-            CachedValueProvider.Result.create(names, PsiModificationTracker.getInstance(project))
+            CachedValueProvider.Result.create(names, *namesDependencies(project))
         }
+
+    /**
+     * What [namesNow] is recomputed after. The stub index changes when a file's declarations do, not on edits inside function
+     * bodies, so typing in code no longer re-collects every name in the project; the global PSI counter would. Root changes
+     * alter which files the [SymbolIdFilter] admits. Contributors backed by other indexes catch up on the next of these changes.
+     */
+    internal fun namesDependencies(project: Project): Array<Any> =
+        arrayOf(StubIndex.getInstance().getStubIndexModificationTracker(project), ProjectRootManager.getInstance(project))
 
     /**
      * Declarations named [name] in project sources, unordered and at most [limit]. The limit only bounds the scan; callers

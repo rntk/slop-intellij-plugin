@@ -33,6 +33,17 @@ class DiffReviewTest {
         assertNull(preferredReviewRepository(emptyList(), "/work/project/a.kt", "/work/project"))
     }
 
+    @Test fun `an equal reload keeps the current snapshot and file instances`() {
+        val state = state()
+        val snapshot = state.snapshot
+        val revision = state.revision
+        state.update(snapshot.copy(files = snapshot.files.map { it.copy() }, untracked = snapshot.untracked.toList()))
+        assertSame(snapshot, state.snapshot)
+        state.update(snapshot.copy(files = snapshot.files.map { it.copy() }, untracked = listOf(UntrackedFile("new.kt", "/repo/new.kt"))))
+        assertSame(snapshot.files, state.snapshot.files)
+        assertEquals(revision, state.revision)
+    }
+
     @Test fun `request changes invalidate captured revisions and all canvas evidence even for identical files`() {
         val state = state()
         val path = "src/a.kt"

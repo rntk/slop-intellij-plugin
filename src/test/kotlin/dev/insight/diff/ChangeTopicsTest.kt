@@ -65,7 +65,12 @@ class ChangeTopicsTest {
         assertTrue(vocabulary.isNotEmpty())
         assertTrue(vocabulary.size < 100)
         assertTrue(reviewJson.toJson(vocabulary).length <= 8000)
-        assertEquals(topics.labels.values.distinct().take(vocabulary.size), vocabulary)
+        assertEquals(
+            topics.labels.values
+                .distinct()
+                .take(vocabulary.size),
+            vocabulary,
+        )
     }
 
     @Test fun `topic vocabulary keeps first-assigned order so a new topic only appends`() {

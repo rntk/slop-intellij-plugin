@@ -1,5 +1,6 @@
 package dev.insight.canvas
 
+import dev.insight.core.WHITESPACE_RUN
 import java.awt.Rectangle
 
 /**
@@ -86,7 +87,7 @@ private fun boardEntry(
         card.summary
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?.let { append("  Summary: ${clip(it.replace(Regex("\\s+"), " "), BOARD_SUMMARY_CHARS)}\n") }
+            ?.let { append("  Summary: ${clip(it.replace(WHITESPACE_RUN, " "), BOARD_SUMMARY_CHARS)}\n") }
     }
 
 /** The ids of the cards whose [bounds] (in canvas coordinates) at least partly fall in [viewport]. */

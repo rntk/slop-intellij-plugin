@@ -101,7 +101,7 @@ class SummaryTextLinksPlatformTest : BasePlatformTestCase() {
         installSummaryTextLinks(area, text, project, SummaryTextLinkContext(navigator))
         // Panes in a window follow the project's files; a headless pane needs its peer for that.
         JPanel().add(area)
-        area.addNotify()
+        addTestPeer(area, testRootDisposable)
     }
 
     private fun waitForLinks(

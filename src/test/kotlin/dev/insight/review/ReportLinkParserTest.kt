@@ -507,4 +507,68 @@ class ReportLinkParserTest {
         assertEquals(listOf("src/Deleted.kt", "src/Existing.kt"), rendered.links.map { it.primaryPath })
         assertEquals(4..4, rendered.links[0].lines)
     }
+
+    @Test fun `withExtraFiles overlay resolves like a full rebuild`() {
+        val roots = listOf("/app")
+        val entries =
+            listOf("src/a/Util.kt", "src/b/Util.kt", "lib/Main.kt", "docs/README.md").map {
+                ReportIndexedEntry(it, "/app/$it", inReviewScope = it == "src/b/Util.kt")
+            }
+        val base = ReportProjectIndex(contentRoots = roots, fileEntries = entries)
+        val firstExtras = listOf("src/c/Util.kt", "gone/deep/Old.kt")
+        val secondExtras = listOf("lib/Removed.kt", "src/a/Util.kt")
+        val overlay = base.withExtraFiles(firstExtras).withExtraFiles(secondExtras)
+        val rebuilt =
+            ReportProjectIndex(
+                contentRoots = roots,
+                fileEntries = entries + (firstExtras + "lib/Removed.kt").map { ReportIndexedEntry(it, inReviewScope = true) },
+            )
+
+        assertTrue(overlay.sameEntries(rebuilt))
+        assertEquals(rebuilt.fileCount, overlay.fileCount)
+        assertEquals(rebuilt.reviewScopeFiles, overlay.reviewScopeFiles)
+        for (query in listOf(
+            "Util.kt",
+            "util.kt",
+            "c/Util.kt",
+            "Old.kt",
+            "deep/Old.kt",
+            "GONE/deep/old.kt",
+            "lib/Removed.kt",
+            "/app/lib/Main.kt",
+        )) {
+            assertEquals(query, rebuilt.resolveFile(query, ReportLinkContext()), overlay.resolveFile(query, ReportLinkContext()))
+        }
+        for (query in listOf("gone", "deep", "gone/deep", "src", "src/c", "c")) {
+            assertEquals(
+                query,
+                rebuilt.resolveDirectory(query, explicitMarkdownLink = true, context = ReportLinkContext(), allowBareName = true),
+                overlay.resolveDirectory(query, explicitMarkdownLink = true, context = ReportLinkContext(), allowBareName = true),
+            )
+        }
+    }
+
+    @Test
+    fun sameEntriesComparesIndexedPathsNotIdentity() {
+        fun index(vararg files: Pair<String, String>) =
+            ReportProjectIndex(
+                contentRoots = listOf("/workspace/app"),
+                fileEntries = files.map { (rel, abs) -> ReportIndexedEntry(rel, abs, inReviewScope = false) },
+                directoryEntries = listOf(ReportIndexedEntry("empty", "/workspace/app/empty")),
+            )
+        val a = "src/A.kt" to "/workspace/app/src/A.kt"
+        val b = "src/B.kt" to "/workspace/app/src/B.kt"
+
+        assertTrue(index(a, b).sameEntries(index(b, a)))
+        assertFalse(index(a, b).sameEntries(index(a)))
+        assertFalse(index(a).sameEntries(index("src/A.kt" to "/workspace/app/moved/A.kt")))
+        assertFalse(
+            index(a).sameEntries(
+                ReportProjectIndex(
+                    contentRoots = listOf("/workspace/app"),
+                    fileEntries = listOf(ReportIndexedEntry(a.first, a.second, inReviewScope = false)),
+                ),
+            ),
+        )
+    }
 }

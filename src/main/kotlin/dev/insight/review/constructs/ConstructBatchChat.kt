@@ -7,6 +7,7 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolRegistry
 import dev.insight.core.Hashing
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.core.describeFailure
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.FinishReason
@@ -118,7 +119,7 @@ internal fun batchChatPreviewLine(
             .replace("`", "")
             .replace("**", "")
             .replace("__", "")
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_RUN, " ")
             .trim()
     if (cleaned.length <= maxChars) return cleaned
     return cleaned.take((maxChars - 1).coerceAtLeast(1)).trimEnd() + "…"

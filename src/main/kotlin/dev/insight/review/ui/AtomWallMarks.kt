@@ -133,21 +133,45 @@ internal class AtomWallMarks(
         isFocusable = false
     }
 
+    /** Blocks whose checkboxes are not created yet; see [materialize]. */
+    private val pending = mutableListOf<Pair<AtomWallBody.Block, Int>>()
+
+    /** Registers [block]'s rows; their checkboxes are created by [materialize]. */
     fun addBlock(
         block: AtomWallBody.Block,
         titleRowHeight: Int,
         body: AtomWallBody,
     ) {
         this.body = body
-        val label = unitTitle(block.entry.unit)
-        blocks[block.entry.unit.id] =
-            buildList {
-                add(mark(AtomRef(block.entry, null), titleRowHeight, label))
-                for (item in block.items) {
-                    add(mark(AtomRef(block.entry, item.segment), stamp.height, item.text.text))
-                }
-            }
+        pending += block to titleRowHeight
     }
+
+    /**
+     * Creates the checkboxes of every registered row; they follow their rows on the next [place]. A page calls this only for
+     * the files near the screen, so a long page does not hold a checkbox for every sentence.
+     */
+    fun materialize() {
+        if (pending.isEmpty()) return
+        val todo = pending.toList()
+        pending.clear()
+        zoom = 0.0
+        for ((block, titleRowHeight) in todo) {
+            val label = unitTitle(block.entry.unit)
+            blocks[block.entry.unit.id] =
+                buildList {
+                    add(mark(AtomRef(block.entry, null), titleRowHeight, label))
+                    for (item in block.items) {
+                        add(mark(AtomRef(block.entry, item.segment), stamp.height, item.value))
+                    }
+                }
+        }
+    }
+
+    /** The checkbox of [unitId]'s row for [segment] (null for the unit's heading), once [materialize] created it. */
+    fun markOf(
+        unitId: String,
+        segment: Int?,
+    ): JCheckBox? = blocks[unitId]?.firstOrNull { it.hit.segment == segment }
 
     private fun mark(
         hit: AtomRef,

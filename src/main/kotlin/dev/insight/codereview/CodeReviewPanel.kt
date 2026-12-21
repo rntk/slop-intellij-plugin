@@ -63,8 +63,8 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen
-import dev.insight.review.ui.ReviewSourceLoader
 import dev.insight.review.ui.ReviewSidePages
+import dev.insight.review.ui.ReviewSourceLoader
 import dev.insight.review.ui.ReviewStartScreen
 import dev.insight.review.ui.ReviewStartText
 import dev.insight.review.ui.openFilesOnActivate
@@ -309,6 +309,7 @@ internal class CodeReviewPanel(
     }
 
     @Volatile private var selectedWatch: Watch? = null
+
     @Volatile private var activeWatch: Watch? = null
     private val tree = Tree(DefaultMutableTreeNode("Files"))
     private val skippedModel = DefaultListModel<String>()
@@ -1045,7 +1046,10 @@ internal class CodeReviewPanel(
                 val error = failure
                 when {
                     error != null -> report("Could not load ${scope.displayName}: ${describeFailure(error)}")
-                    !applied && cause is CancellationException -> report("Loading ${scope.displayName} cancelled. Click Load or Refresh to retry.")
+                    !applied && cause is CancellationException ->
+                        report(
+                            "Loading ${scope.displayName} cancelled. Click Load or Refresh to retry.",
+                        )
                 }
                 showFileLoading(false)
                 updateControls()

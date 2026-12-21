@@ -134,6 +134,20 @@ class ApiTrafficLogTest {
         assertEquals(log.entries(), ApiTrafficLog("LLM", file).entries())
     }
 
+    @Test fun `reads the file only on first use and compacts it without leaving a temp file`() {
+        val file = folder.root.toPath().resolve("lazy.jsonl")
+        val log = ApiTrafficLog("LLM", file, maxEntries = 2)
+        // Written after construction: a lazily loaded log still sees it on first use.
+        ApiTrafficLog("LLM", file, maxEntries = 2).begin(request, "earlier", 0).respond(response(200, "{}"))
+        assertEquals(listOf("earlier"), log.entries().map { it.requestBody })
+
+        repeat(5) { log.begin(request, "n$it", 0).respond(response(200, "{}")) }
+        assertEquals(listOf("n3", "n4"), log.entries().map { it.requestBody })
+        assertTrue(Files.readAllLines(file).size <= 4)
+        assertFalse(Files.exists(file.resolveSibling("lazy.jsonl.tmp")))
+        assertEquals(log.entries(), ApiTrafficLog("LLM", file, maxEntries = 2).entries())
+    }
+
     @Test fun `reload retains newest requests when completions arrive out of order`() {
         val file = folder.root.toPath().resolve("llm.jsonl")
         val log = ApiTrafficLog("LLM", file, maxEntries = 2)
@@ -322,5 +336,20 @@ class ApiTrafficLogTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test fun `preload loads persisted history into memory before entries is read`() {
+        val file = folder.root.toPath().resolve("logs/preload.jsonl")
+        val writer = ApiTrafficLog("LLM", file)
+        writer.begin(request, """{"q":1}""", 0).respond(response(200, """{"a":1}"""))
+
+        val reader = ApiTrafficLog("LLM", file)
+        reader.preload()
+        Files.delete(file)
+
+        val entries = reader.entries()
+        assertEquals(1, entries.size)
+        assertEquals("""{"q":1}""", entries.single().requestBody)
+        assertEquals("""{"a":1}""", entries.single().responseBody)
     }
 }

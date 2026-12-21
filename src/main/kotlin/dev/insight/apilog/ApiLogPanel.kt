@@ -152,15 +152,18 @@ class ApiLogPanel(
     private val scope = uiCoroutineScope(project)
     private val root = DefaultMutableTreeNode()
     private val model = DefaultTreeModel(root)
+
+    /** Request summaries for painting and speed search; read and pruned on the EDT. */
+    private val summaries = ExchangeSummaryCache()
     private val tree =
         Tree(model).apply {
             isRootVisible = false
             showsRootHandles = true
-            cellRenderer = Renderer()
+            cellRenderer = Renderer(summaries)
             emptyText.text = "Loading…"
             TreeSpeedSearch.installOn(this, true) { path ->
                 val row = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? Row ?: return@installOn ""
-                speedSearchText(row.exchange, row.part)
+                speedSearchText(row.exchange, row.part, summaries)
             }
         }
     private val detailTitle = JBLabel()
@@ -256,7 +259,9 @@ class ApiLogPanel(
             BorderLayout.SOUTH,
         )
         tree.addTreeSelectionListener { if (!refreshing) showSelection() }
-        runLogTask("Loading API log", onSuccess = ::showLog, task = log)
+        runLogTask("Loading API log", onSuccess = ::showLog) {
+            log().also(ApiTrafficLog::preload)
+        }
     }
 
     override fun dispose() {
@@ -287,6 +292,7 @@ class ApiLogPanel(
         val expanded = exchangeNodes().filter { tree.isExpanded(TreePath(it.path)) }.map { (it.userObject as Row).exchange.id }.toSet()
         val selection = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? Row
         val entries = log.entries()
+        summaries.retain(entries)
         refreshing = true
         root.removeAllChildren()
         for (exchange in entries.asReversed()) {
@@ -438,7 +444,9 @@ class ApiLogPanel(
         val part: ApiLogPart,
     )
 
-    private class Renderer : ColoredTreeCellRenderer() {
+    private class Renderer(
+        private val summaryOf: (ApiExchange) -> String,
+    ) : ColoredTreeCellRenderer() {
         override fun customizeCellRenderer(
             tree: JTree,
             value: Any?,
@@ -457,7 +465,7 @@ class ApiLogPanel(
                     append(outcome, attributes)
                     exchange.durationMs?.let { append("  ${formatDuration(it)}", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
                     if (exchange.attempt > 0) append("  retry ${exchange.attempt}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                    exchangeSummary(exchange).takeIf { it.isNotEmpty() }?.let { append("  $it") }
+                    summaryOf(exchange).takeIf { it.isNotEmpty() }?.let { append("  $it") }
                 }
                 ApiLogPart.REQUEST -> {
                     append("Request  ")

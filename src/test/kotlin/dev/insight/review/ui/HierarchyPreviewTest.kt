@@ -127,6 +127,107 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         exercise(chart, "node:root", "node:directory:src", "summary:file:src/a.kt")
     }
 
+    fun testHoverWaitsCapsFilesAndKeepsSharedViewers() {
+        val many =
+            (1..10).map {
+                ReviewFile("src/f$it.kt", "/repo/src/f$it.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+            }
+        val summaries = ReviewSummaries(buildSummaryTree(many))
+        val chart =
+            ChangeSummaryHierarchyPanel(
+                SummariesCard(summaries, false, true),
+                ChangeSummariesViewState(),
+                1000,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+            )
+        var created = 0
+        val released = mutableListOf<String>()
+        val preview =
+            HierarchyPreviewPanel(chart, JPanel(), project, createViewer = { file ->
+                created++
+                object : JPanel(), Disposable {
+                    override fun dispose() {
+                        released += file.path
+                    }
+                }
+            })
+
+        fun shown() =
+            descendants(preview)
+                .mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
+                .map { it.removePrefix("hierarchy-preview:") }
+        try {
+            val root = chart.components.single { it.name == "node:root" }
+            root.dispatchEvent(MouseEvent(root, MouseEvent.MOUSE_ENTERED, 0, 0, 2, 2, 0, false))
+            assertTrue("Hover waits before building viewers", shown().isEmpty())
+            assertEquals(0, created)
+            preview.flushHover()
+            assertEquals(HierarchyPreviewPanel.MAX_FILES, shown().size)
+            assertEquals(HierarchyPreviewPanel.MAX_FILES, created)
+            assertEquals(1, descendants(preview).count { it.name == "hierarchy-preview-more" })
+
+            val kept = shown().take(2)
+            preview.showFiles(many.filter { it.path in kept })
+            assertEquals(kept, shown())
+            assertEquals("Shared files keep their viewers", HierarchyPreviewPanel.MAX_FILES, created)
+            assertEquals(HierarchyPreviewPanel.MAX_FILES - 2, released.size)
+            assertTrue(released.none { it in kept })
+            assertTrue(descendants(preview).none { it.name == "hierarchy-preview-more" })
+        } finally {
+            Disposer.dispose(preview)
+        }
+        assertEquals(HierarchyPreviewPanel.MAX_FILES, released.size)
+    }
+
+    fun testHoverCancelsWhenPointerLeavesScope() {
+        val many =
+            (1..10).map {
+                ReviewFile("src/f$it.kt", "/repo/src/f$it.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+            }
+        val summaries = ReviewSummaries(buildSummaryTree(many))
+        val chart =
+            ChangeSummaryHierarchyPanel(
+                SummariesCard(summaries, false, true),
+                ChangeSummariesViewState(),
+                1000,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+            ).apply {
+                setSize(1000, 600)
+                doLayout()
+            }
+        var created = 0
+        val preview =
+            HierarchyPreviewPanel(chart, JPanel(), project, createViewer = {
+                created++
+                JPanel()
+            })
+
+        fun shown() =
+            descendants(preview)
+                .mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
+                .map { it.removePrefix("hierarchy-preview:") }
+        try {
+            val root = chart.components.single { it.name == "node:root" }
+            assertTrue("Expected root node to be laid out", root.width > 2 && root.height > 2)
+
+            root.dispatchEvent(MouseEvent(root, MouseEvent.MOUSE_ENTERED, 0, 0, 2, 2, 0, false))
+            root.dispatchEvent(MouseEvent(root, MouseEvent.MOUSE_EXITED, 0, 0, -1, -1, 0, false))
+            preview.flushHover()
+            assertTrue("Exiting scope should cancel pending hover", shown().isEmpty())
+            assertEquals(0, created)
+
+            root.dispatchEvent(MouseEvent(root, MouseEvent.MOUSE_ENTERED, 0, 0, 2, 2, 0, false))
+            root.dispatchEvent(MouseEvent(root, MouseEvent.MOUSE_EXITED, 0, 0, 2, 2, 0, false))
+            preview.flushHover()
+            assertEquals(HierarchyPreviewPanel.MAX_FILES, shown().size)
+            assertEquals(HierarchyPreviewPanel.MAX_FILES, created)
+        } finally {
+            Disposer.dispose(preview)
+        }
+    }
+
     fun testTopicsAndFoldedSummaryUseOnlyTheirDescendantFiles() {
         val files = files
         val topics =
@@ -147,10 +248,11 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree)
         val summaryCard = SummariesCard(summaries, false, true)
-        val summaryState = ChangeSummariesViewState().apply {
-            update(tree)
-            toggle("root")
-        }
+        val summaryState =
+            ChangeSummariesViewState().apply {
+                update(tree)
+                toggle("root")
+            }
         var opened: String? = null
 
         fun summaryPanel() =
@@ -225,6 +327,7 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         ) {
             val component = chart.components.single { it.name == name }
             component.dispatchEvent(MouseEvent(component, type, 0, 0, 2, 2, 1, false, MouseEvent.BUTTON1))
+            preview.flushHover()
         }
 
         fun shown() =

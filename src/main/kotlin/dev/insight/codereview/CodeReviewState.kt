@@ -49,6 +49,7 @@ class CodeReviewState(
     ) {
     var snapshot = CodeSnapshot.empty()
         private set
+
     /**
      * The file objects in this revision's trees rather than [CodeSnapshot.files]: an equal-content refresh replaces the
      * snapshot's objects but keeps these, so topics generated again count symbols on the same objects as Charts.

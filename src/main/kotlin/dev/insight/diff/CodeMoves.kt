@@ -57,17 +57,25 @@ internal fun codeMoves(
     files: List<ReviewFile>,
     minLines: Int = 3,
     minChars: Int = 60,
+    checkCanceled: () -> Unit = {},
 ): CodeMoves {
-    val sides = files.map { it to patchSides(it.patch) }
+    val sides =
+        files.map {
+            checkCanceled()
+            it to patchSides(it.patch)
+        }
     val added =
         sides
             .flatMap { (file, side) -> side.added.mapIndexed { index, line -> Triple(file.path, index, line) } }
             .groupBy { it.third.text }
     val addedLines = sides.associate { (file, side) -> file.path to side.added }
     val used = sides.associate { (file, side) -> file.path to BooleanArray(side.added.size) }
+    // Growing runs compares the same lines many times, so each line is tokenized once.
+    val tokenized = HashMap<String, List<String>>().let { cache -> { text: String -> cache.getOrPut(text) { tokens(text) } } }
     val sources =
         sides
             .mapNotNull { (file, side) ->
+                checkCanceled()
                 val removed = side.removed
                 if (removed.isEmpty()) return@mapNotNull null
 
@@ -84,7 +92,7 @@ internal fun codeMoves(
                     fun pairs(
                         a: Int,
                         b: Int,
-                    ) = a in removed.indices && b in target.indices && !free[b] && similar(removed[a].text, target[b].text)
+                    ) = a in removed.indices && b in target.indices && !free[b] && similar(removed[a].text, target[b].text, tokenized)
                     var back = 0
                     while (from - back - 1 >= floor && pairs(from - back - 1, to - back - 1)) back++
                     var length = 0
@@ -216,23 +224,35 @@ internal fun significant(line: String): String? {
 internal fun similar(
     a: String,
     b: String,
+): Boolean = similar(a, b, ::tokens)
+
+/** [similar] with [tokenize] splitting each line into tokens, so a caller comparing lines repeatedly can cache them. */
+internal fun similar(
+    a: String,
+    b: String,
+    tokenize: (String) -> List<String>,
 ): Boolean {
     if (a == b) return true
-    val x = tokens(a)
-    val y = tokens(b)
+    val x = tokenize(a)
+    val y = tokenize(b)
+    // The common subsequence is at most the shorter list, so a lopsided pair cannot reach the threshold.
+    if (2.0 * minOf(x.size, y.size) / (x.size + y.size) < SIMILARITY) return false
     if (x.none { it.length >= 3 && it[0].isLetterOrDigit() && it in y }) return false
     if (x.size == y.size &&
         x.indices.singleOrNull { x[it] != y[it] }?.let { x[it][0].isLetter() && y[it][0].isLetter() } == true
     ) {
         return true
     }
-    val common = Array(x.size + 1) { IntArray(y.size + 1) }
+    // Two rows of the common-subsequence table suffice for its length.
+    var next = IntArray(y.size + 1)
+    var row = IntArray(y.size + 1)
     for (m in x.indices.reversed()) {
         for (n in y.indices.reversed()) {
-            common[m][n] = if (x[m] == y[n]) common[m + 1][n + 1] + 1 else maxOf(common[m + 1][n], common[m][n + 1])
+            row[n] = if (x[m] == y[n]) next[n + 1] + 1 else maxOf(next[n], row[n + 1])
         }
+        next = row.also { row = next }
     }
-    return 2.0 * common[0][0] / (x.size + y.size) >= SIMILARITY
+    return 2.0 * next[0] / (x.size + y.size) >= SIMILARITY
 }
 
 private fun tokens(text: String): List<String> = TOKEN.findAll(text).map { it.value }.toList()

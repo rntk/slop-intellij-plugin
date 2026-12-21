@@ -147,6 +147,30 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun testClosedToolPageIsReleasedAndRebuiltOnReopen() {
+        val pages = WorkbenchToolPages.getInstance(project)
+        val manager = FileEditorManager.getInstance(project)
+
+        fun openPage() = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name == WorkbenchToolPages.API_LOGS_TITLE }
+        try {
+            pages.openApiLogs()
+            val first = openPage()
+            manager.closeFile(first)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            assertFalse("A closed page must be released", first.isValid)
+            assertTrue(first.review.isDisposed)
+
+            pages.openApiLogs()
+            val second = openPage()
+            assertNotSame(first, second)
+            assertTrue(second.isValid)
+            assertFalse(second.review.isDisposed)
+        } finally {
+            manager.openFiles.filterIsInstance<ReviewCanvasFile>().forEach(manager::closeFile)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+        }
+    }
+
     fun testHubApiLogsCheckboxTogglesAndSyncsRecordingSetting() {
         val settings = ChatSettings.getInstance()
         val previous = settings.recordApiTraffic

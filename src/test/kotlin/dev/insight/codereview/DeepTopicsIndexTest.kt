@@ -39,6 +39,33 @@ class DeepTopicsIndexTest {
     }
 
     @Test
+    fun `a bounded index evicts least recently used files and loads them again`() {
+        val disk = Disk()
+        var loads = 0
+        val core =
+            DeepTopicsIndexCore(
+                load = {
+                    loads++
+                    disk.saved[it]
+                },
+                save = { path, value -> if (value == null) disk.saved.remove(path) else disk.saved[path] = value },
+                maxFiles = 1,
+            )
+        val other = "/project/src/Other.kt"
+        val (login) = originalUnits()
+        val (otherLogin) =
+            extractDeepTopicUnitsFromOutline("src/Other.kt", other, original, SourceOutline(listOf(fn("login", 1..3))))
+        core.put(login, "Auth > Login", null)
+        core.put(otherLogin, "Other > Login", null)
+
+        val before = loads
+        assertEquals("Other > Login", core.entries(other)?.entries?.single()?.topic)
+        assertEquals("a recent file is served from memory", before, loads)
+        assertEquals("Auth > Login", core.entries(absolute)?.entries?.single()?.topic)
+        assertEquals("an evicted file is loaded again", before + 1, loads)
+    }
+
+    @Test
     fun `saved topics restore for unchanged atoms and survive a new index`() {
         val disk = Disk()
         val core = disk.core()

@@ -164,7 +164,7 @@ internal class CanvasAssistantView(
     private var syncing = false
     private val subscription =
         chat.subscribe {
-            model.setAssistantMessages(savedMessages(chat.messages))
+            model.setAssistantMessages(savedMessages(chat.messages), streaming = chat.busy)
             subagentPicker.sync()
             render()
         }

@@ -12,6 +12,7 @@ import dev.insight.agent.optionalStringArg
 import dev.insight.agent.stringArg
 import dev.insight.callgraph.CallerLookup
 import dev.insight.callgraph.traceCallers
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.llm.JsonSchemas
@@ -530,7 +531,7 @@ internal class ListSymbolsTool(
                     val line = shown.line(link.range.first)
                     if (line !in from..to) return@mapNotNull null
                     val targets = link.targets.mapNotNull(canvas.actions::target)
-                    val name = clip(shown.text(link).trim().replace(Regex("\\s+"), " "), 60)
+                    val name = clip(shown.text(link).trim().replace(WHITESPACE_RUN, " "), 60)
                     if (filter != null &&
                         !name.contains(
                             filter,

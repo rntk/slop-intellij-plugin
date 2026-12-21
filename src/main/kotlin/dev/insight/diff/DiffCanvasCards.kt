@@ -70,6 +70,7 @@ internal data class DiffCanvasContent(
     val metricTrend: MetricTrendResult = MetricTrendResult.Idle,
     val defaultTrendRange: String = "HEAD~10..HEAD",
     val moves: CodeMoves? = null,
+    val movesVisible: Boolean = moves != null,
     val wall: DiffsWallContent? = null,
     val walkthrough: WalkthroughContent? = null,
     val deepTopics: DiffDeepTopicsEvidence? = null,
@@ -316,7 +317,7 @@ internal class DiffCanvasCards(
             content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
         ).toMap() +
             content.semantic?.let { result -> content.metricPages.associateWith { metricsCards.semanticCard(it, result) } }.orEmpty() +
-            listOfNotNull(content.moves?.let { CanvasTabKey.Moves to metricsCards.movesCard(it) }).toMap() +
+            (if (content.movesVisible) mapOf(CanvasTabKey.Moves to metricsCards.movesCard(content.moves)) else emptyMap()) +
             content.wordPages.mapValues { (_, page) -> metricsCards.wordsCard(page) } +
             content.deepTopics?.let { evidence -> content.deepTopicsPages.associateWith { deepTopicsCard(it, evidence) } }.orEmpty()
 
@@ -337,7 +338,7 @@ internal class DiffCanvasCards(
                         it,
                     )
                 }
-            CanvasTabKey.Moves -> content.moves?.let(metricsCards::movesCard)
+            CanvasTabKey.Moves -> if (content.movesVisible) metricsCards.movesCard(content.moves) else null
             CanvasTabKey.Wall -> content.wall?.let(::wallCard)
             CanvasTabKey.Walkthrough -> content.walkthrough?.let(::walkthroughCard)
             is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { diffCard(it, snapshots) }

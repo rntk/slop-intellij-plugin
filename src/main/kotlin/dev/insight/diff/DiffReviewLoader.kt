@@ -28,10 +28,16 @@ internal class DiffReviewLoader(
     private val project: Project,
     private val sandbox: ProjectSandbox = ProjectSandbox(project),
 ) {
+    /**
+     * [previous] are the review's current files: a file whose evidence is unchanged comes back as the same instance, so a
+     * no-op reload skips its line diff and keeps the review's identity-keyed caches.
+     */
     suspend fun load(
         includedUntracked: Set<String>,
         request: ReviewDiffRequest = ReviewDiffRequest(),
+        previous: List<ReviewFile> = emptyList(),
     ): ReviewSnapshot {
+        val reusable = previous.associateBy { it.absolutePath }
         val selected = request.validated()
         val manager = ChangeListManager.getInstance(project)
         val loaded =
@@ -108,6 +114,7 @@ internal class DiffReviewLoader(
                             if (selected.mode.usesWorkingTree) ":${diskVersion(virtual)}" else "",
                         comparison,
                         roots,
+                        reusable,
                     )
                 }.toMutableList()
         for (virtual in untracked.filter { it.path in includedUntracked }) {
@@ -122,6 +129,7 @@ internal class DiffReviewLoader(
                     diskVersion(virtual),
                     comparison,
                     roots,
+                    reusable,
                 )
         }
         return ReviewSnapshot(
@@ -200,23 +208,13 @@ internal class DiffReviewLoader(
         unavailableVersion: String,
         comparison: ReviewComparison,
         roots: List<String>,
+        reusable: Map<String, ReviewFile>,
     ): ReviewFile {
         val readable = before != null && after != null && before.length <= MAX_TEXT && after.length <= MAX_TEXT
-        val patch =
-            if (readable) {
-                reviewPatch(before, after, DiffService.lineChanges(before, after))
-            } else {
-                "[Diff content unavailable: binary, unreadable, or over the text size limit ($MAX_TEXT bytes/characters per side).]"
-            }
         val relativePath = ProjectPaths.relativeToRoots(path, roots)
         val previousPath = previous?.let { ProjectPaths.relativeToRoots(it, roots) }
         // Project-relative paths and stable versions only, so the key, and every result saved under it, survives a restart.
-        return ReviewFile(
-            relativePath,
-            path,
-            previousPath,
-            status,
-            patch,
+        val fingerprint =
             reviewFingerprint(
                 relativePath,
                 previousPath.orEmpty(),
@@ -224,7 +222,31 @@ internal class DiffReviewLoader(
                 before ?: "[unavailable]",
                 after ?: "[unavailable]",
                 if (readable) "" else unavailableVersion,
-            ),
+            )
+        // The fingerprint covers both sides' text, so an equal one means an equal patch.
+        reusable[path]
+            ?.takeIf {
+                it.fingerprint == fingerprint &&
+                    it.path == relativePath &&
+                    it.previousPath == previousPath &&
+                    it.status == status &&
+                    it.beforeLabel == comparison.beforeLabel &&
+                    it.afterLabel == comparison.afterLabel &&
+                    it.workingTree == comparison.request.mode.usesWorkingTree
+            }?.let { return it }
+        val patch =
+            if (readable) {
+                reviewPatch(before, after, DiffService.lineChanges(before, after))
+            } else {
+                "[Diff content unavailable: binary, unreadable, or over the text size limit ($MAX_TEXT bytes/characters per side).]"
+            }
+        return ReviewFile(
+            relativePath,
+            path,
+            previousPath,
+            status,
+            patch,
+            fingerprint,
             before.takeIf { readable },
             after.takeIf { readable },
             comparison.beforeLabel,

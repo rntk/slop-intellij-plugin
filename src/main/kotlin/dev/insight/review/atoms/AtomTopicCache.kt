@@ -16,14 +16,13 @@ internal class AtomTopicCache(
     suspend fun load(): Map<String, String> =
         withContext(Dispatchers.IO) {
             disk.preload(slot)
-            disk
-                .results(slot) { results ->
-                    results
-                        .getValue(ReviewDiskCache.TOPICS)
-                        .mapNotNull { (key, label) ->
-                            normalizeTopic(label)?.let { key to it }
-                        }.toMap()
-                }.orEmpty()
+            disk.read(slot) { results ->
+                results
+                    .getValue(ReviewDiskCache.TOPICS)
+                    .mapNotNull { (key, label) ->
+                        normalizeTopic(label)?.let { key to it }
+                    }.toMap()
+            }
         }
 
     suspend fun save(

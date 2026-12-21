@@ -1,5 +1,6 @@
 package dev.insight.review.wall
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.review.FileSummaries
 import java.awt.Point
 import kotlin.math.abs
@@ -469,7 +470,7 @@ internal fun wallWrap(
     val rows = mutableListOf<String>()
     for (paragraph in text.replace("\r\n", "\n").trim().split('\n')) {
         var row = ""
-        for (word in paragraph.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }) {
+        for (word in paragraph.trim().split(WHITESPACE_RUN).filter { it.isNotEmpty() }) {
             var rest = word
             while (rest.length > width) {
                 if (row.isNotEmpty()) {

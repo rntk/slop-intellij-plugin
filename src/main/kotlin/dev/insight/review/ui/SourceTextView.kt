@@ -341,13 +341,14 @@ internal class SourceTextView(
         val base = g2.font
         val plainColor = scheme.defaultForeground
         val fonts = styledFonts?.takeIf { it.first == base }?.second ?: mutableMapOf<Int, Font>().also { styledFonts = base to it }
-        val context = g2.fontRenderContext
         var at = x
         for ((piece, style) in wallSegments(text, spans)) {
             g2.font = style?.fontStyle?.takeIf { it != Font.PLAIN }?.let { fonts.getOrPut(it) { base.deriveFont(it) } } ?: base
             g2.color = style?.color ?: plainColor
             g2.drawString(piece, at, baseline)
-            at += base.getStringBounds(piece, context).width.toFloat()
+            // The cached metrics' advance table measures Latin text without the glyph layout getStringBounds builds per call,
+            // and keeps the painted columns where the column hit-testing (also metrics.stringWidth) expects them.
+            at += metrics.stringWidth(piece)
         }
         g2.font = base
     }

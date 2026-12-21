@@ -271,16 +271,76 @@ internal class DeepTopicsDocumentPanel(
 
     private fun headerAt(screen: Point2D): DeepTopicDocumentFile? = headerAreas.firstOrNull { it.first.contains(screen) }?.second
 
+    /**
+     * One rail column's cards in document pixels, sorted by top, with their index in [DeepTopicDocument.spans]. [reach] is
+     * the lowest bottom among each card and those above it, so a lookup stops once no earlier card can hold the row.
+     */
+    private class RailColumn(
+        val cards: List<IndexedValue<DeepTopicSpan>>,
+        val tops: IntArray,
+        val reach: IntArray,
+    )
+
+    private val railColumns: List<RailColumn> by lazy {
+        document.spans
+            .withIndex()
+            .groupBy { it.value.level }
+            .values
+            .map { column ->
+                val bounds = column.associate { it.index to cardBounds(it.value) }
+                val cards = column.sortedBy { bounds.getValue(it.index).y }
+                val tops = IntArray(cards.size) { bounds.getValue(cards[it].index).y }
+                val reach = IntArray(cards.size)
+                var lowest = Int.MIN_VALUE
+                for ((i, card) in cards.withIndex()) {
+                    lowest = maxOf(lowest, bounds.getValue(card.index).let { it.y + it.height })
+                    reach[i] = lowest
+                }
+                RailColumn(cards, tops, reach)
+            }
+    }
+
+    /** The card under [screen]; the first in [DeepTopicDocument.spans] order if cards overlap. */
     private fun spanAt(screen: Point2D): DeepTopicSpan? {
         if (headerAt(screen) != null) return null
-        return document.spans.firstOrNull { cardOnScreen(it).contains(screen) }
+        // A pixel of slack keeps cards whose exact screen bounds round onto the row.
+        val y = toDocument(screen).y
+        var best: IndexedValue<DeepTopicSpan>? = null
+        for (column in railColumns) {
+            var i = upperBound(column.tops, y + 1)
+            while (--i >= 0 && column.reach[i] + 1 > y) {
+                val card = column.cards[i]
+                if ((best == null || card.index < best.index) && cardOnScreen(card.value).contains(screen)) best = card
+            }
+        }
+        return best?.value
+    }
+
+    /** The number of [sorted] values that are at most [y]. */
+    private fun upperBound(
+        sorted: IntArray,
+        y: Double,
+    ): Int {
+        var low = 0
+        var high = sorted.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (sorted[mid] <= y) low = mid + 1 else high = mid
+        }
+        return low
+    }
+
+    /** The index of the laid file whose code (below its header) holds document row [y], or -1. */
+    private fun codeAt(y: Double): Int {
+        val index = laid.sectionIndexAt(y) { it.section }
+        return if (index >= 0 && y >= laid[index].codeTop) index else -1
     }
 
     private fun atomAt(screen: Point2D): Pair<Int, DeepTopicSource>? {
         if (headerAt(screen) != null) return null
         val point = toDocument(screen)
         if (point.x < codeLeft || point.x >= codeLeft + codeWidth) return null
-        val index = laid.indexOfFirst { point.y >= it.codeTop && point.y < it.section.y + it.section.height }
+        val index = codeAt(point.y)
         if (index < 0) return null
         val line = laid[index].view.lineAt((point.y - laid[index].codeTop).toInt()) ?: return null
         return laid[index].file.atomAt(line)?.let { index to it }
@@ -290,7 +350,7 @@ internal class DeepTopicsDocumentPanel(
         if (headerAt(screen) != null) return null
         val point = toDocument(screen)
         if (point.x < codeLeft || point.x >= codeLeft + codeWidth) return null
-        val item = laid.firstOrNull { point.y >= it.codeTop && point.y < it.section.y + it.section.height } ?: return null
+        val item = laid.getOrNull(codeAt(point.y)) ?: return null
         val row = item.view.lineAt((point.y - item.codeTop).toInt()) ?: return null
         val column = item.view.columnAt(row, (point.x - codeLeft - 1).toInt()) ?: return null
         return ReviewCodeLocation(item.file.filePath, item.file.text, row, column, item.file.absolutePath, SourceSide.CURRENT, null)

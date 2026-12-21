@@ -1,5 +1,6 @@
 package dev.insight.review.atoms
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
@@ -211,7 +212,7 @@ private fun StringBuilder.atomOutline(
             entry.summary
                 ?.text
                 ?.trim()
-                ?.replace(Regex("\\s+"), " ")
+                ?.replace(WHITESPACE_RUN, " ")
                 ?.takeIf { it.isNotEmpty() } ?: "(not summarized yet)",
         )
         append('\n')

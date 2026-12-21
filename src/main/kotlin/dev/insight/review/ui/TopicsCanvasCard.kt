@@ -117,6 +117,9 @@ internal class TopicsCanvasCard(
         )
     private val syntaxHighlights = SourceSyntaxHighlights(project)
 
+    /** One rebuild per pause in typing; the view takes the text at once so a rebuild never reverts a field. */
+    private val searchRefresh = TypingDebounce { refresh() }
+
     /** Search fields stay alive across rebuilds so typing keeps its focus and caret. */
     private val topicSearchField =
         searchField(
@@ -154,7 +157,7 @@ internal class TopicsCanvasCard(
                 override fun textChanged(e: DocumentEvent) {
                     if (get() == text) return
                     set(text)
-                    refresh()
+                    searchRefresh.changed(typing = textEditor.isFocusOwner)
                 }
             },
         )
@@ -805,6 +808,7 @@ internal class TopicsCanvasCard(
     private fun scaledFont(font: java.awt.Font) = font.zoomed(1.0)
 
     override fun dispose() {
+        searchRefresh.stop()
         com.intellij.openapi.util.Disposer
             .dispose(syntaxHighlights)
         hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)

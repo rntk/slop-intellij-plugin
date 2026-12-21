@@ -1,5 +1,6 @@
 package dev.insight.diff.walk
 
+import dev.insight.core.SLASH_RUN
 import dev.insight.diff.ReviewFile
 import dev.insight.review.ReportProjectIndex
 
@@ -8,7 +9,7 @@ private fun walkLinkPath(path: String): String =
     path
         .trim()
         .replace('\\', '/')
-        .replace(Regex("/+"), "/")
+        .replace(SLASH_RUN, "/")
         .removePrefix("./")
         .trim('/')
 

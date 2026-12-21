@@ -11,6 +11,7 @@ import com.intellij.psi.util.PsiTreeUtil
 import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.callGraphSupports
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.graph.SymbolKind
 
 /**
@@ -191,7 +192,7 @@ internal fun declarationHeader(code: String): String {
 }
 
 private fun clipHeader(text: String): String =
-    text.replace(Regex("\\s+"), " ").trim().let {
+    text.replace(WHITESPACE_RUN, " ").trim().let {
         if (it.length <=
             200
         ) {

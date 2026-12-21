@@ -1,9 +1,9 @@
 package dev.insight.codereview
 
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.lang.ref.Cleaner
 import java.lang.ref.WeakReference
-import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -82,7 +82,11 @@ internal class CodeTextStore(
         synchronized(lock) {
             if (closed) return null
             try {
-                current?.written?.get(fingerprint)?.takeIf { it.size == compressed.size }?.let { return it }
+                current
+                    ?.written
+                    ?.get(fingerprint)
+                    ?.takeIf { it.size == compressed.size }
+                    ?.let { return it }
                 val segment = segmentFor(compressed.size)
                 val state = segment.state
                 val offset = state.size

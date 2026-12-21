@@ -1267,6 +1267,7 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 assertEquals(listOf(failed), page.currentExport().first.map { it.range })
 
                 page.chatsTab.filterField.text = "Neighbor count: 2"
+                page.chatsTab.flushFilter()
                 assertFalse(page.exportButton.isEnabled)
                 assertTrue(page.currentExport().first.isEmpty())
                 page.chatsTab.stateFilterCombo.selectedItem = ConstructAnswersTab.StateFilter.ALL

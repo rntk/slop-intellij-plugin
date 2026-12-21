@@ -414,19 +414,24 @@ internal class AtomSourceCards(
         chat: JComponent? = null,
     ): AtomSourceCard {
         activeViewers.clear()
-        fun snippetBody(index: TextLineIndex?): JComponent = column(scale).apply {
-            val total = if (file is PatchSource) indexes.patchIndex(file).lineCount else index?.lineCount ?: 0
-            val windows = snippetWindows(rows.rows, ATOM_SNIPPET_CONTEXT, total, rows.bounds)
-            val highlighted = rowSet(rows.rows)
-            if (windows.isEmpty()) add(hint(InsightBundle.message("atoms.preview.no.source"), scale))
-            windows.forEachIndexed { i, window ->
-                if (i > 0) add(hint("…", scale))
-                add(paintedView(file, window, highlighted, scale, index))
+
+        fun snippetBody(index: TextLineIndex?): JComponent =
+            column(scale).apply {
+                val total = if (file is PatchSource) indexes.patchIndex(file).lineCount else index?.lineCount ?: 0
+                val windows = snippetWindows(rows.rows, ATOM_SNIPPET_CONTEXT, total, rows.bounds)
+                val highlighted = rowSet(rows.rows)
+                if (windows.isEmpty()) add(hint(InsightBundle.message("atoms.preview.no.source"), scale))
+                windows.forEachIndexed { i, window ->
+                    if (i > 0) add(hint("…", scale))
+                    add(paintedView(file, window, highlighted, scale, index))
+                }
             }
-        }
         val body =
-            if (file.textNeedsMaterialization) deferredSource(file, scale, ::snippetBody)
-            else snippetBody(if (file is PatchSource) null else indexes.textIndex(file))
+            if (file.textNeedsMaterialization) {
+                deferredSource(file, scale, ::snippetBody)
+            } else {
+                snippetBody(if (file is PatchSource) null else indexes.textIndex(file))
+            }
         val facts =
             listOf(
                 dim(
@@ -575,13 +580,17 @@ internal class AtomSourceCards(
     ): Pair<JComponent, Int> {
         val title = fileTitle(file, scale)
         val cap = { (blockCap() - title.preferredSize.height - 2).coerceAtLeast(zoomScaled(MIN_HEIGHT, scale) / 2) }
-        fun capped(body: JComponent, naturalHeight: () -> Int) =
-            object : JPanel(BorderLayout()) {
-                override fun getPreferredSize() = Dimension(zoomScaled(200, scale), naturalHeight().coerceAtMost(cap()))
-            }.apply {
-                isOpaque = false
-                add(body, BorderLayout.CENTER)
-            }
+
+        fun capped(
+            body: JComponent,
+            naturalHeight: () -> Int,
+        ) = object : JPanel(BorderLayout()) {
+            override fun getPreferredSize() = Dimension(zoomScaled(200, scale), naturalHeight().coerceAtMost(cap()))
+        }.apply {
+            isOpaque = false
+            add(body, BorderLayout.CENTER)
+        }
+
         fun cappedScroll(view: JComponent) =
             object : JBScrollPane(view) {
                 override fun getPreferredSize(): Dimension {
@@ -602,7 +611,11 @@ internal class AtomSourceCards(
                     column(scale).apply {
                         val total = if (file is PatchSource) indexes.patchIndex(file).lineCount else index?.lineCount ?: 0
                         val windows =
-                            mergeRows(units.flatMap { unit -> snippetWindows(unitRows(unit), ATOM_SNIPPET_CONTEXT, total, contextBounds(unit)) })
+                            mergeRows(
+                                units.flatMap { unit ->
+                                    snippetWindows(unitRows(unit), ATOM_SNIPPET_CONTEXT, total, contextBounds(unit))
+                                },
+                            )
                         if (windows.isEmpty()) add(hint(InsightBundle.message("atoms.preview.no.source"), scale))
                         windows.forEachIndexed { i, window ->
                             if (i > 0) add(hint("…", scale))
@@ -628,7 +641,8 @@ internal class AtomSourceCards(
                         capped(body.component, body::naturalHeight) to body.wantedWidth()
                     }
                     native != null ->
-                        capped(native) { SourcePreviewViewers.naturalHeight(native) } to nativeWantedWidth(native, scale, file is PatchSource)
+                        capped(native) { SourcePreviewViewers.naturalHeight(native) } to
+                            nativeWantedWidth(native, scale, file is PatchSource)
                     else -> {
                         val view = wholeView(file, scale)
                         cappedScroll(view) to wantedWidth(view, scale, file is PatchSource)
@@ -673,25 +687,26 @@ internal class AtomSourceCards(
     ) {
         private var viewer: JComponent? = null
         private var painted: JComponent? = null
-        val component = deferredSource(file, scale, { index ->
-            val snapshot = object : ReviewSource by file {
-                override val text: String = index.text
-            }
-            nativeViewer(snapshot, scale)?.also { viewer = it } ?: paintedView(snapshot, null, emptySet(), scale).let { view ->
-                JBScrollPane(view).apply {
-                    border = null
-                    verticalScrollBar.unitIncrement = zoomScaled(16, scale)
-                    horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
-                    painted = view
+        val component =
+            deferredSource(file, scale, { index ->
+                val snapshot =
+                    object : ReviewSource by file {
+                        override val text: String = index.text
+                    }
+                nativeViewer(snapshot, scale)?.also { viewer = it } ?: paintedView(snapshot, null, emptySet(), scale).let { view ->
+                    JBScrollPane(view).apply {
+                        border = null
+                        verticalScrollBar.unitIncrement = zoomScaled(16, scale)
+                        horizontalScrollBar.unitIncrement = zoomScaled(16, scale)
+                        painted = view
+                    }
                 }
-            }
-        }) { onLoaded(this) }
+            }) { onLoaded(this) }
 
         fun naturalHeight(): Int =
             viewer?.let(SourcePreviewViewers::naturalHeight) ?: painted?.preferredSize?.height ?: component.preferredSize.height
 
-        fun wantedWidth(): Int =
-            viewer?.let { nativeWantedWidth(it, scale, false) } ?: wantedWidth(painted ?: component, scale, false)
+        fun wantedWidth(): Int = viewer?.let { nativeWantedWidth(it, scale, false) } ?: wantedWidth(painted ?: component, scale, false)
     }
 
     private fun deferredSource(
@@ -701,37 +716,40 @@ internal class AtomSourceCards(
         onLoaded: () -> Unit = {},
     ): JComponent {
         indexes.cachedTextIndex(file)?.let { return render(it) }
-        val placeholder = JPanel(BorderLayout()).apply {
-            isOpaque = false
-            add(hint(InsightBundle.message("atoms.preview.loading.source"), scale), BorderLayout.CENTER)
-        }
-        val worker = sourceWorker ?: AppExecutorUtil.createBoundedApplicationPoolExecutor("Insight Atoms Source Preview", 1).also {
-            sourceWorker = it
-        }
-        sourceLoads[placeholder] = worker.submit {
-            val index =
-                try {
-                    indexes.textIndex(file) { Thread.currentThread().isInterrupted }
-                } catch (e: IOException) {
-                    logger<AtomSourceCards>().warn("Cannot load captured source for ${file.path}", e)
-                    null
-                } catch (_: ProcessCanceledException) {
-                    return@submit
-                } catch (_: CancellationException) {
-                    return@submit
-                }
-            SwingUtilities.invokeLater {
-                if (sourceLoads.remove(placeholder) == null || project?.isDisposed == true) return@invokeLater
-                placeholder.removeAll()
-                val body = index?.let(render) ?: hint(InsightBundle.message("atoms.preview.no.text"), scale)
-                placeholder.componentPopupMenu?.let { installAtomsEntryMenu(body, it) }
-                placeholder.add(body, BorderLayout.CENTER)
-                placeholder.revalidate()
-                placeholder.repaint()
-                onLoaded()
-                onSourceRendered?.invoke(body)
+        val placeholder =
+            JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(hint(InsightBundle.message("atoms.preview.loading.source"), scale), BorderLayout.CENTER)
             }
-        }
+        val worker =
+            sourceWorker ?: AppExecutorUtil.createBoundedApplicationPoolExecutor("Insight Atoms Source Preview", 1).also {
+                sourceWorker = it
+            }
+        sourceLoads[placeholder] =
+            worker.submit {
+                val index =
+                    try {
+                        indexes.textIndex(file) { Thread.currentThread().isInterrupted }
+                    } catch (e: IOException) {
+                        logger<AtomSourceCards>().warn("Cannot load captured source for ${file.path}", e)
+                        null
+                    } catch (_: ProcessCanceledException) {
+                        return@submit
+                    } catch (_: CancellationException) {
+                        return@submit
+                    }
+                SwingUtilities.invokeLater {
+                    if (sourceLoads.remove(placeholder) == null || project?.isDisposed == true) return@invokeLater
+                    placeholder.removeAll()
+                    val body = index?.let(render) ?: hint(InsightBundle.message("atoms.preview.no.text"), scale)
+                    placeholder.componentPopupMenu?.let { installAtomsEntryMenu(body, it) }
+                    placeholder.add(body, BorderLayout.CENTER)
+                    placeholder.revalidate()
+                    placeholder.repaint()
+                    onLoaded()
+                    onSourceRendered?.invoke(body)
+                }
+            }
         return placeholder
     }
 

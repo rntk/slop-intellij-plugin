@@ -29,6 +29,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 private val LOG = logger<ReviewDiskCache>()
 
@@ -47,6 +48,11 @@ class ReviewDiskCache internal constructor(
     /** Results per slot, shared by every tab of the scope so one tab's save never drops another's entries. */
     private val results = ConcurrentHashMap<String, Map<String, LinkedHashMap<String, String>>>()
     private val pendingWrites = ConcurrentHashMap.newKeySet<String>()
+
+    /** When each loaded slot was last used; the least recently used clean unpinned slots are dropped beyond [MAX_LOADED_SLOTS]. */
+    private val lastUsed = ConcurrentHashMap<String, Long>()
+    private val pinnedSlots = ConcurrentHashMap<String, Int>()
+    private val useClock = AtomicLong()
 
     /** Orders slot loads, flushes and the legacy import against [clear], so none of them sees or writes back a cleared slot. */
     private val ioLock = Any()
@@ -96,6 +102,16 @@ class ReviewDiskCache internal constructor(
         fingerprint: String,
         value: JsonElement,
     ) {
+        tryWrite(category, slot, fingerprint, value)
+    }
+
+    /** Like [write], but returns false when the entry could not be written; the failure is logged. */
+    private fun tryWrite(
+        category: String,
+        slot: String,
+        fingerprint: String,
+        value: JsonElement,
+    ): Boolean =
         runCatching {
             writeAtomically(
                 file(category, slot),
@@ -108,8 +124,7 @@ class ReviewDiskCache internal constructor(
         }.onFailure {
             rethrowCancellation(it)
             LOG.warn("Could not write cached review $category/$slot", it)
-        }
-    }
+        }.isSuccess
 
     internal fun delete(
         category: String,
@@ -139,29 +154,109 @@ class ReviewDiskCache internal constructor(
     }
 
     /** Imports legacy marks first, so a later save of the slot cannot be the only copy of them. */
-    private fun load(slot: String): Map<String, LinkedHashMap<String, String>> =
-        results[slot] ?: run {
-            marks?.let(::importLegacyMarksSafely)
-            synchronized(ioLock) { results.computeIfAbsent(slot, ::readResults) }
+    private fun load(slot: String): Map<String, LinkedHashMap<String, String>> {
+        touch(slot)
+        results[slot]?.let { return it }
+        marks?.let(::importLegacyMarksSafely)
+        return synchronized(ioLock) {
+            results.computeIfAbsent(slot, ::readResults).also { evictIdleSlots(keep = slot) }
         }
+    }
 
-    /** Runs [block] on the slot's in-memory entries by content key, oldest first. */
+    private fun touch(slot: String) {
+        lastUsed[slot] = useClock.incrementAndGet()
+    }
+
+    internal fun pin(slot: String) {
+        pinnedSlots.merge(slot, 1, Int::plus)
+        touch(slot)
+    }
+
+    internal fun unpin(slot: String) {
+        val remaining = pinnedSlots.computeIfPresent(slot) { _, count -> if (count > 1) count - 1 else null }
+        if (remaining == null && results.size > MAX_LOADED_SLOTS) requestTrim()
+    }
+
+    /** Drops idle slots beyond [MAX_LOADED_SLOTS] once one becomes evictable, without waiting for another slot to load. */
+    private fun requestTrim() {
+        if (writeRequested != null) {
+            writeRequested.trySend(Unit)
+        } else {
+            synchronized(ioLock) { evictIdleSlots(keep = null) }
+        }
+    }
+
+    private fun isPinned(slot: String): Boolean = (pinnedSlots[slot] ?: 0) > 0
+
+    /**
+     * Drops the least recently used slots beyond [MAX_LOADED_SLOTS]; they are read again when next used. Pinned slots and
+     * slots with unwritten changes stay. Runs under [ioLock], so a flush is never between taking a slot off [pendingWrites]
+     * and writing it.
+     */
+    private fun evictIdleSlots(keep: String?) {
+        var excess = results.size - MAX_LOADED_SLOTS
+        if (excess <= 0) return
+        for (slot in results.keys.filter { it != keep && !isPinned(it) }.sortedBy { lastUsed[it] ?: 0L }) {
+            if (excess <= 0) break
+            val entries = results[slot] ?: continue
+            synchronized(entries) {
+                if (slot !in pendingWrites && !isPinned(slot) && results.remove(slot, entries)) {
+                    lastUsed.remove(slot)
+                    excess--
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs [block] on the slot's in-memory entries by content key, oldest first. With a background writer, an unloaded slot
+     * yields null unless [save] is set; a save reads the slot if it was dropped since its preload.
+     */
     internal fun <T> results(
         slot: String,
         save: Boolean = false,
         block: (Map<String, LinkedHashMap<String, String>>) -> T,
+    ): T? = results(slot, save, loadMissing = save, block)
+
+    /**
+     * Runs [block] on the slot's entries off the EDT, reading the slot again if it was dropped since its preload, so a reader
+     * of a slot that is never pinned does not lose its saved entries to an eviction in between.
+     */
+    internal suspend fun <T> read(
+        slot: String,
+        block: (Map<String, LinkedHashMap<String, String>>) -> T,
+    ): T = withContext(Dispatchers.IO) { checkNotNull(results(slot, save = false, loadMissing = true, block)) }
+
+    private fun <T> results(
+        slot: String,
+        save: Boolean,
+        loadMissing: Boolean,
+        block: (Map<String, LinkedHashMap<String, String>>) -> T,
     ): T? {
-        val entries = if (writeRequested == null) load(slot) else results[slot]
-        if (entries == null) {
-            check(!save) { "Review cache slot must be loaded before saving" }
-            return null
+        while (true) {
+            val entries =
+                if (writeRequested == null || loadMissing) {
+                    load(slot)
+                } else {
+                    results[slot]?.also { touch(slot) } ?: return null
+                }
+            var ran = false
+            var value: T? = null
+            synchronized(entries) {
+                // A slot dropped after the lookup is read again, so no change lands in a map that is no longer cached.
+                if (results[slot] === entries) {
+                    value = block(entries)
+                    ran = true
+                    // Marked under the entries' lock, so the slot cannot be dropped before its write.
+                    if (save) pendingWrites.add(slot)
+                }
+            }
+            if (!ran) continue
+            if (save) {
+                if (writeRequested == null) flushResults() else writeRequested.trySend(Unit)
+            }
+            return value
         }
-        val value = synchronized(entries) { block(entries) }
-        if (save) {
-            pendingWrites.add(slot)
-            if (writeRequested == null) flushResults() else writeRequested.trySend(Unit)
-        }
-        return value
     }
 
     private fun readResults(slot: String): Map<String, LinkedHashMap<String, String>> {
@@ -175,18 +270,24 @@ class ReviewDiskCache internal constructor(
         }
     }
 
-    /** One writer takes a fresh copy of each dirty slot, then serializes it after releasing the memory lock. */
+    /**
+     * One writer takes a fresh copy of each dirty slot, then serializes it after releasing the memory lock. A slot whose
+     * write fails stays dirty, so eviction keeps its only copy and the next flush retries it. Idle clean slots beyond
+     * [MAX_LOADED_SLOTS] are then dropped.
+     */
     private fun flushResults(retryMigration: Boolean = false) =
         synchronized(ioLock) {
             if (pendingWrites.isEmpty() && !retryMigration) return@synchronized
-            if (marks?.let { !importLegacyMarksSafely(it) } == true) return@synchronized
-            for (slot in pendingWrites.toList()) {
-                // An edit concurrent with the copy can queue the slot again, but cannot be lost.
-                pendingWrites.remove(slot)
-                val entries = results[slot] ?: continue
-                val snapshot = synchronized(entries) { entries.mapValues { LinkedHashMap(it.value) } }
-                writeResults(slot, snapshot)
+            if (marks?.let { !importLegacyMarksSafely(it) } != true) {
+                for (slot in pendingWrites.toList()) {
+                    // An edit concurrent with the copy can queue the slot again, but cannot be lost.
+                    pendingWrites.remove(slot)
+                    val entries = results[slot] ?: continue
+                    val snapshot = synchronized(entries) { entries.mapValues { LinkedHashMap(it.value) } }
+                    if (!writeResults(slot, snapshot)) pendingWrites.add(slot)
+                }
             }
+            evictIdleSlots(keep = null)
         }
 
     /**
@@ -285,8 +386,8 @@ class ReviewDiskCache internal constructor(
     private fun writeResults(
         slot: String,
         entries: Map<String, LinkedHashMap<String, String>>,
-    ) {
-        write(
+    ): Boolean =
+        tryWrite(
             RESULTS,
             slot,
             slot,
@@ -298,7 +399,6 @@ class ReviewDiskCache internal constructor(
                 }
             },
         )
-    }
 
     private fun file(
         category: String,
@@ -309,6 +409,9 @@ class ReviewDiskCache internal constructor(
         // Bump when generation rules or the stored representation change.
         private const val VERSION = 2
         private const val WRITE_BATCH_MS = 100L
+
+        /** Loaded slots kept in memory; each holds up to [ReviewCacheSession.MAX_ENTRIES] entries per kind. */
+        internal const val MAX_LOADED_SLOTS = 8
         const val DIRECTORY = InsightPaths.REVIEW_CACHE
         private const val RESULTS = "results"
         internal const val SUMMARIES = "summaries"
@@ -414,13 +517,77 @@ internal class ReviewCacheSession(
 
     fun isLoaded(context: Any): Boolean = disk == null || disk.isLoaded(slotFor(context))
 
+    /** The slot the last [preload] pinned, held until [load] or [close]; guarded by [preloadLock], as preloads run off the EDT. */
+    private var preloaded = ""
+    private var preloadToken = 0L
+    private val preloadLock = Any()
+
+    /** Pins the slot before reading it, so it is not dropped before [load] pins it on the EDT. */
     suspend fun preload(context: Any) {
-        disk?.preload(slotFor(context))
+        if (disk == null) return
+        val next = slotFor(context)
+        var pinned = false
+        var token = 0L
+        val previous =
+            synchronized(preloadLock) {
+                val previous = preloaded
+                if (previous == next) return@synchronized ""
+                disk.pin(next)
+                preloaded = next
+                token = ++preloadToken
+                pinned = true
+                previous
+            }
+        if (previous.isNotEmpty()) disk.unpin(previous)
+        try {
+            disk.preload(next)
+        } catch (t: Throwable) {
+            if (pinned) {
+                val shouldUnpin =
+                    synchronized(preloadLock) {
+                        if (preloadToken == token && preloaded == next) {
+                            preloaded = ""
+                            preloadToken++
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                if (shouldUnpin) disk.unpin(next)
+            }
+            throw t
+        }
     }
 
     fun load(context: Any) {
-        slot = slotFor(context)
+        val next = slotFor(context)
+        if (next != slot) {
+            if (slot.isNotEmpty()) disk?.unpin(slot)
+            slot = next
+            disk?.pin(next)
+        }
+        releasePreload()
         lastSaved.clear()
+    }
+
+    fun close() {
+        if (slot.isNotEmpty()) {
+            disk?.unpin(slot)
+            slot = ""
+        }
+        releasePreload()
+        lastSaved.clear()
+    }
+
+    private fun releasePreload() {
+        val previous =
+            synchronized(preloadLock) {
+                preloaded.also {
+                    preloaded = ""
+                    preloadToken++
+                }
+            }
+        if (previous.isNotEmpty()) disk?.unpin(previous)
     }
 
     /** Fills nodes without text from saved entries with the same key. A parent is restored only with all its children. */
@@ -498,7 +665,7 @@ internal class ReviewCacheSession(
     fun forget(vararg names: String) {
         if (disk == null || slot.isEmpty()) return
         names.forEach(lastSaved::remove)
-        disk.results(slot) { results -> names.forEach { results[it]?.clear() } }
+        disk.results(slot, save = true) { results -> names.forEach { results[it]?.clear() } }
     }
 
     fun save(

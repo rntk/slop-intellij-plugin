@@ -18,6 +18,7 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.agent.ProjectSandbox
 import dev.insight.core.ProjectPaths
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.core.withFractionProgress
 import dev.insight.review.ReviewSource
 import dev.insight.ui.ProjectUiCoroutineScope
@@ -70,7 +71,7 @@ internal fun formatInspectionReport(
         if (withheld.isNotEmpty()) appendLine("# Not inspected (withheld by the project sandbox): ${withheld.joinToString(", ")}")
         if (problems.isNotEmpty()) appendLine()
         problems.sortedWith(compareBy({ it.path }, { it.line }, { it.column })).forEach {
-            appendLine("${it.path}:${it.line}:${it.column}: ${it.severity}: ${it.message.replace(Regex("\\s+"), " ").trim()}")
+            appendLine("${it.path}:${it.line}:${it.column}: ${it.severity}: ${it.message.replace(WHITESPACE_RUN, " ").trim()}")
         }
     }
 

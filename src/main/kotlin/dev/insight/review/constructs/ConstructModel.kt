@@ -280,20 +280,36 @@ fun extractSnippet(
     endLine: Int,
     contextLines: Int = 5,
 ): ConstructSnippet {
-    val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+    val normalized = if (text.indexOf('\r') >= 0) text.replace("\r\n", "\n").replace('\r', '\n') else text
     if (normalized.isEmpty()) {
         return ConstructSnippet("", 1, 1, 1, 1)
     }
-    val rawLines = normalized.split('\n')
-    val lines = if (normalized.endsWith('\n') && rawLines.lastOrNull()?.isEmpty() == true) rawLines.dropLast(1) else rawLines
-    if (lines.isEmpty()) {
-        return ConstructSnippet("", 1, 1, 1, 1)
+    val context = contextLines.coerceAtLeast(0)
+    // Callers run this once per construct site, so scan only up to the last line the snippet can reach instead of
+    // splitting the whole file. A trailing newline does not start an extra line.
+    val wantedLast = (maxOf(startLine, endLine, 1).toLong() + context).coerceAtMost(Int.MAX_VALUE - 1L).toInt()
+    val lineStarts = ArrayList<Int>()
+    lineStarts += 0
+    var pos = 0
+    while (lineStarts.size <= wantedLast) {
+        val newline = normalized.indexOf('\n', pos)
+        if (newline < 0 || newline + 1 == normalized.length) break
+        pos = newline + 1
+        lineStarts += pos
     }
-    val clampedStart = startLine.coerceIn(1, lines.size)
-    val clampedEnd = endLine.coerceIn(clampedStart, lines.size)
-    val first = (clampedStart - contextLines.coerceAtLeast(0)).coerceAtLeast(1)
-    val last = (clampedEnd + contextLines.coerceAtLeast(0)).coerceAtMost(lines.size)
-    val snippetText = lines.subList(first - 1, last).joinToString("\n")
+    // If the scan stopped early, every line the snippet can reach is below lineCount, so the clamping is unchanged.
+    val lineCount = lineStarts.size
+    val clampedStart = startLine.coerceIn(1, lineCount)
+    val clampedEnd = endLine.coerceIn(clampedStart, lineCount)
+    val first = (clampedStart - context).coerceAtLeast(1)
+    val last = (clampedEnd.toLong() + context).coerceAtMost(lineCount.toLong()).toInt()
+    val endOffset =
+        when {
+            last < lineCount -> lineStarts[last] - 1
+            normalized.endsWith('\n') -> normalized.length - 1
+            else -> normalized.length
+        }
+    val snippetText = normalized.substring(lineStarts[first - 1], endOffset)
     return ConstructSnippet(
         text = snippetText,
         firstLine = first,

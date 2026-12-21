@@ -42,9 +42,10 @@ internal fun formatSize(body: String) = body.length.let { if (it < 1024) "$it B"
 internal fun speedSearchText(
     exchange: ApiExchange,
     part: ApiLogPart,
+    summaryOf: (ApiExchange) -> String = ::exchangeSummary,
 ): String =
     when (part) {
-        ApiLogPart.EXCHANGE -> "#${exchange.id} ${exchange.status ?: "ERR"} ${exchangeSummary(exchange)}"
+        ApiLogPart.EXCHANGE -> "#${exchange.id} ${exchange.status ?: "ERR"} ${summaryOf(exchange)}"
         ApiLogPart.REQUEST -> "Request ${exchange.method}"
         ApiLogPart.RESPONSE -> "Response ${exchange.status ?: exchange.error.orEmpty()}"
     }
@@ -73,7 +74,33 @@ internal fun exchangeSummary(exchange: ApiExchange): String {
             questions != null -> "questions: ${questions.keySet().joinToString(", ")}"
             else -> ""
         }
-    return text.replace(Regex("\\s+"), " ").let { if (it.length > 120) it.take(119) + "…" else it }
+    return text.replace(WHITESPACE, " ").let { if (it.length > 120) it.take(119) + "…" else it }
+}
+
+private val WHITESPACE = Regex("\\s+")
+
+/**
+ * Remembers [exchangeSummary] per exchange so painting and speed search, which ask on every pass, parse each request
+ * body once. Entries are keyed by id and checked against the body instance, so a cleared log that reuses an id is not
+ * served a stale summary. Not thread-safe.
+ */
+internal class ExchangeSummaryCache(
+    private val summarize: (ApiExchange) -> String = ::exchangeSummary,
+) : (ApiExchange) -> String {
+    private val entries = HashMap<Long, Pair<String, String>>()
+
+    val size get() = entries.size
+
+    override fun invoke(exchange: ApiExchange): String {
+        entries[exchange.id]?.takeIf { it.first === exchange.requestBody }?.let { return it.second }
+        return summarize(exchange).also { entries[exchange.id] = exchange.requestBody to it }
+    }
+
+    /** Drops summaries of exchanges no longer in [current]. */
+    fun retain(current: Collection<ApiExchange>) {
+        val ids = current.mapTo(HashSet()) { it.id }
+        entries.keys.retainAll(ids)
+    }
 }
 
 private fun JsonObject.string(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()

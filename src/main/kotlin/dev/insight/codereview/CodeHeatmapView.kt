@@ -289,8 +289,9 @@ internal class CodeHeatmapView(
         failures.clear()
         document.reset()
 
-        fun show(extraction: DeepTopicExtraction) {
-            val extracted = heatFiles(extraction.units, minGapLines = if (targetLines != null) Int.MAX_VALUE else HEAT_MIN_GAP_LINES)
+        val minGapLines = if (targetLines != null) Int.MAX_VALUE else HEAT_MIN_GAP_LINES
+
+        fun show(extracted: List<HeatFile>) {
             if (!scopeModel.complete(request, extracted)) return
             if (rankJob?.isActive == true) stopRanking()
             extractJob = null
@@ -300,9 +301,7 @@ internal class CodeHeatmapView(
             render()
         }
         if (project == null) {
-            show(
-                DeepTopicExtraction(files.flatMap { deepTopicExtraction(it, null, targetLines, targetName).units }, emptyMap(), emptySet()),
-            )
+            show(heatFiles(files.flatMap { deepTopicExtraction(it, null, targetLines, targetName).units }, minGapLines = minGapLines))
             return
         }
         render()
@@ -310,7 +309,9 @@ internal class CodeHeatmapView(
             scope.value.launch {
                 try {
                     val extraction = extractDeepTopicUnits(project, files, targetLines, targetName)
-                    withContext(Dispatchers.EDT) { show(extraction) }
+                    // Splitting, slicing and fingerprinting every block is O(scope text); keep it off the EDT.
+                    val extracted = withContext(Dispatchers.Default) { heatFiles(extraction.units, minGapLines = minGapLines) }
+                    withContext(Dispatchers.EDT) { show(extracted) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

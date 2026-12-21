@@ -14,6 +14,7 @@ import dev.insight.agent.SourceSide
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicsZoom
 import dev.insight.context.installContextKeys
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.diff.ReviewFile
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewCodeLocation
@@ -547,7 +548,7 @@ internal abstract class DocumentColumnsPanel(
     protected open fun summaryWordWidth(
         identity: String,
         summary: String,
-    ): Int = summary.split(Regex("\\s+")).maxOfOrNull(getFontMetrics(summaryFont())::stringWidth) ?: 0
+    ): Int = summary.split(WHITESPACE_RUN).maxOfOrNull(getFontMetrics(summaryFont())::stringWidth) ?: 0
 
     /** A file or rail card's summary; reading views attach cached word tracing here. */
     protected open fun summaryBody(
@@ -677,11 +678,10 @@ internal abstract class DocumentColumnsPanel(
             applyActive()
             return
         }
-        val wordBoundary = Regex("\\s+")
         val titleMetrics = getFontMetrics(cardFont(JBFont.label().asBold()).forReviewName())
 
         fun titleWidth(item: RailItem) =
-            (item.title.split(wordBoundary).maxOfOrNull(titleMetrics::stringWidth) ?: 0) +
+            (item.title.split(WHITESPACE_RUN).maxOfOrNull(titleMetrics::stringWidth) ?: 0) +
                 (item.icon?.let { it.iconWidth + scaled(4) } ?: 0)
         val railInsets = 2 + scaled(RAIL_ACCENT) + scaled(8) + scaled(6)
         cardWidth = maxOf(scaled(RAIL_CARD_WIDTH), (items.maxOfOrNull(::titleWidth) ?: 0) + railInsets + JBUI.scale(2))

@@ -9,6 +9,7 @@ import dev.insight.codereview.CodeReviewState
 import dev.insight.codereview.CodeScope
 import dev.insight.codereview.CodeSnapshot
 import dev.insight.codereview.reviewCacheContext
+import dev.insight.review.ReviewCacheSession
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
@@ -26,8 +27,11 @@ import dev.insight.review.summarizeTopics
 import dev.insight.review.topicReadingSummaries
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -550,6 +554,183 @@ class ReviewDiskCacheTest {
         assertEquals(0, code(snapshot("fun a() = 2")).summaries.count)
         assertEquals(0, code().summaries.count)
     }
+
+    @Test fun `least recently used clean slots are dropped and read again without losing saved entries`() =
+        runBlockingWithTimeout {
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job))
+            val extra = 3
+            try {
+                disk.preload("saved")
+                disk.results("saved", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["key"] = "text" }
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + extra) { disk.preload("slot $it") }
+
+                assertFalse(disk.isLoaded("slot 0"))
+                assertTrue(disk.isLoaded("slot ${ReviewDiskCache.MAX_LOADED_SLOTS + extra - 1}"))
+                assertNull(disk.results("slot 0") { it })
+                assertEquals("text", disk.results("saved", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["key"] })
+            } finally {
+                job.cancelAndJoin()
+            }
+            assertEquals("text", cache().results("saved") { it.getValue(ReviewDiskCache.SUMMARIES)["key"] })
+        }
+
+    @Test fun `a slot whose write failed stays loaded and is written by a later flush`() =
+        runBlockingWithTimeout {
+            val blocker = temp.newFile("blocker").toPath()
+            val blocked = blocker.resolve("review-cache")
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(blocked, CoroutineScope(job))
+            try {
+                disk.preload("saved")
+                disk.results("saved", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["key"] = "text" }
+                delay(300)
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + 3) { disk.preload("slot $it") }
+                assertTrue(disk.isLoaded("saved"))
+
+                Files.delete(blocker)
+                disk.results("other", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["key"] = "other" }
+                awaitTrue { Files.exists(blocked) && ReviewDiskCache(blocked).results("saved") { it.getValue(ReviewDiskCache.SUMMARIES)["key"] } == "text" }
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    @Test fun `slots released by every session are trimmed without another load`() =
+        runBlockingWithTimeout {
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job))
+            try {
+                val count = ReviewDiskCache.MAX_LOADED_SLOTS + 3
+                val sessions =
+                    List(count) {
+                        ReviewCacheSession(disk, "code").apply {
+                            preload("scope $it")
+                            load("scope $it")
+                        }
+                    }
+                assertTrue(sessions.withIndex().all { (i, session) -> session.isLoaded("scope $i") })
+
+                sessions.forEach { it.close() }
+                awaitTrue { sessions.withIndex().count { (i, session) -> session.isLoaded("scope $i") } <= ReviewDiskCache.MAX_LOADED_SLOTS }
+                assertFalse(sessions[0].isLoaded("scope 0"))
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    private suspend fun awaitTrue(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "Condition not met in time" }
+            delay(20)
+        }
+    }
+
+    @Test fun `read restores a slot dropped since its preload`() =
+        runBlockingWithTimeout {
+            cache().results("saved", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["key"] = "text" }
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job))
+            try {
+                disk.preload("saved")
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + 3) { disk.preload("slot $it") }
+
+                assertFalse(disk.isLoaded("saved"))
+                assertEquals("text", disk.read("saved") { it.getValue(ReviewDiskCache.SUMMARIES)["key"] })
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    @Test fun `a preloaded session slot stays loaded until the session loads it`() =
+        runBlockingWithTimeout {
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job))
+            try {
+                val session = ReviewCacheSession(disk, "code")
+                session.preload("next")
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + 3) { disk.preload("slot $it") }
+                assertTrue(session.isLoaded("next"))
+
+                // Loading takes over the pin; preloading another context releases nothing it still needs.
+                session.load("next")
+                session.preload("later")
+                session.load("next")
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + 3) { disk.preload("after-$it") }
+                assertTrue(session.isLoaded("next"))
+                assertFalse(session.isLoaded("later"))
+
+                session.close()
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + 3) { disk.preload("after-close-$it") }
+                assertFalse(session.isLoaded("next"))
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    @Test fun `cancelling a session preload releases its pin`() =
+        runBlockingWithTimeout {
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job))
+            try {
+                val session = ReviewCacheSession(disk, "code")
+                val cancelled = kotlinx.coroutines.Job().apply { cancel() }
+                val preloadJob =
+                    CoroutineScope(cancelled).launch(start = CoroutineStart.UNDISPATCHED) {
+                        session.preload("cancelled")
+                    }
+                preloadJob.join()
+                assertTrue(preloadJob.isCancelled)
+
+                // Load the slot directly without pinning via session; if the cancelled preload leaked its pin, it will not evict.
+                val slot = reviewJson.toJson(listOf("code", null, "cancelled"))
+                disk.preload(slot)
+                assertTrue(session.isLoaded("cancelled"))
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + 3) { disk.preload("evict-$it") }
+                assertFalse(session.isLoaded("cancelled"))
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    @Test fun `pinned slots stay loaded until every session releases them`() =
+        runBlockingWithTimeout {
+            val job = SupervisorJob()
+            val disk = ReviewDiskCache(directory, CoroutineScope(job))
+            val extra = 3
+            try {
+                val first = ReviewCacheSession(disk, "code")
+                val second = ReviewCacheSession(disk, "code")
+                first.preload("pinned")
+                first.load("pinned")
+                // Reloading the same context must not increment the pin count twice.
+                first.load("pinned")
+                second.load("pinned")
+
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + extra) { disk.preload("slot $it") }
+                assertTrue(first.isLoaded("pinned"))
+
+                // Closing one session leaves the slot pinned by the other.
+                first.close()
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + extra) { disk.preload("after-first-$it") }
+                assertTrue(second.isLoaded("pinned"))
+
+                // Switching the second session releases the previous slot so later preloads can evict it.
+                second.preload("other")
+                second.load("other")
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + extra) { disk.preload("after-switch-$it") }
+                assertFalse(first.isLoaded("pinned"))
+                assertTrue(second.isLoaded("other"))
+
+                // Closing the second session releases "other" too.
+                second.close()
+                repeat(ReviewDiskCache.MAX_LOADED_SLOTS + extra) { disk.preload("after-close-$it") }
+                assertFalse(second.isLoaded("other"))
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
 
     @Test fun `tabs of one scope keep each other's saved results`() {
         val shared = cache()

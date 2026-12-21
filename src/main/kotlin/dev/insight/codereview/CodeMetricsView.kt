@@ -357,8 +357,8 @@ internal class CodeComplexityChart(
 
                 override fun mouseExited(e: MouseEvent) {
                     if (hovered != -1) {
+                        repaintRow(hovered)
                         hovered = -1
-                        repaint()
                     }
                     cursor = Cursor.getDefaultCursor()
                 }
@@ -369,8 +369,9 @@ internal class CodeComplexityChart(
                 override fun mouseMoved(e: MouseEvent) {
                     val idx = index(e.y)
                     if (idx != hovered) {
+                        repaintRow(hovered)
                         hovered = idx
-                        repaint()
+                        repaintRow(idx)
                     }
                     cursor = if (idx >= 0) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) else Cursor.getDefaultCursor()
                 }
@@ -390,6 +391,10 @@ internal class CodeComplexityChart(
     internal fun rows(): List<DeclarationMetrics> = functions
 
     internal fun rowBounds(index: Int): Rectangle = Rectangle(0, rowHeight * (index + 1), chartWidth, rowHeight)
+
+    private fun repaintRow(index: Int) {
+        if (index >= 0) repaint(Rectangle(0, rowHeight * (index + 1), width, rowHeight))
+    }
 
     private fun index(y: Int): Int = if (y < rowHeight) -1 else ((y - rowHeight) / rowHeight).takeIf { it < functions.size } ?: -1
 
@@ -485,7 +490,12 @@ internal class CodeComplexityChart(
             g2.color = JBColor.border()
             g2.drawLine(0, rowHeight - 1, width, rowHeight - 1)
 
-            functions.forEachIndexed { i, decl ->
+            // Paint only the rows in the clip: a whole-project ranking can hold thousands of functions.
+            val clip = g2.clipBounds ?: Rectangle(0, 0, width, height)
+            val firstRow = (clip.y / rowHeight - 1).coerceAtLeast(0)
+            val lastRow = ((clip.y + clip.height) / rowHeight).coerceAtMost(functions.size - 1)
+            for (i in firstRow..lastRow) {
+                val decl = functions[i]
                 val y = rowHeight * (i + 1)
                 if (i == hovered) {
                     g2.color = ColorUtil.withAlpha(Gray._128, 40 / 255.0)

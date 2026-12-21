@@ -10,14 +10,19 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
+import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
 import com.intellij.openapi.wm.StatusBar
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.ui.awt.RelativePoint
+import com.intellij.util.PathUtil
 import com.intellij.util.messages.MessageBusConnection
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
@@ -93,7 +98,7 @@ internal data class PlainTextLinks(
 
 /**
  * [ReportProjectIndex.withExtraFiles] of one base index, built once per set of missing files: every text linked against
- * the same scope shares the copy instead of rebuilding the whole project index for itself. A new base starts over.
+ * the same scope shares the overlay, which is small because it shares the base index's tables. A new base starts over.
  */
 internal class ExtendedReportIndexes(
     private val maxEntries: Int = 16,
@@ -159,7 +164,7 @@ internal class LinkedTextLinks(
         }
     private val plainPending = HashMap<RenderKey, Deferred<PlainTextLinks>>()
 
-    /** Scoped copies of [index], shared by texts with the same missing files; EDT. */
+    /** Scoped overlays of [index], shared by texts with the same missing files; EDT. */
     private val extendedIndexes = ExtendedReportIndexes()
 
     /** The scope links are followed in, for views without a scope of their own. */
@@ -313,7 +318,7 @@ internal class LinkedTextLinks(
             VirtualFileManager.VFS_CHANGES,
             object : BulkFileListener {
                 override fun after(events: List<VFileEvent>) {
-                    if (events.any { it !is VFileContentChangeEvent }) scheduleRefresh()
+                    if (changesIndexedFiles(events)) scheduleRefresh()
                 }
             },
         )
@@ -324,6 +329,33 @@ internal class LinkedTextLinks(
                 override fun exitDumbMode() = scheduleRefresh()
             },
         )
+    }
+
+    /**
+     * Whether [events] may add, remove or rename a file the project index holds. The index lists only project content,
+     * so changes under excluded or ignored folders (build output, `.git`, `node_modules`) and outside the project are skipped.
+     * Runs inside the VFS write action, so the file index can be read.
+     */
+    private fun changesIndexedFiles(events: List<VFileEvent>): Boolean {
+        val fileIndex = ProjectFileIndex.getInstance(project)
+        val contentByParent = HashMap<String, Boolean>()
+
+        // An unknown parent (deleted in the same batch) counts as content, so a change is never missed.
+        fun inContent(parent: VirtualFile?): Boolean = parent == null || !parent.isValid || fileIndex.isInContent(parent)
+
+        fun parentInContent(event: VFileEvent): Boolean {
+            val parentPath = PathUtil.getParentPath(event.path)
+            return contentByParent.getOrPut(parentPath) { inContent(event.fileSystem.findFileByPath(parentPath)) }
+        }
+
+        return events.any { event ->
+            when (event) {
+                is VFileContentChangeEvent -> false
+                is VFilePropertyChangeEvent -> event.isRename && parentInContent(event)
+                is VFileMoveEvent -> inContent(event.oldParent) || inContent(event.newParent)
+                else -> parentInContent(event)
+            }
+        }
     }
 
     /** Refreshes once changes have been quiet for a moment, so typing does not collect names on every keystroke. Any thread. */
@@ -357,7 +389,10 @@ internal class LinkedTextLinks(
                     if (stamp != indexedAt) {
                         val loaded = collectProjectReportSnapshot(project, emptyList()).index
                         indexedAt = stamp
-                        publish(loaded, symbols)
+                        // Most structure changes (temporary files, a rename and back) leave the indexed paths as they were.
+                        val current = index
+                        val same = withContext(Dispatchers.Default) { loaded.sameEntries(current) }
+                        if (!same) publish(loaded, symbols)
                     }
                     // Declared names wait for indexing, so files link before names do.
                     val names = ProjectSymbols.names(project)

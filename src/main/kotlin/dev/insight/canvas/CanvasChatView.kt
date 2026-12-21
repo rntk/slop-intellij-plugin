@@ -20,6 +20,7 @@ import dev.insight.chat.ChatBackendFactory
 import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.TranscriptRows
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
 import dev.insight.review.ui.LinkedTextPane
@@ -94,6 +95,10 @@ internal class CanvasChatView(
             override fun linkedText() = host.linkedText(cardId)
         }
     private val transcript = ChatTranscriptPanel { scaled(8) }
+    private val rows = TranscriptRows<CanvasChatLine>(transcript)
+
+    /** The tab and zoom the transcript's rows were made for; rows scale their borders when made, so a zoom change remakes them. */
+    private var rowsFor: Pair<String, Double>? = null
     private val transcriptScroll =
         object : JBScrollPane(transcript) {
             override fun getPreferredSize(): Dimension {
@@ -305,7 +310,7 @@ internal class CanvasChatView(
                     )
                 session to
                     session.subscribe {
-                        host.model.setMessages(cardId, savedMessages(session.messages), saved.id)
+                        host.model.setMessages(cardId, savedMessages(session.messages), saved.id, streaming = session.busy)
                         if (holder.activeChatId == saved.id) render()
                     }
             }.first
@@ -344,10 +349,11 @@ internal class CanvasChatView(
     }
 
     private fun render() {
-        transcript.removeAll()
         // The welcome notice repeats what the card shows; the input's placeholder and tooltip say it instead.
         val lines = canvasTranscript(chat.messages.drop(1))
-        lines.forEach { transcript.add(canvasChatLineComponent(it, look)) }
+        val key = holder.activeChatId to host.zoom
+        rows.sync(lines, reset = rowsFor != key) { canvasChatLineComponent(it, look) }
+        rowsFor = key
         val count = lines.count { it.kind == CanvasChatLineKind.USER || it.kind == CanvasChatLineKind.ASSISTANT }
         section.title.text = if (count == 0) "Chat" else "Chat · $count ${if (count == 1) "message" else "messages"}"
         section.isVisible = lines.isNotEmpty() || chat.busy || holder.chats.size > 1

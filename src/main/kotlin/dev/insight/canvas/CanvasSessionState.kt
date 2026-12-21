@@ -315,6 +315,9 @@ fun List<SavedMessage>.toChatMessages(): List<ChatMessage> = map { ChatMessage(i
 
 /** What changed in a [CanvasSessionModel]; views redraw only what they need. */
 sealed interface CanvasChange {
+    /** Whether autosave may defer writing this change (drafts, view position, streaming updates). */
+    val deferred: Boolean get() = false
+
     data class CardOpened(
         val card: CanvasCard,
     ) : CanvasChange
@@ -332,11 +335,23 @@ sealed interface CanvasChange {
     /** Summary, folding, size, chat or draft of [card] changed; [card] is the new state. */
     data class CardChanged(
         val card: CanvasCard,
-    ) : CanvasChange
+    ) : CanvasChange {
+        override var deferred: Boolean = false
+            private set
+
+        internal constructor(
+            card: CanvasCard,
+            deferred: Boolean,
+        ) : this(card) {
+            this.deferred = deferred
+        }
+    }
 
     data class ViewChanged(
         val view: CanvasView,
-    ) : CanvasChange
+    ) : CanvasChange {
+        override val deferred: Boolean get() = true
+    }
 
     data class TitleChanged(
         val title: String,
@@ -345,7 +360,17 @@ sealed interface CanvasChange {
     /** The board assistant's messages or draft changed; [chat] is the new state. */
     data class AssistantChanged(
         val chat: CanvasChat,
-    ) : CanvasChange
+    ) : CanvasChange {
+        override var deferred: Boolean = false
+            private set
+
+        internal constructor(
+            chat: CanvasChat,
+            deferred: Boolean,
+        ) : this(chat) {
+            this.deferred = deferred
+        }
+    }
 }
 
 /**
@@ -568,7 +593,8 @@ class CanvasSessionModel(
         cardId: String,
         messages: List<SavedMessage>,
         chatId: String? = null,
-    ) = updateChat(cardId, chatId) {
+        streaming: Boolean = false,
+    ) = updateChat(cardId, chatId, deferred = streaming) {
         it.copy(messages = messages)
     }
 
@@ -576,22 +602,24 @@ class CanvasSessionModel(
         cardId: String,
         draft: String,
         chatId: String? = null,
-    ) = updateChat(cardId, chatId) { it.copy(draft = draft) }
+    ) = updateChat(cardId, chatId, deferred = true) { it.copy(draft = draft) }
 
     private fun updateChat(
         cardId: String,
         chatId: String?,
+        deferred: Boolean = false,
         change: (CanvasChat) -> CanvasChat,
-    ) = updateChats(cardId) { chats, active ->
+    ) = updateChats(cardId, deferred = deferred) { chats, active ->
         chats.map { if (it.id == (chatId ?: active)) change(it) else it } to active
     }
 
     /** Applies [change] to the chats and selected chat id of [cardId]. */
     private fun updateChats(
         cardId: String,
+        deferred: Boolean = false,
         change: (List<CanvasChat>, String) -> Pair<List<CanvasChat>, String>,
     ) {
-        update(cardId) { card ->
+        update(cardId, deferred = deferred) { card ->
             change(card.chats, card.activeChatId).let { (chats, active) -> card.copy(chats = chats, activeChatId = active) }
         }
     }
@@ -695,15 +723,21 @@ class CanvasSessionModel(
     }
 
     /** Replaces the board assistant's saved messages; see [savedMessages]. */
-    fun setAssistantMessages(messages: List<SavedMessage>) = updateAssistant { it.copy(messages = messages) }
+    fun setAssistantMessages(
+        messages: List<SavedMessage>,
+        streaming: Boolean = false,
+    ) = updateAssistant(deferred = streaming) { it.copy(messages = messages) }
 
-    fun setAssistantDraft(draft: String) = updateAssistant { it.copy(draft = draft) }
+    fun setAssistantDraft(draft: String) = updateAssistant(deferred = true) { it.copy(draft = draft) }
 
-    private fun updateAssistant(change: (CanvasChat) -> CanvasChat) {
+    private fun updateAssistant(
+        deferred: Boolean = false,
+        change: (CanvasChat) -> CanvasChat,
+    ) {
         val chat = change(session.assistant)
         if (chat == session.assistant) return
         session = session.copy(assistant = chat, updated = clock())
-        notify(CanvasChange.AssistantChanged(chat))
+        notify(CanvasChange.AssistantChanged(chat, deferred))
     }
 
     /** Calls [listener] after every change, on the mutating thread, until the returned disposable is disposed. */
@@ -715,13 +749,14 @@ class CanvasSessionModel(
     /** Applies [change] to [cardId]; returns the new card, or null when it is unknown. Unchanged cards notify nobody. */
     private fun update(
         cardId: String,
+        deferred: Boolean = false,
         change: (CanvasCard) -> CanvasCard,
     ): CanvasCard? {
         val old = card(cardId) ?: return null
         val new = change(old)
         if (new == old) return old
         session = session.copy(cards = session.cards.map { if (it.id == cardId) new else it }, updated = clock())
-        notify(CanvasChange.CardChanged(new))
+        notify(CanvasChange.CardChanged(new, deferred))
         return new
     }
 

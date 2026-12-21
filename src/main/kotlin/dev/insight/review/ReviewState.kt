@@ -38,6 +38,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     internal suspend fun preloadCache(context: Any) = disk.preload(context)
 
+    internal fun closeCache() = disk.close()
+
     val reviewed = ReviewedFiles()
 
     fun setReviewed(

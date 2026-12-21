@@ -26,7 +26,7 @@ class LinkedTextPaneContextMenuTest : BasePlatformTestCase() {
         return LinkedTextPane(project, scope).apply {
             setSize(400, 100)
             this.markdown = markdown
-            addNotify()
+            addTestPeer(this, testRootDisposable)
             PlatformTestUtil.waitWithEventsDispatching("links should resolve", { renderedLinks.isNotEmpty() }, 10)
         }
     }

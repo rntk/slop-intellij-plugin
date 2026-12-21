@@ -78,6 +78,18 @@ internal class ChangeSummaryTreePanel(
         private set
     private val editors = mutableMapOf<String, EditorFrame>()
 
+    /** Coalesces the rebuilds a resize drag asks for; a full layout per mouse event recreates every part each time. */
+    private val dragRebuild = Timer(DRAG_REBUILD_MS) { rebuild() }.apply { isRepeats = false }
+
+    /** The zoom and view position of the current layout while a coalesced wheel zoom waits for its rebuild. */
+    private var zoomFrom: Pair<Double, Point>? = null
+
+    /** The viewport point the pending wheel zoom keeps in place. */
+    private var zoomAnchor: Point? = null
+
+    /** Coalesces wheel zoom notches; a full layout per notch recreates every part each time. */
+    private val zoomRebuild = Timer(DRAG_REBUILD_MS) { flushZoom() }.apply { isRepeats = false }
+
     /** Retained while moving and resizing so the native editor and active drag keep their state. */
     private inner class EditorFrame(
         val key: String,
@@ -165,11 +177,13 @@ internal class ChangeSummaryTreePanel(
                                             key,
                                             ((initial.width + now.x - start.x) / scale).roundToInt(),
                                             ((initial.height + now.y - start.y) / scale).roundToInt(),
+                                            dragging = true,
                                         )
                                         e.consume()
                                     }
 
                                     override fun mouseReleased(e: MouseEvent) {
+                                        if (pressed != null) flushRebuild()
                                         pressed = null
                                     }
                                 }
@@ -184,13 +198,36 @@ internal class ChangeSummaryTreePanel(
         }
     }
 
+    /**
+     * Stores the editor's new size in unzoomed pixels. While [dragging], the frame follows at once and the tree,
+     * whose layout a docked editor shifts, lays out again at most every [DRAG_REBUILD_MS].
+     */
     internal fun resizeDiff(
         key: String,
         width: Int,
         height: Int,
+        dragging: Boolean = false,
     ) {
-        state.treeDiffSizes[key] = Dimension(width.coerceAtLeast(320), height.coerceAtLeast(160))
-        rebuild()
+        val size = Dimension(width.coerceAtLeast(320), height.coerceAtLeast(160))
+        state.treeDiffSizes[key] = size
+        val frame = editors[key]
+        if (!dragging || frame == null || frame.parent !== this) {
+            rebuild()
+            return
+        }
+        frame.setSize(scaled(size.width), scaled(size.height))
+        frame.revalidate()
+        updateExtent()
+        rebuildSoon()
+    }
+
+    private fun rebuildSoon() {
+        if (!dragRebuild.isRunning) dragRebuild.start()
+    }
+
+    /** Runs a pending drag rebuild now, so a drag ends on the final layout. */
+    private fun flushRebuild() {
+        if (dragRebuild.isRunning) rebuild()
     }
 
     /** Moves without rebuilding the tree; a moved editor no longer takes room beside its file leaf. */
@@ -264,7 +301,13 @@ internal class ChangeSummaryTreePanel(
     ) {
         val bounds = state.treeSummaryBlocks[key] ?: return
         bounds.size = Dimension(JBUI.unscale(size.width).coerceAtLeast(240), JBUI.unscale(size.height).coerceAtLeast(120))
-        rebuild()
+        // The block follows the pointer at once; its text rewraps to the new width when the coalesced rebuild runs.
+        blocks[key]?.takeIf { it.parent === this }?.let {
+            it.setSize(JBUI.scale(bounds.width), JBUI.scale(bounds.height))
+            it.revalidate()
+            updateExtent()
+        }
+        rebuildSoon()
     }
 
     private fun closeBlock(key: String) {
@@ -507,21 +550,45 @@ internal class ChangeSummaryTreePanel(
             )
     }
 
+    /** Zooms to [requested] and lays out at once, keeping [anchor] (a viewport point, by default its middle) in place. */
     internal fun zoomTo(
         requested: Double,
         anchor: Point? = null,
     ) {
-        if (!requested.isFinite()) return
+        if (setZoom(requested, anchor)) flushZoom()
+    }
+
+    /** Zooms for a wheel notch; the tree lays out again at most every [DRAG_REBUILD_MS]. */
+    private fun wheelZoomTo(
+        requested: Double,
+        anchor: Point?,
+    ) {
+        if (setZoom(requested, anchor) && !zoomRebuild.isRunning) zoomRebuild.start()
+    }
+
+    /** Records the new zoom and, for the pending layout, the zoom and view position it scales from; false when unchanged. */
+    private fun setZoom(
+        requested: Double,
+        anchor: Point?,
+    ): Boolean {
+        if (!requested.isFinite()) return false
         val next = requested.coerceIn(0.25, 3.0)
-        if (next == zoom) return
+        if (next == zoom) return false
         val v = viewport
-        val a = anchor ?: Point((v?.width ?: 0) / 2, (v?.height ?: 0) / 2)
-        val old = v?.viewPosition ?: Point()
-        val ratio = next / zoom
+        if (zoomFrom == null) zoomFrom = zoom to (v?.viewPosition ?: Point())
+        zoomAnchor = anchor ?: Point((v?.width ?: 0) / 2, (v?.height ?: 0) / 2)
         zoom = next
         state.treeZoom = next
+        return true
+    }
+
+    /** Lays out a pending zoom and scrolls so its anchor stays in place. */
+    private fun flushZoom() {
+        val (from, old) = zoomFrom ?: return
+        val a = zoomAnchor ?: Point()
+        val ratio = zoom / from
         rebuild()
-        v?.viewSize = preferredSize
+        viewport?.viewSize = preferredSize
         scrollTo(
             ((old.x + a.x) * ratio - a.x).roundToInt(),
             ((old.y + a.y) * ratio - a.y).roundToInt(),
@@ -548,7 +615,7 @@ internal class ChangeSummaryTreePanel(
         )
         addMouseWheelListener { e ->
             if (e.isControlDown || e.isMetaDown) {
-                zoomTo(
+                wheelZoomTo(
                     zoom * 1.15.pow(-e.preciseWheelRotation),
                     viewport?.let { SwingUtilities.convertPoint(this, e.point, it) },
                 )
@@ -852,6 +919,11 @@ internal class ChangeSummaryTreePanel(
         animate: Boolean = false,
         reveal: ((Layout) -> Rectangle?)? = null,
     ) {
+        dragRebuild.stop()
+        // Every layout uses the current zoom, so a pending wheel zoom has nothing left to lay out.
+        zoomRebuild.stop()
+        zoomFrom = null
+        zoomAnchor = null
         val before = if (animate && canAnimate()) snapshot() else null
         val viewBefore = if (reveal != null) viewport?.viewRect else null
         stopMotion()
@@ -1250,6 +1322,7 @@ internal class ChangeSummaryTreePanel(
                         front = { blocks[key]?.let(::raise) },
                         onMove = { moveBlock(key, it) },
                         onResize = { resizeBlock(key, it) },
+                        onResizeEnd = ::flushRebuild,
                         close = { closeBlock(key) },
                     )
                 }
@@ -1335,11 +1408,16 @@ internal class ChangeSummaryTreePanel(
 
     override fun dispose() {
         stopMotion()
+        dragRebuild.stop()
+        zoomRebuild.stop()
         editors.values.forEach { Disposer.dispose(it.editor as Disposable) }
         editors.clear()
     }
 
     private companion object {
+        /** The least time between the tree layouts a resize drag triggers. */
+        const val DRAG_REBUILD_MS = 100
+
         /** An editor's size in unzoomed pixels before the reader resizes it: wide enough for a side-by-side diff, tall enough for much of the file. */
         fun defaultEditorSize(file: ReviewSource): Dimension {
             val lines =

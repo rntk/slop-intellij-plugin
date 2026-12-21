@@ -148,6 +148,48 @@ class AtomsPanelTest {
             paintOnce(this)
         }
 
+    @Test
+    fun `a long page creates checkboxes only for the files near the screen`() {
+        val many = List(40) { ReviewFile("src/F$it.kt", "/repo/src/F$it.kt", null, "modified", "@@ -1,1 +1,1 @@ fun f$it\n-a\n+b\n", "h$it") }
+        val manyUnits = diffAtoms(many).map { AtomUnit.of(listOf(it)) }
+        val manySummaries =
+            AtomSummaries(manyUnits, manyUnits.associate { it.id to Summary(listOf(SummarySegment("Changes ${it.path}.", emptyList()))) })
+
+        fun build(cameraY: Double) =
+            AtomsPanel(
+                AtomsContent(many, manySummaries, ReviewTopics(many, many.associate { it.path to "Core > All" })),
+                AtomsReadingState(),
+                AtomsPanelActions(),
+                memory = CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, cameraY) },
+            ).apply {
+                animated = false
+                setSize(1200, 300)
+                paintOnce(this)
+            }
+
+        val first = many.first().path
+        val last = many.last().path
+        val top = build(0.0)
+        val lastTop =
+            try {
+                assertTrue(top.wall(first)!!.marks.componentCount > 0)
+                assertEquals(0, top.wall(last)!!.marks.componentCount)
+                assertTrue(top.wall(first)!!.blocks.flatMap { it.items }.all { it.textCreated })
+                assertTrue(top.wall(last)!!.blocks.flatMap { it.items }.none { it.textCreated })
+                top.sectionBodyTop(index(top, last))!!.toDouble()
+            } finally {
+                top.dispose()
+            }
+
+        val bottom = build(lastTop - 10)
+        try {
+            assertTrue(bottom.wall(last)!!.marks.componentCount > 0)
+            assertEquals(0, bottom.wall(first)!!.marks.componentCount)
+        } finally {
+            bottom.dispose()
+        }
+    }
+
     @Test fun `atom topic cards stand beside exactly their atoms' blocks`() {
         val panel =
             panel(
@@ -382,6 +424,17 @@ class AtomsPanelTest {
             listOf("${parse.id}: Replaces b with c and d.\nThis keeps parsing lenient.", "${close.id}: Renames y to z."),
             panel.wall(fileA.path)!!.describe(),
         )
+    }
+
+    @Test
+    fun `sentence rows laid out from cached measurements match their text areas`() {
+        val wall = panel(summaries = summaries(withClose = false)).wall(fileA.path)!!
+        val items = wall.blocks.flatMap { it.items }
+        assertTrue(items.isNotEmpty())
+        for (item in items) {
+            assertEquals(item.text.height, item.text.preferredSize.height)
+            assertEquals(maxOf(item.text.preferredSize.height, wall.marks.iconHeight), item.rowHeight)
+        }
     }
 
     @Test
@@ -954,13 +1007,14 @@ class AtomsPanelTest {
     fun `source indexes survive new text instances and stay within the cache budget`() {
         val file = CodeFile("A.kt", "/repo/A.kt", "a\nb\n")
         var reads = 0
-        val deferred = object : ReviewSource by file {
-            override val text: String
-                get() {
-                    reads++
-                    return String(file.text.toCharArray())
-                }
-        }
+        val deferred =
+            object : ReviewSource by file {
+                override val text: String
+                    get() {
+                        reads++
+                        return String(file.text.toCharArray())
+                    }
+            }
         val cache = AtomSourceIndexCache(budgetBytes = 180)
         val other = CodeFile("B.kt", "/repo/B.kt", "c\nd\n")
         cache.retain(listOf(deferred, other))
@@ -979,14 +1033,15 @@ class AtomsPanelTest {
     @Test
     fun `a deferred source preview reads in the background and publishes on the EDT`() {
         val file = CodeFile("A.kt", "/repo/A.kt", "val a = 1")
-        val deferred = object : ReviewSource by file {
-            override val textNeedsMaterialization = true
-            override val text: String
-                get() {
-                    check(!SwingUtilities.isEventDispatchThread())
-                    return file.text
-                }
-        }
+        val deferred =
+            object : ReviewSource by file {
+                override val textNeedsMaterialization = true
+                override val text: String
+                    get() {
+                        check(!SwingUtilities.isEventDispatchThread())
+                        return file.text
+                    }
+            }
         val rendered = CountDownLatch(1)
         val cards = AtomSourceCards(null, null, onSourceRendered = { rendered.countDown() }) { 500 }
         lateinit var card: AtomSourceCard

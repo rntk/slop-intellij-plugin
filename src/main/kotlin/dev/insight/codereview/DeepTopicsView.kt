@@ -907,6 +907,7 @@ internal class DeepTopicsView(
         extractJob = null
         stopClassification()
         stopSummaries()
+        summaryCache?.close()
         if (scope.isInitialized()) scope.value.cancel()
         presentations.values.forEach { it.dispose() }
         presentations.clear()

@@ -20,9 +20,11 @@ import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatToolRow
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.TranscriptRows
 import dev.insight.chat.absorbWheel
 import dev.insight.chat.containWheel
 import dev.insight.chat.isScrollAtBottom
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.ui.accessibleAs
@@ -30,6 +32,7 @@ import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CoroutineScope
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
@@ -302,6 +305,9 @@ internal class WallChatPanel(
             minimumSize = Dimension(0, preferredSize.height)
         }
 
+    private val rows = TranscriptRows<ChatMessage>(transcript)
+    private val busyRow = ChatBusyRow("Answering…")
+
     /** The model the shown conversation answers with; switching keeps the conversation. */
     private val modelPicker =
         ChatModelPicker(chats.project) { chats.active(path) }.apply {
@@ -501,59 +507,59 @@ internal class WallChatPanel(
             input.text = drafts.remove(active).orEmpty()
             shown = active
         }
-        transcript.removeAll()
-        active.messages.forEach { message ->
-            transcript.add(
-                when (message.role) {
-                    ChatRole.TOOL ->
-                        ChatToolRow(
-                            summary = message.text,
-                            tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
-                            detail = message.toolCall?.result,
-                            compact = true,
-                        )
-                    ChatRole.NOTICE ->
-                        ChatMessageCard(
-                            role = ChatRole.NOTICE,
-                            body = text(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
-                        )
-                    else -> {
-                        val pane =
-                            LinkedTextPane(chats.project, chats.scope).apply {
-                                border = JBUI.Borders.empty(2, 0)
-                                navigator = this@WallChatPanel.navigator
-                                onRendered = { onMessageRendered() }
-                                addMouseListener(
-                                    object : MouseAdapter() {
-                                        override fun mousePressed(e: MouseEvent) = onRaise()
-                                    },
-                                )
-                                markdown = message.text
-                            }
-                        ChatMessageCard(
-                            role = message.role,
-                            body = pane,
-                            rawMarkdown = message.text,
-                            idPrefix = id,
-                            author = message.model,
-                        )
-                    }
-                },
-            )
-        }
+        // Session events mostly append messages, so only new or changed ones get new rows; a switched session gets all new rows.
         val busy = active.busy
-        if (busy) transcript.add(ChatBusyRow("Answering…"))
+        val changed = rows.sync(active.messages, trailing = listOfNotNull(busyRow.takeIf { busy }), reset = switchedSession, create = ::row)
         send.isEnabled = !busy
         stop.isEnabled = busy
         delete.isEnabled = !(sessions.size == 1 && active.messages.none { it.role == ChatRole.USER })
         status.text = if (busy) "Answering…" else ""
         status.accessibleContext.accessibleName = status.text
         modelPicker.sync()
-        transcript.revalidate()
-        scroll.revalidate()
-        transcript.repaint()
+        if (changed) {
+            transcript.revalidate()
+            scroll.revalidate()
+            transcript.repaint()
+        }
         if (shouldScroll) SwingUtilities.invokeLater { scroll.verticalScrollBar.let { it.value = it.maximum } }
     }
+
+    private fun row(message: ChatMessage): Component =
+        when (message.role) {
+            ChatRole.TOOL ->
+                ChatToolRow(
+                    summary = message.text,
+                    tooltip = message.toolCall?.let { "${it.name}(${it.arguments})" },
+                    detail = message.toolCall?.result,
+                    compact = true,
+                )
+            ChatRole.NOTICE ->
+                ChatMessageCard(
+                    role = ChatRole.NOTICE,
+                    body = text(message.text).apply { foreground = UIUtil.getContextHelpForeground() },
+                )
+            else -> {
+                val pane =
+                    LinkedTextPane(chats.project, chats.scope).apply {
+                        border = JBUI.Borders.empty(2, 0)
+                        navigator = this@WallChatPanel.navigator
+                        onRendered = { onMessageRendered() }
+                        addMouseListener(
+                            object : MouseAdapter() {
+                                override fun mousePressed(e: MouseEvent) = onRaise()
+                            },
+                        )
+                        markdown = message.text
+                    }
+                ChatMessageCard(
+                    role = message.role,
+                    body = pane,
+                    rawMarkdown = message.text,
+                    idPrefix = id,
+                    author = message.model,
+                )
+            }
+        }
 
     /** Re-evaluates resolved links across shown messages, e.g. when cards are added to or removed from the wall. */
     internal fun refreshLinks() {
@@ -588,7 +594,7 @@ internal class WallChatPanel(
 
     override fun dispose() {
         subscription.dispose()
-        transcript.removeAll()
+        rows.clear()
     }
 }
 
@@ -613,7 +619,7 @@ internal fun wallChatTitle(
         messages
             .firstOrNull { it.role == ChatRole.USER }
             ?.text
-            ?.replace(Regex("\\s+"), " ")
+            ?.replace(WHITESPACE_RUN, " ")
             ?.trim() ?: return "New chat"
     return if (first.length <= max) first else first.take(max - 1).trimEnd() + "…"
 }

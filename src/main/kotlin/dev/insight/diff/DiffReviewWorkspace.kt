@@ -808,6 +808,12 @@ internal class DiffReviewWorkspace(
         return true
     }
 
+    /**
+     * Whether a stopping [invalidate] already ran since the last [update], so later ones while the reload is pending, such
+     * as one per keystroke, skip stopping work and redrawing again.
+     */
+    private var stoppedForRefresh = false
+
     fun invalidate(
         stop: Boolean,
         affectedPaths: Set<String>? = null,
@@ -815,6 +821,8 @@ internal class DiffReviewWorkspace(
         if (!affectedBy(affectedPaths)) return
         if (stop) cancelInitialSnapshot()
         state.refreshing = true
+        if (stop && stoppedForRefresh) return
+        if (stop) stoppedForRefresh = true
         if (stop) stopRunningWork(session::stop) else scopedSummaryFill.cancel()
         updateControls()
         summariesChanged()
@@ -832,6 +840,7 @@ internal class DiffReviewWorkspace(
                 .takeIf { it.isNotEmpty() }
                 ?.let { keys -> state.walkthroughOrPending.let { walk -> keys.associateWith(walk::hunk) } }
         state.update(snapshot)
+        stoppedForRefresh = false
         if (state.revision != previousRevision) {
             stopRunningWork(session::stop)
             wallChats.stop()
@@ -1283,6 +1292,8 @@ internal class DiffReviewWorkspace(
 
     private var semanticJob: Job? = null
     private var semanticCounting: List<ReviewFile>? = null
+    private var movesJob: Job? = null
+    private var movesFinding: List<ReviewFile>? = null
     private var trendJob: Job? = null
     private var trendRunId = 0L
 
@@ -1393,6 +1404,29 @@ internal class DiffReviewWorkspace(
             }
     }
 
+    private fun findMoves() {
+        val files = state.snapshot.files
+        if (!state.movesWanted || state.foundMoves != null) {
+            movesJob?.cancel()
+            movesJob = null
+            movesFinding = null
+            return
+        }
+        if (movesJob?.isActive == true && movesFinding === files) return
+        movesJob?.cancel()
+        movesFinding = files
+        movesJob =
+            scope.launch {
+                val found =
+                    withContext(Dispatchers.Default) {
+                        val job = currentCoroutineContext().job
+                        codeMoves(files) { job.ensureActive() }
+                    }
+                if (movesFinding === files) movesFinding = null
+                if (!disposed && state.setMoves(files, found) && state.movesWanted) renderCanvas()
+            }
+    }
+
     /**
      * The per-turn state of a focused chat: only the focused files, with their notes and source blocks. Their patches are
      * already pinned by [diffFocusPrompt], so none are repeated; the rest of the diff is left to the tools.
@@ -1439,7 +1473,8 @@ internal class DiffReviewWorkspace(
                 metricPages = state.visibleMetricPages,
                 metricTrend = state.metricTrend,
                 defaultTrendRange = defaultTrendRange(state.snapshot.comparison),
-                moves = if (state.isShown(CanvasTabKey.Moves)) state.moves else null,
+                moves = if (state.movesWanted) state.foundMoves else null,
+                movesVisible = state.movesWanted,
                 wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
                 deepTopics = if (state.visibleDeepTopicsPages.isNotEmpty()) state.deepTopicsEvidence else null,
@@ -1460,6 +1495,7 @@ internal class DiffReviewWorkspace(
         )
         countWords()
         countSemantic()
+        findMoves()
         canvas.highlight(selectedPaths().toSet())
         scheduleTileRefresh()
     }

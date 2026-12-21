@@ -496,9 +496,17 @@ class CallGraphCanvas(
             val faint = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, FAINT_ALPHA)
             val emphasis = emphasis()
             val focus = emphasis.focus(graph.edges)
-            val edges = graph.edges.filter { it !in decorations.hiddenEdges && it.caller in boxes && it.callee in boxes }
-            // Muted edges first, so highlighted ones are drawn on top of them.
-            for (edge in edges.sortedBy { emphasis.edgeRank(it, focus) }) {
+            // Muted edges first, so highlighted ones are drawn on top of them. Bucketing by rank keeps the original
+            // order within a rank, like a stable sort, and edges outside the clip are skipped before any work.
+            val ranked = List(3) { ArrayList<CallGraphEdge>() }
+            for (edge in graph.edges) {
+                if (edge in decorations.hiddenEdges) continue
+                val from = boxes[edge.caller] ?: continue
+                val to = boxes[edge.callee] ?: continue
+                if (clip != null && !clip.intersects(edgeBounds(from, to))) continue
+                ranked[emphasis.edgeRank(edge, focus)] += edge
+            }
+            for (edge in ranked.flatten()) {
                 val highlighted = emphasis.isHighlighted(edge)
                 val spotlit = emphasis.isSpotlit(edge)
                 val style = decorations.edges[edge]?.takeIf { edge.kind != RelationKind.CONTAINS }
@@ -592,14 +600,32 @@ class CallGraphCanvas(
      */
     private fun emphasis() = CanvasEmphasis(matches, selected, highlight, decorations)
 
+    /** Fonts derived from the component font, reused until the font changes (theme or IDE zoom). */
+    private class DerivedFonts(
+        val base: Font,
+    ) {
+        val bold: Font = base.deriveFont(Font.BOLD)
+        val small: Font = base.deriveFont(base.size2D - 1f)
+        val smallBold: Font = base.deriveFont(Font.BOLD, base.size2D - 1f)
+        val tinyBold: Font = base.deriveFont(Font.BOLD, base.size2D - 2f)
+    }
+
+    private var derivedFonts: DerivedFonts? = null
+
+    private fun fonts(): DerivedFonts = derivedFonts?.takeIf { it.base == font } ?: DerivedFonts(font).also { derivedFonts = it }
+
+    /** Area an edge between [from] and [to] can paint, including its arrow head and the widest stroke. */
+    private fun edgeBounds(
+        from: Rectangle,
+        to: Rectangle,
+    ): Rectangle = edgeCurve(from, to, JBUI.scale(40).toDouble()).bounds.apply { grow(JBUI.scale(8), JBUI.scale(8)) }
+
     private fun drawEdge(
         g: Graphics2D,
         from: Rectangle,
         to: Rectangle,
     ) {
         val curve = edgeCurve(from, to, JBUI.scale(40).toDouble())
-        val bounds = curve.bounds.apply { grow(JBUI.scale(8), JBUI.scale(8)) }
-        if (g.clipBounds?.intersects(bounds) == false) return
         g.draw(curve)
         arrowHead(g, curve.ctrlP2, curve.p2)
     }
@@ -685,19 +711,19 @@ class CallGraphCanvas(
             }
         g.color = UIUtil.getContextHelpForeground()
         if (badge != null) {
-            g.font = font.deriveFont(font.size2D - 1f)
+            g.font = fonts().small
             val badgeWidth = g.fontMetrics.stringWidth(badge)
             g.drawString(badge, right - badgeWidth, line)
             right -= badgeWidth + padding
         }
         val badges = decoration?.badges.orEmpty()
         if (badges.isNotEmpty()) {
-            g.font = font.deriveFont(Font.BOLD, font.size2D - 1f)
+            g.font = fonts().smallBold
             val badgesWidth = g.fontMetrics.stringWidth(badges)
             g.drawString(badges, right - badgesWidth, line)
             right -= badgesWidth + padding
         }
-        g.font = font.deriveFont(Font.BOLD)
+        g.font = fonts().bold
         var nameLeft = left
         if (start) {
             val marker = if (g.font.canDisplay('▶')) "▶ Start" else "> Start"
@@ -707,7 +733,7 @@ class CallGraphCanvas(
         }
         g.color = if (node.inProject) JBColor.foreground() else UIUtil.getContextHelpForeground()
         g.drawString(fit(node.name, g.fontMetrics, right - nameLeft), nameLeft, line)
-        g.font = font.deriveFont(font.size2D - 1f)
+        g.font = fonts().small
         g.color = UIUtil.getContextHelpForeground()
         val detail =
             decoration?.label
@@ -760,7 +786,7 @@ class CallGraphCanvas(
         box: Rectangle,
         step: Int,
     ) {
-        g.font = font.deriveFont(Font.BOLD, font.size2D - 2f)
+        g.font = fonts().tinyBold
         val text = step.toString()
         val metrics = g.fontMetrics
         val diameter = max(JBUI.scale(16), metrics.stringWidth(text) + JBUI.scale(6))
@@ -779,7 +805,7 @@ class CallGraphCanvas(
     ) {
         val area = visibleRect
         if (area.isEmpty) return
-        g.font = font.deriveFont(font.size2D - 1f)
+        g.font = fonts().small
         val metrics = g.fontMetrics
         val margin = JBUI.scale(8)
         val padding = JBUI.scale(6)

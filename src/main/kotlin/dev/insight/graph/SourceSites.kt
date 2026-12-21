@@ -1,5 +1,7 @@
 package dev.insight.graph
 
+import dev.insight.core.WHITESPACE_RUN
+
 /** [BRANCH]: `if` and `?:`; [CASE]: `when`, `switch`, `match` and `select`; [ERROR]: `catch` and `except`. */
 enum class ControlKind { BRANCH, CASE, LOOP, ERROR }
 
@@ -141,7 +143,7 @@ internal object ControlText {
 
     /** Collapses whitespace and shortens to [MAX_LABEL] characters. */
     fun clip(text: String): String {
-        val single = text.trim().replace(Regex("\\s+"), " ")
+        val single = text.trim().replace(WHITESPACE_RUN, " ")
         return if (single.length <= MAX_LABEL) single else single.take(MAX_LABEL - 1).trimEnd() + "…"
     }
 

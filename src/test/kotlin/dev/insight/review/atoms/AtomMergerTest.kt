@@ -88,6 +88,34 @@ class AtomMergerTest {
             assertEquals(2, result.requests)
         }
 
+    @Test fun `requests run concurrently up to the limit and keep the request cap`() =
+        runBlockingWithTimeout {
+            val many = (0 until 9).map { testAtom("u$it", it * 10 + 1) }
+            val fake = approving("u0" to "u1", "u6" to "u7")
+            var inFlight = 0
+            var peak = 0
+            val progress = mutableListOf<Int>()
+
+            suspend fun run(options: AtomMergeOptions) =
+                AtomMerger({ request ->
+                    peak = maxOf(peak, ++inFlight)
+                    kotlinx.coroutines.yield()
+                    inFlight--
+                    fake.decide(request)
+                }, options).merge(many) { done, _ -> progress += done }
+
+            val result = run(AtomMergeOptions(pairsPerRequest = 2, concurrency = 3))
+            assertEquals(3, peak)
+            assertEquals(4, result.requests)
+            assertEquals(listOf("u0+u1", "u2", "u3", "u4", "u5", "u6+u7", "u8"), ids(result))
+            assertEquals(progress.sorted(), progress)
+            assertEquals(8, progress.last())
+
+            val capped = run(AtomMergeOptions(pairsPerRequest = 2, concurrency = 3, maxRequests = 2))
+            assertEquals(2, capped.requests)
+            assertTrue(capped.warnings.single().contains("4 atom pairs"))
+        }
+
     @Test fun `tiny and trivial atoms join a neighbour without asking`() =
         runBlockingWithTimeout {
             val list = listOf(testAtom("imports", 1, 3, trivial = true), testAtom("a", 5), testAtom("get", 11, 1), testAtom("tail", 13, 3))

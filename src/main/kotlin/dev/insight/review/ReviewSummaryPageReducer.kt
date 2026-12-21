@@ -5,6 +5,11 @@ import com.google.gson.JsonObject
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.completeJson
 import dev.insight.review.ReviewSummaryCodec.Citations
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * Summarizes bounded evidence pages of a single large leaf and reduces those page summaries in bounded groups until one
@@ -13,8 +18,9 @@ import dev.insight.review.ReviewSummaryCodec.Citations
 internal class ReviewSummaryPageReducer(
     private val attempts: Int,
     maxGroupSize: Int,
+    private val concurrency: Int = 2,
 ) {
-    constructor(options: ReviewSummaryOptions) : this(options.attempts, options.foldersPerRequest)
+    constructor(options: ReviewSummaryOptions) : this(options.attempts, options.foldersPerRequest, options.concurrency)
 
     private val maxGroupSize: Int = maxGroupSize.coerceAtLeast(2)
 
@@ -50,7 +56,7 @@ internal class ReviewSummaryPageReducer(
             error(problem)
         }
         var summaries =
-            pages.mapIndexed { index, page ->
+            pages.summarizeConcurrently { index, page ->
                 val item =
                     page.evidence.deepCopy().apply {
                         addProperty("id", 1)
@@ -63,7 +69,7 @@ internal class ReviewSummaryPageReducer(
         // Bound reduction requests too: a very large patch must not produce an unbounded final prompt.
         while (summaries.size > 1) {
             summaries =
-                summaries.chunked(maxGroupSize).map { children ->
+                summaries.chunked(maxGroupSize).summarizeConcurrently { _, children ->
                     if (children.size == 1) {
                         children.single()
                     } else {
@@ -95,6 +101,12 @@ internal class ReviewSummaryPageReducer(
         }
         return summaries.single()
     }
+
+    private suspend fun <T> List<T>.summarizeConcurrently(block: suspend (Int, T) -> Summary): List<Summary> =
+        coroutineScope {
+            val permits = Semaphore(concurrency.coerceAtLeast(1))
+            mapIndexed { index, item -> async { permits.withPermit { block(index, item) } } }.awaitAll()
+        }
 }
 
 /** Replaces each claim citation in [combined] with the deduplicated leaf sources from [children]. */

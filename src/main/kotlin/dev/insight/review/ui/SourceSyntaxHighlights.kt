@@ -39,7 +39,11 @@ internal class SourceSyntaxHighlights(
         val ref: WeakReference<SourceTextView>,
     )
 
-    private val cached = mutableMapOf<Key, List<List<WallSpan>>?>()
+    /** Spans by file text, least recently used first; bounded since keys hold whole file texts. */
+    private val cached =
+        object : LinkedHashMap<Key, List<List<WallSpan>>?>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, List<List<WallSpan>>?>): Boolean = size > MAX_CACHED
+        }
     private val pending = linkedMapOf<Key, Int>()
     private val attached = mutableListOf<Entry>()
     private var ownedScope: CoroutineScope? = null
@@ -136,5 +140,8 @@ internal class SourceSyntaxHighlights(
 
     private companion object {
         val LOG = logger<SourceSyntaxHighlights>()
+
+        /** Highlighted file texts kept; views showing more than this re-highlight the oldest when rebuilt. */
+        const val MAX_CACHED = 200
     }
 }

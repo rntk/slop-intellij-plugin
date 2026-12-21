@@ -277,6 +277,7 @@ internal class AtomsPanel(
             if (hit != null) hoverPart(index, part(file, hit)) else clearOverlayHover()
         }
         marks.onFocus = { row ->
+            materializeAround(index)
             val gutter = markBounds(index)
             revealFocusedRow(index, Rectangle(gutter.x, gutter.y + row.y, row.width, row.height))
         }
@@ -287,6 +288,7 @@ internal class AtomsPanel(
                 onToggle = { toggleFileMark(index, file.path) }
                 onHover = { entered -> if (entered) hoverFileHeader(index) else clearOverlayHover() }
                 onFocus = {
+                    materializeAround(index)
                     if (sectionHeaderArea(index) == null) sectionBounds(index)?.let { focusOn(it, null) }
                 }
             }
@@ -306,6 +308,7 @@ internal class AtomsPanel(
                 if (hit != null) hoverPart(index, part(file, hit)) else clearOverlayHover()
             }
             onFocus = { row ->
+                materializeAround(index)
                 val strip = chatBounds(index)
                 revealFocusedRow(index, Rectangle(strip.x, strip.y + row.y, row.width, row.height))
             }
@@ -596,11 +599,38 @@ internal class AtomsPanel(
         super.paintScreen(g)
     }
 
-    private fun placeMarks() {
+    /** Creates section [index]'s checkboxes and chat buttons if it has none yet; they are placed by the next [placeMarks]. */
+    private fun materialize(index: Int) {
+        val overlay = overlays.getOrNull(index) ?: return
+        synchronized(treeLock) {
+            overlay.body.marks.materialize()
+            overlay.chat?.materialize()
+        }
+    }
+
+    /** Creates the controls of section [index] and of its neighbours, so keyboard focus can move on into them. */
+    private fun materializeAround(index: Int) {
+        for (near in index - 1..index + 1) materialize(near)
+        placeMarks()
+    }
+
+    /**
+     * Places every section's controls over the page, first creating them for the sections near the screen. Holds the AWT tree
+     * lock, as Swing layout does, so a resize handled on the EDT cannot interleave with a layout on another thread, as in tests.
+     */
+    private fun placeMarks() = synchronized(treeLock) { placeMarksLocked() }
+
+    private fun placeMarksLocked() {
         placedWidth = width
         placedHeight = height
+        // Controls exist only for the sections within a screen above or below the visible area; the rest are painted without
+        // them. Only rows count: panned sideways, a section's chat buttons can show while its checkbox gutter is off screen.
+        val visible = width > 0 && height > 0
         overlays.forEachIndexed { index, overlay ->
             val marks = screenBounds(markBounds(index))
+            if (visible && marks.y < 2 * height && marks.y + maxOf(marks.height, 1) > -height) {
+                materialize(index)
+            }
             overlay.body.marks.place(marks, camera.zoom, headerClip(index, marks.y))
             overlay.fileMark.place(sectionHeaderArea(index), sectionHeaderHeight)
             overlay.chat?.let { chat ->
@@ -629,17 +659,40 @@ internal class AtomsPanel(
                     .asList()
         }
 
-    fun focusedMarkIndex(): Int? {
+    /** The viewed checkbox that has keyboard focus, if one of this page's has. */
+    private fun focusedMark(): java.awt.Component? {
         val focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return null
         if (!SwingUtilities.isDescendingFrom(focus, this)) return null
-        return markControls().indexOf(focus).takeIf { it >= 0 }
+        return focus.takeIf { it in markControls() }
     }
 
-    fun restoreMarkFocus(index: Int) {
-        val controls = markControls()
-        val next = controls.getOrNull(minOf(index, controls.lastIndex)) ?: this
-        SwingUtilities.invokeLater { if (!disposed.get() && next.isShowing) next.requestFocusInWindow() }
+    /** The viewed checkbox that has keyboard focus, by file and row, so a rebuilt page can focus it again. */
+    fun focusedMarkKey(): MarkKey? {
+        val focus = focusedMark() ?: return null
+        val overlay = overlays.firstOrNull { it.fileMark === focus || it.body.marks.hitOf(focus) != null } ?: return null
+        val hit = overlay.body.marks.hitOf(focus)
+        return MarkKey(overlay.file.path, hit?.unit?.id, hit?.segment)
     }
+
+    /** Focuses the checkbox of [key] once shown; its file's checkbox when the row is gone, the page when the file is. */
+    fun restoreMarkFocus(key: MarkKey) {
+        val index = overlays.indexOfFirst { it.file.path == key.path }
+        val overlay = overlays.getOrNull(index)
+        if (overlay != null) materialize(index)
+        val row = key.unitId?.let { overlay?.body?.marks?.markOf(it, key.segment) }
+        SwingUtilities.invokeLater {
+            if (disposed.get()) return@invokeLater
+            val next = row?.takeIf { it.isShowing } ?: overlay?.fileMark?.takeIf { it.isShowing } ?: this
+            if (next.isShowing) next.requestFocusInWindow()
+        }
+    }
+
+    /** A viewed checkbox by file and row; a null [unitId] is the file's own checkbox. */
+    data class MarkKey(
+        val path: String,
+        val unitId: String?,
+        val segment: Int?,
+    )
 
     override fun dispose() {
         disposed.set(true)
@@ -900,7 +953,7 @@ internal class AtomsPanel(
 
     /** Lays the page out again as far as each row is shown now, keeping the reader's place and keyboard focus. */
     private fun applyTransitions(anchor: ViewAnchor?) {
-        val focused = focusedMarkIndex()
+        val focused = focusedMark()
         for (overlay in overlays) {
             overlay.body.relayout()
             overlay.body.marks.rowsMoved()
@@ -918,9 +971,10 @@ internal class AtomsPanel(
     }
 
     /** Moves keyboard focus off a checkbox whose row left, to the next one still shown, else the one before. */
-    private fun keepFocusNear(index: Int) {
+    private fun keepFocusNear(focused: java.awt.Component) {
+        if (focused.isVisible) return
         val controls = markControls()
-        if (controls.getOrNull(index)?.isVisible == true) return
+        val index = controls.indexOf(focused).takeIf { it >= 0 } ?: return
         val next =
             (index + 1 until controls.size).firstOrNull { controls[it].isVisible }
                 ?: (index - 1 downTo 0).firstOrNull { controls[it].isVisible }

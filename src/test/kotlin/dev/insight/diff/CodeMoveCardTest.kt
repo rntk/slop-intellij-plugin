@@ -231,6 +231,41 @@ class CodeMoveCardTest : BasePlatformTestCase() {
         assertFalse(state.isShown(CanvasTabKey.Moves))
     }
 
+    fun testMovesCardShowsLoadingStateUntilMovesArrive() {
+        val files = files()
+        val cards = DiffCanvasCards({}, project)
+        val canvas = NoteCanvas({}, {}, extension = cards)
+        try {
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = null, movesVisible = true))
+            assertEquals("Moved code", canvas.tabs.getTitleAt(0))
+            assertTrue(descendants(canvas).any { it.name == "moves-loading" })
+            assertTrue(descendants(canvas).none { it is CodeMoveChart })
+
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = codeMoves(files), movesVisible = true))
+            assertTrue(descendants(canvas).none { it.name == "moves-loading" })
+            assertEquals(1, descendants(canvas).count { it is CodeMoveChart })
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testSetMovesAcceptsOnlyCurrentSnapshot() {
+        val state = DiffReviewState()
+        val firstFiles = files()
+        state.update(ReviewSnapshot(firstFiles, emptyList()))
+        assertNull(state.foundMoves)
+
+        val firstMoves = codeMoves(firstFiles)
+        assertTrue(state.setMoves(firstFiles, firstMoves))
+        assertSame(firstMoves, state.foundMoves)
+
+        val secondFiles = firstFiles.take(1)
+        state.update(ReviewSnapshot(secondFiles, emptyList()))
+        assertNull(state.foundMoves)
+        assertFalse(state.setMoves(firstFiles, firstMoves))
+        assertNull(state.foundMoves)
+    }
+
     private fun detail(canvas: Container) = descendants(canvas).filterIsInstance<CodeMoveDetail>().single()
 
     private fun descendants(component: Container): List<java.awt.Component> =

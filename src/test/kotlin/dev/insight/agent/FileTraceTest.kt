@@ -34,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -47,6 +48,16 @@ class FileTraceTest {
         trace: FileTrace,
         index: Int = trace.snapshot().requests.lastIndex,
     ) = trace.snapshot().requests[index].evidence
+
+    @Test fun `traces sharing a pool keep one copy of a file read again in a later turn`() {
+        val texts = TraceTextPool()
+        val first = FileTrace("First", texts)
+        val second = FileTrace("Second", texts)
+        first.register(listOf(TraceFile("a.kt", project = StringBuilder("one\ntwo\n").toString())))
+        second.register(listOf(TraceFile("a.kt", project = StringBuilder("one\ntwo\n").toString())))
+        val key = TraceKey("a.kt", "Project")
+        assertSame(first.snapshot().documents.getValue(key).text, second.snapshot().documents.getValue(key).text)
+    }
 
     @Test fun `real numbered reads deduplicate overlapping ranges and track clipped lines precisely`() =
         runBlocking {
@@ -62,6 +73,25 @@ class FileTraceTest {
             assertEquals("1–2; partial: 3", traceLines(document, ranges))
             assertTrue(traceCoverage(document, ranges), traceCoverage(document, ranges).startsWith("66.6%"))
             assertFalse(ranges.any { document.text.indexOf("last") in it })
+        }
+
+    @Test fun `a resent message is matched again once a file it reads is registered or replaced`() =
+        runBlocking {
+            val file = CodeFile("a.kt", "/a.kt", "one\ntwo\n")
+            val snapshot = CodeSnapshot(CodeScope("", ""), listOf(file))
+            val read = request(codeReadResult(snapshot, listOf(CodeRange(file.path, 1, 2))))
+            val trace = FileTrace("Explain")
+            trace.complete(read, ok)
+            assertTrue(evidence(trace).isEmpty())
+            trace.register(listOf(TraceFile(file.path, source = file.text)))
+            trace.complete(read, ok)
+            assertEquals(listOf(0..2, 4..6), evidence(trace).getValue(TraceKey(file.path, "Source")))
+            trace.register(listOf(TraceFile("b.kt", source = "other\n")))
+            trace.complete(read, ok)
+            assertEquals(listOf(0..2, 4..6), evidence(trace).getValue(TraceKey(file.path, "Source")))
+            trace.register(listOf(TraceFile(file.path, source = "changed\n")))
+            trace.complete(read, ok)
+            assertTrue(evidence(trace).isEmpty())
         }
 
     @Test fun `real search results count only matching characters after whitespace trimming`() =
