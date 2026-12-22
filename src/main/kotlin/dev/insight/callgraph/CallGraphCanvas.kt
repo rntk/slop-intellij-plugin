@@ -14,7 +14,6 @@ import dev.insight.graph.FileGraphHighlight
 import dev.insight.graph.GraphDecorations
 import dev.insight.graph.LegendEntry
 import dev.insight.graph.RelationKind
-import dev.insight.graph.SymbolKind
 import dev.insight.ui.accent
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.paintFocusRing
@@ -25,7 +24,6 @@ import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Font
-import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.Point
@@ -51,9 +49,7 @@ import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.ToolTipManager
 import kotlin.math.atan2
-import kotlin.math.log2
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -155,11 +151,7 @@ class CallGraphCanvas(
     }
 
     fun revealFile() {
-        val boxes = layout?.boxes.orEmpty()
-        val id =
-            graph?.nodes?.firstOrNull { it.id in highlight.owned && it.kind == SymbolKind.FILE && it.id in boxes }?.id
-                ?: highlight.owned.firstOrNull { it in boxes }
-        reveal(id ?: return)
+        reveal(fileRevealTarget(graph, highlight.owned, layout?.boxes.orEmpty().keys) ?: return)
     }
 
     fun reveal(id: Int) {
@@ -401,19 +393,7 @@ class CallGraphCanvas(
 
     /** Keeps the accessible description in step with the graph shown and the selected node. */
     private fun describe() {
-        val shown = graph
-        val picked = shown?.nodes?.firstOrNull { it.id == selected }
-        accessibleContext.accessibleDescription =
-            if (shown == null) {
-                "No call graph shown"
-            } else {
-                "${shown.nodes.size} nodes and ${shown.edges.size} calls" + (
-                    shown.nodes.firstOrNull()?.let {
-                        " around ${it.name}"
-                    } ?: ""
-                ) +
-                    (picked?.let { "; selected ${it.name}" } ?: "")
-            }
+        accessibleContext.accessibleDescription = canvasDescription(graph, selected)
     }
 
     /** The bounds of node [id] in this component's coordinates, for anchoring keyboard-opened popups. */
@@ -436,18 +416,7 @@ class CallGraphCanvas(
 
     private fun stepNode(forward: Boolean) {
         val boxes = layout?.boxes ?: return
-        val ordered =
-            boxes.entries
-                .sortedWith(compareBy<Map.Entry<Int, Rectangle>> { it.value.x }.thenBy { it.value.y })
-                .map { it.key }
-        if (ordered.isEmpty()) return
-        val idx = ordered.indexOf(selected)
-        val next =
-            when {
-                idx < 0 -> if (forward) ordered.first() else ordered.last()
-                forward -> ordered[(idx + 1).mod(ordered.size)]
-                else -> ordered[(idx - 1).mod(ordered.size)]
-            }
+        val next = steppedNode(boxes, selected, forward) ?: return
         select(next)
         reveal(next)
     }
@@ -520,41 +489,16 @@ class CallGraphCanvas(
                         style == EdgeStyle.INCIDENTAL -> ColorUtil.withAlpha(JBColor.GRAY, 0.5)
                         else -> JBColor.GRAY
                     }
-                // Merged relationships get up to three extra pixels, growing with the logarithm of their count.
-                val merged = min(3, log2((weights[edge] ?: 1).toDouble()).toInt())
-                val main = if (style == EdgeStyle.MAIN) 1 else 0
-                var width = JBUI.scale((if (highlighted || spotlit) 2 else 1) + merged + main).toFloat()
-                if (style == EdgeStyle.INCIDENTAL && !highlighted && !spotlit) width *= 0.7f
+                val emphasized = highlighted || spotlit
+                val units = edgeWidthUnits(weights[edge] ?: 1, style, emphasized)
+                var width = JBUI.scale(units).toFloat()
+                if (style == EdgeStyle.INCIDENTAL && !emphasized) width *= 0.7f
+                val dash = edgeDash(style, edge.kind)
                 canvas.stroke =
-                    when {
-                        style == EdgeStyle.ERROR ->
-                            BasicStroke(
-                                width,
-                                BasicStroke.CAP_BUTT,
-                                BasicStroke.JOIN_MITER,
-                                10f,
-                                floatArrayOf(6f, 4f),
-                                0f,
-                            )
-                        edge.kind == RelationKind.IMPORT ->
-                            BasicStroke(
-                                width,
-                                BasicStroke.CAP_BUTT,
-                                BasicStroke.JOIN_MITER,
-                                10f,
-                                floatArrayOf(8f, 4f),
-                                0f,
-                            )
-                        edge.kind == RelationKind.REFERENCE ->
-                            BasicStroke(
-                                width,
-                                BasicStroke.CAP_BUTT,
-                                BasicStroke.JOIN_MITER,
-                                10f,
-                                floatArrayOf(2f, 4f),
-                                0f,
-                            )
-                        else -> BasicStroke(width)
+                    if (dash == null) {
+                        BasicStroke(width)
+                    } else {
+                        BasicStroke(width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, dash, 0f)
                     }
                 drawEdge(canvas, boxes.getValue(edge.caller), boxes.getValue(edge.callee))
             }
@@ -732,7 +676,7 @@ class CallGraphCanvas(
             nameLeft += g.fontMetrics.stringWidth(marker) + JBUI.scale(4)
         }
         g.color = if (node.inProject) JBColor.foreground() else UIUtil.getContextHelpForeground()
-        g.drawString(fit(node.name, g.fontMetrics, right - nameLeft), nameLeft, line)
+        g.drawString(elide(node.name, right - nameLeft, g.fontMetrics::stringWidth), nameLeft, line)
         g.font = fonts().small
         g.color = UIUtil.getContextHelpForeground()
         val detail =
@@ -744,7 +688,11 @@ class CallGraphCanvas(
                 } else {
                     node.container.ifEmpty { node.location }
                 }
-        g.drawString(fit(detail, g.fontMetrics, box.maxX.toInt() - padding - left), left, box.y + box.height / 2 + g.fontMetrics.ascent)
+        g.drawString(
+            elide(detail, box.maxX.toInt() - padding - left, g.fontMetrics::stringWidth),
+            left,
+            box.y + box.height / 2 + g.fontMetrics.ascent,
+        )
         decoration?.step?.let { drawStep(g, box, it) }
     }
 
@@ -829,16 +777,5 @@ class CallGraphCanvas(
             g.color = JBColor.foreground()
             g.drawString(entry.label, x + padding + swatch + JBUI.scale(6), top + (row - metrics.height) / 2 + metrics.ascent)
         }
-    }
-
-    private fun fit(
-        text: String,
-        metrics: FontMetrics,
-        width: Int,
-    ): String {
-        if (metrics.stringWidth(text) <= width) return text
-        var end = text.length
-        while (end > 0 && metrics.stringWidth(text.take(end) + "…") > width) end--
-        return text.take(end) + "…"
     }
 }

@@ -419,23 +419,14 @@ internal object ReviewCodeNavigation {
 
         fun selectionLines(): IntRange? =
             editor.selectionModel.takeIf { it.hasSelection() }?.let { selected ->
-                val first = lineOf(selected.selectionStart)
-                val end = lineOf(selected.selectionEnd)
-                val last =
-                    if (selected.selectionEnd > selected.selectionStart &&
-                        editor.document.getLineStartOffset(end) == selected.selectionEnd
-                    ) {
-                        maxOf(first, end - 1)
-                    } else {
-                        end
-                    }
-                val startLocation = location(first, 0)
-                val endLocation = location(last, 0)
-                if (startLocation != null && endLocation != null && startLocation.path == endLocation.path) {
-                    startLocation.line..endLocation.line
-                } else {
-                    null
-                }
+                val lines =
+                    selectedDocumentLines(
+                        selected.selectionStart,
+                        selected.selectionEnd,
+                        ::lineOf,
+                        editor.document::getLineStartOffset,
+                    )
+                sourceLines(lines, location)
             }
 
         fun locationAtOffset(offset: Int): ReviewCodeLocation? {
@@ -494,6 +485,32 @@ internal object ReviewCodeNavigation {
                 )
             },
         )
+    }
+
+    /**
+     * The first and last document line a selection from offset [start] to [end] covers; one ending at a line's start leaves
+     * that line out.
+     */
+    internal fun selectedDocumentLines(
+        start: Int,
+        end: Int,
+        lineOf: (Int) -> Int,
+        lineStart: (Int) -> Int,
+    ): IntRange {
+        val first = lineOf(start)
+        val endLine = lineOf(end)
+        val last = if (end > start && lineStart(endLine) == end) maxOf(first, endLine - 1) else endLine
+        return first..last
+    }
+
+    /** The source lines shown on document lines [lines]; null unless both its ends show source of one file. */
+    internal fun sourceLines(
+        lines: IntRange,
+        location: (Int, Int) -> ReviewCodeLocation?,
+    ): IntRange? {
+        val start = location(lines.first, 0)
+        val end = location(lines.last, 0)
+        return if (start != null && end != null && start.path == end.path) start.line..end.line else null
     }
 
     /** Character under a painted glyph, accounting for the four spaces used to display each tab. */

@@ -1,16 +1,22 @@
 package dev.insight.callgraph
 
 import com.intellij.openapi.util.text.StringUtil
+import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
+import dev.insight.graph.EdgeStyle
 import dev.insight.graph.Emphasis
 import dev.insight.graph.FileGraphHighlight
 import dev.insight.graph.GraphDecorations
+import dev.insight.graph.RelationKind
+import dev.insight.graph.SymbolKind
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.geom.CubicCurve2D
+import kotlin.math.log2
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -205,4 +211,81 @@ internal fun nodeTooltipHtml(
                 .filter { it.isNotBlank() }
                 .map { StringUtil.escapeXmlEntities(it) }
     return lines.filter { it.isNotEmpty() }.joinToString("<br>", "<html>", "</html>") { it }
+}
+
+/** The accessible description of the canvas: the graph's size, its first node and the [selected] one. */
+internal fun canvasDescription(
+    graph: CallGraph?,
+    selected: Int?,
+): String {
+    if (graph == null) return "No call graph shown"
+    val around = graph.nodes.firstOrNull()?.let { " around ${it.name}" } ?: ""
+    val picked = graph.nodes.firstOrNull { it.id == selected }?.let { "; selected ${it.name}" } ?: ""
+    return "${graph.nodes.size} nodes and ${graph.edges.size} calls$around$picked"
+}
+
+/** The node Tab moves to from [selected], column by column and top to bottom, wrapping around; null without nodes. */
+internal fun steppedNode(
+    boxes: Map<Int, Rectangle>,
+    selected: Int?,
+    forward: Boolean,
+): Int? {
+    val ordered =
+        boxes.entries
+            .sortedWith(compareBy<Map.Entry<Int, Rectangle>> { it.value.x }.thenBy { it.value.y })
+            .map { it.key }
+    if (ordered.isEmpty()) return null
+    val index = ordered.indexOf(selected)
+    return when {
+        index < 0 -> if (forward) ordered.first() else ordered.last()
+        forward -> ordered[(index + 1).mod(ordered.size)]
+        else -> ordered[(index - 1).mod(ordered.size)]
+    }
+}
+
+/** The node to scroll to for a highlighted file: its laid out file node, else any laid out node it [owned]. */
+internal fun fileRevealTarget(
+    graph: CallGraph?,
+    owned: Set<Int>,
+    laidOut: Set<Int>,
+): Int? =
+    graph?.nodes?.firstOrNull { it.id in owned && it.kind == SymbolKind.FILE && it.id in laidOut }?.id
+        ?: owned.firstOrNull { it in laidOut }
+
+/**
+ * The unscaled stroke width of an edge standing for [weight] relationships. Merged relationships get up to three extra
+ * pixels, growing with the logarithm of their count.
+ */
+internal fun edgeWidthUnits(
+    weight: Int,
+    style: EdgeStyle?,
+    emphasized: Boolean,
+): Int {
+    val merged = min(3, log2(weight.toDouble()).toInt())
+    val main = if (style == EdgeStyle.MAIN) 1 else 0
+    return (if (emphasized) 2 else 1) + merged + main
+}
+
+/** The dash pattern of an edge: failure paths, imports and references are broken lines; null is solid. */
+internal fun edgeDash(
+    style: EdgeStyle?,
+    kind: RelationKind,
+): FloatArray? =
+    when {
+        style == EdgeStyle.ERROR -> floatArrayOf(6f, 4f)
+        kind == RelationKind.IMPORT -> floatArrayOf(8f, 4f)
+        kind == RelationKind.REFERENCE -> floatArrayOf(2f, 4f)
+        else -> null
+    }
+
+/** [text], or its longest prefix with an ellipsis that [measure]s at most [width]. */
+internal fun elide(
+    text: String,
+    width: Int,
+    measure: (String) -> Int,
+): String {
+    if (measure(text) <= width) return text
+    var end = text.length
+    while (end > 0 && measure(text.take(end) + "…") > width) end--
+    return text.take(end) + "…"
 }

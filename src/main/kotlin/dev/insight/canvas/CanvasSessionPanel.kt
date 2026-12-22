@@ -2199,20 +2199,7 @@ internal class CanvasSessionPanel(
             val at = scroll.viewport.viewPosition
             val maxX = maxOf(0, content.preferredSize.width - scroll.viewport.width)
             val maxY = maxOf(0, content.preferredSize.height - scroll.viewport.height)
-            // Home and End go to the canvas's current edges; steps go on past them, growing the canvas.
-            val x =
-                when {
-                    rest.x == 0 -> at.x.toLong()
-                    edge -> if (rest.x > 0) maxX.toLong() else 0L
-                    else -> at.x.toLong() + rest.x
-                }
-            val y =
-                when {
-                    rest.y == 0 -> at.y.toLong()
-                    edge -> if (rest.y > 0) maxY.toLong() else 0L
-                    else -> at.y.toLong() + rest.y
-                }
-            scrollTo(x, y)
+            scrollTo(canvasScrollTarget(at.x, rest.x, maxX, edge), canvasScrollTarget(at.y, rest.y, maxY, edge))
         }
         bind("up", listOf("UP", "KP_UP")) { scrollBy(0, -step()) }
         bind("down", listOf("DOWN", "KP_DOWN")) { scrollBy(0, step()) }

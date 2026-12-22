@@ -5,6 +5,7 @@ import dev.insight.InsightBundle
 import dev.insight.codereview.CODE_REVIEW_TOOL_WINDOW
 import dev.insight.codereview.CodeReviewPanel
 import dev.insight.context.ContextAction
+import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextRequest
@@ -24,13 +25,7 @@ internal class AskInChatAction : ContextAction {
     override fun isAvailable(request: ContextRequest) = !request.isReportSelectionText()
 
     override fun perform(request: ContextRequest) {
-        val useDiffReview =
-            request.origin == ContextOrigin.DIFFS_WALL ||
-                request.origin == ContextOrigin.IDE_DIFF ||
-                ContextKeys.REVIEW_FILE in request.data ||
-                // A directory or several files of a diff list their review files without a single REVIEW_FILE.
-                REVIEW_CONTEXT_FILES in request.data ||
-                ContextKeys.REVIEW_SNAPSHOT in request.data
+        val useDiffReview = usesDiffReview(request.origin, request.data)
         val toolWindowId = if (useDiffReview) DIFF_REVIEW_TOOL_WINDOW else CODE_REVIEW_TOOL_WINDOW
         val window =
             ToolWindowManager.getInstance(request.project).getToolWindow(toolWindowId)
@@ -54,6 +49,18 @@ internal class AskInChatAction : ContextAction {
         }
     }
 }
+
+/** Whether a question about a pick goes to the Diff Review chat rather than the Code Review one. */
+internal fun usesDiffReview(
+    origin: ContextOrigin,
+    data: ContextData,
+): Boolean =
+    origin == ContextOrigin.DIFFS_WALL ||
+        origin == ContextOrigin.IDE_DIFF ||
+        ContextKeys.REVIEW_FILE in data ||
+        // A directory or several files of a diff list their review files without a single REVIEW_FILE.
+        REVIEW_CONTEXT_FILES in data ||
+        ContextKeys.REVIEW_SNAPSHOT in data
 
 internal class AskAboutReportSelectionAction : ContextAction {
     override val id = "ask.reportSelection"

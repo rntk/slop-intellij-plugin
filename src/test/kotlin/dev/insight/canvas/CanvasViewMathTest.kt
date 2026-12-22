@@ -86,4 +86,13 @@ class CanvasViewMathTest {
         assertEquals(1, canvasWheelDelta(0.005, 20))
         assertEquals(-1, canvasWheelDelta(-0.005, 20))
     }
+
+    @Test
+    fun `scrolling keys step past the canvas edges while Home and End stop at them`() {
+        assertEquals(40L, canvasScrollTarget(at = 40, delta = 0, max = 100, edge = true))
+        assertEquals(100L, canvasScrollTarget(at = 40, delta = 7, max = 100, edge = true))
+        assertEquals(0L, canvasScrollTarget(at = 40, delta = -7, max = 100, edge = true))
+        assertEquals(-32L, canvasScrollTarget(at = 40, delta = -72, max = 100, edge = false))
+        assertEquals(Int.MAX_VALUE + 40L, canvasScrollTarget(at = 40, delta = Int.MAX_VALUE, max = 100, edge = false))
+    }
 }

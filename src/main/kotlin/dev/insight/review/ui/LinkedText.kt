@@ -1073,8 +1073,7 @@ internal class LinkedTextFollower(
                     JMenuItem("Copy name").apply {
                         name = "text-link-action:CopyName"
                         addActionListener {
-                            val text = link.symbol?.let { (it.qualifier + it.name).joinToString(".") } ?: link.displayText
-                            CopyPasteManager.getInstance().setContents(StringSelection(text))
+                            CopyPasteManager.getInstance().setContents(StringSelection(copiedSymbolName(link)))
                         }
                     },
                 )
@@ -1093,8 +1092,7 @@ internal class LinkedTextFollower(
             JMenuItem("Copy path").apply {
                 name = "text-link-action:CopyPath"
                 addActionListener {
-                    val path = link.primaryPath ?: return@addActionListener
-                    val text = if (link.kind == ReportTargetKind.FILE) formatLinkLocation(path, link.lines, link.column) else "$path/"
+                    val text = copiedLinkPath(link) ?: return@addActionListener
                     CopyPasteManager.getInstance().setContents(StringSelection(text))
                 }
             },
@@ -1149,4 +1147,14 @@ internal class LinkedTextFollower(
             .createPopup()
             .show(RelativePoint(component, point))
     }
+}
+
+/** What "Copy name" puts on the clipboard for a symbol [link]: the qualified name it mentions, else its text. */
+internal fun copiedSymbolName(link: ReportLink): String =
+    link.symbol?.let { (it.qualifier + it.name).joinToString(".") } ?: link.displayText
+
+/** What "Copy path" puts on the clipboard: a file [link] with its lines, or a directory with a trailing slash. */
+internal fun copiedLinkPath(link: ReportLink): String? {
+    val path = link.primaryPath ?: return null
+    return if (link.kind == ReportTargetKind.FILE) formatLinkLocation(path, link.lines, link.column) else "$path/"
 }

@@ -40,3 +40,24 @@ internal fun coversChange(
     files: List<ReviewFile>,
     target: Set<Pair<String, String>>,
 ): Boolean = files.isNotEmpty() && changeIdentity(files) == target
+
+/** The status after opening changes on a canvas: [shown] files have cards, [pending] wait to be loaded, [unavailable] were left out. */
+internal fun diffCanvasOpenedText(
+    shown: Int,
+    pending: Int,
+    unavailable: Int,
+): String {
+    val opened =
+        if (pending > 0) {
+            "Opened $shown of ${shown + pending} related changed files on canvas (load more on the canvas)"
+        } else {
+            "Opened $shown related changed files on canvas"
+        }
+    val skipped =
+        if (unavailable == 0) {
+            ""
+        } else {
+            " · $unavailable files could not be analyzed (missing, unsupported, or different from the reviewed source)"
+        }
+    return opened + skipped
+}

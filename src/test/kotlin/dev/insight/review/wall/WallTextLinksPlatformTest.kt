@@ -844,6 +844,11 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             scrollPane.validate()
             layoutTree(scrollPane)
+            // Links to symbols may have arrived in the events above. Their text is laid out by the first paint, which invalidates
+            // the pane once; without further events, later paints must not.
+            paintBlock(blockA)
+            scrollPane.validate()
+            layoutTree(scrollPane)
 
             assertTrue("summaryPane should be valid after initial layout", summaryPane.isValid)
             assertTrue("blockA should be valid after initial layout", blockA.isValid)

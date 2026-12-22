@@ -1,5 +1,12 @@
 package dev.insight.diff
 
+import dev.insight.agent.SourceSide
+import dev.insight.context.CodeContext
+import dev.insight.context.ContextScopeKind
+import dev.insight.diff.walk.WalkScope
+import dev.insight.diff.walk.WalkStepKind
+import dev.insight.diff.walk.Walkthrough
+import dev.insight.diff.walk.scopedTo
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.countStat
 import dev.insight.review.ui.pluralCount
@@ -33,3 +40,38 @@ internal fun diffScopeTooltip(
     comparisonSummary: String,
     repository: String?,
 ): String = comparisonSummary + "\n" + repository.orEmpty()
+
+/**
+ * The scope of a walkthrough of the [hunks] of [path] picked as [context]. Only a pick of lines keeps them as a hint, so a
+ * whole hunk or file walks the same however it was picked.
+ */
+internal fun pickedWalkScope(
+    context: CodeContext,
+    path: String,
+    hunks: List<String>,
+): WalkScope {
+    val name = path.substringAfterLast('/')
+    val label = if (context.kind == ContextScopeKind.FILE_DIFF) context.label else "${context.label} · $name"
+    val hint =
+        context.lines.takeIf {
+            context.kind in setOf(ContextScopeKind.SELECTION, ContextScopeKind.LINE, ContextScopeKind.SYMBOL)
+        }
+    return WalkScope(label, hunks, path = path, lines = hint, before = context.side == SourceSide.BEFORE && hint != null)
+}
+
+/** A first answer for [scope] cut from [whole], the walkthrough of the whole change; null when it is unfinished or links nothing. */
+internal fun walkthroughFromWhole(
+    whole: Walkthrough?,
+    scope: WalkScope,
+): Walkthrough? =
+    whole
+        ?.takeIf { it.complete }
+        ?.scopedTo(scope)
+        ?.takeIf { walk -> walk.steps.any { it.kind != WalkStepKind.UNLINKED } }
+        ?.copy(
+            warnings =
+                listOf(
+                    "Taken from the walkthrough of the whole change, up to ${scope.hops} links from the pick. " +
+                        "Rebuild for this part to trace it on its own.",
+                ),
+        )

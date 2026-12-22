@@ -33,6 +33,7 @@ import java.awt.Shape
 import java.awt.event.HierarchyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.geom.Rectangle2D
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
@@ -156,16 +157,7 @@ internal fun installSummaryTextLinks(
         // The nearest offset is not enough; the pointer must be on the link's characters.
         val start = area.modelToView2D(match.start) ?: return null
         val end = area.modelToView2D(match.end) ?: return null
-        val inside =
-            if (start.y == end.y) {
-                point.x >= start.x && point.x <= end.x && point.y >= start.y && point.y <= start.maxY
-            } else {
-                point.y >= start.y &&
-                    point.y <= end.maxY &&
-                    (point.y > start.maxY || point.x >= start.x) &&
-                    (point.y < end.y || point.x <= end.x)
-            }
-        return match.takeIf { inside }
+        return match.takeIf { textSpanContains(start, end, point) }
     }
 
     fun showSelectionContext(point: Point) {
@@ -324,6 +316,24 @@ private object LinkUnderline : LayeredHighlighter.LayerPainter() {
         return r
     }
 }
+
+/**
+ * Whether [point] is on wrapped text running from the glyph bounds [start] to [end]: between them on one line; else from
+ * [start] rightwards on its line, anywhere on the lines between, and up to [end] on the last.
+ */
+internal fun textSpanContains(
+    start: Rectangle2D,
+    end: Rectangle2D,
+    point: Point,
+): Boolean =
+    if (start.y == end.y) {
+        point.x >= start.x && point.x <= end.x && point.y >= start.y && point.y <= start.maxY
+    } else {
+        point.y >= start.y &&
+            point.y <= end.maxY &&
+            (point.y > start.maxY || point.x >= start.x) &&
+            (point.y < end.y || point.x <= end.x)
+    }
 
 /**
  * Where the links of a summary lead in the Hierarchy and Document views: to the editor, as in the report viewer, preferring

@@ -53,4 +53,18 @@ class UntrackedFilesTreeTest : BasePlatformTestCase() {
         tree.showFiles(emptyList(), emptySet())
         assertEquals(0, (tree.model.root as com.intellij.ui.CheckedTreeNode).childCount)
     }
+
+    fun `test selecting folders and their files covers each file once`() {
+        val tree = UntrackedFilesTree { _, _ -> }
+        tree.showFiles(listOf("b.kt", "src/z.kt", "src/deep/a.kt").map { UntrackedFile(it, "/p/$it") }, emptySet())
+        assertEmpty(tree.selectedFiles())
+        val src =
+            (tree.model.root as com.intellij.ui.CheckedTreeNode)
+                .depthFirstEnumeration()
+                .toList()
+                .filterIsInstance<com.intellij.ui.CheckedTreeNode>()
+                .single { it.userObject == "src" }
+        tree.selectionPaths = arrayOf(TreePath(src.path), TreePath((src.lastLeaf as com.intellij.ui.CheckedTreeNode).path))
+        assertSameElements(tree.selectedFiles().map { it.path }, "src/deep/a.kt", "src/z.kt")
+    }
 }

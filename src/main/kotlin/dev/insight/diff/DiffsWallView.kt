@@ -363,19 +363,29 @@ internal fun openWallDiff(
     line: WallLine?,
     session: (() -> ReviewDiffSession?)? = null,
 ) {
-    val (side, number) =
-        when {
-            line?.new != null -> LineSide.AFTER to line.new
-            line?.old != null -> LineSide.BEFORE to line.old
-            else -> null to 0
-        }
-    // Without both sides the native diff shows the patch itself, whose lines are not the file's.
-    if (side == null || file.before == null || file.after == null) {
+    val evidence = wallDiffEvidence(file, line)
+    if (evidence == null) {
         DiffManager.getInstance().showDiff(project, createDiffRequest(project, file, session))
         return
     }
-    val evidence = EvidenceLine(side, number, line!!.text.drop(1), line.text.firstOrNull() ?: ' ', diff = true)
     showDiffLines(project, file, LineTrace(file.path, file.path, "", emptyList(), listOf(evidence)), session)
+}
+
+/** The line of [file]'s native diff that wall row [line] stands for, or null to show the diff without highlighting one. */
+internal fun wallDiffEvidence(
+    file: ReviewFile,
+    line: WallLine?,
+): EvidenceLine? {
+    if (line == null) return null
+    // Without both sides the native diff shows the patch itself, whose lines are not the file's.
+    if (file.before == null || file.after == null) return null
+    val (side, number) =
+        when {
+            line.new != null -> LineSide.AFTER to line.new
+            line.old != null -> LineSide.BEFORE to line.old
+            else -> return null
+        }
+    return EvidenceLine(side, number, line.text.drop(1), line.text.firstOrNull() ?: ' ', diff = true)
 }
 
 /** The side and 1-based line of a wall row for the context picker: its new line, else its old line, else none (hunk headers, notes, padding). */

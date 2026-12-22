@@ -25,6 +25,13 @@ private val EXPORT_LOG = logger<CodeHeatmapView>()
 
 private const val EXPORT_TITLE = "Code heatmap export"
 
+/** The number of exported blocks and of the files they are in, for notifications. */
+internal fun heatmapExportSummary(entries: List<HeatExportEntry>): String {
+    val count = entries.size
+    val files = entries.map { it.block.filePath }.distinct().size
+    return "$count ${if (count == 1) "block" else "blocks"} in $files ${if (files == 1) "file" else "files"}"
+}
+
 /** Fills [menu] with copy and save actions for the matched blocks [exportProvider] returns at the time of the click. */
 internal fun populateHeatmapExportMenu(
     menu: JPopupMenu,
@@ -33,12 +40,6 @@ internal fun populateHeatmapExportMenu(
     isDisposed: () -> Boolean,
     exportProvider: () -> Pair<List<HeatExportEntry>, HeatExportContext>,
 ) {
-    fun summary(entries: List<HeatExportEntry>): String {
-        val count = entries.size
-        val files = entries.map { it.block.filePath }.distinct().size
-        return "$count ${if (count == 1) "block" else "blocks"} in $files ${if (files == 1) "file" else "files"}"
-    }
-
     fun export(
         format: HeatmapExportFormat,
         deliver: suspend (text: String, summary: String) -> String?,
@@ -47,7 +48,7 @@ internal fun populateHeatmapExportMenu(
         scope().launch(Dispatchers.EDT) {
             runCatchingReported(EXPORT_LOG, "Could not export the code heatmap") {
                 val text = withContext(Dispatchers.IO) { formatHeatmapExport(entries, format, context) }
-                if (isDisposed()) null else deliver(text, summary(entries))
+                if (isDisposed()) null else deliver(text, heatmapExportSummary(entries))
             }.onSuccess { message ->
                 if (!isDisposed() && message != null) notifyWorkbench(project, EXPORT_TITLE, message)
             }.onFailure {

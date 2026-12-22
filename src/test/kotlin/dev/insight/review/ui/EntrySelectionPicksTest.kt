@@ -1,6 +1,7 @@
 package dev.insight.review.ui
 
 import dev.insight.codereview.CodeFile
+import dev.insight.context.ContextScopeKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -28,5 +29,15 @@ class EntrySelectionPicksTest {
     @Test
     fun `an empty or unknown entry covers nothing`() {
         assertEquals(emptyList<String>(), paths("", "zzz"))
+    }
+
+    @Test
+    fun `the selected files form one change scope counting the selected tree items`() {
+        val scope = selectedSourcesScope(files.take(2), entryCount = 3)
+
+        assertEquals(ContextScopeKind.CHANGE, scope.kind)
+        assertEquals("Selection (3 items)", scope.label)
+        assertEquals(listOf("a/One.kt", "a/b/Two.kt"), scope.files)
+        assertEquals(false, scope.isPatch)
     }
 }

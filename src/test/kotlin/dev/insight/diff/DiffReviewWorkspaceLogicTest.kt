@@ -1,7 +1,13 @@
 package dev.insight.diff
 
+import dev.insight.agent.SourceSide
+import dev.insight.context.CodeContext
+import dev.insight.context.ContextScopeKind
+import dev.insight.diff.walk.WalkScope
+import dev.insight.diff.walk.WalkedFixture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,5 +39,35 @@ class DiffReviewWorkspaceLogicTest {
         assertFalse("Focus" in diffScopeLabel(4, "HEAD", null))
         assertTrue("· 1 file ·" in diffScopeLabel(1, "HEAD", null))
         assertTrue("· 3 files ·" in diffScopeLabel(3, "HEAD", null))
+    }
+
+    @Test
+    fun `only a pick of lines keeps them as the scope's hint`() {
+        fun picked(
+            kind: ContextScopeKind,
+            label: String,
+            side: SourceSide = SourceSide.BEFORE,
+        ) = pickedWalkScope(CodeContext(kind, label, "src/a.kt", null, 3..5, side, ""), "src/a.kt", listOf("src/a.kt#1"))
+
+        assertEquals(
+            WalkScope("Line 3 · a.kt", listOf("src/a.kt#1"), path = "src/a.kt", lines = 3..5, before = true),
+            picked(ContextScopeKind.LINE, "Line 3"),
+        )
+        assertEquals(
+            WalkScope("Hunk · a.kt", listOf("src/a.kt#1"), path = "src/a.kt"),
+            picked(ContextScopeKind.HUNK, "Hunk"),
+        )
+        assertEquals("Diff of a.kt", picked(ContextScopeKind.FILE_DIFF, "Diff of a.kt", SourceSide.AFTER).label)
+    }
+
+    @Test
+    fun `an unfinished walkthrough gives no first answer for a part`() {
+        val scope = WalkScope("part", listOf(WalkedFixture.DECL))
+        assertNull(walkthroughFromWhole(null, scope))
+        assertNull(walkthroughFromWhole(WalkedFixture.running, scope))
+        val part = walkthroughFromWhole(WalkedFixture.finished, scope)!!
+        assertEquals(scope, part.scope)
+        assertEquals(1, part.warnings.size)
+        assertTrue(part.warnings.single().startsWith("Taken from the walkthrough of the whole change, up to ${scope.hops} links"))
     }
 }

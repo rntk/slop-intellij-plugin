@@ -4,6 +4,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ui.JBUI
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ToolCallEvent
@@ -33,10 +34,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.awt.AWTKeyStroke
 import java.awt.Container
+import java.awt.Cursor
 import java.awt.KeyboardFocusManager
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import java.awt.image.BufferedImage
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -311,6 +314,80 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             val noteId = walkNoteId(step.id)
             canvas.reveal(noteId, glide = false)
             awaitLinkTooltip(canvas, noteId, "The painted note exposes the file and line target")
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testEmptySpaceAndAltDraggingPanWhileTheWheelScrollsAndZooms() {
+        val canvas = WalkCanvas(null)
+        try {
+            canvas.setSize(800, 600)
+
+            fun mouse(
+                id: Int,
+                x: Int,
+                y: Int,
+                modifiers: Int = 0,
+            ) = canvas.dispatchEvent(MouseEvent(canvas, id, 0, modifiers, x, y, 1, false, MouseEvent.BUTTON1))
+
+            fun wheel(modifiers: Int) =
+                canvas.dispatchEvent(
+                    MouseWheelEvent(
+                        canvas,
+                        MouseEvent.MOUSE_WHEEL,
+                        0,
+                        modifiers,
+                        10,
+                        10,
+                        0,
+                        false,
+                        MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                        3,
+                        1,
+                    ),
+                )
+            val held = InputEvent.BUTTON1_DOWN_MASK
+            mouse(MouseEvent.MOUSE_PRESSED, 400, 300, held)
+            assertEquals(Cursor.MOVE_CURSOR, canvas.cursor.type)
+            mouse(MouseEvent.MOUSE_DRAGGED, 350, 280, held)
+            assertEquals(50.0, canvas.cameraX, 1e-9)
+            assertEquals(20.0, canvas.cameraY, 1e-9)
+            mouse(MouseEvent.MOUSE_RELEASED, 350, 280)
+
+            wheel(0)
+            assertEquals(20.0 + JBUI.scale(48), canvas.cameraY, 1e-9)
+            wheel(InputEvent.SHIFT_DOWN_MASK)
+            assertEquals(50.0 + JBUI.scale(48), canvas.cameraX, 1e-9)
+            wheel(InputEvent.CTRL_DOWN_MASK)
+            assertTrue("Wheeling down with Ctrl zooms out", canvas.zoom < 1.0)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testEachPartOfAPaintedCanvasSaysWhatClickingItDoes() {
+        val canvas = WalkCanvas(null)
+        try {
+            canvas.setSize(1600, 1200)
+            canvas.show(WalkedFixture.finished, files)
+            canvas.openStep("S1")
+            canvas.openAllLinked(WalkedFixture.DECL)
+            canvas.zoomTo(0.6)
+            canvas.fit()
+            paint(canvas)
+
+            val tooltips = HashSet<String>()
+            for (x in 0 until canvas.width step 4) {
+                for (y in 0 until canvas.height step 4) {
+                    canvas.getToolTipText(MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false))?.let(tooltips::add)
+                }
+            }
+            assertTrue(tooltips.toString(), "Double-click to open the diff at this line" in tooltips)
+            assertTrue(tooltips.toString(), tooltips.any { "src/User.kt · lines 1–3 · class Users · double-click to open the diff" in it })
+            assertTrue(tooltips.toString(), "Analyzed and linked in a step" in tooltips)
+            assertTrue(tooltips.toString(), tooltips.any { "Open this step's root and note beside this card" in it })
+            assertTrue(tooltips.toString(), tooltips.any { "calls the renamed function" in it })
         } finally {
             Disposer.dispose(canvas)
         }

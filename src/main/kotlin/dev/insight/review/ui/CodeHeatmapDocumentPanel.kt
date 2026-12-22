@@ -780,10 +780,8 @@ internal class CodeHeatmapDocumentPanel
 
         private fun dragThumb(screen: Point) {
             val bar = grabbed ?: return
-            val room = bar.track.width - bar.thumb.width
-            if (room <= 0) return
-            val fraction = ((screen.x - grabOffset - bar.track.x) / room).coerceIn(0.0, 1.0)
-            scrollTo(bar.item, (fraction * bar.item.overflow).roundToInt())
+            val scroll = thumbScroll(screen.x - grabOffset, bar.track, bar.thumb.width, bar.item.overflow) ?: return
+            scrollTo(bar.item, scroll)
         }
 
         override fun press(screen: Point): Boolean {
@@ -1066,4 +1064,19 @@ internal fun scrollThumb(
     val length = (track * viewport / content).coerceIn(minOf(minThumb, track), track)
     val travel = (content - viewport).toDouble()
     return (track - length) * (scroll / travel).coerceIn(0.0, 1.0) to length
+}
+
+/**
+ * The scroll, from 0 to [overflow], of a scrollbar whose thumb of [thumbWidth] starts at [thumbX] on [track]; null when the
+ * thumb fills the track and cannot move.
+ */
+internal fun thumbScroll(
+    thumbX: Double,
+    track: Rectangle2D,
+    thumbWidth: Double,
+    overflow: Int,
+): Int? {
+    val room = track.width - thumbWidth
+    if (room <= 0) return null
+    return (((thumbX - track.x) / room).coerceIn(0.0, 1.0) * overflow).roundToInt()
 }

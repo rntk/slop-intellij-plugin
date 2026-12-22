@@ -1,5 +1,6 @@
 package dev.insight.diff.walk.ui
 
+import com.intellij.openapi.util.text.StringUtil
 import dev.insight.core.WHITESPACE_RUN
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.walk.HunkStatus
@@ -477,3 +478,44 @@ internal fun walkWrap(
     if (kept.isNotEmpty()) kept[kept.lastIndex] = kept.last().trimEnd().let { if (it.endsWith("…")) it else "$it…" }
     return kept
 }
+
+private const val MAX_TOOLTIP_REASONS = 12
+
+/** Why cards are linked, one reason per line and the rest counted, under a bold [title] when clicking does something. */
+internal fun walkReasonsTooltip(
+    reasons: List<String>,
+    title: String? = null,
+): String {
+    val heading = title?.let { "<b>$it</b><br>" }.orEmpty()
+    val shown = reasons.take(MAX_TOOLTIP_REASONS).joinToString("<br>") { StringUtil.escapeXmlEntities(it) }
+    val more = (reasons.size - MAX_TOOLTIP_REASONS).takeIf { it > 0 }?.let { "<br><i>and $it more</i>" }.orEmpty()
+    return "<html><body style='width: 420px'>$heading$shown$more</body></html>"
+}
+
+/** The tooltip of a card's link back to the step titled [title]; [atRoot] on the step's own root card. */
+internal fun walkStepTooltip(
+    title: String,
+    atRoot: Boolean,
+): String {
+    val what = if (atRoot) "Show this step's note" else "Open this step's root and note beside this card"
+    return "<html><b>$what</b><br>${StringUtil.escapeXmlEntities(title)}</html>"
+}
+
+internal fun walkChatTooltip(mark: WalkChatMark): String =
+    when {
+        mark.open -> "Fold this change's chat"
+        mark.busy -> "Answering · open the chat about this change and what it is linked to"
+        mark.started -> "Open the chat about this change and what it is linked to"
+        else -> "Chat about this change and what it is linked to"
+    }
+
+/** The tooltip of a card's summary link; [unwritten] when the file has no summary and none is on the way. */
+internal fun walkSummaryTooltip(
+    shown: Boolean,
+    unwritten: Boolean,
+): String =
+    when {
+        shown -> "Hide this file's summary (S)"
+        unwritten -> "Write this file's summary and show it; it is saved with the review's summaries (S)"
+        else -> "Show this file's summary above its diff (S)"
+    }

@@ -23,6 +23,25 @@ import org.junit.Test
 class WalkPresentationTest {
     private val w = WalkedFixture.running
 
+    @Test fun `link reason tooltips escape markup, count the rest and keep their title`() {
+        assertEquals("<html><body style='width: 420px'>a &lt; b</body></html>", walkReasonsTooltip(listOf("a < b")))
+        val many = walkReasonsTooltip((1..14).map { "r$it" }, "Click to open them beside this card")
+        assertTrue(many.startsWith("<html><body style='width: 420px'><b>Click to open them beside this card</b><br>r1<br>r2<br>"))
+        assertTrue(many.endsWith("<br>r12<br><i>and 2 more</i></body></html>"))
+    }
+
+    @Test fun `card link tooltips follow the card's state`() {
+        assertEquals("<html><b>Show this step's note</b><br>A &amp; B</html>", walkStepTooltip("A & B", atRoot = true))
+        assertTrue("Open this step's root" in walkStepTooltip("A", atRoot = false))
+        assertEquals("Fold this change's chat", walkChatTooltip(WalkChatMark(open = true, busy = true)))
+        assertTrue(walkChatTooltip(WalkChatMark(busy = true, started = true)).startsWith("Answering"))
+        assertEquals("Open the chat about this change and what it is linked to", walkChatTooltip(WalkChatMark(started = true)))
+        assertEquals("Chat about this change and what it is linked to", walkChatTooltip(WalkChatMark()))
+        assertEquals("Hide this file's summary (S)", walkSummaryTooltip(shown = true, unwritten = true))
+        assertTrue(walkSummaryTooltip(shown = false, unwritten = true).startsWith("Write this file's summary"))
+        assertEquals("Show this file's summary above its diff (S)", walkSummaryTooltip(shown = false, unwritten = false))
+    }
+
     @Test fun `canvas notes keep markdown link labels and report targets`() {
         val report =
             renderMarkdownReport(

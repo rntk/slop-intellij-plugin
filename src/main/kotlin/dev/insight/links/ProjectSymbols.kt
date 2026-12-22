@@ -30,8 +30,12 @@ import dev.insight.core.ProjectPaths
  * indexes. [names] is the cheap set that decides what links; [find] looks up the declarations of one name when a link is followed.
  */
 object ProjectSymbols {
-    /** Names declared in project sources, cached until declarations or project roots change. Empty while the project is indexing. */
-    suspend fun names(project: Project): SymbolNames = smartReadAction(project) { namesNow(project) }
+    /**
+     * Names declared in project sources, cached until declarations or project roots change. Empty while the project is indexing,
+     * or once it is closed: a project service first requested then fails, and the platform fails every later request for it.
+     */
+    suspend fun names(project: Project): SymbolNames =
+        smartReadAction(project) { if (project.isDisposed) SymbolNames.NONE else namesNow(project) }
 
     /**
      * [names] inside a read action in smart mode. Without [filter], indexes offer every name they hold, libraries and the JDK
@@ -63,7 +67,7 @@ object ProjectSymbols {
         project: Project,
         name: String,
         limit: Int = MAX_CANDIDATES,
-    ): List<SymbolCandidate> = smartReadAction(project) { findNow(project, name, limit) }
+    ): List<SymbolCandidate> = smartReadAction(project) { if (project.isDisposed) emptyList() else findNow(project, name, limit) }
 
     /** [find] inside a read action in smart mode. */
     internal fun findNow(

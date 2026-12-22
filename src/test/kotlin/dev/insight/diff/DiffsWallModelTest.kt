@@ -1,6 +1,8 @@
 package dev.insight.diff
 
 import dev.insight.agent.SourceSide
+import dev.insight.review.ui.EvidenceLine
+import dev.insight.review.ui.LineSide
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallLine
@@ -145,5 +147,20 @@ class DiffsWallModelTest {
         // Already shown line or missing line requires no expansion.
         assertNull(wallExpandDiffBlock(rf, expanded, targetLine = 12))
         assertNull(wallExpandDiffBlock(rf, block, targetLine = 9_999))
+    }
+
+    @Test
+    fun `a wall row highlights its own line in the native diff only when both sides have text`() {
+        val file = ReviewFile("a.kt", "/a.kt", null, "modified", "", "1", "before", "after")
+        val added = WallLine(WallLine.Kind.ADDED, "+val x", null, 7)
+        assertEquals(EvidenceLine(LineSide.AFTER, 7, "val x", '+', diff = true), wallDiffEvidence(file, added))
+        assertEquals(
+            EvidenceLine(LineSide.BEFORE, 3, "old", '-', diff = true),
+            wallDiffEvidence(file, WallLine(WallLine.Kind.REMOVED, "-old", 3, null)),
+        )
+        assertNull(wallDiffEvidence(file, null))
+        assertNull(wallDiffEvidence(file, WallLine(WallLine.Kind.HUNK, "@@ -1 +1 @@")))
+        assertNull(wallDiffEvidence(file.copy(before = null), added))
+        assertNull(wallDiffEvidence(file.copy(after = null), added))
     }
 }

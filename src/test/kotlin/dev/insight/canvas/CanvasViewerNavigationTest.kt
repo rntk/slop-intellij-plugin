@@ -1,10 +1,14 @@
 package dev.insight.canvas
 
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
+import com.intellij.ui.awt.RelativePoint
 import java.awt.Point
+import java.awt.datatransfer.DataFlavor
 import java.awt.event.InputEvent
 import java.awt.event.MouseWheelEvent
+import javax.swing.JMenuItem
 
 class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
     private fun viewer(test: (CanvasDiffPane) -> Unit) {
@@ -112,4 +116,33 @@ class CanvasViewerNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals(Point(0, 50), scrollCanvasViewer(pane.editor, 0, 50))
             assertEquals(0, pane.editor.scrollingModel.visibleArea.y)
         }
+
+    fun testContextMenuOffersTheNewSideLineAndCopiesTheSelection() {
+        val rows =
+            listOf(
+                CanvasDiffRow(CanvasDiffRow.Kind.GAP, "@@ -1 +1 @@", null, null),
+                CanvasDiffRow(CanvasDiffRow.Kind.ADDED, "added line", null, 1),
+            )
+        val asked = mutableListOf<Int?>()
+        val pane = CanvasDiffPane(project, "Short.java", rows, openContext = { line, _ -> asked += line }) {}
+        try {
+            fun items(row: Int) =
+                pane
+                    .contextMenu(row, RelativePoint(pane, Point(0, 0)))
+                    .components
+                    .filterIsInstance<JMenuItem>()
+                    .associateBy { it.name }
+
+            val onAdded = items(1)
+            assertFalse("Nothing is selected", onAdded.getValue("canvas-diff-action:Copy").isEnabled)
+            onAdded.getValue("canvas-diff-action:Context").doClick()
+            assertEquals(listOf<Int?>(1), asked)
+
+            pane.editor.selectionModel.setSelection(pane.editor.document.textLength - 4, pane.editor.document.textLength)
+            items(1).getValue("canvas-diff-action:Copy").doClick()
+            assertEquals("line", CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor))
+        } finally {
+            Disposer.dispose(pane)
+        }
+    }
 }

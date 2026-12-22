@@ -105,14 +105,6 @@ internal class GitCommitContextAction : ContextAction {
     }
 }
 
-/** The targets that lie in one [repository]: [files] counts picked files, while [paths] holds both names of a renamed file. */
-private class RepositoryTargets(
-    val repository: GitRepository,
-) {
-    var files = 0
-    val paths = mutableListOf<FilePath>()
-}
-
 /**
  * Runs [work] in the background for each Git repository with its share of [targets], then refreshes VCS status and reports the
  * result. A repository that fails does not stop the others; the report names which succeeded and which failed, so the user knows
@@ -134,8 +126,8 @@ private fun runGit(
                     targets.map { listOfNotNull(absolutePath(project, it), it.previousAbsolutePath) }
                 }
             val (groups, outside) = groupByRepository(project, resolved)
-            val succeeded = mutableListOf<RepositoryTargets>()
-            val failed = mutableListOf<Pair<RepositoryTargets, String>>()
+            val succeeded = mutableListOf<RepositoryTargets<GitRepository, FilePath>>()
+            val failed = mutableListOf<Pair<RepositoryTargets<GitRepository, FilePath>, String>>()
             try {
                 for (group in groups) {
                     indicator.checkCanceled()
@@ -150,24 +142,9 @@ private fun runGit(
                 VcsDirtyScopeManager.getInstance(project).filePathsDirty(groups.flatMap { it.paths }, null)
                 groups.forEach { it.repository.update() }
             }
-            val skipped = if (outside == 0) null else InsightBundle.message("context.action.git.outside", outside)
-            when {
-                groups.isEmpty() -> notifyError(project, title, listOf(InsightBundle.message("context.action.git.no.repository")))
-                failed.isEmpty() ->
-                    report(
-                        project,
-                        listOfNotNull(done(succeeded.sumOf { it.files }, succeeded.size), skipped).joinToString(" "),
-                    )
-                else ->
-                    notifyError(
-                        project,
-                        title,
-                        succeeded.map { "${it.repository.root.presentableUrl}: ${done(it.files, 1)}" } +
-                            failed.map { (group, error) ->
-                                "${group.repository.root.presentableUrl}: " +
-                                    InsightBundle.message("context.action.git.failed", group.files, error)
-                            } + listOfNotNull(skipped),
-                    )
+            when (val result = gitRunReport(succeeded, failed, outside, done) { it.root.presentableUrl }) {
+                is GitRunReport.Done -> report(project, result.message)
+                is GitRunReport.Failed -> notifyError(project, title, result.lines)
             }
         }
     }.queue()
@@ -189,22 +166,10 @@ private fun notifyError(
 private fun groupByRepository(
     project: Project,
     resolved: List<List<String>>,
-): Pair<List<RepositoryTargets>, Int> {
+): Pair<List<RepositoryTargets<GitRepository, FilePath>>, Int> {
     val manager = GitRepositoryManager.getInstance(project)
-    val result = LinkedHashMap<GitRepository, RepositoryTargets>()
-    var outside = 0
-    for (absolute in resolved) {
-        val paths = absolute.map { VcsUtil.getFilePath(it, File(it).isDirectory) }
-        val repository = paths.firstNotNullOfOrNull { manager.getRepositoryForFile(it) }
-        if (repository == null) {
-            outside++
-            continue
-        }
-        val group = result.getOrPut(repository) { RepositoryTargets(repository) }
-        group.files++
-        group.paths += paths
-    }
-    return result.values.toList() to outside
+    val targets = resolved.map { absolute -> absolute.map { VcsUtil.getFilePath(it, File(it).isDirectory) } }
+    return groupTargets(targets, manager::getRepositoryForFile)
 }
 
 /** The host's absolute path of [target], else the path under the project root that holds it, else under the project directory. Needs read access. */

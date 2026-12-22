@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import com.intellij.codeInsight.CodeSmellInfo
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
@@ -158,7 +159,7 @@ private fun notifyIndexing(project: Project) =
  * Uses cached VFS lookups and refreshes the files it finds in synchronous batches, so inspections see current disk
  * content; only paths the VFS hasn't seen are refreshed one by one. Runs off the event thread without a read lock.
  */
-private suspend fun findWorkingTreeFiles(sources: List<ReviewSource>): Map<ReviewSource, VirtualFile?> {
+internal suspend fun findWorkingTreeFiles(sources: List<ReviewSource>): Map<ReviewSource, VirtualFile?> {
     val files = LocalFileSystem.getInstance()
     val result = LinkedHashMap<ReviewSource, VirtualFile?>()
     withFractionProgress { report ->
@@ -187,6 +188,20 @@ private suspend fun findWorkingTreeFiles(sources: List<ReviewSource>): Map<Revie
 
 private const val REFRESH_BATCH = 200
 
+/** [smell] as a 1-based report line, its file named relative to [roots]; "?" when the file is unknown. */
+internal fun inspectionProblem(
+    smell: CodeSmellInfo,
+    filePath: String?,
+    roots: List<String>,
+): InspectionProblem =
+    InspectionProblem(
+        filePath?.let { ProjectPaths.relativeToRoots(it, roots) } ?: "?",
+        smell.startLine + 1,
+        smell.startColumn + 1,
+        smell.severity.name,
+        smell.description,
+    )
+
 private fun runInspections(
     project: Project,
     scope: String,
@@ -204,11 +219,7 @@ private fun runInspections(
         }
     val roots = ProjectPaths.rootPaths(project)
     val documents = FileDocumentManager.getInstance()
-    val problems =
-        smells.map { smell ->
-            val path = documents.getFile(smell.document)?.path?.let { ProjectPaths.relativeToRoots(it, roots) } ?: "?"
-            InspectionProblem(path, smell.startLine + 1, smell.startColumn + 1, smell.severity.name, smell.description)
-        }
+    val problems = smells.map { inspectionProblem(it, documents.getFile(it.document)?.path, roots) }
     val report = formatInspectionReport(scope, roots.firstOrNull(), virtualFiles.size, missing, withheld, problems)
     InspectionReportDialog(project, scope, report).show()
 }

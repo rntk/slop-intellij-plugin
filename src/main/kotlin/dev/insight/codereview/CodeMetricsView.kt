@@ -416,19 +416,7 @@ internal class CodeComplexityChart(
         functions.getOrNull(index)?.let(open)
     }
 
-    override fun getToolTipText(event: MouseEvent): String? =
-        functions.getOrNull(index(event.y))?.let { decl ->
-            val value = decl.after?.get(metric) ?: 0
-            val extras =
-                listOf(Metric.CODE_LINES, Metric.CYCLOMATIC, Metric.COGNITIVE)
-                    .filter { it != metric }
-                    .mapNotNull { extra -> decl.after?.get(extra)?.let { "${escapeHtml(extra.label)}: $it" } }
-                    .joinToString(" · ")
-            "<html><b>${escapeHtml(decl.qualifiedName)}</b><br>${escapeHtml(decl.path)}:${decl.line}" +
-                "<br>${escapeHtml(metric.label)}: <b>$value</b>" +
-                (if (extras.isNotEmpty()) "<br>$extras" else "") +
-                "<br>Click to open</html>"
-        }
+    override fun getToolTipText(event: MouseEvent): String? = functions.getOrNull(index(event.y))?.let { functionTooltip(it, metric) }
 
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
@@ -460,16 +448,7 @@ internal class CodeComplexityChart(
                 g2.font = font
                 val fm = g2.fontMetrics
                 val baseline = y + (rowHeight + fm.ascent - fm.descent) / 2
-                if (fm.stringWidth(text) <= maxWidth) {
-                    g2.drawString(text, x, baseline)
-                    return
-                }
-                val ellipsis = "…"
-                var end = text.length
-                while (end > 0 && fm.stringWidth(text.substring(0, end) + ellipsis) > maxWidth) {
-                    end--
-                }
-                g2.drawString(text.substring(0, end) + ellipsis, x, baseline)
+                g2.drawString(ellipsized(text, maxWidth, fm::stringWidth), x, baseline)
             }
 
             fun drawRight(
@@ -894,3 +873,35 @@ internal class CodeMetricsCard(
 }
 
 private fun escapeHtml(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+/** [decl]'s name, location and [metric] value, followed by its other size and complexity metrics. */
+internal fun functionTooltip(
+    decl: DeclarationMetrics,
+    metric: Metric,
+): String {
+    val value = decl.after?.get(metric) ?: 0
+    val extras =
+        listOf(Metric.CODE_LINES, Metric.CYCLOMATIC, Metric.COGNITIVE)
+            .filter { it != metric }
+            .mapNotNull { extra -> decl.after?.get(extra)?.let { "${escapeHtml(extra.label)}: $it" } }
+            .joinToString(" · ")
+    return "<html><b>${escapeHtml(decl.qualifiedName)}</b><br>${escapeHtml(decl.path)}:${decl.line}" +
+        "<br>${escapeHtml(metric.label)}: <b>$value</b>" +
+        (if (extras.isNotEmpty()) "<br>$extras" else "") +
+        "<br>Click to open</html>"
+}
+
+/** [text], or its longest prefix that fits [maxWidth] with an ellipsis, as [width] measures it. */
+internal fun ellipsized(
+    text: String,
+    maxWidth: Int,
+    width: (String) -> Int,
+): String {
+    if (width(text) <= maxWidth) return text
+    val ellipsis = "…"
+    var end = text.length
+    while (end > 0 && width(text.substring(0, end) + ellipsis) > maxWidth) {
+        end--
+    }
+    return text.substring(0, end) + ellipsis
+}

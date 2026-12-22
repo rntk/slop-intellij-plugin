@@ -44,26 +44,51 @@ object SymbolLinkNavigator {
             try {
                 val found = ProjectSymbols.find(project, mention.name).map { it.copy(path = relativePath(it)) }
                 if (project.isDisposed) return@launch
-                val ranked = rankSymbolCandidates(found, mention, hints)
-                when (ranked.size) {
-                    0 -> notice("No declaration of ${mention.name} found in project sources")
-                    1 -> open(ranked.single())
-                    else -> {
-                        val picked = preferred(ranked)
-                        when {
-                            openFile == null -> picked?.let(open) ?: choose(mention.name, ranked, at(), open)
-                            picked != null -> openFile(symbolCandidateFileFor(ranked, picked))
-                            else ->
-                                symbolCandidateFiles(ranked).let { files ->
-                                    if (files.size == 1) openFile(files.single()) else chooseFile(mention.name, files, at(), openFile)
-                                }
-                        }
-                    }
-                }
+                followRanked(
+                    mention.name,
+                    rankSymbolCandidates(found, mention, hints),
+                    notice,
+                    preferred,
+                    open,
+                    openFile,
+                    askSymbol = { choose(mention.name, it, at(), open) },
+                    askFile = { files, onChosen -> chooseFile(mention.name, files, at(), onChosen) },
+                )
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) throw e
                 LOG.warn("Unable to find declarations of ${mention.name}", e)
                 notice("Unable to find declarations of ${mention.name}: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * Decides what following a link to [name] does with its [ranked] declarations: report a miss, open the only or
+     * [preferred] one, or ask the user with [askSymbol], or with [askFile] when [openFile] takes one entry per file.
+     */
+    internal fun followRanked(
+        name: String,
+        ranked: List<SymbolCandidate>,
+        notice: (String) -> Unit,
+        preferred: (List<SymbolCandidate>) -> SymbolCandidate?,
+        open: (SymbolCandidate) -> Unit,
+        openFile: ((SymbolCandidateFile) -> Unit)?,
+        askSymbol: (List<SymbolCandidate>) -> Unit,
+        askFile: (List<SymbolCandidateFile>, (SymbolCandidateFile) -> Unit) -> Unit,
+    ) {
+        when (ranked.size) {
+            0 -> notice("No declaration of $name found in project sources")
+            1 -> open(ranked.single())
+            else -> {
+                val picked = preferred(ranked)
+                when {
+                    openFile == null -> picked?.let(open) ?: askSymbol(ranked)
+                    picked != null -> openFile(symbolCandidateFileFor(ranked, picked))
+                    else -> {
+                        val files = symbolCandidateFiles(ranked)
+                        if (files.size == 1) openFile(files.single()) else askFile(files, openFile)
+                    }
+                }
             }
         }
     }

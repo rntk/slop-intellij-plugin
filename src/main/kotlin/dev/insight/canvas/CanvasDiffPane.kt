@@ -108,7 +108,13 @@ internal class CanvasDiffPane(
     private fun showContextMenu(
         row: Int,
         at: RelativePoint,
-    ) {
+    ) = contextMenu(row, at).show(at.component, at.point.x, at.point.y)
+
+    /** The menu of row [row], whose actions anchor their popups at [at]. */
+    internal fun contextMenu(
+        row: Int,
+        at: RelativePoint,
+    ): JPopupMenu {
         val line = canvasDiffRowLine(rows, row)
         val selected = editor.selectionModel.selectedText
         val menu = JPopupMenu()
@@ -133,7 +139,7 @@ internal class CanvasDiffPane(
                 },
             )
         }
-        menu.show(at.component, at.point.x, at.point.y)
+        return menu
     }
 
     /** The zoom the editor's font was last sized for; re-fonting relays out the whole editor, so an unchanged zoom is skipped. */

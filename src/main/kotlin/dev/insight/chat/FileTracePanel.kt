@@ -217,8 +217,7 @@ internal class FileTracePanel(
         if (table.columnAtPoint(event.point).let { if (it < 0) -1 else table.convertColumnIndexToModel(it) } != 3) return null
         val lines = rows[table.convertRowIndexToModel(view)].lines
         val cell = table.getCellRect(view, 3, false)
-        if (lines.isEmpty() || cell.height <= 0) return null
-        return lines[((event.y - cell.y) * lines.size / cell.height).coerceIn(0, lines.lastIndex)]
+        return lineRangeAt(lines, event.y - cell.y, cell.height)
     }
 
     private fun contextMenuListener(target: (MouseEvent) -> Pair<Int, TraceLineRange?>) =
@@ -358,4 +357,14 @@ internal class FileTracePanel(
             }
         }
     }
+}
+
+/** The one of [lines], stacked evenly in a cell [height] pixels tall, that is [offsetY] pixels below its top. */
+internal fun lineRangeAt(
+    lines: List<TraceLineRange>,
+    offsetY: Int,
+    height: Int,
+): TraceLineRange? {
+    if (lines.isEmpty() || height <= 0) return null
+    return lines[(offsetY * lines.size / height).coerceIn(0, lines.lastIndex)]
 }

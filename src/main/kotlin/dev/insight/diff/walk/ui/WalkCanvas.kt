@@ -1166,57 +1166,27 @@ internal class WalkCanvas(
         fun reasons(
             from: String,
             links: List<WalkLink>,
-        ): String? {
-            if (links.isEmpty()) return null
-            val lines = walkLinkReasons(from, links, ::name)
-            val shown = lines.take(MAX_TOOLTIP_REASONS).joinToString("<br>") { StringUtil.escapeXmlEntities(it) }
-            val more = (lines.size - MAX_TOOLTIP_REASONS).takeIf { it > 0 }?.let { "<br><i>and $it more</i>" }.orEmpty()
-            return "<html><body style='width: 420px'>$shown$more</body></html>"
-        }
+            title: String? = null,
+        ): String? = if (links.isEmpty()) null else walkReasonsTooltip(walkLinkReasons(from, links, ::name), title)
         return when (hit) {
             is Hit.Chip ->
                 walkthrough.linksOf(hit.card).firstOrNull { it.key == hit.group }?.let { group ->
-                    reasons(hit.card, group.links)?.let {
-                        it.replace(
-                            "<html><body style='width: 420px'>",
-                            "<html><body style='width: 420px'><b>Click to open ${if (board.opened(
-                                    hit.card,
-                                    hit.group,
-                                )
-                            ) {
-                                "the rest"
-                            } else {
-                                "them"
-                            }} beside this card</b><br>",
-                        )
-                    }
+                    val which = if (board.opened(hit.card, hit.group)) "the rest" else "them"
+                    reasons(hit.card, group.links, "Click to open $which beside this card")
                 }
             is Hit.More -> "Open the next ${WALK_OPEN_BATCH} linked changes"
             is Hit.OpenAll -> "Open the linked changes of every chip (Enter)"
             is Hit.StepMore -> "Open the step's next ${WALK_OPEN_BATCH} changes beside its root"
             is Hit.NoteLink -> noteLinks?.follower(hit.step)?.tooltip(hit.link)
             is Hit.Step ->
-                walkthrough.step(hit.step)?.let { step ->
-                    val what = if (step.rootHunk == hit.card) "Show this step's note" else "Open this step's root and note beside this card"
-                    "<html><b>$what</b><br>${StringUtil.escapeXmlEntities(step.title)}</html>"
-                }
+                walkthrough.step(hit.step)?.let { walkStepTooltip(it.title, atRoot = it.rootHunk == hit.card) }
             is Hit.Status -> walkStatusTooltip(walkthrough.statusOf(hit.card))
-            is Hit.Chat ->
-                actions.chatMark(hit.card).let { mark ->
-                    when {
-                        mark.open -> "Fold this change's chat"
-                        mark.busy -> "Answering · open the chat about this change and what it is linked to"
-                        mark.started -> "Open the chat about this change and what it is linked to"
-                        else -> "Chat about this change and what it is linked to"
-                    }
-                }
+            is Hit.Chat -> walkChatTooltip(actions.chatMark(hit.card))
             is Hit.Summary ->
-                when {
-                    showsSummary(hit.card) -> "Hide this file's summary (S)"
-                    walkthrough.hunk(hit.card)?.path?.let { summaries.text(it) == null && !summaries.isPending(it) } == true ->
-                        "Write this file's summary and show it; it is saved with the review's summaries (S)"
-                    else -> "Show this file's summary above its diff (S)"
-                }
+                walkSummaryTooltip(
+                    showsSummary(hit.card),
+                    walkthrough.hunk(hit.card)?.path?.let { summaries.text(it) == null && !summaries.isPending(it) } == true,
+                )
             is Hit.SummaryLink -> summaryLinks?.follower(hit.path)?.tooltip(hit.link)
             is Hit.Row -> "Double-click to open the diff at this line"
             is Hit.Edge -> {
@@ -2094,7 +2064,6 @@ internal class WalkCanvas(
         const val WHEEL_ZOOM = 1.1
         const val SEGMENTS = 24
         const val MIN_TEXT_SIZE = 4.5f
-        const val MAX_TOOLTIP_REASONS = 12
         const val WRAP_CACHE_SIZE = 512
 
         /** Lines of a card caption before it is cut; the tooltip and chats keep the whole note. */

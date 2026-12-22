@@ -1239,15 +1239,7 @@ internal class CodeReviewPanel(
         if (disposed || state.refreshing || scope.entry) return null
         val rootAbs = scope.absolutePath.trimEnd('/')
         val dirAbs = absolutePath?.trimEnd('/')
-        val relPath =
-            when {
-                dirAbs == null -> path.takeIf { it.isNotEmpty() }
-                dirAbs == rootAbs -> scope.path
-                dirAbs.startsWith(
-                    "$rootAbs/",
-                ) -> listOf(scope.path, dirAbs.removePrefix("$rootAbs/")).filter { it.isNotEmpty() }.joinToString("/")
-                else -> null
-            } ?: return null
+        val relPath = reviewFolderPath(scope, path, dirAbs) ?: return null
         val summaries = state.summaries
         val summary =
             summaries.textFor(relPath, SummaryKind.DIRECTORY)
@@ -1344,9 +1336,7 @@ internal class CodeReviewPanel(
     /** The folder and extension of the single selected file, for excluding every file of that type in its folder. */
     private fun selectedFileType(): Pair<String, String>? {
         val path = selectedFilePath()?.takeIf { tree.selectionCount == 1 } ?: return null
-        val name = path.substringAfterLast('/')
-        val extension = name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && name.indexOf('.') > 0 } ?: return null
-        return path.substringBeforeLast('/', "") to extension
+        return folderAndExtension(path)
     }
 
     /** Applies the current scope with [patterns] added to its exclusions. */
@@ -1503,3 +1493,29 @@ internal fun codeStatusText(snapshot: CodeSnapshot): String {
 /** Why [what] cannot be shown: the review has not loaded it yet, or it is outside the scope. */
 internal fun notLoaded(what: String): String =
     "$what is not among the review's loaded files. Check the scope, or retry after loading completes."
+
+/**
+ * The review path of the folder at [absolutePath], or of [path] when that is null; null when the folder is outside [scope]
+ * or is the unnamed [path].
+ */
+internal fun reviewFolderPath(
+    scope: CodeScope,
+    path: String,
+    absolutePath: String?,
+): String? {
+    val rootAbs = scope.absolutePath.trimEnd('/')
+    val dirAbs = absolutePath?.trimEnd('/')
+    return when {
+        dirAbs == null -> path.takeIf { it.isNotEmpty() }
+        dirAbs == rootAbs -> scope.path
+        dirAbs.startsWith("$rootAbs/") -> listOf(scope.path, dirAbs.removePrefix("$rootAbs/")).filter { it.isNotEmpty() }.joinToString("/")
+        else -> null
+    }
+}
+
+/** [path]'s folder and file extension; null for a name without one, including a dot file such as `.gitignore`. */
+internal fun folderAndExtension(path: String): Pair<String, String>? {
+    val name = path.substringAfterLast('/')
+    val extension = name.substringAfterLast('.', "").takeIf { it.isNotEmpty() && name.indexOf('.') > 0 } ?: return null
+    return path.substringBeforeLast('/', "") to extension
+}

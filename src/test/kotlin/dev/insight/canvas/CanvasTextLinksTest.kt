@@ -124,4 +124,39 @@ class CanvasTextLinksTest {
         assertEquals(18 to 23, canvasSelectionColumns("run(a, b)", 14, anchor))
         assertEquals(1 to 3, canvasSelectionColumns("x\nabc", 14, CardAnchor(3, 5, 11)))
     }
+
+    @Test
+    fun `shown spans follow live sources and narrow a selection to its columns`() {
+        var next = 0
+        val model = CanvasSessionModel(CanvasSession.new("src/A.kt", now = 0), clock = { 0 }, ids = { "c${++next}" })
+        val parent =
+            model.open(
+                CANVAS_ROOT,
+                CardKind.SYMBOL,
+                CardAnchor(0, 1, 0),
+                "/p/src/B.kt",
+                10,
+                "stale",
+                SymbolRef("/p/src/B.kt", "f", "FUNCTION"),
+            )
+        val text = "val handler = run()\nfoo()"
+        val selection =
+            model.open(
+                parent.id,
+                CardKind.SELECTION,
+                CardAnchor(text.indexOf("run"), text.length, 10),
+                "/p/src/B.kt",
+                10,
+                "run()\nfoo()",
+            )
+        val sources = mapOf(parent.id to CanvasSource(text, emptyList(), 20, "/p/src/B.kt", null))
+        val spans = canvasShownSpans(model.session, sources::get) { it.removePrefix("/p/") }.associateBy { it.cardId }
+
+        assertEquals(true, spans.getValue(CANVAS_ROOT).whole)
+        assertEquals(CanvasShownSpan(parent.id, "src/B.kt", 20..21, whole = false), spans.getValue(parent.id))
+        assertEquals(
+            CanvasShownSpan(selection.id, "src/B.kt", 10..11, whole = false, startColumn = 14, endColumn = 5),
+            spans.getValue(selection.id),
+        )
+    }
 }

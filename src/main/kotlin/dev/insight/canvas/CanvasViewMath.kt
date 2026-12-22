@@ -104,3 +104,19 @@ internal fun canvasTrailLayout(
  * [current] itself, as a reader already closer should not be pulled back.
  */
 internal fun canvasCardFocusZoom(current: Double) = clampCanvasZoom(maxOf(current, 1.0))
+
+/**
+ * Where keys scrolling [delta] pixels on one axis take a view at [at]. With [edge], as for Home and End, they go to the
+ * canvas's current edge, 0 or [max]; else they step on past it, growing the canvas.
+ */
+internal fun canvasScrollTarget(
+    at: Int,
+    delta: Int,
+    max: Int,
+    edge: Boolean,
+): Long =
+    when {
+        delta == 0 -> at.toLong()
+        edge -> if (delta > 0) max.toLong() else 0L
+        else -> at.toLong() + delta
+    }

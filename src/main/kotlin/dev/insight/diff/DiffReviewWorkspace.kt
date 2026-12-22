@@ -41,7 +41,6 @@ import dev.insight.codereview.openCodeMatchFiles
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
-import dev.insight.context.ContextScopeKind
 import dev.insight.context.ReviewDestination
 import dev.insight.core.openedEditors
 import dev.insight.core.withCountProgress
@@ -51,7 +50,6 @@ import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkOptions
 import dev.insight.diff.walk.WalkPhase
 import dev.insight.diff.walk.WalkScope
-import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.WalkthroughWorkflow
 import dev.insight.diff.walk.sameChangeAs
@@ -995,33 +993,11 @@ internal class DiffReviewWorkspace(
                 "${context.label} has no changed lines. Pick a changed line, a hunk or the file's diff.",
             )
         }
-        val name = current.path.substringAfterLast('/')
-        val label = if (context.kind == ContextScopeKind.FILE_DIFF) context.label else "${context.label} · $name"
-        val hint =
-            context.lines.takeIf {
-                context.kind in
-                    setOf(
-                        ContextScopeKind.SELECTION,
-                        ContextScopeKind.LINE,
-                        ContextScopeKind.SYMBOL,
-                    )
-            }
-        val scope = WalkScope(label, hunks.map { it.id }, path = current.path, lines = hint, before = before && hint != null)
+        val scope = pickedWalkScope(context, current.path, hunks.map { it.id })
         val known = state.scopedWalkthroughs[scope.key] != null
         var derived = false
         if (!known) {
-            val fromWhole =
-                state.walkthrough
-                    ?.takeIf { it.complete }
-                    ?.scopedTo(scope)
-                    ?.takeIf { walk -> walk.steps.any { it.kind != WalkStepKind.UNLINKED } }
-                    ?.copy(
-                        warnings =
-                            listOf(
-                                "Taken from the walkthrough of the whole change, up to ${scope.hops} links from the pick. " +
-                                    "Rebuild for this part to trace it on its own.",
-                            ),
-                    )
+            val fromWhole = walkthroughFromWhole(state.walkthrough, scope)
             derived = fromWhole != null
             state.setScopedWalkthrough(state.revision, fromWhole ?: Walkthrough.pending(state.walkthroughOrPending.hunks).scopedTo(scope))
         }

@@ -53,4 +53,14 @@ class DiffReviewPanelLogicTest {
         assertFalse(coversChange(listOf(file("a.kt"), file("b.kt", "changed")), target))
         assertFalse(coversChange(emptyList(), emptySet()))
     }
+
+    @Test
+    fun `the canvas status counts pending and unanalyzed files`() {
+        assertEquals("Opened 3 related changed files on canvas", diffCanvasOpenedText(3, pending = 0, unavailable = 0))
+        assertEquals(
+            "Opened 3 of 8 related changed files on canvas (load more on the canvas) · 2 files could not be analyzed " +
+                "(missing, unsupported, or different from the reviewed source)",
+            diffCanvasOpenedText(3, pending = 5, unavailable = 2),
+        )
+    }
 }

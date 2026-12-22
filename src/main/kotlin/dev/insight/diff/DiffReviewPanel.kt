@@ -699,19 +699,7 @@ internal class DiffReviewPanel(
                         openCanvasSessionTab(project, prepared.file)
                         val shown = prepared.file.session.cards.size
                         val pending = prepared.file.session.pendingFiles.size
-                        status.text =
-                            (
-                                if (pending > 0) {
-                                    "Opened $shown of ${shown + pending} related changed files on canvas (load more on the canvas)"
-                                } else {
-                                    "Opened $shown related changed files on canvas"
-                                }
-                            ) +
-                            if (prepared.unavailable.isEmpty()) {
-                                ""
-                            } else {
-                                " · ${prepared.unavailable.size} files could not be analyzed (missing, unsupported, or different from the reviewed source)"
-                            }
+                        status.text = diffCanvasOpenedText(shown, pending, prepared.unavailable.size)
                         status.toolTipText = prepared.unavailable.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: status.text
                     }.onFailure {
                         status.text = "Could not open canvas: ${describeFailure(it)}"

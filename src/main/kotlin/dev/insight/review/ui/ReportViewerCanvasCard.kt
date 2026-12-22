@@ -65,7 +65,6 @@ import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryNode
-import dev.insight.review.formatLinkLocation
 import dev.insight.review.isMarkdownFileName
 import dev.insight.review.linkTooltip
 import dev.insight.review.looksLikeMarkdown
@@ -1175,8 +1174,7 @@ internal class ReportViewerCanvasCard(
                 JMenuItem("Copy name").apply {
                     name = "report-link-action:CopyName"
                     addActionListener {
-                        val text = link.symbol?.let { (it.qualifier + it.name).joinToString(".") } ?: link.displayText
-                        CopyPasteManager.getInstance().setContents(StringSelection(text))
+                        CopyPasteManager.getInstance().setContents(StringSelection(copiedSymbolName(link)))
                     }
                 },
             )
@@ -1209,17 +1207,7 @@ internal class ReportViewerCanvasCard(
             val primaryAbs = primaryPath?.let { snapshot?.index?.absolutePathFor(it) }?.let(ReportProjectIndex::normalizeAbsPath)
             val diffFile =
                 if (vocabulary == ReviewVocabulary.DIFF && !link.isAmbiguous && primaryPath != null) {
-                    val allDiffs = content.reviewFiles.filterIsInstance<ReviewFile>()
-                    (
-                        if (primaryAbs !=
-                            null
-                        ) {
-                            allDiffs.firstOrNull { ReportProjectIndex.normalizeAbsPath(it.absolutePath) == primaryAbs }
-                        } else {
-                            null
-                        }
-                    )
-                        ?: allDiffs.firstOrNull { it.path == primaryPath }
+                    linkedDiffFile(content.reviewFiles.filterIsInstance<ReviewFile>(), primaryPath, primaryAbs)
                 } else {
                     null
                 }
@@ -1236,8 +1224,7 @@ internal class ReportViewerCanvasCard(
             JMenuItem("Copy path").apply {
                 name = "report-link-action:CopyPath"
                 addActionListener {
-                    val path = link.primaryPath ?: return@addActionListener
-                    val text = if (link.kind == ReportTargetKind.FILE) formatLinkLocation(path, link.lines, link.column) else "$path/"
+                    val text = copiedLinkPath(link) ?: return@addActionListener
                     CopyPasteManager.getInstance().setContents(StringSelection(text))
                 }
             },
@@ -1409,16 +1396,8 @@ internal class ReportViewerCanvasCard(
             snapshotRevision = content.revision
             snapshotDir = reportDir
             view.indexLoaded = true
-            val currentSource = view.source
-            val currentText = view.rawContent
-            if (rerender &&
-                currentSource != null &&
-                currentText != null &&
-                view.rawContentSource === currentSource &&
-                renderJob?.isActive != true
-            ) {
-                renderTextContent(currentText, content)
-            }
+            val currentText = rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
+            if (rerender && currentText != null) renderTextContent(currentText, content)
             return
         }
         loadSymbolNames(proj)
@@ -1436,15 +1415,10 @@ internal class ReportViewerCanvasCard(
                     snapshotDir = reportDir
                     view.reportFiles = loaded.reportFiles
                     view.indexLoaded = true
-                    val currentSource = view.source
-                    val currentText = view.rawContent
-                    val canRerender =
-                        currentSource != null &&
-                            currentText != null &&
-                            view.rawContentSource === currentSource &&
-                            renderJob?.isActive != true
-                    if ((rerender || currentSource != null) && canRerender) {
-                        renderTextContent(currentText!!, latestContent ?: content)
+                    val currentText =
+                        rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
+                    if (currentText != null) {
+                        renderTextContent(currentText, latestContent ?: content)
                     } else {
                         refreshIfShowing()
                     }
@@ -1466,15 +1440,9 @@ internal class ReportViewerCanvasCard(
                     val names = ProjectSymbols.names(proj)
                     if (disposed || proj.isDisposed || names === symbolNames) return@launch
                     symbolNames = names
-                    val currentSource = view.source
-                    val currentText = view.rawContent
-                    if (currentSource != null &&
-                        currentText != null &&
-                        view.rawContentSource === currentSource &&
-                        renderJob?.isActive != true
-                    ) {
-                        renderTextContent(currentText, latestContent)
-                    }
+                    val currentText =
+                        rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
+                    if (currentText != null) renderTextContent(currentText, latestContent)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1719,3 +1687,20 @@ internal fun reportThemeColors(): ReportThemeColors {
  * endings become LF, so the rendered report shows its truncation notice, without loading a huge log whole.
  */
 private const val REPORT_READ_CHARS = MAX_REPORT_CHARS * 2 + 1
+
+/** The review's diff of a linked file: the one at [absolutePath] (normalized) when there is one, else the one at [path]. */
+internal fun linkedDiffFile(
+    diffs: List<ReviewFile>,
+    path: String,
+    absolutePath: String?,
+): ReviewFile? =
+    absolutePath?.let { abs -> diffs.firstOrNull { ReportProjectIndex.normalizeAbsPath(it.absolutePath) == abs } }
+        ?: diffs.firstOrNull { it.path == path }
+
+/** [rawContent] when it was read from the report still shown and no rendering is under way; else null. */
+internal fun rerenderableText(
+    source: ReportSource?,
+    rawContent: String?,
+    contentSource: ReportSource?,
+    rendering: Boolean,
+): String? = rawContent?.takeIf { source != null && contentSource === source && !rendering }
