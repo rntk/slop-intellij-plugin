@@ -4,8 +4,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
-import com.intellij.openapi.editor.colors.EditorColorsManager
-import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.JBColor
@@ -28,7 +26,6 @@ import dev.insight.review.TreeBoardGroupHighlight
 import dev.insight.review.TreeBoardNode
 import dev.insight.review.TreeBoardScope
 import dev.insight.review.TreeBoardViewport
-import dev.insight.review.TreeBrief
 import dev.insight.review.TreeBriefs
 import dev.insight.review.TreeConnectionSite
 import dev.insight.review.TreeFileConnections
@@ -45,7 +42,6 @@ import dev.insight.review.floatingCardTop
 import dev.insight.review.lineLinkSpans
 import dev.insight.review.linkTooltip
 import dev.insight.review.treeCanvasCardScale
-import dev.insight.review.wrapSummaryText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,10 +71,8 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.geom.Ellipse2D
-import java.awt.geom.Line2D
 import java.awt.geom.Path2D
 import java.awt.geom.RoundRectangle2D
-import java.util.Locale
 import javax.swing.AbstractAction
 import javax.swing.JButton
 import javax.swing.JComboBox
@@ -121,27 +115,6 @@ private data class SummaryText(
     val path: String,
     val text: String,
 )
-
-private data class ConnectionRoute(
-    val from: String,
-    val to: String,
-    val outgoing: Boolean,
-    val x1: Double,
-    val y1: Double,
-    val bend: Double,
-    val x2: Double,
-    val y2: Double,
-) {
-    fun distanceSq(point: Point): Double {
-        val x = point.x.toDouble()
-        val y = point.y.toDouble()
-        return minOf(
-            Line2D.ptSegDistSq(x1, y1, bend, y1, x, y),
-            Line2D.ptSegDistSq(bend, y1, bend, y2, x, y),
-            Line2D.ptSegDistSq(bend, y2, x2, y2, x, y),
-        )
-    }
-}
 
 /**
  * A pannable, zoomable whole-project tree board with foldable directories, a keyboard/mouse cursor, and branch
@@ -289,7 +262,10 @@ internal class TreeBoardPanel(
                 metricsFor = { font -> canvas.getFontMetrics(font) },
                 startX = { viewport.worldToScreenX(railStartWorldX()) },
                 scale = { treeCanvasCardScale(viewport.zoom) },
-                rowScreenY = { row -> viewport.worldToScreenY(rowTopWorld(row)) to viewport.worldToScreenY(rowBottomWorld(row)) },
+                rowScreenY = { row ->
+                    viewport.worldToScreenY(geometry.rowTopWorld(row)) to
+                        viewport.worldToScreenY(geometry.rowBottomWorld(row))
+                },
             )
         } else {
             null
@@ -571,6 +547,11 @@ internal class TreeBoardPanel(
             )
         }
 
+    private val state: TreeBoardState = State()
+    private val fontMetrics: (Font) -> FontMetrics = { font -> canvas.getFontMetrics(font) }
+    private val geometry = TreeBoardGeometry(state, fontMetrics)
+    private val connections = TreeBoardConnections(state, geometry, fontMetrics)
+
     internal val canvas = TreeBoardCanvas()
 
     private val huds =
@@ -588,7 +569,7 @@ internal class TreeBoardPanel(
             openContext = openConnection,
             project = project,
             briefing = connectionBriefing,
-            anchorBounds = { link -> canvas.connectionAnchorBounds(link) },
+            anchorBounds = { link -> connections.anchorBounds(link) },
             escape = { requestFocusInWindow() },
             changed = {
                 this.sourcePreview.yieldTo(connectionPreview.activePanel != null)
@@ -615,7 +596,7 @@ internal class TreeBoardPanel(
                     listOfNotNull(chart.source(target.path)) to 1
                 }
             },
-            anchorBounds = { path -> board.nodes.getOrNull(board.indexOf(path))?.let { canvas.rowScreenBounds(it) } },
+            anchorBounds = { path -> board.nodes.getOrNull(board.indexOf(path))?.let { geometry.rowScreenBounds(it) } },
             project = project,
             createViewer = createPreviewViewer,
             open = open,
@@ -653,8 +634,8 @@ internal class TreeBoardPanel(
                 resetViewport()
                 if (canvas.height > 0 && cursorIndex >= 0) {
                     viewport.ensureRowVisible(
-                        rowTopWorld(cursorIndex),
-                        rowBottomWorld(cursorIndex),
+                        geometry.rowTopWorld(cursorIndex),
+                        geometry.rowBottomWorld(cursorIndex),
                         canvas.height,
                         margin = JBUI.scale(24).toDouble(),
                     )
@@ -678,7 +659,7 @@ internal class TreeBoardPanel(
             focusChip.update(value?.path)
             updateFocusStatus()
             huds.position()
-            canvas.invalidateRoutes()
+            connections.invalidateRoutes()
             canvas.repaint()
         }
 
@@ -787,7 +768,7 @@ internal class TreeBoardPanel(
                 }
                 briefs?.let { current ->
                     for (path in setOf(current.path) + current.incoming.keys + current.outgoing.keys) {
-                        for (segment in canvas.briefSegments(path)) {
+                        for (segment in geometry.briefSegments(path)) {
                             if (segment.ready) add(SummaryText(path, segment.text))
                         }
                     }
@@ -955,7 +936,12 @@ internal class TreeBoardPanel(
         if (next == cursorIndex) return
         cursorIndex = next
         if (reveal) {
-            viewport.ensureRowVisible(rowTopWorld(next), rowBottomWorld(next), canvas.height, margin = JBUI.scale(24).toDouble())
+            viewport.ensureRowVisible(
+                geometry.rowTopWorld(next),
+                geometry.rowBottomWorld(next),
+                canvas.height,
+                margin = JBUI.scale(24).toDouble(),
+            )
             notifyViewportChanged()
         }
         updateStatus()
@@ -965,13 +951,13 @@ internal class TreeBoardPanel(
     }
 
     fun fitToView() {
-        val contentHeight = canvas.rowLayout().totalHeight
+        val contentHeight = geometry.rowLayout().totalHeight
         // The summary and cards keep their screen size when zooming out, so refine the fit a few times.
         repeat(3) {
             val scale = treeCanvasCardScale(viewport.zoom)
-            val left = maxOf(summaryLaneScreenWidth(scale), canvas.metricLaneWorldWidth() * viewport.zoom)
+            val left = maxOf(summaryLaneScreenWidth(scale), geometry.metricLaneWorldWidth() * viewport.zoom)
             val railWidth = rail?.takeIf { isRailVisible }?.let { it.baseWidth * scale / viewport.zoom } ?: 0.0
-            val right = if (railWidth > 0.0) railStartWorldX() + railWidth else canvas.treeRightWorldX()
+            val right = if (railWidth > 0.0) railStartWorldX() + railWidth else geometry.treeRightWorldX()
             viewport.fitToBounds(right, contentHeight, (canvas.width - left.roundToInt()).coerceAtLeast(1), canvas.height, padding = 0.0)
             viewport.panX += left
         }
@@ -1001,29 +987,29 @@ internal class TreeBoardPanel(
 
     fun rowScreenBounds(path: String): Rectangle? {
         val node = board.nodes.getOrNull(board.indexOf(path)) ?: return null
-        return canvas.rowScreenBounds(node)
+        return geometry.rowScreenBounds(node)
     }
 
     fun toggleScreenBounds(path: String): Rectangle? {
         val node = board.nodes.getOrNull(board.indexOf(path)) ?: return null
-        return canvas.toggleScreenBounds(node)
+        return geometry.toggleScreenBounds(node)
     }
 
     fun connectionButtonScreenBounds(path: String): Rectangle? =
-        board.nodes.getOrNull(board.indexOf(path))?.let(canvas::connectionButtonBounds)
+        board.nodes.getOrNull(board.indexOf(path))?.let(geometry::connectionButtonBounds)
 
-    fun focusButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(canvas::focusButtonBounds)
+    fun focusButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(geometry::focusButtonBounds)
 
-    fun briefButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(canvas::briefButtonBounds)
+    fun briefButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(geometry::briefButtonBounds)
 
-    fun summaryButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(canvas::summaryButtonBounds)
+    fun summaryButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(geometry::summaryButtonBounds)
 
-    fun viewedButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(canvas::viewedButtonBounds)
+    fun viewedButtonScreenBounds(path: String): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let(geometry::viewedButtonBounds)
 
     fun summaryBlockScreenBounds(path: String): Rectangle? =
-        board.nodes.getOrNull(board.indexOf(path))?.let(canvas::summaryBlockScreenBounds)
+        board.nodes.getOrNull(board.indexOf(path))?.let(geometry::summaryBlockScreenBounds)
 
-    internal fun briefStartScreenX(path: String): Int? = board.nodes.getOrNull(board.indexOf(path))?.let(canvas::briefStartScreenX)
+    internal fun briefStartScreenX(path: String): Int? = board.nodes.getOrNull(board.indexOf(path))?.let(geometry::briefStartScreenX)
 
     private fun readViewedPaths(): Set<String> =
         reviewed
@@ -1106,13 +1092,18 @@ internal class TreeBoardPanel(
             val targets = (groupHighlight?.matchingRows.orEmpty() + groupHighlight?.collapsedContainers.orEmpty()).sorted()
             val anyVisible =
                 targets.any { idx ->
-                    val top = viewport.worldToScreenY(rowTopWorld(idx))
-                    val bottom = viewport.worldToScreenY(rowBottomWorld(idx))
+                    val top = viewport.worldToScreenY(geometry.rowTopWorld(idx))
+                    val bottom = viewport.worldToScreenY(geometry.rowBottomWorld(idx))
                     bottom > 0.0 && top < canvas.height
                 }
             if (!anyVisible && targets.isNotEmpty()) {
                 val first = targets.first()
-                viewport.ensureRowVisible(rowTopWorld(first), rowBottomWorld(first), canvas.height, margin = JBUI.scale(24).toDouble())
+                viewport.ensureRowVisible(
+                    geometry.rowTopWorld(first),
+                    geometry.rowBottomWorld(first),
+                    canvas.height,
+                    margin = JBUI.scale(24).toDouble(),
+                )
                 notifyViewportChanged()
             }
         }
@@ -1136,7 +1127,7 @@ internal class TreeBoardPanel(
         }
 
     /** Horizontal pan of a reset board: leaves room for whichever left lane is wider (metric column or summary). */
-    private fun homePanX(): Double = maxOf(summaryLaneScreenWidth(1.0), canvas.metricLaneWorldWidth())
+    private fun homePanX(): Double = maxOf(summaryLaneScreenWidth(1.0), geometry.metricLaneWorldWidth())
 
     fun dismissSummary() {
         if (summaryDismissed) return
@@ -1203,7 +1194,7 @@ internal class TreeBoardPanel(
 
     /** World x of the innermost card column: past the tree's widest row, with a gap that keeps its screen size. */
     private fun railStartWorldX(): Double =
-        canvas.treeRightWorldX() + JBUI.scale(TreeBoardRail.TREE_GAP) * treeCanvasCardScale(viewport.zoom) / viewport.zoom
+        geometry.treeRightWorldX() + JBUI.scale(TreeBoardRail.TREE_GAP) * treeCanvasCardScale(viewport.zoom) / viewport.zoom
 
     /** Places the floating summary at its custom canvas location or beside the tree, or hides it. */
     internal fun positionSummary() {
@@ -1269,7 +1260,7 @@ internal class TreeBoardPanel(
             null -> null
             is SummaryAnchor.Row ->
                 anchor.index.takeIf { it in board.nodes.indices }?.let {
-                    viewport.worldToScreenY(rowTopWorld(it)) to viewport.worldToScreenY(rowHeaderBottomWorld(it))
+                    viewport.worldToScreenY(geometry.rowTopWorld(it)) to viewport.worldToScreenY(geometry.rowHeaderBottomWorld(it))
                 }
             is SummaryAnchor.Card ->
                 rail?.anchorBounds(anchor.key, canvas.height)?.let {
@@ -1348,7 +1339,7 @@ internal class TreeBoardPanel(
     private fun railSummaryDisplay(card: TreeRailCard): TreeSummaryDisplay {
         val mode = railModel?.mode ?: railMode
         val kindLabel = if (mode == TreeRailMode.GROUPING) "Group summary" else "Topic summary"
-        val countText = fileCount(card.files.size)
+        val countText = treeFileCount(card.files.size)
         val subtitle = if (card.fullPath != card.name) "${card.fullPath} · $countText" else countText
         val missingText = if (card.placeholder) card.fullPath else "No ${mode.singular} summary yet"
         return TreeSummaryDisplay(
@@ -1381,7 +1372,7 @@ internal class TreeBoardPanel(
                 linkEntryFiles = listOf(path),
             )
         }
-        val filesText = fileCount(node.entry.files)
+        val filesText = treeFileCount(node.entry.files)
         val dirFiles = visibleSources(path).map { it.path }
         return TreeSummaryDisplay(
             kindLabel = if (node.depth == 0) "Scope summary" else "Folder summary",
@@ -1395,7 +1386,7 @@ internal class TreeBoardPanel(
 
     private fun totalSummaryText(root: ReviewLineChart.Entry = chart.root): String {
         val count = valueText(root.value)
-        return if (metric == LineChartMetric.ITEMS) count else "$count · ${fileCount(root.files)}"
+        return if (metric == LineChartMetric.ITEMS) count else "$count · ${treeFileCount(root.files)}"
     }
 
     private fun updateStatus() {
@@ -1413,7 +1404,7 @@ internal class TreeBoardPanel(
                 }
             } else {
                 val path = node.entry.path.ifEmpty { rootLabel }
-                val files = if (node.entry.directory && metric != LineChartMetric.ITEMS) " · ${fileCount(node.entry.files)}" else ""
+                val files = if (node.entry.directory && metric != LineChartMetric.ITEMS) " · ${treeFileCount(node.entry.files)}" else ""
                 "$path · ${valueText(node.entry.value)}$files"
             }
         statusLabel.toolTipText = statusLabel.text
@@ -1513,7 +1504,7 @@ internal class TreeBoardPanel(
 
     private fun notifyViewportChanged() {
         // Like the source preview, the link window stays docked and steady while the board pans and zooms.
-        canvas.invalidateRoutes()
+        connections.invalidateRoutes()
         viewportChanged(viewport.zoom, viewport.panX, viewport.panY)
         positionSummary()
     }
@@ -1673,7 +1664,7 @@ internal class TreeBoardPanel(
 
     private fun focusedMenuTarget(): MenuTarget? {
         board.nodes.getOrNull(cursorIndex)?.let { node ->
-            return MenuTarget(canvas.rowScreenBounds(node)) { canvas.rowMenu(node) }
+            return MenuTarget(geometry.rowScreenBounds(node)) { canvas.rowMenu(node) }
         }
         val card = if (isRailVisible) railModel?.cardByKey(selectedRailKey) else null
         if (card != null) {
@@ -1683,55 +1674,6 @@ internal class TreeBoardPanel(
         }
         return null
     }
-
-    private fun baseMonospaceFont(): Font {
-        val editorFont =
-            runCatching {
-                EditorColorsManager.getInstance().globalScheme.getFont(EditorFontType.PLAIN)
-            }.getOrNull()
-        val base = editorFont ?: Font(Font.MONOSPACED, Font.PLAIN, JBFont.label().size)
-        return base.deriveFont(JBFont.label().size2D * FONT_RATIO)
-    }
-
-    private fun baseSummaryFont(): Font = JBFont.small().let { it.deriveFont(it.size2D * SUMMARY_FONT_SCALE) }
-
-    private fun rowTopWorld(index: Int): Double = canvas.rowLayout().tops.getOrElse(index) { index * rowHeight }
-
-    private fun rowHeaderBottomWorld(index: Int): Double = rowTopWorld(index) + rowHeight
-
-    private fun rowBottomWorld(index: Int): Double = rowTopWorld(index) + canvas.rowLayout().heights.getOrElse(index) { rowHeight }
-
-    private fun rowCenterWorld(index: Int): Double = rowTopWorld(index) + rowHeight / 2.0
-
-    private fun columnWorldX(col: Int): Double = col * indentStep + JBUI.scale(6).toDouble()
-
-    private fun nodeContentStartWorldX(depth: Int): Double = if (depth == 0) 0.0 else columnWorldX(depth - 1) + connectorStub
-
-    private val rowHeight get() = JBUI.scale(24).toDouble()
-    private val indentStep get() = JBUI.scale(28).toDouble()
-    private val connectorStub get() = JBUI.scale(16).toDouble()
-    private val toggleWidth get() = JBUI.scale(16).toDouble()
-    private val focusButtonWidth get() = JBUI.scale(22)
-    private val connectionButtonWidth get() = JBUI.scale(22)
-    private val briefButtonWidth get() = JBUI.scale(22)
-    private val summaryButtonWidth get() = JBUI.scale(22)
-    private val previewButtonWidth get() = JBUI.scale(22)
-    private val viewedButtonWidth get() = JBUI.scale(22)
-    private val briefGap get() = JBUI.scale(12)
-    private val summaryMaxWorldWidth get() = JBUI.scale(520).toDouble()
-    private val summaryPadX get() = JBUI.scale(8).toDouble()
-    private val summaryPadY get() = JBUI.scale(5).toDouble()
-    private val summaryTopGap get() = JBUI.scale(2).toDouble()
-    private val summaryBottomGap get() = JBUI.scale(6).toDouble()
-    private val summaryIndent get() = JBUI.scale(4).toDouble()
-    private val familyDotSpace get() = JBUI.scale(10)
-
-    internal data class WrappedSummaryBlock(
-        val lines: List<WrappedSummaryLine>,
-        val lineHeight: Double,
-        val blockWidth: Double,
-        val blockHeight: Double,
-    )
 
     private data class SummaryLinkHit(
         val text: SummaryText,
@@ -1752,108 +1694,49 @@ internal class TreeBoardPanel(
         val metrics: FontMetrics,
     )
 
-    internal class RowLayout(
-        val tops: DoubleArray,
-        val heights: DoubleArray,
-        val totalHeight: Double,
-        val summaries: Map<Int, WrappedSummaryBlock>,
-    )
+    private inner class State : TreeBoardState {
+        override val chart get() = this@TreeBoardPanel.chart
+        override val rootLabel get() = this@TreeBoardPanel.rootLabel
+        override val scope get() = this@TreeBoardPanel.scope
+        override val viewport get() = this@TreeBoardPanel.viewport
+        override val accentColor get() = this@TreeBoardPanel.accentColor
+        override val cursorIndex get() = this@TreeBoardPanel.cursorIndex
+        override val hoveredIndex get() = this@TreeBoardPanel.hoveredIndex
+        override val focusSelection get() = this@TreeBoardPanel.focusSelection
+        override val connectionSelection get() = this@TreeBoardPanel.connectionSelection
+        override val briefs get() = this@TreeBoardPanel.briefs
+        override val pinnedPreviewPath get() = this@TreeBoardPanel.pinnedPreviewPath
+        override val fileSummaries get() = this@TreeBoardPanel.fileSummaries
+        override val expandedSummaryPaths get() = this@TreeBoardPanel.expandedSummaryPaths
+        override val isRailVisible get() = this@TreeBoardPanel.isRailVisible
+        override val offersFocus get() = toggleFocus != null
+        override val offersConnections get() = toggleConnections != null
+        override val offersBriefs get() = toggleBriefs != null
+
+        override fun railFamily(path: String) = if (isRailVisible) railModel?.fileFamilies?.get(path) else null
+
+        override fun canMarkViewed(node: TreeBoardNode) = this@TreeBoardPanel.canMarkViewed(node)
+    }
 
     internal inner class TreeBoardCanvas : JComponent() {
         private var dragStart: Point? = null
         private var dragPanStart: Pair<Double, Double>? = null
         private var dragged = false
-        private var rowWidthAtZoom: Pair<Double, Int>? = null
-        private var briefStartByParentAtZoom: Pair<Double, Map<Int?, Double>>? = null
-        private var cachedRowLayout: RowLayout? = null
 
-        private var routes: List<ConnectionRoute>? = null
-        private var hoveredRoute: ConnectionRoute? = null
         private var hoveredSummaryLink: SummaryLinkHit? = null
 
-        fun invalidateRoutes() {
-            routes = null
-            hoveredRoute = null
-        }
+        fun briefSegments(path: String): List<BriefSegment> = geometry.briefSegments(path)
+
+        fun previewButtonBounds(node: TreeBoardNode): Rectangle? = geometry.previewButtonBounds(node)
 
         fun invalidateRowLayout() {
-            cachedRowLayout = null
+            geometry.invalidateLayout()
             invalidateRowWidth()
         }
 
-        fun rowLayout(): RowLayout {
-            cachedRowLayout?.let { return it }
-            val count = board.nodes.size
-            val tops = DoubleArray(count)
-            val heights = DoubleArray(count)
-            val summaries = LinkedHashMap<Int, WrappedSummaryBlock>()
-            val metrics = getFontMetrics(baseSummaryFont())
-            val lineHeight = metrics.height.coerceAtLeast(1).toDouble()
-            val wrapWidth = (summaryMaxWorldWidth - summaryPadX * 2).roundToInt().coerceAtLeast(80)
-            var y = 0.0
-            for (i in 0 until count) {
-                val node = board.nodes[i]
-                tops[i] = y
-                val summaryText =
-                    if (node.entry.kind == ReviewLineChart.Kind.FILE && node.entry.path in expandedSummaryPaths) {
-                        fileSummaries[node.entry.path]
-                    } else {
-                        null
-                    }
-                val wrapped = summaryText?.let { wrapSummaryText(it, wrapWidth, metrics::stringWidth) }.orEmpty()
-                val height =
-                    if (wrapped.isNotEmpty()) {
-                        val maxLineWidth = wrapped.maxOf { metrics.stringWidth(it.text) }.toDouble()
-                        val blockWidth = maxLineWidth + summaryPadX * 2
-                        val blockHeight = wrapped.size * lineHeight + summaryPadY * 2
-                        summaries[i] = WrappedSummaryBlock(wrapped, lineHeight, blockWidth, blockHeight)
-                        rowHeight + summaryTopGap + blockHeight + summaryBottomGap
-                    } else {
-                        rowHeight
-                    }
-                heights[i] = height
-                y += height
-            }
-            return RowLayout(tops, heights, y, summaries).also { cachedRowLayout = it }
-        }
-
-        private fun rowIndexAtWorldY(wy: Double): Int {
-            val layout = rowLayout()
-            val count = layout.tops.size
-            if (count == 0 || wy < layout.tops[0]) return -1
-            var lo = 0
-            var hi = count - 1
-            while (lo <= hi) {
-                val mid = (lo + hi) ushr 1
-                if (layout.tops[mid] <= wy) lo = mid + 1 else hi = mid - 1
-            }
-            val index = hi
-            if (index < 0 || index >= count) return -1
-            return if (wy < layout.tops[index] + layout.heights[index]) index else -1
-        }
-
-        private fun visibleRowRange(
-            worldTop: Double,
-            worldBottom: Double,
-        ): IntRange {
-            val layout = rowLayout()
-            val count = layout.tops.size
-            if (count == 0) return IntRange.EMPTY
-            var lo = 0
-            var hi = count - 1
-            while (lo < hi) {
-                val mid = (lo + hi) ushr 1
-                if (layout.tops[mid] + layout.heights[mid] <= worldTop) lo = mid + 1 else hi = mid
-            }
-            val first = lo.coerceIn(0, count - 1)
-            lo = first
-            hi = count - 1
-            while (lo <= hi) {
-                val mid = (lo + hi) ushr 1
-                if (layout.tops[mid] <= worldBottom) lo = mid + 1 else hi = mid - 1
-            }
-            val last = hi.coerceIn(-1, count - 1)
-            return if (first <= last) first..last else IntRange.EMPTY
+        fun invalidateRowWidth() {
+            geometry.invalidateWidths()
+            connections.invalidateWidths()
         }
 
         /** Places the floating summary, source preview, and canvas HUDs whenever the canvas is laid out. */
@@ -1883,12 +1766,12 @@ internal class TreeBoardPanel(
                         connectionPreview.pointerMoved(e.point)
                         val cardHit = railCardAt(e.point)
                         val linkHit = if (cardHit == null) textLinkAt(e.point) else null
-                        val hit = if (linkHit == null && cardHit == null) nodeAt(e.x, e.y) else null
+                        val hit = if (linkHit == null && cardHit == null) geometry.nodeAt(e.x, e.y) else null
                         val nextHover = hit?.index ?: -1
-                        val route = if (hit == null && linkHit == null && cardHit == null) connectionAt(e.point) else null
-                        if (nextHover != hoveredIndex || route != hoveredRoute || linkHit != hoveredSummaryLink) {
+                        val route = if (hit == null && linkHit == null && cardHit == null) connections.at(e.point) else null
+                        if (nextHover != hoveredIndex || route != connections.hovered || linkHit != hoveredSummaryLink) {
                             hoveredSummaryLink = linkHit
-                            hoveredRoute = route
+                            connections.hovered = route
                             val hoverChanged = nextHover != hoveredIndex
                             hoveredIndex = nextHover
                             updateStatus()
@@ -1897,7 +1780,7 @@ internal class TreeBoardPanel(
                             repaint()
                         }
                         hoverRailCard(cardHit?.card)
-                        connectionPreview.track(route?.let(::connectionTarget))
+                        connectionPreview.track(route?.let(connections::target))
                         cursor =
                             if (hit != null ||
                                 cardHit != null ||
@@ -1919,9 +1802,9 @@ internal class TreeBoardPanel(
                         if (connectionPreview.activePanel?.let { it.isVisible && it.bounds.contains(e.point) } == true) return
                         if (listOf(zoomHud, statusHud, focusChip).any { it.isVisible && it.bounds.contains(e.point) }) return
                         hoverRailCard(null)
-                        if (hoveredIndex != -1 || hoveredRoute != null || hoveredSummaryLink != null) {
+                        if (hoveredIndex != -1 || connections.hovered != null || hoveredSummaryLink != null) {
                             hoveredSummaryLink = null
-                            hoveredRoute = null
+                            connections.hovered = null
                             val hoverChanged = hoveredIndex != -1
                             hoveredIndex = -1
                             updateStatus()
@@ -1993,10 +1876,10 @@ internal class TreeBoardPanel(
                             return
                         }
                         val node =
-                            nodeAt(e.x, e.y) ?: run {
+                            geometry.nodeAt(e.x, e.y) ?: run {
                                 if (e.clickCount == 1 && !pointerMoved && !previewConnection(e)) {
-                                    val row = board.nodes.getOrNull(rowIndexAtWorldY(viewport.screenToWorldY(e.y.toDouble())))
-                                    if (row?.let(::summaryBlockScreenBounds)?.contains(e.point) != true &&
+                                    val row = board.nodes.getOrNull(geometry.rowIndexAtWorldY(viewport.screenToWorldY(e.y.toDouble())))
+                                    if (row?.let(geometry::summaryBlockScreenBounds)?.contains(e.point) != true &&
                                         summaryPanel?.let { it.isVisible && it.bounds.contains(e.point) } != true
                                     ) {
                                         clearSelection()
@@ -2004,37 +1887,37 @@ internal class TreeBoardPanel(
                                 }
                                 return
                             }
-                        if (viewedButtonBounds(node)?.contains(e.point) == true) {
+                        if (geometry.viewedButtonBounds(node)?.contains(e.point) == true) {
                             moveCursor(node.index, reveal = false)
                             if (e.clickCount == 1) toggleViewed(node)
                             return
                         }
-                        if (showRowActions(node) && focusButtonBounds(node)?.contains(e.point) == true) {
+                        if (geometry.showRowActions(node) && geometry.focusButtonBounds(node)?.contains(e.point) == true) {
                             moveCursor(node.index, reveal = false)
                             if (e.clickCount == 1) toggleFocus?.invoke(node.entry.path, node.entry.directory)
                             return
                         }
-                        if (showRowActions(node) && connectionButtonBounds(node)?.contains(e.point) == true) {
+                        if (geometry.showRowActions(node) && geometry.connectionButtonBounds(node)?.contains(e.point) == true) {
                             moveCursor(node.index, reveal = false)
                             if (e.clickCount == 1) toggleConnections?.invoke(node.entry.path)
                             return
                         }
-                        if (showRowActions(node) && briefButtonBounds(node)?.contains(e.point) == true) {
+                        if (geometry.showRowActions(node) && geometry.briefButtonBounds(node)?.contains(e.point) == true) {
                             moveCursor(node.index, reveal = false)
                             if (e.clickCount == 1) toggleBriefs?.invoke(node.entry.path)
                             return
                         }
-                        if (showRowActions(node) && summaryButtonBounds(node)?.contains(e.point) == true) {
+                        if (geometry.showRowActions(node) && geometry.summaryButtonBounds(node)?.contains(e.point) == true) {
                             moveCursor(node.index, reveal = false)
                             if (e.clickCount == 1) toggleSummary(node.entry.path)
                             return
                         }
-                        if (showRowActions(node) && previewButtonBounds(node)?.contains(e.point) == true) {
+                        if (geometry.showRowActions(node) && geometry.previewButtonBounds(node)?.contains(e.point) == true) {
                             moveCursor(node.index, reveal = false)
                             if (e.clickCount == 1) togglePreview(node.entry.path)
                             return
                         }
-                        if (node.collapsible && toggleScreenBounds(node).contains(e.point)) {
+                        if (node.collapsible && geometry.toggleScreenBounds(node).contains(e.point)) {
                             moveCursor(node.index, reveal = false)
                             toggleCollapsed(node.entry.path)
                             return
@@ -2081,7 +1964,7 @@ internal class TreeBoardPanel(
                             connectionPreview.hide()
                             return showSummaryLinkPopup(hit, e)
                         }
-                        val node = nodeAt(e.x, e.y) ?: return activateConnection(e)
+                        val node = geometry.nodeAt(e.x, e.y) ?: return activateConnection(e)
                         moveCursor(node.index, reveal = false)
                         val menu = rowMenu(node) ?: return false
                         menu.show(this@TreeBoardCanvas, e.x, e.y)
@@ -2091,149 +1974,6 @@ internal class TreeBoardPanel(
             addMouseListener(mouse)
             addMouseMotionListener(mouse)
             addMouseWheelListener(mouse)
-        }
-
-        private fun scaledFont(bold: Boolean): Font {
-            val base = baseMonospaceFont()
-            val derived = base.deriveFont((base.size2D * viewport.zoom).toFloat().coerceAtLeast(6f))
-            return if (bold) derived.deriveFont(derived.style or Font.BOLD) else derived
-        }
-
-        private fun scaledSummaryFont(): Font {
-            val base = baseSummaryFont()
-            return base.deriveFont((base.size2D * viewport.zoom).toFloat().coerceAtLeast(6f))
-        }
-
-        private fun nodeLabel(node: TreeBoardNode): String =
-            when {
-                node.depth == 0 -> if (node.entry.path.isEmpty()) "$rootLabel/" else "$rootLabel (${node.entry.path})/"
-                node.entry.directory -> "${node.entry.label}/"
-                else -> node.entry.label
-            }
-
-        private fun nodeBadge(
-            node: TreeBoardNode,
-            collapsed: Boolean = node.collapsed,
-        ): String = if (collapsed && metric != LineChartMetric.ITEMS) "  (${fileCount(node.entry.files)})" else ""
-
-        private fun metricColumnChars(): Int = maxOf(METRIC_MIN_CHARS, number(chart.root.value).length + METRIC_LEADER_PADDING)
-
-        fun metricColumnWorldWidth(): Double =
-            metricColumnChars() * getFontMetrics(baseMonospaceFont()).charWidth('0').coerceAtLeast(1).toDouble()
-
-        private val metricGapWorld: Double get() = JBUI.scale(12).toDouble()
-        private val metricPadLeftWorld: Double get() = JBUI.scale(6).toDouble()
-
-        fun metricLaneWorldWidth(): Double = metricColumnWorldWidth() + metricGapWorld + metricPadLeftWorld
-
-        private fun hasFamilyDot(node: TreeBoardNode): Boolean =
-            isRailVisible && node.entry.kind == ReviewLineChart.Kind.FILE && railModel?.fileFamilies?.get(node.entry.path) != null
-
-        private fun rowContentScreenWidth(
-            node: TreeBoardNode,
-            boldMetrics: FontMetrics,
-            plainMetrics: FontMetrics,
-        ): Int {
-            val labelWidth = boldMetrics.stringWidth(nodeLabel(node))
-            val badgeWidth = plainMetrics.stringWidth(nodeBadge(node))
-            val toggleScreen = if (node.collapsible) (toggleWidth * viewport.zoom).roundToInt() else 0
-            val dotScreen = if (hasFamilyDot(node)) (familyDotSpace * viewport.zoom).roundToInt() else 0
-            val padRight = (JBUI.scale(10) * viewport.zoom).roundToInt()
-            return toggleScreen + dotScreen + labelWidth + badgeWidth + padRight + buttonScreenWidth(node)
-        }
-
-        private fun showRowActions(node: TreeBoardNode): Boolean =
-            node.index == hoveredIndex ||
-                node.index == cursorIndex ||
-                node.entry.path == focusSelection?.path ||
-                node.entry.path == sourcePreview.pinned?.path
-
-        private fun hasFocusButton(node: TreeBoardNode): Boolean =
-            toggleFocus != null &&
-                node.depth > 0 &&
-                (node.entry.kind == ReviewLineChart.Kind.FILE || node.entry.kind == ReviewLineChart.Kind.DIRECTORY)
-
-        private fun hasConnectionButton(node: TreeBoardNode): Boolean =
-            toggleConnections != null && node.entry.kind == ReviewLineChart.Kind.FILE
-
-        private fun hasBriefButton(node: TreeBoardNode): Boolean = toggleBriefs != null && node.entry.kind == ReviewLineChart.Kind.FILE
-
-        private fun hasSummaryButton(node: TreeBoardNode): Boolean =
-            node.entry.kind == ReviewLineChart.Kind.FILE && node.entry.path in fileSummaries
-
-        private fun hasPreviewButton(node: TreeBoardNode): Boolean =
-            node.entry.kind == ReviewLineChart.Kind.FILE || node.entry.kind == ReviewLineChart.Kind.DIRECTORY
-
-        private fun buttonScreenWidth(node: TreeBoardNode): Int {
-            var width = 0
-            if (canMarkViewed(node)) width += (viewedButtonWidth * viewport.zoom).roundToInt()
-            if (hasPreviewButton(node)) width += (previewButtonWidth * viewport.zoom).roundToInt()
-            if (hasFocusButton(node)) width += (focusButtonWidth * viewport.zoom).roundToInt()
-            if (hasConnectionButton(node)) width += (connectionButtonWidth * viewport.zoom).roundToInt()
-            if (hasBriefButton(node)) width += (briefButtonWidth * viewport.zoom).roundToInt()
-            if (hasSummaryButton(node)) width += (summaryButtonWidth * viewport.zoom).roundToInt()
-            return width
-        }
-
-        private fun buttonWorldWidth(node: TreeBoardNode): Int {
-            var width = 0
-            if (canMarkViewed(node)) width += viewedButtonWidth
-            if (hasPreviewButton(node)) width += previewButtonWidth
-            if (hasFocusButton(node)) width += focusButtonWidth
-            if (hasConnectionButton(node)) width += connectionButtonWidth
-            if (hasBriefButton(node)) width += briefButtonWidth
-            if (hasSummaryButton(node)) width += summaryButtonWidth
-            return width
-        }
-
-        fun connectionButtonBounds(node: TreeBoardNode): Rectangle? {
-            if (!hasConnectionButton(node)) return null
-            val width = (connectionButtonWidth * viewport.zoom).roundToInt()
-            val row = rowScreenBounds(node)
-            return Rectangle(row.x + row.width - width, row.y, width, row.height)
-        }
-
-        fun focusButtonBounds(node: TreeBoardNode): Rectangle? {
-            if (!hasFocusButton(node)) return null
-            val width = (focusButtonWidth * viewport.zoom).roundToInt()
-            val connWidth = if (hasConnectionButton(node)) (connectionButtonWidth * viewport.zoom).roundToInt() else 0
-            val row = rowScreenBounds(node)
-            return Rectangle(row.x + row.width - connWidth - width, row.y, width, row.height)
-        }
-
-        fun briefButtonBounds(node: TreeBoardNode): Rectangle? {
-            if (!hasBriefButton(node)) return null
-            val width = (briefButtonWidth * viewport.zoom).roundToInt()
-            val connWidth = if (hasConnectionButton(node)) (connectionButtonWidth * viewport.zoom).roundToInt() else 0
-            val focusWidth = if (hasFocusButton(node)) (focusButtonWidth * viewport.zoom).roundToInt() else 0
-            val row = rowScreenBounds(node)
-            return Rectangle(row.x + row.width - connWidth - focusWidth - width, row.y, width, row.height)
-        }
-
-        fun summaryButtonBounds(node: TreeBoardNode): Rectangle? {
-            if (!hasSummaryButton(node)) return null
-            val width = (summaryButtonWidth * viewport.zoom).roundToInt()
-            val connWidth = if (hasConnectionButton(node)) (connectionButtonWidth * viewport.zoom).roundToInt() else 0
-            val focusWidth = if (hasFocusButton(node)) (focusButtonWidth * viewport.zoom).roundToInt() else 0
-            val briefWidth = if (hasBriefButton(node)) (briefButtonWidth * viewport.zoom).roundToInt() else 0
-            val row = rowScreenBounds(node)
-            return Rectangle(row.x + row.width - connWidth - focusWidth - briefWidth - width, row.y, width, row.height)
-        }
-
-        fun previewButtonBounds(node: TreeBoardNode): Rectangle? {
-            if (!hasPreviewButton(node)) return null
-            val width = (previewButtonWidth * viewport.zoom).roundToInt()
-            val viewedWidth = if (canMarkViewed(node)) (viewedButtonWidth * viewport.zoom).roundToInt() else 0
-            val others = buttonScreenWidth(node) - width - viewedWidth
-            val row = rowScreenBounds(node)
-            return Rectangle(row.x + row.width - others - width, row.y, width, row.height)
-        }
-
-        fun viewedButtonBounds(node: TreeBoardNode): Rectangle? {
-            if (!canMarkViewed(node)) return null
-            val width = (viewedButtonWidth * viewport.zoom).roundToInt()
-            val row = rowScreenBounds(node)
-            return Rectangle(row.x + row.width - buttonScreenWidth(node), row.y, width, row.height)
         }
 
         /** The menu of a row, as a right click or the menu key shows it: its Context… first, then marking it viewed. */
@@ -2255,216 +1995,6 @@ internal class TreeBoardPanel(
             return if (node.entry.directory) "$action (files in current scope)" else action
         }
 
-        fun summaryBlockScreenBounds(node: TreeBoardNode): Rectangle? {
-            val block = rowLayout().summaries[node.index] ?: return null
-            val x = viewport.worldToScreenX(nodeContentStartWorldX(node.depth) + summaryIndent).roundToInt()
-            val y = viewport.worldToScreenY(rowHeaderBottomWorld(node.index) + summaryTopGap).roundToInt()
-            val w = (block.blockWidth * viewport.zoom).roundToInt().coerceAtLeast(16)
-            val h = (block.blockHeight * viewport.zoom).roundToInt().coerceAtLeast(12)
-            return Rectangle(x, y, w, h)
-        }
-
-        /** The one-line briefs beside [path]: the file's own summary, or how it links with the briefed file. */
-        fun briefSegments(path: String): List<BriefSegment> {
-            val current = briefs ?: return emptyList()
-
-            fun text(
-                brief: TreeBrief?,
-                pending: String,
-            ) = when (brief) {
-                null -> null
-                TreeBrief.Pending -> pending
-                TreeBrief.Failed -> "summary unavailable"
-                is TreeBrief.Ready -> brief.text
-            }
-            if (path == current.path) {
-                val file = text(current.file, "summarizing…") ?: return emptyList()
-                return listOf(BriefSegment("— ", accentColor, file, current.file is TreeBrief.Ready))
-            }
-            val incoming = current.incoming[path]
-            val outgoing = current.outgoing[path]
-            return listOfNotNull(
-                text(incoming, "…")?.let { BriefSegment("→ ", incomingColor, it, incoming is TreeBrief.Ready) },
-                text(outgoing, "…")?.let { BriefSegment("← ", outgoingColor, it, outgoing is TreeBrief.Ready) },
-            )
-        }
-
-        private fun rowHeaderRightUnpanned(
-            node: TreeBoardNode,
-            boldMetrics: FontMetrics,
-            plainMetrics: FontMetrics,
-        ): Double = nodeContentStartWorldX(node.depth) * viewport.zoom + rowContentScreenWidth(node, boldMetrics, plainMetrics)
-
-        private fun briefStartByParent(
-            boldMetrics: FontMetrics,
-            plainMetrics: FontMetrics,
-        ): Map<Int?, Double> {
-            briefStartByParentAtZoom?.takeIf { it.first == viewport.zoom }?.let { return it.second }
-            if (briefs == null) return emptyMap<Int?, Double>().also { briefStartByParentAtZoom = viewport.zoom to it }
-            val gap = briefGap * viewport.zoom
-            val maxByParent = HashMap<Int?, Double>()
-            for (node in board.nodes) {
-                if (briefSegments(node.entry.path).isEmpty()) continue
-                val right = rowHeaderRightUnpanned(node, boldMetrics, plainMetrics)
-                val prev = maxByParent[node.parentIndex]
-                if (prev == null || right > prev) maxByParent[node.parentIndex] = right
-            }
-            val starts = maxByParent.mapValues { (_, right) -> right + gap }
-            briefStartByParentAtZoom = viewport.zoom to starts
-            return starts
-        }
-
-        private fun briefStartUnpanned(
-            node: TreeBoardNode,
-            boldMetrics: FontMetrics,
-            plainMetrics: FontMetrics,
-        ): Double? {
-            if (briefSegments(node.entry.path).isEmpty()) return null
-            return briefStartByParent(boldMetrics, plainMetrics)[node.parentIndex]
-        }
-
-        private fun briefTextWidth(
-            segments: List<BriefSegment>,
-            metrics: FontMetrics,
-        ): Int {
-            if (segments.isEmpty()) return 0
-            val separator = metrics.stringWidth(BRIEF_SEPARATOR) * (segments.size - 1)
-            return segments.sumOf { metrics.stringWidth(it.prefix) + metrics.stringWidth(it.text) } + separator
-        }
-
-        private fun briefRightUnpanned(
-            node: TreeBoardNode,
-            boldMetrics: FontMetrics,
-            plainMetrics: FontMetrics,
-        ): Double? =
-            briefStartUnpanned(node, boldMetrics, plainMetrics)?.let {
-                it + briefTextWidth(briefSegments(node.entry.path), plainMetrics)
-            }
-
-        fun briefStartScreenX(node: TreeBoardNode): Int? {
-            val bold = getFontMetrics(scaledFont(bold = true))
-            val plain = getFontMetrics(scaledFont(bold = false))
-            return briefStartUnpanned(node, bold, plain)?.let { (it + viewport.panX).roundToInt() }
-        }
-
-        fun invalidateRowWidth() {
-            rowWidthAtZoom = null
-            briefStartByParentAtZoom = null
-            cachedTreeRight = null
-            invalidateRoutes()
-        }
-
-        private var cachedTreeRight: Double? = null
-        private var cachedUnfoldedRight: Pair<Any?, Double>? = null
-
-        private fun rowHeaderWorldRight(
-            node: TreeBoardNode,
-            boldMetrics: FontMetrics,
-            plainMetrics: FontMetrics,
-            folded: Boolean,
-        ): Double {
-            val left = nodeContentStartWorldX(node.depth)
-            val toggle = if (node.collapsible) toggleWidth else 0.0
-            val dot = if (hasFamilyDot(node)) familyDotSpace else 0
-            val textW = boldMetrics.stringWidth(nodeLabel(node)) + plainMetrics.stringWidth(nodeBadge(node, folded))
-            return left + toggle + dot + textW + JBUI.scale(24) + buttonWorldWidth(node)
-        }
-
-        /** World right edge of one row's header, briefs, and inline summary, measured with the base fonts. */
-        private fun rowRightWorld(
-            node: TreeBoardNode,
-            boldMetrics: FontMetrics,
-            plainMetrics: FontMetrics,
-            layout: RowLayout?,
-            briefStartWorldByParent: Map<Int?, Double> = emptyMap(),
-        ): Double {
-            val left = nodeContentStartWorldX(node.depth)
-            var right = rowHeaderWorldRight(node, boldMetrics, plainMetrics, node.collapsed || (layout == null && node.collapsible))
-            if (layout != null) {
-                val segments = briefSegments(node.entry.path)
-                if (segments.isNotEmpty()) {
-                    val briefStart = briefStartWorldByParent[node.parentIndex] ?: (right + briefGap)
-                    right = maxOf(right, briefStart + briefTextWidth(segments, plainMetrics))
-                }
-                layout.summaries[node.index]?.let { block -> right = maxOf(right, left + summaryIndent + block.blockWidth) }
-            }
-            return right
-        }
-
-        /**
-         * World right edge of the tree: its widest row when every folder is unfolded, so folding doesn't move the
-         * cards, or wider while briefs, inline summaries, or link lanes extend the visible rows.
-         */
-        fun treeRightWorldX(): Double {
-            cachedTreeRight?.let { return it }
-            val boldMetrics = getFontMetrics(baseMonospaceFont().let { it.deriveFont(it.style or Font.BOLD) })
-            val plainMetrics = getFontMetrics(baseMonospaceFont())
-            val layout = rowLayout()
-            val briefStartWorldByParent =
-                if (briefs == null) {
-                    emptyMap()
-                } else {
-                    val maxByParent = HashMap<Int?, Double>()
-                    for (node in board.nodes) {
-                        if (briefSegments(node.entry.path).isEmpty()) continue
-                        val headerRight = rowHeaderWorldRight(node, boldMetrics, plainMetrics, node.collapsed)
-                        val prev = maxByParent[node.parentIndex]
-                        if (prev == null || headerRight > prev) maxByParent[node.parentIndex] = headerRight
-                    }
-                    maxByParent.mapValues { (_, right) -> right + briefGap }
-                }
-            var maxRight = board.nodes.maxOfOrNull { rowRightWorld(it, boldMetrics, plainMetrics, layout, briefStartWorldByParent) } ?: 0.0
-            val laneCount = visibleConnections().size
-            if (laneCount > 0) maxRight += connectionLaneOffset(laneCount - 1)
-            val unfoldedKey = scope.visibleFiles to isRailVisible
-            val unfolded =
-                cachedUnfoldedRight?.takeIf { it.first == unfoldedKey }?.second
-                    ?: scope
-                        .unfoldedBoard()
-                        .nodes
-                        .maxOfOrNull { rowRightWorld(it, boldMetrics, plainMetrics, null) }
-                        .let { it ?: 0.0 }
-                        .also { cachedUnfoldedRight = unfoldedKey to it }
-            return maxOf(maxRight, unfolded).also { cachedTreeRight = it }
-        }
-
-        fun toggleScreenBounds(node: TreeBoardNode): Rectangle {
-            val sx = viewport.worldToScreenX(nodeContentStartWorldX(node.depth)).roundToInt()
-            val sy = viewport.worldToScreenY(rowTopWorld(node.index)).roundToInt()
-            val sw = (toggleWidth * viewport.zoom).roundToInt().coerceAtLeast(8)
-            val sh = (rowHeight * viewport.zoom).roundToInt().coerceAtLeast(8)
-            return Rectangle(sx - 2, sy, sw + 4, sh)
-        }
-
-        fun rowScreenBounds(node: TreeBoardNode): Rectangle {
-            val boldMetrics = getFontMetrics(scaledFont(bold = true))
-            val plainMetrics = getFontMetrics(scaledFont(bold = false))
-            val sx = viewport.worldToScreenX(nodeContentStartWorldX(node.depth)).roundToInt()
-            val sy = viewport.worldToScreenY(rowTopWorld(node.index)).roundToInt()
-            val sw = rowContentScreenWidth(node, boldMetrics, plainMetrics).coerceAtLeast(16)
-            val sh = (rowHeight * viewport.zoom).roundToInt().coerceAtLeast(8)
-            return Rectangle(sx, sy, sw, sh)
-        }
-
-        private fun nodeAt(
-            sx: Int,
-            sy: Int,
-        ): TreeBoardNode? {
-            if (board.nodes.isEmpty()) return null
-            val wy = viewport.screenToWorldY(sy.toDouble())
-            val index = rowIndexAtWorldY(wy)
-            val node = board.nodes.getOrNull(index) ?: return null
-            if (wy >= rowHeaderBottomWorld(index)) return null
-            val bounds = rowScreenBounds(node)
-            val boldMetrics = getFontMetrics(scaledFont(bold = true))
-            val plainMetrics = getFontMetrics(scaledFont(bold = false))
-            val briefRight = briefRightUnpanned(node, boldMetrics, plainMetrics)?.let { (it + viewport.panX).roundToInt() }
-            val left = minOf(bounds.x - JBUI.scale(6), viewport.worldToScreenX(-(metricColumnWorldWidth() + metricGapWorld)).roundToInt())
-            val right = maxOf(bounds.x + bounds.width, briefRight ?: 0) + JBUI.scale(6)
-            val padded = Rectangle(left, bounds.y, right - left, bounds.height)
-            return if (padded.contains(sx, sy)) node else null
-        }
-
         override fun getToolTipText(event: MouseEvent): String? {
             rail?.takeIf { isRailVisible }?.hitTest(event.point)?.let { return rail.tooltip(it) }
             textLinkAt(event.point)?.let { hit ->
@@ -2472,34 +2002,34 @@ internal class TreeBoardPanel(
                     ?: linkTooltip(hit.match.link, inReviewScope = false, isDiffReview = diffMode)
             }
             val node =
-                nodeAt(event.x, event.y) ?: run {
-                    return connectionAt(event.point)?.let {
+                geometry.nodeAt(event.x, event.y) ?: run {
+                    return connections.at(event.point)?.let {
                         "${it.from} → ${it.to} · Click to inspect snippets · Right-click for context"
                     }
                 }
-            if (viewedButtonBounds(node)?.contains(event.point) == true) return viewedActionLabel(node)
-            if (showRowActions(node) && focusButtonBounds(node)?.contains(event.point) == true) {
+            if (geometry.viewedButtonBounds(node)?.contains(event.point) == true) return viewedActionLabel(node)
+            if (geometry.showRowActions(node) && geometry.focusButtonBounds(node)?.contains(event.point) == true) {
                 return if (focusSelection?.path == node.entry.path) {
                     "Exit focus mode (F)"
                 } else {
                     "Focus tree on linked files (F)"
                 }
             }
-            if (showRowActions(node) && connectionButtonBounds(node)?.contains(event.point) == true) {
+            if (geometry.showRowActions(node) && geometry.connectionButtonBounds(node)?.contains(event.point) == true) {
                 return if (connectionSelection?.path == node.entry.path) {
                     "Hide code connections (C)"
                 } else {
                     "Show incoming and outgoing code connections (C)"
                 }
             }
-            if (showRowActions(node) && briefButtonBounds(node)?.contains(event.point) == true) {
+            if (geometry.showRowActions(node) && geometry.briefButtonBounds(node)?.contains(event.point) == true) {
                 return if (requestedBriefPath == node.entry.path) {
                     "Hide one-line summaries (S)"
                 } else {
                     "Summarize this file and how each linked file relates to it, beside the rows (S)"
                 }
             }
-            if (showRowActions(node) && summaryButtonBounds(node)?.contains(event.point) == true) {
+            if (geometry.showRowActions(node) && geometry.summaryButtonBounds(node)?.contains(event.point) == true) {
                 val label = if (diffMode) "diff summary" else "file summary"
                 return if (node.entry.path in expandedSummaryPaths) {
                     "Hide $label (D)"
@@ -2507,7 +2037,7 @@ internal class TreeBoardPanel(
                     "Show $label (D)"
                 }
             }
-            if (showRowActions(node) && previewButtonBounds(node)?.contains(event.point) == true) {
+            if (geometry.showRowActions(node) && geometry.previewButtonBounds(node)?.contains(event.point) == true) {
                 val what = if (diffMode) "diff" else "source"
                 return when {
                     sourcePreview.pinned?.path == node.entry.path -> "Close the pinned $what preview (P)"
@@ -2516,7 +2046,7 @@ internal class TreeBoardPanel(
                 }
             }
             val entry = node.entry
-            val files = if (entry.directory && metric != LineChartMetric.ITEMS) " · ${fileCount(entry.files)}" else ""
+            val files = if (entry.directory && metric != LineChartMetric.ITEMS) " · ${treeFileCount(entry.files)}" else ""
             val action =
                 when {
                     node.collapsible ->
@@ -2553,20 +2083,20 @@ internal class TreeBoardPanel(
 
                 val worldTop = viewport.screenToWorldY(0.0)
                 val worldBottom = viewport.screenToWorldY(height.toDouble())
-                val visibleRange = visibleRowRange(worldTop, worldBottom)
+                val visibleRange = geometry.visibleRowRange(worldTop, worldBottom)
                 if (visibleRange.isEmpty()) {
                     paintRail(g)
                     return
                 }
-                val layout = rowLayout()
+                val layout = geometry.rowLayout()
 
                 val cursorHl = board.highlight(cursorIndex)
                 val hoverHl = hoveredIndex.takeIf { it >= 0 && it != cursorIndex }?.let(board::highlight)
                 val groupHl = groupHighlight
 
-                val plainFont = scaledFont(bold = false)
-                val boldFont = scaledFont(bold = true)
-                val summaryFont = scaledSummaryFont()
+                val plainFont = geometry.scaledFont(bold = false)
+                val boldFont = geometry.scaledFont(bold = true)
+                val summaryFont = geometry.scaledSummaryFont()
                 val plainMetrics = g.getFontMetrics(plainFont)
                 val boldMetrics = g.getFontMetrics(boldFont)
 
@@ -2579,19 +2109,19 @@ internal class TreeBoardPanel(
                 val highlightStroke =
                     BasicStroke((2.0f * viewport.zoom.toFloat()).coerceAtLeast(1.8f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
                 val panelFocused = this@TreeBoardPanel.isFocusOwner
-                val treeRightScreen = viewport.worldToScreenX(treeRightWorldX())
+                val treeRightScreen = viewport.worldToScreenX(geometry.treeRightWorldX())
                 val hoveredLinkRow = hoveredSummaryLink?.text?.path?.let(board::indexOf) ?: -1
-                val metricColumns = metricColumnChars()
-                val metricLeftWorld = -(metricColumnWorldWidth() + metricGapWorld)
-                val metricRightScreen = viewport.worldToScreenX(-metricGapWorld)
+                val metricColumns = geometry.metricColumnChars()
+                val metricLeftWorld = -(geometry.metricColumnWorldWidth() + geometry.metricGapWorld)
+                val metricRightScreen = viewport.worldToScreenX(-geometry.metricGapWorld)
 
                 for (i in visibleRange) {
                     val node = board.nodes[i]
-                    val topY = viewport.worldToScreenY(rowTopWorld(i))
-                    val headerBottomY = viewport.worldToScreenY(rowHeaderBottomWorld(i))
-                    val bottomY = viewport.worldToScreenY(rowBottomWorld(i))
-                    val centerY = viewport.worldToScreenY(rowCenterWorld(i))
-                    val startX = viewport.worldToScreenX(nodeContentStartWorldX(node.depth))
+                    val topY = viewport.worldToScreenY(geometry.rowTopWorld(i))
+                    val headerBottomY = viewport.worldToScreenY(geometry.rowHeaderBottomWorld(i))
+                    val bottomY = viewport.worldToScreenY(geometry.rowBottomWorld(i))
+                    val centerY = viewport.worldToScreenY(geometry.rowCenterWorld(i))
+                    val startX = viewport.worldToScreenX(geometry.nodeContentStartWorldX(node.depth))
 
                     // Full-row highlight band
                     val isHoveredRow = i == hoveredIndex || i == hoveredLinkRow
@@ -2607,8 +2137,8 @@ internal class TreeBoardPanel(
                         val arc = 6.0 * viewport.zoom
                         val bandLeft = viewport.worldToScreenX(metricLeftWorld) - padX
                         val rowRightScreen =
-                            briefRightUnpanned(node, boldMetrics, plainMetrics)?.let { it + viewport.panX }
-                                ?: (startX + rowContentScreenWidth(node, boldMetrics, plainMetrics))
+                            geometry.briefRightUnpanned(node, boldMetrics, plainMetrics)?.let { it + viewport.panX }
+                                ?: (startX + geometry.rowContentScreenWidth(node, boldMetrics, plainMetrics))
                         val bandRight = maxOf(treeRightScreen, rowRightScreen) + padX
                         val band =
                             RoundRectangle2D.Double(
@@ -2655,7 +2185,7 @@ internal class TreeBoardPanel(
                     // Left-side dot-leader metric column matching the Lines of code chart
                     g.font = plainFont
                     val metricCell = plainMetrics.charWidth('0').coerceAtLeast(1)
-                    val metricNumText = number(node.entry.value)
+                    val metricNumText = treeNumber(node.entry.value)
                     val metricLine = dotLeader(metricNumText, metricColumns)
                     val metricLeaderLen = metricLine.length - metricNumText.length
                     val metricNumX = (metricRightScreen - metricLine.length * metricCell).toFloat()
@@ -2668,7 +2198,7 @@ internal class TreeBoardPanel(
                     // Ancestor vertical trunks
                     for (col in 0 until (node.depth - 1).coerceAtLeast(0)) {
                         if (!node.ancestorHasNextSibling[col]) continue
-                        val x = viewport.worldToScreenX(columnWorldX(col)).toInt()
+                        val x = viewport.worldToScreenX(geometry.columnWorldX(col)).toInt()
                         val lineColor =
                             when {
                                 cursorHl?.verticalLineHighlighted(node, col, board.nodes) == true -> primaryAccent
@@ -2684,7 +2214,7 @@ internal class TreeBoardPanel(
                     // Own elbow / tee connector
                     if (node.depth > 0) {
                         val col = node.depth - 1
-                        val x = viewport.worldToScreenX(columnWorldX(col)).toInt()
+                        val x = viewport.worldToScreenX(geometry.columnWorldX(col)).toInt()
                         val midY = centerY.toInt()
                         val rightX = (startX - 3.0 * viewport.zoom).toInt().coerceAtLeast(x + 2)
 
@@ -2751,11 +2281,11 @@ internal class TreeBoardPanel(
                                 UIUtil.getContextHelpForeground()
                             }
                         drawChevron(g, startX, centerY, node.collapsed, chevronColor)
-                        textX += (toggleWidth * viewport.zoom).toFloat()
+                        textX += (geometry.toggleWidth * viewport.zoom).toFloat()
                     }
 
                     // Topic/Group family dot for files
-                    if (hasFamilyDot(node)) {
+                    if (geometry.hasFamilyDot(node)) {
                         val family = railModel?.fileFamilies?.get(node.entry.path)
                         if (family != null) {
                             val dotSize = (JBUI.scale(5) * viewport.zoom).roundToInt().coerceAtLeast(3)
@@ -2764,7 +2294,7 @@ internal class TreeBoardPanel(
                             g.color = DocumentColumnsPanel.accent(family)
                             g.fillOval(dotX, dotY, dotSize, dotSize)
                         }
-                        textX += (familyDotSpace * viewport.zoom).toFloat()
+                        textX += (geometry.familyDotSpace * viewport.zoom).toFloat()
                     }
 
                     // Label & metric badge
@@ -2774,14 +2304,14 @@ internal class TreeBoardPanel(
                     val lm = if (useBold) boldMetrics else plainMetrics
                     val baselineY = (centerY + (lm.ascent - lm.descent) / 2.0).toFloat()
 
-                    val labelText = nodeLabel(node)
+                    val labelText = geometry.nodeLabel(node)
                     g.font = labelFont
                     val viewed = isViewed(node)
                     g.color = if (viewed) UIUtil.getContextHelpForeground() else UIUtil.getLabelForeground()
                     g.drawString(labelText, textX, baselineY)
 
                     val badgeX = textX + lm.stringWidth(labelText)
-                    val badgeText = nodeBadge(node)
+                    val badgeText = geometry.nodeBadge(node)
                     g.font = plainFont
                     g.color = if (metric.diffSeries != null) numberColor else UIUtil.getContextHelpForeground()
                     g.drawString(badgeText, badgeX, baselineY)
@@ -2795,38 +2325,38 @@ internal class TreeBoardPanel(
                         visibleRowEndX = (dotX + dotSize).toDouble()
                     }
                     if (canMarkViewed(node)) {
-                        val rowEnd = startX + rowContentScreenWidth(node, boldMetrics, plainMetrics)
-                        val viewedWidth = (viewedButtonWidth * viewport.zoom).roundToInt()
-                        val left = rowEnd - buttonScreenWidth(node)
+                        val rowEnd = startX + geometry.rowContentScreenWidth(node, boldMetrics, plainMetrics)
+                        val viewedWidth = (geometry.viewedButtonWidth * viewport.zoom).roundToInt()
+                        val left = rowEnd - geometry.buttonScreenWidth(node)
                         paintViewedButton(g, left + viewedWidth / 2.0, centerY, viewed)
                         visibleRowEndX = left + viewedWidth
                     }
-                    if (showRowActions(node)) {
-                        val rowWidth = rowContentScreenWidth(node, boldMetrics, plainMetrics)
+                    if (geometry.showRowActions(node)) {
+                        val rowWidth = geometry.rowContentScreenWidth(node, boldMetrics, plainMetrics)
                         visibleRowEndX = startX + rowWidth
                         var buttonRightX = visibleRowEndX
-                        if (hasConnectionButton(node)) {
-                            val connWidth = (connectionButtonWidth * viewport.zoom).roundToInt()
+                        if (geometry.hasConnectionButton(node)) {
+                            val connWidth = (geometry.connectionButtonWidth * viewport.zoom).roundToInt()
                             paintConnectionButton(g, buttonRightX - connWidth / 2.0, centerY, node.entry.path)
                             buttonRightX -= connWidth
                         }
-                        if (hasFocusButton(node)) {
-                            val focusW = (focusButtonWidth * viewport.zoom).roundToInt()
+                        if (geometry.hasFocusButton(node)) {
+                            val focusW = (geometry.focusButtonWidth * viewport.zoom).roundToInt()
                             paintFocusButton(g, buttonRightX - focusW / 2.0, centerY, node.entry.path)
                             buttonRightX -= focusW
                         }
-                        if (hasBriefButton(node)) {
-                            val briefW = (briefButtonWidth * viewport.zoom).roundToInt()
+                        if (geometry.hasBriefButton(node)) {
+                            val briefW = (geometry.briefButtonWidth * viewport.zoom).roundToInt()
                             paintBriefButton(g, buttonRightX - briefW / 2.0, centerY, node.entry.path)
                             buttonRightX -= briefW
                         }
-                        if (hasSummaryButton(node)) {
-                            val summaryW = (summaryButtonWidth * viewport.zoom).roundToInt()
+                        if (geometry.hasSummaryButton(node)) {
+                            val summaryW = (geometry.summaryButtonWidth * viewport.zoom).roundToInt()
                             paintSummaryButton(g, buttonRightX - summaryW / 2.0, centerY, node.entry.path)
                             buttonRightX -= summaryW
                         }
-                        if (hasPreviewButton(node)) {
-                            val previewW = (previewButtonWidth * viewport.zoom).roundToInt()
+                        if (geometry.hasPreviewButton(node)) {
+                            val previewW = (geometry.previewButtonWidth * viewport.zoom).roundToInt()
                             paintPreviewButton(g, buttonRightX - previewW / 2.0, centerY, node.entry.path)
                         }
                     }
@@ -2842,7 +2372,7 @@ internal class TreeBoardPanel(
                         paintSummaryBlock(g, node, block, summaryFont)
                     }
                 }
-                paintConnections(g)
+                connections.paint(g, height, connectionPreview.activePair)
                 paintRail(g)
                 paintPreviewPointer(g)
                 paintSummaryShadow(g)
@@ -2871,7 +2401,7 @@ internal class TreeBoardPanel(
             val panel = sourcePreview.shown?.takeIf { it.isVisible } ?: return
             val placement = sourcePreview.placement ?: return
             val index = board.indexOf(panel.target.path).takeIf { it >= 0 } ?: return
-            paintPreviewPointer(g, placement, viewport.worldToScreenY(rowCenterWorld(index)), sourcePreview.pinned != null)
+            paintPreviewPointer(g, placement, viewport.worldToScreenY(geometry.rowCenterWorld(index)), sourcePreview.pinned != null)
         }
 
         private fun paintPreviewPointer(
@@ -3001,10 +2531,10 @@ internal class TreeBoardPanel(
             block: WrappedSummaryBlock,
             metrics: FontMetrics,
         ): SummaryBlockGeometry {
-            val boxX = viewport.worldToScreenX(nodeContentStartWorldX(node.depth) + summaryIndent)
-            val boxY = viewport.worldToScreenY(rowHeaderBottomWorld(node.index) + summaryTopGap)
-            val padX = summaryPadX * viewport.zoom
-            val padY = summaryPadY * viewport.zoom
+            val boxX = viewport.worldToScreenX(geometry.nodeContentStartWorldX(node.depth) + geometry.summaryIndent)
+            val boxY = viewport.worldToScreenY(geometry.rowHeaderBottomWorld(node.index) + geometry.summaryTopGap)
+            val padX = geometry.summaryPadX * viewport.zoom
+            val padY = geometry.summaryPadY * viewport.zoom
             val barW = (JBUI.scale(2) * viewport.zoom).coerceAtLeast(1.5)
             val maxScreenLineW = block.lines.maxOf { metrics.stringWidth(it.text) }.toDouble()
             val boxW = maxOf(block.blockWidth * viewport.zoom, maxScreenLineW + padX * 2 + barW * 0.5)
@@ -3019,8 +2549,8 @@ internal class TreeBoardPanel(
             node: TreeBoardNode,
             match: LineLinkMatch,
         ): Rectangle? {
-            val block = rowLayout().summaries[node.index] ?: return null
-            val metrics = getFontMetrics(scaledSummaryFont())
+            val block = geometry.rowLayout().summaries[node.index] ?: return null
+            val metrics = getFontMetrics(geometry.scaledSummaryFont())
             val geom = summaryBlockGeometry(node, block, metrics)
             var result: Rectangle? = null
             for ((idx, line) in block.lines.withIndex()) {
@@ -3042,10 +2572,10 @@ internal class TreeBoardPanel(
 
         private fun textLinkAt(point: Point): SummaryLinkHit? {
             val wy = viewport.screenToWorldY(point.y.toDouble())
-            val node = board.nodes.getOrNull(rowIndexAtWorldY(wy)) ?: return null
-            if (wy >= rowHeaderBottomWorld(node.index)) return summaryLinkAt(node, point)
+            val node = board.nodes.getOrNull(geometry.rowIndexAtWorldY(wy)) ?: return null
+            if (wy >= geometry.rowHeaderBottomWorld(node.index)) return summaryLinkAt(node, point)
             if (briefs == null) return null
-            val metrics = getFontMetrics(scaledFont(bold = false))
+            val metrics = getFontMetrics(geometry.scaledFont(bold = false))
             for ((segment, x) in positionedBriefs(node, metrics)) {
                 val key = SummaryText(node.entry.path, segment.text)
                 val match =
@@ -3063,12 +2593,12 @@ internal class TreeBoardPanel(
             node: TreeBoardNode,
             point: Point,
         ): SummaryLinkHit? {
-            val block = rowLayout().summaries[node.index] ?: return null
+            val block = geometry.rowLayout().summaries[node.index] ?: return null
             val path = node.entry.path
             val key = SummaryText(path, fileSummaries.getValue(path))
             val matches = resolvedSummaryLinks[key]?.matches.orEmpty()
             if (matches.isEmpty()) return null
-            val metrics = getFontMetrics(scaledSummaryFont())
+            val metrics = getFontMetrics(geometry.scaledSummaryFont())
             val geom = summaryBlockGeometry(node, block, metrics)
             if (point.x < geom.boxX || point.x > geom.boxX + geom.boxW || point.y < geom.boxY || point.y > geom.boxY + geom.boxH) {
                 return null
@@ -3197,11 +2727,12 @@ internal class TreeBoardPanel(
             node: TreeBoardNode,
             metrics: FontMetrics,
         ): List<Pair<BriefSegment, Float>> {
-            val segments = briefSegments(node.entry.path)
+            val segments = geometry.briefSegments(node.entry.path)
             if (segments.isEmpty()) return emptyList()
-            val startUnpanned = briefStartUnpanned(node, getFontMetrics(scaledFont(bold = true)), metrics) ?: return emptyList()
+            val startUnpanned =
+                geometry.briefStartUnpanned(node, getFontMetrics(geometry.scaledFont(bold = true)), metrics) ?: return emptyList()
             var x = (startUnpanned + viewport.panX).toFloat()
-            val separatorWidth = metrics.stringWidth(BRIEF_SEPARATOR)
+            val separatorWidth = metrics.stringWidth(TREE_BRIEF_SEPARATOR)
             return segments.map { segment ->
                 val textStart = x + metrics.stringWidth(segment.prefix)
                 x = textStart + metrics.stringWidth(segment.text) + separatorWidth
@@ -3257,20 +2788,20 @@ internal class TreeBoardPanel(
             when {
                 hasIncoming && hasOutgoing -> {
                     val dy = (2.0 * viewport.zoom).roundToInt().coerceAtLeast(2)
-                    g.color = alpha(incomingColor, if (emphasized) 235 else 175)
+                    g.color = alpha(TreeBoardPalette.incoming, if (emphasized) 235 else 175)
                     g.stroke = dashed
                     g.drawLine(x1, yMid - dy, x2, yMid - dy)
-                    g.color = alpha(outgoingColor, if (emphasized) 235 else 175)
+                    g.color = alpha(TreeBoardPalette.outgoing, if (emphasized) 235 else 175)
                     g.stroke = solid
                     g.drawLine(x1, yMid + dy, x2, yMid + dy)
                 }
                 hasIncoming -> {
-                    g.color = alpha(incomingColor, if (emphasized) 235 else 175)
+                    g.color = alpha(TreeBoardPalette.incoming, if (emphasized) 235 else 175)
                     g.stroke = dashed
                     g.drawLine(x1, yMid, x2, yMid)
                 }
                 hasOutgoing -> {
-                    g.color = alpha(outgoingColor, if (emphasized) 235 else 175)
+                    g.color = alpha(TreeBoardPalette.outgoing, if (emphasized) 235 else 175)
                     g.stroke = solid
                     g.drawLine(x1, yMid, x2, yMid)
                 }
@@ -3298,7 +2829,7 @@ internal class TreeBoardPanel(
                 val prefixX = x - metrics.stringWidth(segment.prefix)
                 if (index > 0) {
                     g.color = UIUtil.getContextHelpForeground()
-                    g.drawString(BRIEF_SEPARATOR, prefixX - metrics.stringWidth(BRIEF_SEPARATOR), baseline)
+                    g.drawString(TREE_BRIEF_SEPARATOR, prefixX - metrics.stringWidth(TREE_BRIEF_SEPARATOR), baseline)
                 }
                 g.color = segment.color
                 g.drawString(segment.prefix, prefixX, baseline)
@@ -3321,7 +2852,7 @@ internal class TreeBoardPanel(
             val upper = (y - radius).roundToInt()
             val lower = (y + radius).roundToInt()
             val middle = y.roundToInt()
-            g.color = if (active) outgoingColor else UIUtil.getContextHelpForeground()
+            g.color = if (active) TreeBoardPalette.outgoing else UIUtil.getContextHelpForeground()
             g.stroke = BasicStroke(viewport.zoom.toFloat().coerceAtLeast(1f))
             g.drawLine(left, middle, right, upper)
             g.drawLine(left, middle, right, lower)
@@ -3330,155 +2861,22 @@ internal class TreeBoardPanel(
             g.fillOval(right - dot / 2, lower - dot / 2, dot, dot)
         }
 
-        private fun visibleConnections(): List<Pair<Int, Int>> {
-            val selection = connectionSelection ?: return emptyList()
-            val links = selection.connections ?: return emptyList()
-            val selected = board.indexOf(selection.path)
-            if (selected < 0) return emptyList()
-            return links.incoming.keys.mapNotNull { path -> board.indexOf(path).takeIf { it >= 0 }?.let { it to selected } } +
-                links.outgoing.keys.mapNotNull { path -> board.indexOf(path).takeIf { it >= 0 }?.let { selected to it } }
-        }
-
-        private fun connectionLaneOffset(index: Int) = JBUI.scale(24) + index * JBUI.scale(12)
-
-        private fun connectionRoutes(): List<ConnectionRoute> {
-            routes?.let { return it }
-            val bold = getFontMetrics(scaledFont(true))
-            val plain = getFontMetrics(scaledFont(false))
-            val links = visibleConnections().sortedBy { (from, to) -> kotlin.math.abs(from - to) }
-            if (links.isEmpty()) return emptyList<ConnectionRoute>().also { routes = it }
-            val selected = board.indexOf(connectionSelection?.path)
-            val layout = rowLayout()
-
-            // Links start after a row's briefs and expanded summary block so their lines never cross the text.
-            fun rowRight(node: TreeBoardNode): Int {
-                val briefRight = briefRightUnpanned(node, bold, plain)
-                val headerRight =
-                    if (briefRight != null) {
-                        briefRight.roundToInt() + (JBUI.scale(6) * viewport.zoom).roundToInt()
-                    } else {
-                        (nodeContentStartWorldX(node.depth) * viewport.zoom).roundToInt() + rowContentScreenWidth(node, bold, plain)
-                    }
-                val summaryRight =
-                    layout.summaries[node.index]?.let { block ->
-                        ((nodeContentStartWorldX(node.depth) + summaryIndent + block.blockWidth) * viewport.zoom).roundToInt()
-                    } ?: 0
-                return maxOf(headerRight, summaryRight)
-            }
-            val right =
-                rowWidthAtZoom?.takeIf { it.first == viewport.zoom }?.second
-                    ?: board.nodes.maxOf(::rowRight).also { rowWidthAtZoom = viewport.zoom to it }
-            return links
-                .mapIndexed { index, (from, to) ->
-                    val outgoing = from == selected
-                    val offset = JBUI.scale(4) * viewport.zoom * if (outgoing) 1 else -1
-                    val y1 = viewport.worldToScreenY(rowCenterWorld(from)) + offset
-                    val y2 = viewport.worldToScreenY(rowCenterWorld(to)) + offset
-                    val x1 = rowRight(board.nodes[from]) + viewport.panX
-                    val x2 = rowRight(board.nodes[to]) + viewport.panX
-                    val bend = right + viewport.panX + connectionLaneOffset(index) * viewport.zoom
-                    ConnectionRoute(board.nodes[from].entry.path, board.nodes[to].entry.path, outgoing, x1, y1, bend, x2, y2)
-                }.also { routes = it }
-        }
-
-        private fun connectionAt(point: Point): ConnectionRoute? {
-            if (connectionSelection?.connections == null) return null
-            val radius = JBUI.scale(7)
-            var best = (radius * radius).toDouble()
-            var nearest: ConnectionRoute? = null
-            for (route in connectionRoutes().asReversed()) {
-                val distance = route.distanceSq(point)
-                if (distance < best) {
-                    nearest = route
-                    best = distance
-                }
-            }
-            return nearest
-        }
-
-        private fun connectionSiteFor(route: ConnectionRoute): TreeConnectionSite? {
-            val links = connectionSelection?.connections ?: return null
-            return if (route.outgoing) links.outgoing[route.to] else links.incoming[route.from]
-        }
-
-        private fun connectionTarget(route: ConnectionRoute): TreeConnectionTarget? =
-            connectionSiteFor(route)?.let { connectionTarget(route, it) }
-
-        /** The link window anchors on the row at the link's far end, the file other than the selected one. */
-        private fun connectionTarget(
-            route: ConnectionRoute,
-            site: TreeConnectionSite,
-        ) = TreeConnectionTarget(route.from, route.to, site, if (route.outgoing) route.to else route.from)
-
-        /** The linked row's screen bounds, stretched right to its link lane so the window never covers the link. */
-        fun connectionAnchorBounds(link: TreeConnectionTarget): Rectangle? {
-            val node = board.nodes.getOrNull(board.indexOf(link.linkedPath)) ?: return null
-            val row = rowScreenBounds(node)
-            val route = connectionRoutes().firstOrNull { it.from == link.from && it.to == link.to } ?: return row
-            val right = maxOf(row.x + row.width, ceil(route.bend).toInt() + JBUI.scale(4))
-            return Rectangle(row.x, row.y, right - row.x, row.height)
-        }
-
         private fun previewConnection(event: MouseEvent): Boolean {
-            val route = connectionAt(event.point) ?: return false
-            val site = connectionSiteFor(route) ?: return false
-            connectionPreview.togglePin(connectionTarget(route, site))
+            val route = connections.at(event.point) ?: return false
+            val site = connections.siteFor(route) ?: return false
+            connectionPreview.togglePin(connections.target(route, site))
             return true
         }
 
         private fun activateConnection(event: MouseEvent): Boolean {
-            val route = connectionAt(event.point) ?: return false
-            val site = connectionSiteFor(route) ?: return false
+            val route = connections.at(event.point) ?: return false
+            val site = connections.siteFor(route) ?: return false
             openConnection?.invoke(route.from, route.to, site, RelativePoint(event))
             return true
         }
 
-        private fun paintConnections(g: Graphics2D) {
-            val links = connectionRoutes()
-            val arrow = (JBUI.scale(6) * viewport.zoom).coerceAtLeast(3.0)
-
-            fun draw(
-                route: ConnectionRoute,
-                highlighted: Boolean,
-            ) {
-                val (_, _, outgoing, x1, y1, bend, x2, y2) = route
-                if (maxOf(y1, y2) < 0 || minOf(y1, y2) > height) return
-                val weight = JBUI.scale(if (highlighted) 4 else 2)
-                val strokeWidth = (weight * viewport.zoom).toFloat().coerceAtLeast(weight.toFloat())
-                val solid = BasicStroke(strokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-                val dashed =
-                    BasicStroke(
-                        strokeWidth,
-                        BasicStroke.CAP_BUTT,
-                        BasicStroke.JOIN_ROUND,
-                        1f,
-                        floatArrayOf(strokeWidth * 3, strokeWidth * 2),
-                        0f,
-                    )
-                g.color = if (outgoing) outgoingColor else incomingColor
-                g.stroke = if (outgoing) solid else dashed
-                g.draw(
-                    Path2D.Double().apply {
-                        moveTo(x1, y1)
-                        lineTo(bend, y1)
-                        lineTo(bend, y2)
-                        lineTo(x2, y2)
-                    },
-                )
-                g.stroke = solid
-                g.drawLine(x2.roundToInt(), y2.roundToInt(), (x2 + arrow).roundToInt(), (y2 - arrow / 2).roundToInt())
-                g.drawLine(x2.roundToInt(), y2.roundToInt(), (x2 + arrow).roundToInt(), (y2 + arrow / 2).roundToInt())
-            }
-            // The hovered link, and the one the link window shows, draw on top and bolder.
-            val shown = connectionPreview.activePair
-
-            fun highlighted(route: ConnectionRoute) = route == hoveredRoute || (route.from to route.to) == shown
-            for (route in links) if (!highlighted(route)) draw(route, false)
-            for (route in links) if (highlighted(route)) draw(route, true)
-        }
-
         private fun paintGrid(g: Graphics2D) {
-            val stepWorld = rowHeight
+            val stepWorld = geometry.rowHeight
             val stepScreen = stepWorld * viewport.zoom
             if (stepScreen < 8.0) return
             val dotColor = TreeBoardPalette.gridDot
@@ -3508,7 +2906,7 @@ internal class TreeBoardPanel(
             collapsed: Boolean,
             color: Color,
         ) {
-            val cx = startX + (toggleWidth * viewport.zoom) * 0.42
+            val cx = startX + (geometry.toggleWidth * viewport.zoom) * 0.42
             val cy = centerY
             val r = (3.6 * viewport.zoom).coerceAtLeast(2.5)
             val poly =
@@ -3535,23 +2933,12 @@ internal class TreeBoardPanel(
         alpha: Int,
     ) = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
 
-    private fun number(value: Long) = String.format(Locale.US, "%,d", value)
-
-    private fun valueText(value: Long) = "${number(value)} ${metric.unitText(value)}"
-
-    private fun fileCount(files: Int) = "${number(files.toLong())} ${if (files == 1) "file" else "files"}"
+    private fun valueText(value: Long) = "${treeNumber(value)} ${metric.unitText(value)}"
 
     private companion object {
-        const val FONT_RATIO = 1.05f
-        const val SUMMARY_FONT_SCALE = 1.1f
         const val PAGE_ROWS = 12
         const val PAN_THRESHOLD_PX = 4.0
         const val ZOOM_WHEEL_BASE = 1.15
-        const val BRIEF_SEPARATOR = "   ·   "
-        const val METRIC_MIN_CHARS = 10
-        const val METRIC_LEADER_PADDING = 4
-        val outgoingColor = JBColor(Color(0x087D76), Color(0x65C9BD))
-        val incomingColor = JBColor(Color(0x7050AA), Color(0xBD9BFD))
         val summaryBgColor: Color get() = TreeBoardPalette.card
     }
 }
