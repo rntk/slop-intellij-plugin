@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewTreeBoard
+import dev.insight.review.TreeBoardGroupHighlight
 import dev.insight.review.TreeBoardNode
 import dev.insight.review.TreeBoardScope
 import dev.insight.review.TreeBoardViewport
@@ -16,16 +17,25 @@ internal interface TreeBoardState {
     val board: ReviewTreeBoard get() = scope.board
     val viewport: TreeBoardViewport
     val accentColor: Color
+    val numberColor: Color
 
     val cursorIndex: Int
     val hoveredIndex: Int
     val focusSelection: TreeFocusSelection?
     val connectionSelection: TreeConnectionSelection?
     val briefs: TreeBriefs?
+
+    /** The file whose briefs the reader asked for, rather than ones only written from link windows. */
+    val requestedBriefPath: String?
     val pinnedPreviewPath: String?
+    val shownPreviewPath: String?
     val fileSummaries: Map<String, String>
     val expandedSummaryPaths: Set<String>
     val isRailVisible: Boolean
+
+    /** The family of the hovered or selected Topic or Group, and the rows its files light up. */
+    val activeRailFamily: String?
+    val groupHighlight: TreeBoardGroupHighlight?
 
     /** Which row buttons the board offers at all. */
     val offersFocus: Boolean
@@ -36,4 +46,6 @@ internal interface TreeBoardState {
     fun railFamily(path: String): String?
 
     fun canMarkViewed(node: TreeBoardNode): Boolean
+
+    fun isViewed(node: TreeBoardNode): Boolean
 }
