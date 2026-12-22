@@ -46,7 +46,14 @@ class SourceGapsTest {
         ).forEach {
             assertTrue(it, isTrivialSourceLine(it, "module.py"))
         }
-        listOf("from here on we retry", "from = start", "from + offset", "from x imports y", "from a.b select c", "from package . module importish name").forEach {
+        listOf(
+            "from here on we retry",
+            "from = start",
+            "from + offset",
+            "from x imports y",
+            "from a.b select c",
+            "from package . module importish name",
+        ).forEach {
             assertFalse(it, isTrivialSourceLine(it, "module.py"))
         }
     }

@@ -347,7 +347,8 @@ internal fun selectActiveEditorCards(
     cards
         .asSequence()
         .filter {
-            it.id in current && it.id !in desired &&
+            it.id in current &&
+                it.id !in desired &&
                 intersects(it, pLeft - hysteresisX, pTop - hysteresisY, pRight + hysteresisX, pBottom + hysteresisY)
         }.sortedBy(::distSq)
         .take((limit - desired.size).coerceAtLeast(0))

@@ -5,9 +5,10 @@ internal const val DEFAULT_GAP_MAX_LINES = 200
 private val TRIVIAL_PREFIXES = listOf("import ", "package ", "using ", "#include", "require(", "//", "/*", "#!", "@file:")
 
 /** Matches up to the `import` keyword, so a parenthesized list may continue on later lines. */
-private val PYTHON_FROM_IMPORT = Regex(
-    """^from\s+(?:(?:\.\s*)*[\p{L}\p{N}_]+(?:\s*\.\s*[\p{L}\p{N}_]+)*|\.(?:\s*\.)*)\s+import(?=[\s(*\\]|$)""",
-)
+private val PYTHON_FROM_IMPORT =
+    Regex(
+        """^from\s+(?:(?:\.\s*)*[\p{L}\p{N}_]+(?:\s*\.\s*[\p{L}\p{N}_]+)*|\.(?:\s*\.)*)\s+import(?=[\s(*\\]|$)""",
+    )
 
 /** A line with no behaviour of its own: blank, punctuation only, an import or package line, or a comment. */
 internal fun isTrivialSourceLine(
