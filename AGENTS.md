@@ -14,7 +14,8 @@ Use `./build.sh` for compile, test, and packaging. Don't call `./gradlew` or `./
 | Run one test class or pattern | `./build.sh test --tests 'dev.insight.chat.*'` | depends on scope |
 | Run all unit tests | `./build.sh test` | ~2 min |
 | Package and verify the plugin | `./build.sh build` | |
-| Tests, package, verify (before finishing) | `./build.sh check` | |
+| Check or fix Kotlin style | `./build.sh lint` / `./build.sh format` | |
+| Lint, tests, package, verify (before finishing) | `./build.sh check` | |
 | `check` plus the Plugin Verifier (before every release) | `./build.sh release` | downloads several IDEs |
 | Any other Gradle task | `./build.sh gradle <tasks...>` | |
 

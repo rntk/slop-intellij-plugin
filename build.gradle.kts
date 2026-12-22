@@ -69,6 +69,11 @@ tasks.withType<JavaExec>().configureEach {
     jvmArgs(disableBase64Intrinsics)
 }
 
+// Packaging fails on style violations; `./build.sh format` fixes most of them.
+tasks.named("buildPlugin") {
+    dependsOn("ktlintCheck")
+}
+
 intellijPlatform {
     pluginConfiguration {
         ideaVersion {

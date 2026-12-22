@@ -341,7 +341,8 @@ internal class CodeHeatmapDocumentPanel
                     val data = ReviewCodeNavigation.reviewContext(this, location)
                     val label = heatBlockPickLabel(block.name, block.kind?.unit, block.lines)
                     prepareContextPicker(project, this, at) {
-                        val pick = ReviewCodeNavigation.buildContextPick(project, location, data, block.lines) ?: return@prepareContextPicker null
+                        val pick =
+                            ReviewCodeNavigation.buildContextPick(project, location, data, block.lines) ?: return@prepareContextPicker null
                         ContextPick(
                             pick.origin,
                             pick.candidates.map {

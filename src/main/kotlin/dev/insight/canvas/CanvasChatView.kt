@@ -319,7 +319,11 @@ internal class CanvasChatView(
                 session to
                     session.subscribe {
                         host.model.setMessages(cardId, savedMessages(session.messages), saved.id, streaming = session.busy)
-                        if (holder.activeChatId == saved.id) render() else if (!session.busy) host.cardResized()
+                        if (holder.activeChatId == saved.id) {
+                            render()
+                        } else if (!session.busy) {
+                            host.cardResized()
+                        }
                     }
             }.first
 

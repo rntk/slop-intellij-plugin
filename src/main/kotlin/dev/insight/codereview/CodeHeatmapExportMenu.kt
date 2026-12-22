@@ -84,6 +84,7 @@ internal fun populateHeatmapExportMenu(
                                 .createSaveFileDialog(descriptor, project)
                                 .save(suggestedHeatmapFileName(format)) ?: return@export null
                         if (isDisposed()) return@export null
+
                         suspend fun write() = withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
                         if (project == null) {
                             write()

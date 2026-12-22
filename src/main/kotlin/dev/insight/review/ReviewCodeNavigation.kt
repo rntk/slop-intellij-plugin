@@ -84,8 +84,7 @@ internal data class ReviewCodeLocation(
     fun isIn(
         file: ReviewSource,
         fileText: () -> String? = { file.text },
-    ): Boolean =
-        source.isOf(file) ?: fileText()?.let { StringUtil.convertLineSeparators(it) == normalizedText } ?: false
+    ): Boolean = source.isOf(file) ?: fileText()?.let { StringUtil.convertLineSeparators(it) == normalizedText } ?: false
 
     @Volatile private var verified: VerifiedText? = null
 
