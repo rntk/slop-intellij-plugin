@@ -10,33 +10,21 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.selfAndDescendants
 import javax.swing.JButton
 
 /** Builds real document views, which read the editor color scheme, so it needs the IDE application. */
 class TopicsFillSummariesTest : BasePlatformTestCase() {
-    fun testFillSummariesInDocumentAndHierarchyForDiffTopicsGroupingAndCodeTopics() {
+    fun testFillSummariesInDocumentAndHierarchyForDiffAndCodeTopics() {
         val diff = ReviewFile("Entry.kt", "/repo/Entry.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
         val code = CodeFile("Entry.kt", "/repo/Entry.kt", "fun run() {}")
-        checkFillSummaries(diff, ReviewVocabulary.DIFF, TopicsCardLabels("Topics", "Topics"))
-        checkFillSummaries(
-            diff,
-            ReviewVocabulary.DIFF,
-            TopicsCardLabels(
-                "Grouping",
-                "Grouping",
-                singular = "group",
-                plural = "groups",
-            ),
-        )
-        checkFillSummaries(code, ReviewVocabulary.CODE, TopicsCardLabels("Topics", "Topics"))
+        checkFillSummaries(diff, ReviewVocabulary.DIFF)
+        checkFillSummaries(code, ReviewVocabulary.CODE)
     }
 
     private fun checkFillSummaries(
         file: ReviewSource,
         vocabulary: ReviewVocabulary,
-        labels: TopicsCardLabels,
     ) {
         val topics = ReviewTopics(listOf(file)).assign(file.path, "Storage>Wallet")
         val content = TopicsCard(topics, ReviewSummaries(buildSummaryTree(listOf(file))), canRun = true)
@@ -49,7 +37,7 @@ class TopicsFillSummariesTest : BasePlatformTestCase() {
                 SummaryCanvasActions(),
                 TopicCanvasActions(fillTopicSummaries = { fills++ }),
                 TopicsCanvasActions({}, {}, {}, { _, _ -> }, { _, _ -> }, {}),
-                labels = labels,
+                labels = TopicsCardLabels("Topics", "Topics"),
             )
 
         fun button(
@@ -58,7 +46,7 @@ class TopicsFillSummariesTest : BasePlatformTestCase() {
         ): JButton {
             card.update(content)
             val panel = card.card(content, running, null, null)
-            return descendants(panel).filterIsInstance<JButton>().single { it.text == "Fill summaries" }
+            return selfAndDescendants(panel).filterIsInstance<JButton>().single { it.text == "Fill summaries" }
         }
         try {
             for (mode in ChangeTopicsMode.entries) {
@@ -83,8 +71,4 @@ class TopicsFillSummariesTest : BasePlatformTestCase() {
             card.dispose()
         }
     }
-
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

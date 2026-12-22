@@ -3,10 +3,11 @@ package dev.insight.review.ui
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.RunsInEdt
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ToolCallEvent
-import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewTopics
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
@@ -16,6 +17,7 @@ import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.wall.WallChatPanel
+import dev.insight.testing.descendants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -26,6 +28,7 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.ClassRule
+import org.junit.Rule
 import org.junit.Test
 import java.awt.event.FocusEvent
 import java.awt.geom.Point2D
@@ -38,10 +41,11 @@ class AtomsChatTest {
         val application = ApplicationRule()
     }
 
-    private val patchA = "@@ -1,3 +1,4 @@ fun parse\n a\n-b\n+c\n+d\n e\n@@ -20,2 +21,2 @@ fun close\n-y\n+z\n"
-    private val patchB = "@@ -5,1 +5,1 @@ fun write\n-old\n+new\n"
-    private val fileA = ReviewFile("src/Parser.kt", "/repo/src/Parser.kt", null, "modified", patchA, "a1")
-    private val fileB = ReviewFile("src/Writer.kt", "/repo/src/Writer.kt", null, "modified", patchB, "b1")
+    @get:Rule
+    val edt = EdtRule()
+
+    private val fileA = parserFile
+    private val fileB = writerFile
     private val files = listOf(fileA, fileB)
     private val units = diffAtoms(files).map { AtomUnit.of(listOf(it)) }
     private val parse = units.first { it.path == fileA.path && it.rows.first == 1 }
@@ -103,7 +107,7 @@ class AtomsChatTest {
             }
         }
 
-    private fun buttons(panel: AtomsPanel) = allDescendants(panel).filterIsInstance<AtomChatButton>()
+    private fun buttons(panel: AtomsPanel) = descendants(panel).filterIsInstance<AtomChatButton>()
 
     private fun rowPoint(
         panel: AtomsPanel,
@@ -119,6 +123,7 @@ class AtomsChatTest {
     }
 
     @Test
+    @RunsInEdt
     fun `without chats the page has no chat buttons or links`() =
         withPanel(chats = false) { panel, _ ->
             assertTrue(buttons(panel).isEmpty())
@@ -126,7 +131,8 @@ class AtomsChatTest {
         }
 
     @Test
-    fun `every atom heading and sentence has a chat button that shows only on hover until it has a chat`() =
+    @RunsInEdt
+    fun `every atom heading and sentence has a chat button that shows only on hover`() =
         withPanel { panel, _ ->
             val strip = buttons(panel).filter { it.name.orEmpty().startsWith("atoms-chat:${fileA.path}#") }
             // Two atoms in file A, each with a heading and two sentences.
@@ -135,10 +141,11 @@ class AtomsChatTest {
             movePointer(panel, rowPoint(panel, parse, 1))
             val shown = strip.filter { it.shown }
             assertEquals(listOf("atoms-chat:${fileA.path}#${parse.id}.1"), shown.map { it.name })
-            assertEquals("Ask the AI about this sentence of ${unitTitle(parse)}", shown.single().getToolTipText(null))
+            assertTrue(shown.single().getToolTipText(null).contains(unitTitle(parse)))
         }
 
     @Test
+    @RunsInEdt
     fun `a sentence's chat button opens a chat about that sentence and shows its snippet`() =
         withPanel { panel, opened ->
             val button = buttons(panel).single { it.name == "atoms-chat:${fileA.path}#${parse.id}.0" }
@@ -154,6 +161,7 @@ class AtomsChatTest {
         }
 
     @Test
+    @RunsInEdt
     fun `keyboard focus keeps a visible chat button in place and reveals a hidden one`() =
         withPanel { panel, _ ->
             val button = buttons(panel).single { it.name == "atoms-chat:${fileA.path}#${parse.id}.0" }
@@ -172,6 +180,7 @@ class AtomsChatTest {
         }
 
     @Test
+    @RunsInEdt
     fun `inactive chat windows are released unless they hold drafts and conversations survive reopening`() {
         val scope = CoroutineScope(SupervisorJob())
         val store = chatStore(scope)
@@ -206,6 +215,7 @@ class AtomsChatTest {
     }
 
     @Test
+    @RunsInEdt
     fun `an atom heading's chat button opens a chat about the whole atom`() =
         withPanel { panel, opened ->
             buttons(panel).single { it.name == "atoms-chat:${fileA.path}#${parse.id}.unit" }.doClick()
@@ -215,6 +225,7 @@ class AtomsChatTest {
         }
 
     @Test
+    @RunsInEdt
     fun `file headers and rail cards open chats about their file and topic`() =
         withPanel { panel, opened ->
             paintOnce(panel)
@@ -233,16 +244,18 @@ class AtomsChatTest {
         }
 
     @Test
+    @RunsInEdt
     fun `the preview card of a sentence has a chat button`() =
         withPanel { panel, opened ->
             buttons(panel).single { it.name == "atoms-chat:${fileA.path}#${parse.id}.0" }.doClick()
             opened.clear()
-            val cardButton = allDescendants(panel.shownNote()!!).filterIsInstance<AtomChatButton>().single()
+            val cardButton = descendants(panel.shownNote()!!).filterIsInstance<AtomChatButton>().single()
             cardButton.doClick()
             assertTrue(opened.single() is AtomChatFocus.Sentence)
         }
 
     @Test
+    @RunsInEdt
     fun `the review chat covers every file the page shows`() =
         withPanel { panel, _ ->
             val focus = panel.reviewChatFocus()

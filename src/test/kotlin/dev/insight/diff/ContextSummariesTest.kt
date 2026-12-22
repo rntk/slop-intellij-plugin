@@ -27,6 +27,7 @@ import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.TopicCanvasActions
 import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.selectionMenu
+import dev.insight.testing.descendants
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,7 +37,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.ClassRule
 import org.junit.Test
-import java.awt.Component
 import java.awt.Container
 import javax.swing.JButton
 import javax.swing.JComboBox
@@ -122,11 +122,6 @@ class ContextSummariesTest {
             summariesView.mode = ReviewSummariesMode.SPLIT
             summariesView.showDirectorySummaries = true
             showNotes(CanvasState(emptyList(), summaries = SummariesCard(original, running = false, canRun = true)))
-        }
-
-    private fun descendants(root: Container): List<Component> =
-        root.components.flatMap {
-            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
         }
 
     private fun named(

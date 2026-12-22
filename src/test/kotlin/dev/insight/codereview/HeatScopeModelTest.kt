@@ -22,7 +22,7 @@ class HeatScopeModelTest {
     }
 
     @Test
-    fun `switching from A to B immediately blocks scoring and export, ignores late A, and accepts B`() {
+    fun `switching from A to B immediately blocks scoring and export until B is extracted`() {
         val model = HeatScopeModel()
         assertFalse(model.isLoading)
         assertFalse(model.canScore)
@@ -54,14 +54,6 @@ class HeatScopeModelTest {
         assertFalse(model.canScore)
         assertFalse(model.canExport(hasHits = true))
 
-        // Late A completion or failure is ignored.
-        assertFalse(model.complete(reqA, extractedA))
-        assertFalse(model.fail(reqA, "late A error"))
-        assertTrue(model.isLoading)
-        assertTrue(model.files.isEmpty())
-        assertFalse(model.canScore)
-        assertFalse(model.canExport(hasHits = true))
-
         // B completion is accepted and re-enables scoring & export.
         val extractedB = listOf(heatFile("B.kt"))
         assertTrue(model.complete(reqB, extractedB))
@@ -82,6 +74,9 @@ class HeatScopeModelTest {
         assertFalse(model.complete(reqA, listOf(heatFile("A.kt"))))
         assertFalse(model.fail(reqA, "stale failure"))
         assertTrue(model.isLoading)
+        assertTrue(model.files.isEmpty())
+        assertFalse(model.canScore)
+        assertFalse(model.canExport(hasHits = true))
 
         val extractedB = listOf(heatFile("B.kt"))
         assertTrue(model.complete(reqB, extractedB))

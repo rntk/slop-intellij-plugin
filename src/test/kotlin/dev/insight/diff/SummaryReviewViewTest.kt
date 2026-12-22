@@ -33,7 +33,7 @@ import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.WrappedSummaryText
 import dev.insight.review.wall.WallScope
 import dev.insight.review.wall.WallView
-import java.awt.Component
+import dev.insight.testing.descendants
 import java.awt.Container
 import java.awt.Font
 import java.awt.event.ActionEvent
@@ -65,11 +65,6 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
             (0 until panel.sectionCount).firstOrNull { panel.sectionPath(it) == path }?.let(panel::focusFile)
         }
     }
-
-    private fun descendants(root: Container): List<Component> =
-        root.components.flatMap {
-            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
-        }
 
     // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
     fun testReviewControlsDimFilesInEverySummaryModeAndCanUnmark() {
@@ -346,6 +341,9 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
 
                     // Marking another file reviewed via Canvas action updates the filtered card immediately.
                     val aControl = descendants(canvas).filterIsInstance<JCheckBox>().firstOrNull { it.name == "reviewed:file:src/a.kt" }
+                    if (mode == ChangeTopicsMode.HIERARCHY) {
+                        assertNotNull("grouping=$isGrouping: the unviewed file needs its Reviewed checkbox", aControl)
+                    }
                     if (aControl != null) {
                         aControl.doClick()
                         assertFalse("newly reviewed file should disappear immediately", hasFile("src/a.kt"))

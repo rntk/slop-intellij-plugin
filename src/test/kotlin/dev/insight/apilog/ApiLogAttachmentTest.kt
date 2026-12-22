@@ -1,6 +1,7 @@
 package dev.insight.apilog
 
 import dev.insight.core.ApiTrafficLog
+import dev.insight.core.fakeResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,16 +11,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.file.Files
-import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLSession
 
 class ApiLogAttachmentTest {
     @get:Rule val folder = TemporaryFolder()
@@ -29,25 +25,6 @@ class ApiLogAttachmentTest {
             .newBuilder(URI("http://localhost/v1/x"))
             .POST(HttpRequest.BodyPublishers.noBody())
             .build()
-
-    private fun response() =
-        object : HttpResponse<String> {
-            override fun statusCode() = 200
-
-            override fun request() = request
-
-            override fun previousResponse() = Optional.empty<HttpResponse<String>>()
-
-            override fun headers() = HttpHeaders.of(emptyMap()) { _, _ -> true }
-
-            override fun body() = "{}"
-
-            override fun sslSession() = Optional.empty<SSLSession>()
-
-            override fun uri() = request.uri()
-
-            override fun version() = HttpClient.Version.HTTP_1_1
-        }
 
     @Test fun `disposing before attach does not resolve or load the log`() {
         val attachment = ApiLogAttachment {}
@@ -66,7 +43,7 @@ class ApiLogAttachmentTest {
     @Test fun `disposing while resolving the log skips subscription and preload`() {
         val file = folder.root.toPath().resolve("resolving.jsonl")
         val log = ApiTrafficLog("LLM", file, releaseExecutor = { it.run() }, recordingEnabled = { true })
-        log.begin(request, "persisted", 0).respond(response())
+        log.begin(request, "persisted", 0).respond(fakeResponse(request))
 
         val attachment = ApiLogAttachment {}
         val entered = CountDownLatch(1)
@@ -99,7 +76,7 @@ class ApiLogAttachmentTest {
             repeat(100) { index ->
                 val file = folder.root.toPath().resolve("race-$index.jsonl")
                 val log = ApiTrafficLog("LLM", file, releaseExecutor = { it.run() }, recordingEnabled = { true })
-                log.begin(request, "entry", 0).respond(response())
+                log.begin(request, "entry", 0).respond(fakeResponse(request))
 
                 val attachment = ApiLogAttachment {}
                 val go = CountDownLatch(1)
@@ -123,7 +100,7 @@ class ApiLogAttachmentTest {
     @Test fun `another attachment closing before UI attaches does not drop preloaded history`() {
         val file = folder.root.toPath().resolve("shared.jsonl")
         val log = ApiTrafficLog("LLM", file, releaseExecutor = { it.run() }, recordingEnabled = { true })
-        log.begin(request, "kept", 0).respond(response())
+        log.begin(request, "kept", 0).respond(fakeResponse(request))
 
         val first = ApiLogAttachment {}
         val second = ApiLogAttachment {}

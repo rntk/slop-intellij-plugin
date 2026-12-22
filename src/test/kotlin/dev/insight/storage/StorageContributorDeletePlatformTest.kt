@@ -1,26 +1,21 @@
 package dev.insight.storage
 
 import com.intellij.ide.util.PropertiesComponent
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.FileEditorManagerTestCase
-import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.InsightBundle
 import dev.insight.apilog.ApiLogKind
 import dev.insight.apilog.ApiLogs
 import dev.insight.codereview.DeepTopicsIndex
 import dev.insight.codereview.extractDeepTopicUnitsFromOutline
+import dev.insight.core.runWithEvents
 import dev.insight.enrichment.EnrichmentService
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.PreferenceKeys
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
@@ -168,6 +163,13 @@ class StorageContributorDeletePlatformTest : FileEditorManagerTestCase() {
             val manager = IdeStoredDataManager(project)
             val items = manager.scan().filter { it.id in ids }
             assertEquals(ids, items.map { it.id }.toSet())
+            // Boards are saved history: cache cleaning refuses them and deletion asks twice.
+            val boards = items.single { it.id == "legacy:boards" }
+            assertEquals(StorageKind.SAVED_DATA, boards.kind)
+            assertTrue(boards.requiresStrongConfirm)
+            assertFalse(boards.isCleanableCache)
+            assertEquals(0, manager.cleanCaches(listOf(boards)).deletedCount)
+            dirs.forEach { assertTrue("$it should remain", Files.exists(it.resolve("data.json"))) }
             val result = manager.deleteItems(items)
             assertEquals(4, result.deletedCount)
             assertTrue(result.failures.isEmpty())
@@ -226,23 +228,4 @@ class StorageContributorDeletePlatformTest : FileEditorManagerTestCase() {
             it.id = id
             it.name = id.ifEmpty { "unnamed" }
         }
-
-    private fun runWithEvents(action: suspend () -> Unit) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        var failure: Throwable? = null
-        val job =
-            scope.launch {
-                try {
-                    action()
-                } catch (e: Throwable) {
-                    failure = e
-                }
-            }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Storage test should finish", { job.isCompleted }, 15)
-            failure?.let { throw it }
-        } finally {
-            scope.cancel()
-        }
-    }
 }

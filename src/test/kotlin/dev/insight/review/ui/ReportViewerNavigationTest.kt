@@ -13,7 +13,6 @@ import org.junit.Test
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Point
-import java.awt.event.KeyEvent
 import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComponent
@@ -182,10 +181,6 @@ class ReportViewerNavigationTest {
         }
         assertEquals(Point(), fixture.body.viewport.viewPosition)
         assertEquals(Point(), fixture.outer.viewport.viewPosition)
-
-        val altShiftK = KeyStroke.getKeyStroke(KeyEvent.VK_K, KeyEvent.ALT_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK)
-        fixture.pane.getInputMap(JComponent.WHEN_FOCUSED).put(altShiftK, "report-context-picker")
-        assertEquals("report-context-picker", fixture.pane.getInputMap(JComponent.WHEN_FOCUSED).get(altShiftK))
 
         val strokes =
             listOf(

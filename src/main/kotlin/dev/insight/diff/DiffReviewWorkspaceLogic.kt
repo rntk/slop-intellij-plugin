@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.countStat
+import dev.insight.review.ui.pluralCount
 import dev.insight.review.ui.tileCount
 
 /** The added and deleted line tiles; nothing until the words have been counted. */
@@ -25,7 +26,7 @@ internal fun diffScopeLabel(
     changedFiles: Int,
     comparisonSummary: String,
     focusLabel: String?,
-): String = "Scope: All changes · $changedFiles files · $comparisonSummary" + (focusLabel?.let { " · Focus: $it" } ?: "")
+): String = "Scope: All changes · ${pluralCount(changedFiles, "file")} · $comparisonSummary" + (focusLabel?.let { " · Focus: $it" } ?: "")
 
 /** The scope line's tooltip: the comparison and its repository. */
 internal fun diffScopeTooltip(

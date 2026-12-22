@@ -1,6 +1,7 @@
 package dev.insight.apilog
 
 import dev.insight.core.ApiExchange
+import dev.insight.core.ApiTrafficLog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,26 +93,44 @@ class ApiLogExchangeViewTest {
         assertEquals("3 requests, 2 failed", requestCountLabel(3, 2))
     }
 
-    @Test fun `prepared request view has request json and transcript`() {
-        val prepared = prepareExchangeView(exchange("""{"a":1}"""), ApiLogPart.REQUEST)
-        assertEquals("POST", prepared.structured.asJsonObject["method"].asString)
-        assertTrue(prepared.rawText.startsWith("POST https://example.test/v1\nAccept: json\n\n"))
-        assertTrue(prepared.rawText.contains("\"a\": 1"))
-    }
+    @Test fun `prepareExchangeView builds structured and pretty raw text for each part`() {
+        val exchange =
+            ApiExchange(
+                id = 7L,
+                api = "LLM",
+                startedAt = Instant.parse("2026-11-30T05:00:00Z"),
+                method = "POST",
+                url = "https://api.example.com/v1/messages",
+                attempt = 1,
+                requestHeaders = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer <redacted>"),
+                requestBody = """{"prompt":"hi"}""",
+                durationMs = 42L,
+                status = 502,
+                responseHeaders = mapOf("X-Trace" to "abc"),
+                responseBody = """{"error":"bad gateway"}""",
+                error = "IOException: upstream failed",
+            )
 
-    @Test fun `prepared response view includes status headers and error`() {
-        val prepared = prepareExchangeView(exchange(status = 500, error = "bad"), ApiLogPart.RESPONSE)
-        assertEquals("bad", prepared.structured.asJsonObject["error"].asString)
-        assertTrue(prepared.structured.asJsonObject.has("response"))
-        assertTrue(prepared.rawText.startsWith("HTTP 500\nX-Id: 1\nError: bad\n\n"))
-    }
+        val full = prepareExchangeView(exchange, ApiLogPart.EXCHANGE)
+        assertEquals(ApiTrafficLog.toJson(exchange), full.structured)
+        assertEquals(ApiTrafficLog.toText(exchange), full.rawText)
 
-    @Test fun `prepared exchange view covers both sides`() {
-        val e = exchange()
-        val prepared = prepareExchangeView(e, ApiLogPart.EXCHANGE)
-        assertTrue(prepared.structured.asJsonObject.has("request"))
-        assertTrue(prepared.rawText.contains("REQUEST POST https://example.test/v1"))
-        assertEquals("Request", ApiLogPart.REQUEST.title)
+        val request = prepareExchangeView(exchange, ApiLogPart.REQUEST)
+        val requestJson = request.structured.asJsonObject
+        assertEquals("POST", requestJson["method"].asString)
+        assertEquals("https://api.example.com/v1/messages", requestJson["url"].asString)
+        assertTrue(request.rawText.startsWith("POST https://api.example.com/v1/messages"))
+        assertTrue(request.rawText.contains("Authorization: Bearer <redacted>"))
+        assertTrue(request.rawText.contains("{\n  \"prompt\": \"hi\"\n}"))
+
+        val response = prepareExchangeView(exchange, ApiLogPart.RESPONSE)
+        val responseJson = response.structured.asJsonObject
+        assertEquals(502, responseJson.getAsJsonObject("response")["status"].asInt)
+        assertEquals("IOException: upstream failed", responseJson["error"].asString)
+        assertTrue(response.rawText.contains("HTTP 502"))
+        assertTrue(response.rawText.contains("X-Trace: abc"))
+        assertTrue(response.rawText.contains("Error: IOException: upstream failed"))
+        assertTrue(response.rawText.contains("{\n  \"error\": \"bad gateway\"\n}"))
     }
 
     @Test fun `summary cache parses each request once and follows body and pruning`() {

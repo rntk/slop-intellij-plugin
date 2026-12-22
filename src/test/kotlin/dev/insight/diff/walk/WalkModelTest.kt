@@ -138,4 +138,17 @@ class WalkModelTest {
                 .all { it == HunkStatus.PENDING },
         )
     }
+
+    @Test fun `a hunk is the same change when only its line numbers moved`() {
+        val walk = WalkedFixture.finished
+        val hunk = walk.hunk(WalkedFixture.A)!!
+        val moved =
+            hunk.copy(
+                header = hunk.header.replace("-", "-9"),
+                patch = hunk.patch.replaceFirst(hunk.header, hunk.header.replace("-", "-9")),
+            )
+        assertTrue(hunk.sameChangeAs(moved))
+        assertFalse(hunk.sameChangeAs(walk.hunk(WalkedFixture.B)!!))
+        assertFalse(hunk.sameChangeAs(hunk.copy(patch = hunk.patch + "\n+extra")))
+    }
 }

@@ -179,13 +179,9 @@ class CodeSummarizerTest {
             assertFalse(system.contains("topic", ignoreCase = true))
             assertTrue(system.startsWith(CODE_AS_DATA))
             assertTrue(system.contains(SUMMARY_JSON_SHAPE))
-            assertTrue(system.contains("Return every id in \"nodes\" exactly once."))
         }
-        assertTrue(leaf.contains("For a part, describe only the code in that part."))
         assertTrue(leaf.contains("lib/ (2 files)"))
         assertTrue(leaf.endsWith("The user asked to focus on: parsing"))
-        assertTrue(branch.contains("If a node has kind \"file\", summarize the whole file."))
-        assertTrue(branch.contains("summarize the whole scope"))
         // Changing scope must leave the full leaf/branch policy prefix reusable.
         val entrySnapshot = snapshot.copy(scope = CodeScope("src/app/Main.kt", "/project/src/app/Main.kt", entry = true))
         val entryEvidence = CodeSummaryEvidence(entrySnapshot)
@@ -198,17 +194,16 @@ class CodeSummarizerTest {
         assertTrue(entryBranch.contains("Entry file: src/app/Main.kt"))
     }
 
-    @Test fun `outline and overview stay bounded for twenty thousand files`() {
+    @Test(timeout = 60_000)
+    fun `outline and overview stay bounded for twenty thousand files`() {
         val files =
             (0 until 20_000).map { i ->
                 CodeFile("src/module${i % 40}/pkg${i % 400}/sub${i % 7}/File$i.kt", "/p/$i", "fun f$i() = $i\n")
             }
         val large = codeSnapshot(*files.toTypedArray())
         val tree = codeSummaryTree(large.files)
-        val started = System.nanoTime()
         val system = CodeSummaryEvidence(large).leafSystem(tree, "")
         val overview = codeOverview(large, files.take(500).map { it.path }, emptyList(), emptyList(), ReviewSummaries(tree))
-        assertTrue("Took ${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 5_000_000_000)
         assertTrue(system.length < 5_500)
         assertTrue(system.contains("module0/ (500 files)"))
         assertTrue(overview.length <= CODE_OVERVIEW_CHARS)

@@ -2,7 +2,6 @@ package dev.insight.canvas
 
 import com.intellij.psi.codeStyle.NameUtil
 import dev.insight.ui.CardCandidate
-import dev.insight.ui.searchCards
 
 /** Match only the root file's name, keeping the store's newest-first order. */
 internal fun filterCanvasSessions(
@@ -13,15 +12,6 @@ internal fun filterCanvasSessions(
     if (pattern.isEmpty()) return entries
     val matcher = NameUtil.buildMatcher("*$pattern").build()
     return entries.filter { matcher.matches(it.rootPath.replace('\\', '/').substringAfterLast('/')) }
-}
-
-/** The cards matching [query], best first, as [searchCards] ranks their [canvasCardCandidate]s. */
-internal fun searchCanvasCards(
-    cards: List<CanvasCard>,
-    query: String,
-): List<CanvasCard> {
-    val byId = cards.associateBy { it.id }
-    return searchCards(cards.map(::canvasCardCandidate), query).mapNotNull { byId[it.key] }
 }
 
 /** A card as the card search offers it: its name, then its container and file name, then its summary and text. */

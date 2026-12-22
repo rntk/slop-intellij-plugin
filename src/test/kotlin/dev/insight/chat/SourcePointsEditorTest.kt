@@ -9,11 +9,11 @@ import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.ToolInputException
+import dev.insight.testing.descendants
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import java.awt.Container
 import javax.swing.JTextArea
 
 @Suppress("ktlint:standard:function-naming")
@@ -74,7 +74,12 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
             assertTrue(points.points.isEmpty())
             assertFalse(FileEditorManager.getInstance(project).isFileOpen(points.file))
             show(points, SourcePoint("a.kt", 2), "one\r\ntwo")
-            assertEquals("one\ntwo", points.points.single().content.text)
+            assertEquals(
+                "one\ntwo",
+                points.points
+                    .single()
+                    .content.text,
+            )
             assertEquals("one\ntwo", viewers().single { it.document.text == "one\ntwo" }.document.text)
             assertTrue(
                 descendants(
@@ -121,7 +126,11 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
         val text = "a line of captured source\n".repeat(200)
         try {
             show(points, SourcePoint("a.kt", 42), text)
-            assertTrue(points.points.single().content.spilled)
+            assertTrue(
+                points.points
+                    .single()
+                    .content.spilled,
+            )
             PlatformTestUtil.waitWithEventsDispatching("Spilled column should load", { viewers().any { it.document.text == text } }, 10)
             val initial = viewers().single { it.document.text == text }
             manager.closeFile(points.file)
@@ -129,7 +138,12 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
 
             manager.openFile(points.file, false)
             PlatformTestUtil.waitWithEventsDispatching("Reopened column should load", { viewers().any { it.document.text == text } }, 10)
-            assertEquals(41, viewers().single { it.document.text == text }.caretModel.logicalPosition.line)
+            assertEquals(
+                41,
+                viewers()
+                    .single { it.document.text == text }
+                    .caretModel.logicalPosition.line,
+            )
         } finally {
             points.dispose()
         }
@@ -153,10 +167,5 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
         EditorFactory.getInstance().allEditors.filterIsInstance<EditorEx>().filter {
             it.project == project &&
                 !it.isDisposed
-        }
-
-    private fun descendants(container: Container): List<java.awt.Component> =
-        container.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
         }
 }

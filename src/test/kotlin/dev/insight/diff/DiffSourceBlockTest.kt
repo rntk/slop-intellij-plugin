@@ -62,13 +62,6 @@ class DiffSourceBlockTest {
         state.update(snapshot.copy(files = snapshot.files + file.copy(path = "b.kt")))
         assertEquals(2, state.sources.size)
         rejected { state.showSource(revision, range) }
-        state.removeSource(range)
-        assertEquals(
-            SourceSide.BEFORE,
-            state.sources
-                .single()
-                .range.side,
-        )
         assertEquals(1, state.notes.size)
         state.update(snapshot.copy(files = listOf(file.copy(fingerprint = "2"))))
         assertTrue(state.sources.isEmpty())

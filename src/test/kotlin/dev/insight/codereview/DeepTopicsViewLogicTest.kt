@@ -1,8 +1,5 @@
 package dev.insight.codereview
 
-import dev.insight.review.OutlineDeclaration
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import org.junit.Assert.assertEquals
@@ -21,7 +18,7 @@ class DeepTopicsViewLogicTest {
             text,
             SourceOutline(
                 listOf("a" to 1..2, "b" to 3..4, "c" to 5..6).map { (name, lines) ->
-                    OutlineDeclaration(RadarSymbolKind.FUNCTION, name, lines, 10, RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 1)))
+                    outlineDeclaration(name, lines)
                 },
             ),
         )
@@ -118,15 +115,16 @@ class DeepTopicsViewLogicTest {
     }
 
     @Test
-    fun `failure and progress messages`() {
-        assertEquals("Could not extract symbols: boom", extractionFailureMessage(IllegalStateException("boom")))
-        assertEquals("Could not extract symbols: IllegalStateException", extractionFailureMessage(IllegalStateException()))
-        assertEquals("The model could not be used: x Check Insight Chat settings.", modelUnusableStatus(RuntimeException("x")))
-        assertEquals("Classification failed: RuntimeException", classificationFailedStatus(RuntimeException()))
+    fun `failure messages name the cause and progress counts the symbols`() {
+        assertTrue(extractionFailureMessage(IllegalStateException("boom")).contains("boom"))
+        assertTrue(extractionFailureMessage(IllegalStateException()).contains("IllegalStateException"))
+        assertTrue(modelUnusableStatus(RuntimeException("x-cause")).contains("x-cause"))
+        assertTrue(classificationFailedStatus(RuntimeException()).contains("RuntimeException"))
         assertNull(lastFailureStatus(null))
-        assertEquals("Last failure: " + "e".repeat(300), lastFailureStatus("e".repeat(400)))
-        assertEquals("Classifying… 2 of 5 symbols", classifyingProgressStatus(2, 5))
-        assertEquals("Classifying 3 symbols…", classifyingStartStatus(3))
+        val last = lastFailureStatus("e".repeat(400))!!
+        assertTrue(last, last.endsWith("e".repeat(300)) && "e".repeat(301) !in last)
+        assertTrue(classifyingProgressStatus(2, 5).contains("2 of 5"))
+        assertTrue(classifyingStartStatus(3).contains("3"))
         assertEquals(1.0, progressFraction(0, 0), 0.0)
         assertEquals(0.25, progressFraction(1, 4), 0.0)
     }

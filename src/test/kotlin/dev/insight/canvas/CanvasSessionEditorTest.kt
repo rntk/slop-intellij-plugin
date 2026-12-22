@@ -133,14 +133,8 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
     }
 
     fun testOpenLinkedFilesOnCanvasActionPreservesLineNumbers() {
-        fun longClass(name: String): String =
-            buildString {
-                append("class $name {\n")
-                for (i in 1..80) append("    int val$i = $i;\n")
-                append("}\n")
-            }
-        val first = myFixture.addFileToProject("LinkedFirst.java", longClass("LinkedFirst")).virtualFile
-        val second = myFixture.addFileToProject("LinkedSecond.java", longClass("LinkedSecond")).virtualFile
+        val first = myFixture.addFileToProject("LinkedFirst.java", longClass("LinkedFirst", 80)).virtualFile
+        val second = myFixture.addFileToProject("LinkedSecond.java", longClass("LinkedSecond", 80)).virtualFile
         val manager = FileEditorManager.getInstance(project)
         try {
             val change =

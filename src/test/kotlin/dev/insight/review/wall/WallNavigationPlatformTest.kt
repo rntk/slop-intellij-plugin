@@ -17,11 +17,7 @@ import dev.insight.diff.ReviewFile
 import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
-import java.awt.Component
-import java.awt.Container
-import java.awt.event.ActionEvent
-import java.awt.event.InputEvent
-import java.awt.event.MouseEvent
+import dev.insight.testing.descendants
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JScrollPane
@@ -105,7 +101,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             wall.show(CodeWallContent(scope, files))
             val pane = JScrollPane(wall.card)
             pane.setSize(1200, 800)
-            relayout(pane)
+            layoutTree(pane)
             val surface =
                 wall.view.blocks
                     .first()
@@ -117,12 +113,12 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             )
             val toggle = surface.actionMap.get(surface.inputMap.get(KeyStroke.getKeyStroke("S")))!!
             assertFalse(toggle.isEnabled)
-            press(surface, "S")
+            pressKey(surface, "S")
             assertTrue(requested.isEmpty())
 
             available = true
             assertTrue(toggle.isEnabled)
-            press(surface, "S")
+            pressKey(surface, "S")
             assertEquals(listOf("src/A.kt"), requested)
             assertTrue(
                 wall.view.blocks
@@ -137,8 +133,8 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
                     .first()
                     .showsSummary,
             )
-            press(surface, "S")
-            press(surface, "S")
+            pressKey(surface, "S")
+            pressKey(surface, "S")
             assertTrue(
                 wall.view.blocks
                     .first()
@@ -150,16 +146,36 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
         }
     }
 
+    fun testWallWithoutReviewSupportOffersNoViewedControls() {
+        val wall = DiffsWallView({ _, _ -> }, {}, project = project)
+        try {
+            wall.show(DiffsWallContent(WallScope(null, "All changes"), changedFiles("src/A.kt")))
+            val pane =
+                JScrollPane(wall.card).apply {
+                    setSize(1200, 800)
+                    layoutTree(this)
+                }
+            val links = descendants(pane).filterIsInstance<ActionLink>()
+            assertFalse(links.single { it.name == "diffs-wall-unviewed" }.isVisible)
+            assertFalse(links.single { it.name == "diffs-wall-mark-all-viewed" }.isVisible)
+            val block = wall.view.blocks.first()
+            assertNull(block.viewedToggle)
+            assertTrue(
+                block.buildMenu().components.filterIsInstance<JMenuItem>().none {
+                    it.text == "Mark Viewed" || it.text == "Mark Unviewed"
+                },
+            )
+        } finally {
+            Disposer.dispose(wall)
+        }
+    }
+
+    private fun changedFiles(vararg paths: String) =
+        paths.map { ReviewFile(it, "/repo/$it", "old\n", "modified", "@@ -1 +1 @@\n-old\n+new\n", "1") }
+
     fun testViewedToggleAndUnviewedFilterInCardsAndSkimModes() {
-        fun descendants(root: Container): List<Component> =
-            root.components.flatMap {
-                listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
-            }
         myFixture.addFileToProject("src/Extra.kt", "fun extra() = 1\n")
-        val files =
-            listOf("src/A.kt", "src/B.kt", "docs/C.md").map {
-                ReviewFile(it, "/repo/$it", "old\n", "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
-            }
+        val files = changedFiles("src/A.kt", "src/B.kt", "docs/C.md")
         val reviewed = ReviewedFiles().apply { restore(files) }
         val scope = WallScope(null, "All changes")
         val wall =
@@ -169,32 +185,12 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
                 project = project,
                 review = WallReviewSupport(reviewed::isReviewed, { path, value -> reviewed.set(listOf(path), value) }),
             )
-        val plainWall = DiffsWallView({ _, _ -> }, {}, project = project)
         try {
-            plainWall.show(DiffsWallContent(scope, files))
-            val plainPane =
-                JScrollPane(plainWall.card).apply {
-                    setSize(1200, 800)
-                    relayout(this)
-                }
-            assertFalse(descendants(plainPane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-unviewed" }.isVisible)
-            assertFalse(descendants(plainPane).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-mark-all-viewed" }.isVisible)
-            assertNull(
-                plainWall.view.blocks
-                    .first()
-                    .viewedToggle,
-            )
-            assertTrue(
-                plainWall.view.blocks.first().buildMenu().components.filterIsInstance<JMenuItem>().none {
-                    it.text == "Mark Viewed" || it.text == "Mark Unviewed"
-                },
-            )
-
             wall.show(DiffsWallContent(scope, files))
             val pane =
                 JScrollPane(wall.card).apply {
                     setSize(1200, 800)
-                    relayout(this)
+                    layoutTree(this)
                 }
             val surface =
                 wall.view.blocks
@@ -209,19 +205,7 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
 
             val first = wall.view.blocks.first()
             val toggle = first.viewedToggle!!
-            first.dispatchEvent(
-                MouseEvent(
-                    first,
-                    MouseEvent.MOUSE_PRESSED,
-                    0L,
-                    InputEvent.BUTTON1_DOWN_MASK,
-                    toggle.centerX.toInt(),
-                    toggle.centerY.toInt(),
-                    1,
-                    false,
-                    MouseEvent.BUTTON1,
-                ),
-            )
+            leftPress(first, toggle.centerX.toInt(), toggle.centerY.toInt())
             assertTrue(reviewed.isReviewed("src/A.kt"))
             assertTrue(first.isViewed)
 
@@ -244,19 +228,19 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
             // Added non-diff source cards cannot be marked viewed.
             wall.view.followLink(null, "src/Extra.kt", null, null)
             PlatformTestUtil.waitWithEventsDispatching("Extra.kt card", { wall.view.blocks.any { it.block.path == "src/Extra.kt" } }, 10)
-            relayout(pane)
+            layoutTree(pane)
             val extra = wall.view.blocks.single { it.block.path == "src/Extra.kt" }
             assertNull(extra.viewedToggle)
 
             // Batch mark all viewed/unviewed ignores non-diff cards and updates link text.
             assertEquals("Mark all viewed", markAllLink.text)
             markAllLink.doClick()
-            relayout(pane)
+            layoutTree(pane)
             assertTrue(files.all { reviewed.isReviewed(it.path) })
             assertFalse(reviewed.isReviewed("src/Extra.kt"))
             assertEquals("Mark all unviewed", markAllLink.text)
             markAllLink.doClick()
-            relayout(pane)
+            layoutTree(pane)
             assertTrue(files.none { reviewed.isReviewed(it.path) })
             assertEquals("Mark all viewed", markAllLink.text)
 
@@ -272,14 +256,14 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
 
             // Filtering hides viewed files and updates header link text.
             unviewedLink.doClick()
-            relayout(pane)
+            layoutTree(pane)
             assertTrue(wall.view.showOnlyUnviewed)
             assertEquals("Show viewed", unviewedLink.text)
             assertEquals(listOf("src/B.kt", "docs/C.md", "src/Extra.kt"), wall.view.blocks.map { it.block.path })
 
             // Switch to Skim mode and mark the active file viewed with V: it disappears live.
-            press(surface, "M")
-            relayout(pane)
+            pressKey(surface, "M")
+            layoutTree(pane)
             assertEquals(WallMode.SKIM, wall.view.mode)
             wall.view.revealBlock(
                 wall.view.blocks
@@ -292,54 +276,41 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
                     .first()
                     .active,
             )
-            press(surface, "V")
-            relayout(pane)
+            pressKey(surface, "V")
+            layoutTree(pane)
             assertTrue(reviewed.isReviewed("src/B.kt"))
             assertEquals(listOf("docs/C.md", "src/Extra.kt"), wall.view.blocks.map { it.block.path })
 
             // Marking the last diff file viewed leaves only non-diff or empty message when no added cards exist.
-            press(surface, "V")
-            relayout(pane)
+            pressKey(surface, "V")
+            layoutTree(pane)
             assertTrue(reviewed.isReviewed("docs/C.md"))
             // Without Extra.kt, empty unviewed message is shown.
             wall.show(DiffsWallContent(WallScope(null, "Just diffs"), files))
-            relayout(pane)
+            layoutTree(pane)
             assertTrue(wall.view.blocks.isEmpty())
             assertEquals("No unviewed files.", wall.view.emptyWallMessage())
 
             // Batch mark all unviewed/viewed while filtered restores and clears the wall live.
             assertEquals("Mark all unviewed", markAllLink.text)
             markAllLink.doClick()
-            relayout(pane)
+            layoutTree(pane)
             assertTrue(files.none { reviewed.isReviewed(it.path) })
             assertEquals(files.map { it.path }, wall.view.blocks.map { it.block.path })
             assertEquals("Mark all viewed", markAllLink.text)
             markAllLink.doClick()
-            relayout(pane)
+            layoutTree(pane)
             assertTrue(files.all { reviewed.isReviewed(it.path) })
             assertTrue(wall.view.blocks.isEmpty())
             assertEquals("Mark all unviewed", markAllLink.text)
 
             unviewedLink.doClick()
-            relayout(pane)
+            layoutTree(pane)
             assertFalse(wall.view.showOnlyUnviewed)
             assertEquals("Only unviewed", unviewedLink.text)
             assertEquals(files.map { it.path }, wall.view.blocks.map { it.block.path })
         } finally {
-            Disposer.dispose(plainWall)
             Disposer.dispose(wall)
         }
     }
-
-    private fun relayout(component: Container) {
-        component.doLayout()
-        component.components.filterIsInstance<Container>().forEach(::relayout)
-    }
-
-    private fun press(
-        surface: JComponent,
-        stroke: String,
-    ) = surface
-        .getActionForKeyStroke(KeyStroke.getKeyStroke(stroke))!!
-        .actionPerformed(ActionEvent(surface, 0, null))
 }

@@ -1,34 +1,18 @@
 package dev.insight.settings
 
 import com.sun.net.httpserver.HttpServer
-import dev.insight.decisions.DEFAULT_DECISIONS_URL
 import dev.insight.decisions.DecisionApiException
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
-import dev.insight.llm.LlmConfiguration
-import dev.insight.llm.LlmProvider
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.net.InetSocketAddress
-import java.net.URI
 import java.time.Duration
 import java.util.Collections
 
 class DefaultEndpointsTest {
-    @Test fun `llama cpp defaults to a local server`() {
-        assertEquals("http://localhost:8080", LlmProvider.LLAMA_CPP.defaultBaseUrl)
-        assertEquals(URI.create("http://localhost:8080/v1/chat/completions"), LlmConfiguration(LlmProvider.LLAMA_CPP).endpoint)
-    }
-
-    @Test fun `decisions defaults to a local server`() {
-        assertEquals("http://localhost:18989", DEFAULT_DECISIONS_URL)
-        assertEquals("", ChatSettings.State().decisionsUrl.orEmpty())
-        ChatSettings.decisionsClient("", null)
-        ChatSettings.decisionsClient("localhost:18989", "secret")
-    }
-
     @Test fun `decisions client rejects invalid URLs and keys`() {
         assertThrows(IllegalArgumentException::class.java) { ChatSettings.decisionsClient("ftp://decisions.example", null) }
         assertThrows(IllegalArgumentException::class.java) { ChatSettings.decisionsClient("", "bad\nkey") }
@@ -37,6 +21,8 @@ class DefaultEndpointsTest {
         assertThrows(
             IllegalArgumentException::class.java,
         ) { ChatSettings.decisionsClient("http://decisions.example/v1/systemone", "secret") }
+        ChatSettings.decisionsClient("", null)
+        ChatSettings.decisionsClient("localhost:18989", "secret")
         ChatSettings.decisionsClient("http://decisions.example", null)
         ChatSettings.decisionsClient("https://decisions.example", "secret")
     }

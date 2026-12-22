@@ -10,13 +10,11 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
 import dev.insight.review.ui.LinkedTextPane
-import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.shownView
-import dev.insight.review.ui.viewLabels
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallView
-import java.awt.Component
+import dev.insight.testing.pageDescendants
 import java.awt.Container
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.JButton
@@ -32,47 +30,20 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             codeFile(it, "fun ${it.substringAfterLast('/').first()}() = 1 // $it\n")
         }
 
-    private fun descendants(container: Container): List<Component> =
-        (
-            if (container is NoteCanvas) {
-                container.pageKeys.map(container::editorPage)
-            } else {
-                container.components.toList()
-            }
-        ).flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
+    private fun blocks(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<WallView.BlockView>()
 
-    private fun blocks(tab: CodeReviewWorkspace) = descendants(tab.canvas).filterIsInstance<WallView.BlockView>()
-
-    private fun links(tab: CodeReviewWorkspace) = descendants(tab.canvas).filterIsInstance<ActionLink>()
+    private fun links(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<ActionLink>()
 
     fun `test the view option shows every file and a subset follows the scope`() {
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(*files.toTypedArray()))
-            assertEquals(
-                listOf(
-                    "Summaries",
-                    "File tree",
-                    "Topics",
-                    "Deep topics",
-                    "Atoms",
-                    "Charts",
-                    "Constructs",
-                    "Heatmap",
-                    "Code wall",
-                    "Words",
-                    "Metrics",
-                ),
-                viewLabels(tab),
-            )
             chooseView(tab, "Code wall")
             assertEquals("Code wall", shownView(tab))
             assertNull(tab.state.wallScope!!.paths)
             assertEquals(files.map { it.path }, blocks(tab).map { it.block.path })
             assertEquals("1 line", blocks(tab).first().block.stats)
-            assertTrue(descendants(tab.canvas).filterIsInstance<JLabel>().any { it.text == "Code wall · All files in scope · 3 files" })
+            assertTrue(pageDescendants(tab.canvas).filterIsInstance<JLabel>().any { it.text == "Code wall · All files in scope · 3 files" })
             assertFalse(links(tab).single { it.text == "Show all files" }.isVisible)
 
             tab.openCodeWall(listOf(files[2], files[0]), "Subset")
@@ -87,7 +58,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             assertNull(tab.state.wallScope!!.paths)
             assertEquals(listOf("src/a.kt", "src/b.kt"), blocks(tab).map { it.block.path })
 
-            descendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
             assertNull(tab.state.wallScope)
             assertTrue(blocks(tab).isEmpty())
         } finally {
@@ -105,10 +76,10 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
         try {
             tab.update(codeSnapshot(*files.toTypedArray()))
             chooseView(tab, "Code wall")
-            val chatTabs = descendants(tab.canvas).filterIsInstance<WallView.ChatTab>()
+            val chatTabs = pageDescendants(tab.canvas).filterIsInstance<WallView.ChatTab>()
             assertEquals(files.map { "code-wall-chat-tab:${it.path}" }, chatTabs.map { it.name })
             chatTabs.first().doClick()
-            val panel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
+            val panel = pageDescendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
             assertEquals("code-wall-chat:src/a.kt", panel.name)
 
             panel.send("What does it return?")
@@ -139,7 +110,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             val link = links(tab).single { it.name == "code-wall-canvas-chat-link" }
             assertEquals("Chat about these files", link.text)
             link.doClick()
-            val wallPanel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single { it.name == "code-wall-canvas-chat" }
+            val wallPanel = pageDescendants(tab.canvas).filterIsInstance<WallChatPanel>().single { it.name == "code-wall-canvas-chat" }
             wallPanel.send("How do these relate?")
             PlatformTestUtil.waitWithEventsDispatching(
                 "The reply should finish",
@@ -166,7 +137,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             }
             layout(tab.canvas)
             val items =
-                descendants(tab.canvas)
+                pageDescendants(tab.canvas)
                     .filterIsInstance<JComponent>()
                     .mapNotNull { it.componentPopupMenu }
                     .distinct()
@@ -185,8 +156,8 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
     }
 
     private fun texts(panel: WallChatPanel) =
-        descendants(panel).filterIsInstance<LinkedTextPane>().map { it.markdown } +
-            descendants(panel).filterIsInstance<JBTextArea>().filter { !it.isEditable }.map { it.text }
+        pageDescendants(panel).filterIsInstance<LinkedTextPane>().map { it.markdown } +
+            pageDescendants(panel).filterIsInstance<JBTextArea>().filter { !it.isEditable }.map { it.text }
 
-    private fun busy(panel: WallChatPanel) = descendants(panel).filterIsInstance<JButton>().single { it.text == "Stop" }.isEnabled
+    private fun busy(panel: WallChatPanel) = pageDescendants(panel).filterIsInstance<JButton>().single { it.text == "Stop" }.isEnabled
 }

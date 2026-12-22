@@ -20,7 +20,7 @@ import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.text.JTextComponent
 
-/** Each scrollable axis of the focused evidence owns keys, including at its limits; other axes pan the document. */
+/** Navigation keys scroll the canvas around the document, also while a nested scroll pane has focus. */
 internal class DocumentNavigation(
     private val panel: DocumentColumnsPanel,
 ) {
@@ -147,16 +147,6 @@ internal class DocumentNavigation(
         command: Command,
     ) {
         if (!accepts(owner)) return
-        val section = generateSequence(owner) { it.parent }.firstOrNull { it.parent === panel && it.name?.startsWith("file:") == true }
-
-        fun source(container: Container): JScrollPane? {
-            for (child in container.components) {
-                if (child is JScrollPane && child.name == "document-source-scroll") return child
-                if (child is Container) source(child)?.let { return it }
-            }
-            return null
-        }
-        val body = (section as? Container)?.let(::source)
         val canvas = generateSequence(panel.parent) { it.parent }.filterIsInstance<JScrollPane>().toList()
 
         fun move(
@@ -168,11 +158,11 @@ internal class DocumentNavigation(
             fun bar(pane: JScrollPane) = if (vertical) pane.verticalScrollBar else pane.horizontalScrollBar
 
             fun scrollable(pane: JScrollPane): Boolean = bar(pane).let { it.maximum - it.minimum > it.visibleAmount }
-            val target = body?.takeIf(::scrollable) ?: canvas.firstOrNull(::scrollable) ?: return
+            val target = canvas.firstOrNull(::scrollable) ?: return
             val scrollbar = bar(target)
             val delta =
                 when (command.distance) {
-                    Distance.STEP -> if (target === body) scrollbar.getUnitIncrement(direction).coerceAtLeast(1) else JBUI.scale(48)
+                    Distance.STEP -> JBUI.scale(48)
                     Distance.PAGE -> (scrollbar.visibleAmount - scrollbar.getUnitIncrement(direction)).coerceAtLeast(1)
                     Distance.EDGE -> scrollbar.maximum - scrollbar.minimum
                 }

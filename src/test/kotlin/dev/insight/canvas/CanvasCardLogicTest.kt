@@ -26,6 +26,8 @@ class CanvasCardLogicTest {
     @Test fun `headline and truncation notice describe the search`() {
         val none = CanvasUsageSearch(1, "f", emptyList(), false)
         assertEquals("No project usages found.", usagesHeadline(none))
+        val one = CanvasUsageSearch(1, "f", listOf(usage("a", "A.kt")), false)
+        assertEquals("Used by 1 site in 1 file", usagesHeadline(one))
         val found = CanvasUsageSearch(1, "f", listOf(usage("a", "A.kt"), usage("b", "B.kt")), true)
         assertEquals("Used by 2+ sites in 2 files", usagesHeadline(found))
         assertEquals("More usages exist; showing 2 sites.", usagesTruncatedText(found))

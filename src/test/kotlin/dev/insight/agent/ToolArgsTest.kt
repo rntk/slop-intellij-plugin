@@ -44,14 +44,4 @@ class ToolArgsTest {
         assertEquals(false, json("{}").booleanArg("b"))
         rejects("b must be true or false") { json("""{"b":"true"}""").optionalBooleanArg("b") }
     }
-
-    @Test fun `lenient ids are bounded, nonnegative and distinct`() {
-        assertEquals(listOf(3, 1), json("""{"ids":[3,"1",3]}""").lenientIds("ids", 1..5))
-        rejects("ids must be an array of 1 to 5 IDs") { json("""{"ids":3}""").lenientIds("ids", 1..5) }
-        rejects("ids must contain 1 to 5 IDs") { json("""{"ids":[]}""").lenientIds("ids", 1..5) }
-        rejects("ids must contain 1 to 2 IDs") { json("""{"ids":[1,2,3]}""").lenientIds("ids", 1..2) }
-        rejects("groups[0].nodes must contain nonnegative integers") {
-            json("""{"nodes":[-1]}""").lenientIds("nodes", 1..5, "groups[0].nodes")
-        }
-    }
 }

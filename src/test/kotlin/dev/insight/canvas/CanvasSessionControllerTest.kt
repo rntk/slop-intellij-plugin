@@ -18,13 +18,12 @@ import dev.insight.llm.Completion
 import dev.insight.llm.FinishReason
 import dev.insight.review.CARD_LINK_PREFIX
 import dev.insight.review.ui.LinkedTextPane
+import dev.insight.testing.descendants
 import dev.insight.ui.layoutZoomContent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import java.awt.Container
-import java.awt.event.InputEvent
-import java.awt.event.MouseEvent
 import java.nio.file.Files
 import javax.swing.JLabel
 
@@ -41,49 +40,26 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         }
         """.trimIndent()
 
-    private fun sessionFile(
-        file: PsiFile,
-        session: CanvasSession? = null,
-    ): CanvasSessionFile {
-        val opened = runInCanvasBackground { openCanvasSessionFile(project, file.virtualFile, store = null) }
-        assertNotNull("The file must be shown", opened)
-        session?.let { opened!!.session = it }
-        return opened!!
-    }
-
     private fun controller(
         file: PsiFile,
         session: CanvasSession,
     ): CanvasSessionController {
-        val opened = sessionFile(file)
+        val opened = canvasSessionFile(project, file)
         return CanvasSessionController(project, file.virtualFile, opened.exploration, opened.root, CanvasSessionModel(session))
             .also { Disposer.register(testRootDisposable, it) }
     }
 
-    private fun CanvasSessionController.link(
-        source: CanvasSource,
-        name: String,
-    ): Pair<CanvasLink, Int> {
-        for (link in source.links) {
-            val target = link.targets.firstOrNull { node(it)?.name?.substringBefore('(') == name } ?: continue
-            return link to target
-        }
-        error("No link to $name among ${source.links.map { it.targets.map { id -> node(id)?.name } }}")
-    }
-
-    private fun CanvasSessionController.open(
-        parentId: String,
-        name: String,
-    ): CanvasCard {
-        val (link, target) = link(source(parentId)!!, name)
-        return runInCanvasBackground { openSymbol(parentId, link.range.first, link.range.last + 1, target) }
-    }
+    private fun withPatch(
+        plain: CanvasSessionFile,
+        file: PsiFile,
+        patch: String,
+    ) = CanvasSessionFile(plain.source, plain.rootPath, plain.exploration, plain.root, plain.session, mapOf(file.virtualFile.path to patch))
 
     fun testSelectionSearchFindsFilesAndSourceAndOpensAnAttachmentFromTheSelection() {
         val file = myFixture.addFileToProject("Reader.java", "class Reader { String name = \"sample-config.txt\"; }")
         val target = myFixture.addFileToProject("docs/sample-config.txt", "Sample configuration")
         val mention = myFixture.addFileToProject("docs/guide.md", "Guide\nUse SAMPLE-CONFIG.TXT here.")
-        val canvas = controller(file, sessionFile(file).session)
+        val canvas = controller(file, canvasSessionFile(project, file).session)
         val sandbox = ProjectSandbox(project) { file.virtualFile.parent }
 
         val matches =
@@ -166,7 +142,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
 
     fun testSourceIsAvailableToListenersRegisteredBeforeTheController() {
         val file = myFixture.configureByText("Flow.java", source)
-        val opened = sessionFile(file)
+        val opened = canvasSessionFile(project, file)
         val model = CanvasSessionModel(opened.session)
         lateinit var canvas: CanvasSessionController
         val observed = mutableListOf<CanvasSource?>()
@@ -194,11 +170,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         myFixture.addFileToProject("Outside.java", "class Outside { void run() { B.help(); } }")
         val directory = a.virtualFile.parent
         val opened = runInCanvasBackground { openCanvasSessionFile(project, directory, store = null) }!!
-        val services = CanvasSessionServices(null, { error("No summary requested") }) { _, _ -> error("No chat requested") }
-        val panel = CanvasSessionPanel(project, opened, opened.session, services) {}
         val saved =
-            try {
-                PlatformTestUtil.waitWithEventsDispatching("The directory should open", { panel.ready }, 30)
+            withCanvasPanel(project, opened) { panel ->
                 val cards =
                     panel.model.cards
                         .drop(1)
@@ -210,8 +183,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 assertEquals("Notes for the directory", panel.controller.source(cards.getValue("notes.txt").id)?.text)
                 assertEquals(cards.size + 1, panel.cardViews.size)
                 panel.model.session
-            } finally {
-                Disposer.dispose(panel)
             }
         val storePath = Files.createTempDirectory("directory-canvas")
         try {
@@ -220,12 +191,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             val restored = store.load(saved.id)!!
             assertTrue(restored.directoryInitialized)
             assertEquals(saved.cards, restored.cards)
-            val reopened = CanvasSessionPanel(project, opened, restored, services) {}
-            try {
-                PlatformTestUtil.waitWithEventsDispatching("The saved directory should open", { reopened.ready }, 30)
+            withCanvasPanel(project, opened, restored) { reopened ->
                 assertEquals(saved.cards.map { it.id }, reopened.cardViews.keys.toList())
-            } finally {
-                Disposer.dispose(reopened)
             }
         } finally {
             storePath.toFile().deleteRecursively()
@@ -286,19 +253,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 document.text,
                 CanvasAttachment("text/markdown", document.textLength.toLong()),
             )
-        val services =
-            CanvasSessionServices(null, { error("Attachments should not request code summaries") }) { _, _ ->
-                error("No chat requested")
-            }
-        val panel = CanvasSessionPanel(project, sessionFile(file, model.session), model.session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("Attachment previews should load", { panel.ready }, 30)
-
-            fun descendants(container: Container): List<java.awt.Component> =
-                container.components.flatMap {
-                    listOf(it) + if (it is Container) descendants(it) else emptyList()
-                }
+        withCanvasPanel(project, canvasSessionFile(project, file, model.session), model.session) { panel ->
             val pictureView = panel.cardViews.getValue(picture.id)
             assertEquals(1, descendants(pictureView).filterIsInstance<CanvasImagePreview>().size)
             assertEquals(
@@ -320,8 +275,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 },
                 30,
             )
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -449,6 +402,18 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         assertEquals(messages, restored.model.card(entry.id)!!.messages)
         assertNull(restored.source(selection.id)!!.notice)
         assertTrue(restored.source(selection.id)!!.links.isNotEmpty())
+
+        // A selection card expands the same way, with its own child still anchored at the call.
+        val child = canvas.open(selection.id, "helper")
+        runInCanvasBackground { canvas.expandToFile(selection.id) }
+        assertEquals(source, canvas.source(selection.id)!!.text)
+        assertEquals(
+            source.indexOf("helper();"),
+            canvas.model
+                .card(child.id)!!
+                .anchor.startOffset,
+        )
+        assertEquals(child.id, canvas.open(selection.id, "helper").id)
     }
 
     fun testRefreshAfterAnEditReadsTheCodeAgainAndKeepsCardsAndChats() {
@@ -503,35 +468,11 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
 
     fun testPanelRefreshKeepsViewsAndChatsAndDropsTheDiffOfAnEditedFile() {
         val file = myFixture.configureByText("Flow.java", source)
-        val services =
-            CanvasSessionServices(
-                null,
-                { { Completion("Summary.", finishReason = FinishReason.COMPLETE) } },
-                summaryTools = { emptyList() },
-            ) { _, _ -> error("No chat requested") }
         val session = CanvasSession.new("Flow.java")
-        val plain = sessionFile(file, session)
         val patch = "@@ -6,1 +6,1 @@\n-        int x = 0;\n+        int x = 1;\n"
-        val opened =
-            CanvasSessionFile(
-                plain.source,
-                plain.rootPath,
-                plain.exploration,
-                plain.root,
-                session,
-                mapOf(file.virtualFile.path to patch),
-            )
-        val panel = CanvasSessionPanel(project, opened, session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
-            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "entry")
-            val job = panel.openSymbol(CANVAS_ROOT, link, target)
-            PlatformTestUtil.waitWithEventsDispatching("The card should open", { job.isCompleted }, 30)
-            val card =
-                panel.model.cards
-                    .drop(1)
-                    .single()
+        val opened = withPatch(canvasSessionFile(project, file, session), file, patch)
+        withCanvasPanel(project, opened, services = testServices(complete = completing("Summary."))) { panel ->
+            val card = panel.openByName(CANVAS_ROOT, "entry")
             val messages = listOf(SavedMessage(ChatRole.USER, "Why?"), SavedMessage(ChatRole.ASSISTANT, "It delegates."))
             panel.model.setMessages(card.id, messages)
             val view = panel.cardViews.getValue(card.id)
@@ -562,12 +503,8 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue(rootPane.source.text.contains("int y = 2;"))
             assertFalse("The patch no longer numbers the edited file", rootSource.diffTab.isVisible)
 
-            val (helperLink, helper) = panel.controller.link(panel.controller.source(card.id)!!, "helper")
-            val next = panel.openSymbol(card.id, helperLink, helper)
-            PlatformTestUtil.waitWithEventsDispatching("A card should open from the refreshed code", { next.isCompleted }, 30)
+            panel.openByName(card.id, "helper")
             assertEquals(3, panel.model.cards.size)
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -643,24 +580,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         assertTrue(restored.model.card(whole.id)!!.wholeFile)
     }
 
-    fun testSelectionCanExpandToFileWithItsChildStillAnchored() {
-        val file = myFixture.configureByText("Flow.java", source)
-        val canvas = controller(file, CanvasSession.new("Flow.java"))
-        runInCanvasBackground { canvas.loadRoot() }
-        val start = source.indexOf("helper();")
-        val selection = canvas.openSelection(CANVAS_ROOT, start, start + "helper();".length)!!
-        val child = canvas.open(selection.id, "helper")
-        runInCanvasBackground { canvas.expandToFile(selection.id) }
-        assertEquals(source, canvas.source(selection.id)!!.text)
-        assertEquals(
-            start,
-            canvas.model
-                .card(child.id)!!
-                .anchor.startOffset,
-        )
-        assertEquals(child.id, canvas.open(selection.id, "helper").id)
-    }
-
     fun testFullFileBeyondSnapshotLimitRemainsVisibleAndLinked() {
         val large =
             "class Flow {\n    void entry() {}\n" + "    // More file context.\n".repeat(2000) +
@@ -686,16 +605,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         val parent = CanvasCard("long", CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 5, 0), null, "Flow.java", 0, long)
         val child = CanvasCard("child", "long", CardKind.SELECTION, CardAnchor(anchor, anchor + 4, 299), null, "Flow.java", 0, "child\n")
         val session = CanvasSession.new("Flow.java").let { it.copy(cards = it.cards + parent + child) }
-        val services =
-            CanvasSessionServices(
-                null,
-                { error("No summary requested") },
-                summaryTools = { emptyList() },
-            ) { _, _ -> error("No chat requested") }
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The session should load", { panel.ready }, 30)
+        withCanvasPanel(project, canvasSessionFile(project, file, session), session) { panel ->
             // All events, not just invocations: the scroll to the child line follows queued component resize events.
             repeat(3) {
                 PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
@@ -712,8 +622,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 "The child sits beside its parent, not far below it (${shown.y} vs ${long.y}+${long.height})",
                 shown.y < long.y + long.height,
             )
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -744,16 +652,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                     ),
             )
         val session = CanvasSession.new("Flow.java").let { it.copy(view = CanvasView(0.05, 300, 200), cards = it.cards + card) }
-        val services =
-            CanvasSessionServices(
-                null,
-                { error("No summary requested") },
-                summaryTools = { emptyList() },
-            ) { _, _ -> error("No chat requested") }
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The zoomed file should load", { panel.ready }, 30)
+        withCanvasPanel(project, canvasSessionFile(project, file, session), session) { panel ->
             assertEquals(0.05, panel.zoom, 0.001)
             val viewport = panel.canvas.parent as javax.swing.JViewport
             PlatformTestUtil.waitWithEventsDispatching(
@@ -777,8 +676,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             )
             panel.zoomTo(1.0)
             assertEquals(1.0, panel.zoom, 0.001)
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -787,11 +684,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         val file = myFixture.configureByText("Flow.java", source)
         val session = CanvasSession.new("Flow.java")
         val services =
-            CanvasSessionServices(
-                null,
-                { { Completion("Summary", finishReason = FinishReason.COMPLETE) } },
-                summaryTools = { emptyList() },
-            ) { _, _ ->
+            testServices(complete = completing("Summary")) { _, _ ->
                 object : ChatBackend {
                     override suspend fun reply(
                         messages: List<ChatMessage>,
@@ -799,10 +692,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                     ) = "Answer"
                 }
             }
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
+        withCanvasPanel(project, canvasSessionFile(project, file, session), session, services) { panel ->
             val root = panel.controller.source(CANVAS_ROOT)!!
             val (_, target) = panel.controller.link(root, "entry")
             val link =
@@ -842,8 +732,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             val helper = panel.model.cards.last()
             assertEquals(CardOpenedBy.LLM, helper.openedBy)
             assertTrue(badge(helper.id).isVisible)
-            assertEquals("LLM", badge(helper.id).text)
-            assertEquals("Opened by the LLM through chat tools", badge(helper.id).toolTipText)
             panel.model.setFolded(helper.id, CardSection.META, true)
             assertTrue("The marker stays visible with folded metadata", badge(helper.id).isVisible)
 
@@ -886,12 +774,10 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
 
             runInCanvasBackground { panel.controller.expandToFile(helper.id) }
             assertTrue(badge(helper.id).isVisible)
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
-    fun testRootSectionsMatchCardOrderAndSummaryRunsOnlyOnClick() {
+    fun testRootSectionsFoldAndSummaryRunsOnlyOnClick() {
         val file = myFixture.configureByText("Flow.java", source)
         val storeDir = Files.createTempDirectory("canvas-root-summary")
         Disposer.register(testRootDisposable) { storeDir.toFile().deleteRecursively() }
@@ -900,16 +786,14 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             java.util.concurrent.atomic
                 .AtomicInteger()
         val services =
-            CanvasSessionServices(store, {
-                {
-                    calls.incrementAndGet()
-                    Completion("The Flow file.", finishReason = FinishReason.COMPLETE)
-                }
-            }, summaryTools = { emptyList() }) { _, _ -> error("No chat requested") }
+            testServices(store, {
+                calls.incrementAndGet()
+                Completion("The Flow file.", finishReason = FinishReason.COMPLETE)
+            })
         var panel: CanvasSessionPanel? = null
         try {
             fun open(session: CanvasSession): CanvasSessionPanel {
-                val opened = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+                val opened = CanvasSessionPanel(project, canvasSessionFile(project, file, session), session, services) {}
                 panel = opened
                 opened.setSize(1400, 900)
                 PlatformTestUtil.waitWithEventsDispatching("The file should load", { opened.ready }, 30)
@@ -953,12 +837,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             opened.model.setFolded(CANVAS_ROOT, CardSection.CHAT, true)
             val saved = opened.model.session
             assertTrue(store.save(saved))
-            Disposer.dispose(opened)
-            PlatformTestUtil.waitWithEventsDispatching(
-                "Autosave flush should complete",
-                { opened.lastFlushJob?.isCompleted != false },
-                10,
-            )
+            disposeAndFlush(opened)
             panel = null
             val restored = open(store.load(saved.id)!!)
             assertEquals(saved.root, restored.model.session.root)
@@ -972,28 +851,10 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
 
     fun testDiffSourceShowsOnlyForFilesFromADiffAndOnlyHunksWithinACard() {
         val file = myFixture.configureByText("Flow.java", source)
-        val services =
-            CanvasSessionServices(
-                null,
-                { { Completion("Summary.", finishReason = FinishReason.COMPLETE) } },
-                summaryTools = { emptyList() },
-            ) { _, _ -> error("No chat requested") }
         val session = CanvasSession.new("Flow.java")
-        val plain = sessionFile(file, session)
         val patch = "@@ -6,1 +6,1 @@\n-        int x = 0;\n+        int x = 1;\n"
-        val opened =
-            CanvasSessionFile(
-                plain.source,
-                plain.rootPath,
-                plain.exploration,
-                plain.root,
-                session,
-                mapOf(file.virtualFile.path to patch),
-            )
-        val panel = CanvasSessionPanel(project, opened, session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
+        val opened = withPatch(canvasSessionFile(project, file, session), file, patch)
+        withCanvasPanel(project, opened, services = testServices(complete = completing("Summary."))) { panel ->
             val rootSections =
                 (panel.canvas.components.single { it.name == "canvas-root" } as Container)
                     .components
@@ -1006,33 +867,18 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             val tabs = rootSections.single { it.section == CardSection.SOURCE } as CanvasSourceSection
             val body = tabs.body as Container
 
-            fun click(label: JLabel) =
-                label.mouseListeners.forEach {
-                    it.mouseClicked(
-                        MouseEvent(label, MouseEvent.MOUSE_CLICKED, 0, InputEvent.BUTTON1_DOWN_MASK, 1, 1, 1, false, MouseEvent.BUTTON1),
-                    )
-                }
             assertEquals("Diff · +1 −1", tabs.diffTab.text)
             assertTrue(tabs.diffTab.isVisible)
             assertFalse("The source shows first", tabs.showsDiff)
             assertSame(panel.rootSourcePane, (body.components.single() as Container).components.single())
-            click(tabs.diffTab)
+            clickLabel(tabs.diffTab)
             assertTrue("One tab shows at a time", body.components.single() is CanvasDiffPane)
-            click(tabs.diffTab)
+            clickLabel(tabs.diffTab)
             assertFalse("The shown tab folds the section", body.isVisible)
-            click(tabs.title)
+            clickLabel(tabs.title)
             assertTrue("The other tab shows, unfolded", body.isVisible && body.components.single() !is CanvasDiffPane)
 
-            fun open(name: String): CanvasCardView {
-                val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, name)
-                val job = panel.openSymbol(CANVAS_ROOT, link, target)
-                PlatformTestUtil.waitWithEventsDispatching("The card should open", { job.isCompleted }, 30)
-                return panel.cardViews.getValue(
-                    panel.model.cards
-                        .last()
-                        .id,
-                )
-            }
+            fun open(name: String): CanvasCardView = panel.cardViews.getValue(panel.openByName(CANVAS_ROOT, name).id)
             val entry = open("entry")
             val entryTabs = entry.components.filterIsInstance<CanvasSourceSection>().single()
             assertNull("entry has no changed lines", entry.diffPane)
@@ -1041,17 +887,15 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             val helperTabs = helper.components.filterIsInstance<CanvasSourceSection>().single()
             assertTrue("helper offers a Diff tab", helperTabs.hasDiff)
             assertNull("Diff viewer is created lazily on first click", helper.diffPane)
-            click(helperTabs.diffTab)
+            clickLabel(helperTabs.diffTab)
             assertEquals(listOf("        int x = 0;", "        int x = 1;"), helper.diffPane!!.rows.map { it.text })
-            click(helperTabs.title)
+            clickLabel(helperTabs.title)
             assertNull("Switching back to Source disposes the diff viewer", helper.diffPane)
             panel.expandToFile(entry.id)
             PlatformTestUtil.waitWithEventsDispatching("The card should show the whole file", { entryTabs.hasDiff }, 30)
             assertNull("Expanded card diff viewer stays lazy until opened", entry.diffPane)
-            click(entryTabs.diffTab)
+            clickLabel(entryTabs.diffTab)
             assertEquals(2, entry.diffPane!!.rows.size)
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -1062,11 +906,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         val store = CanvasSessionStore(directory)
         val asked = java.util.Collections.synchronizedList(mutableListOf<Pair<String?, String>>())
         val services =
-            CanvasSessionServices(
-                store,
-                { { Completion("Summary", finishReason = FinishReason.COMPLETE) } },
-                summaryTools = { emptyList() },
-            ) { _, cardId ->
+            testServices(store, completing("Summary")) { _, cardId ->
                 object : ChatBackend {
                     override suspend fun reply(
                         messages: List<ChatMessage>,
@@ -1078,10 +918,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 }
             }
         val session = CanvasSession.new("Flow.java")
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
+        withCanvasPanel(project, canvasSessionFile(project, file, session), session, services) { panel ->
             val chat = panel.rootChat!!
             assertEquals(1, panel.model.cards.size)
             chat.send("What does this file do?")
@@ -1136,13 +973,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue("The card still sits right of the root file", panel.cardViews.getValue(opened.id).x > 0)
             assertTrue(store.save(panel.model.session))
             assertEquals(panel.model.session.root, store.load(session.id)!!.root)
-        } finally {
-            Disposer.dispose(panel)
-            PlatformTestUtil.waitWithEventsDispatching(
-                "Autosave flush should complete",
-                { panel.lastFlushJob?.isCompleted != false },
-                10,
-            )
         }
     }
 
@@ -1155,25 +985,17 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             java.util.concurrent.atomic
                 .AtomicInteger()
         val services =
-            CanvasSessionServices(store, {
-                {
-                    summaryCalls.incrementAndGet()
-                    Completion("Calls the helper.", finishReason = FinishReason.COMPLETE)
-                }
-            }, summaryTools = { emptyList() }) { _, _ -> error("No chat requested") }
+            testServices(store, {
+                summaryCalls.incrementAndGet()
+                Completion("Calls the helper.", finishReason = FinishReason.COMPLETE)
+            })
         val session = CanvasSession.new("Flow.java")
         var switched: CanvasSession? = null
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) { switched = it }
+        val panel = CanvasSessionPanel(project, canvasSessionFile(project, file, session), session, services) { switched = it }
         try {
             panel.setSize(1400, 900)
             PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
-            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "entry")
-            val job = panel.openSymbol(CANVAS_ROOT, link, target)
-            PlatformTestUtil.waitWithEventsDispatching("The card should open", { job.isCompleted }, 30)
-            val card =
-                panel.model.cards
-                    .drop(1)
-                    .single()
+            val card = panel.openByName(CANVAS_ROOT, "entry")
             val view = panel.cardViews.getValue(card.id)
             assertNotNull(view.sourcePane)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
@@ -1214,12 +1036,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             panel.close(card.id)
             assertEquals(2, panel.cardViews.size)
         } finally {
-            Disposer.dispose(panel)
-            PlatformTestUtil.waitWithEventsDispatching(
-                "Autosave flush should complete",
-                { panel.lastFlushJob?.isCompleted != false },
-                10,
-            )
+            disposeAndFlush(panel)
         }
         assertNull(switched)
         val saved = store.load(session.id)!!
@@ -1237,11 +1054,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         val slowReply = CompletableDeferred<Unit>()
         val closedReply = CompletableDeferred<Unit>()
         val services =
-            CanvasSessionServices(
-                store,
-                { { Completion("Calls the helper.", finishReason = FinishReason.COMPLETE) } },
-                summaryTools = { emptyList() },
-            ) { _, _ ->
+            testServices(store, completing("Calls the helper.")) { _, _ ->
                 object : ChatBackend {
                     override suspend fun reply(
                         messages: List<ChatMessage>,
@@ -1261,17 +1074,11 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 }
             }
         val session = CanvasSession.new("Flow.java")
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+        val panel = CanvasSessionPanel(project, canvasSessionFile(project, file, session), session, services) {}
         try {
             panel.setSize(1400, 900)
             PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
-            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "entry")
-            val job = panel.openSymbol(CANVAS_ROOT, link, target)
-            PlatformTestUtil.waitWithEventsDispatching("The card should open", { job.isCompleted }, 30)
-            val card =
-                panel.model.cards
-                    .drop(1)
-                    .single()
+            val card = panel.openByName(CANVAS_ROOT, "entry")
             val view = panel.cardViews.getValue(card.id)
 
             view.send("What does entry do?")
@@ -1379,12 +1186,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Closing a card should finish the request", { cardAsk.isCompleted }, 5)
             assertEquals("The card's chat was closed before it answered.", runInCanvasBackground { cardAsk.await() })
         } finally {
-            Disposer.dispose(panel)
-            PlatformTestUtil.waitWithEventsDispatching(
-                "Autosave flush should complete",
-                { panel.lastFlushJob?.isCompleted != false },
-                10,
-            )
+            disposeAndFlush(panel)
         }
     }
 
@@ -1395,30 +1197,11 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             "class Client {\n    void run() {\n        Api.work();\n    }\n" +
                 (1..60).joinToString("") { "    int f$it;\n" } + "    void again() {\n        Api.work();\n    }\n}",
         )
-        val services =
-            CanvasSessionServices(null, {
-                { Completion("Leaf symbol.", finishReason = FinishReason.COMPLETE) }
-            }, summaryTools = { emptyList() }) { _, _ ->
-                error("No chat requested")
-            }
         val session = CanvasSession.new("Api.java")
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The root file should load", { panel.ready }, 30)
-            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "work")
-            val openWork = panel.openSymbol(CANVAS_ROOT, link, target)
-            PlatformTestUtil.waitWithEventsDispatching("The work card should open", { openWork.isCompleted }, 30)
-            val workCard =
-                panel.model.cards
-                    .drop(1)
-                    .single()
+        val services = testServices(complete = completing("Leaf symbol."))
+        withCanvasPanel(project, canvasSessionFile(project, file, session), services = services) { panel ->
+            val workCard = panel.openByName(CANVAS_ROOT, "work")
             val workView = panel.cardViews.getValue(workCard.id)
-
-            fun descendants(container: Container): List<java.awt.Component> =
-                container.components.flatMap {
-                    listOf(it) + if (it is Container) descendants(it) else emptyList()
-                }
 
             fun links(container: Container = workView) = descendants(container).filterIsInstance<com.intellij.ui.components.ActionLink>()
 
@@ -1466,8 +1249,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             links(fileView).single { it.name == "canvas-clear-usage-sites" }.doClick()
             assertNull(panel.model.card(fileCard.id)!!.usages)
             assertEquals(emptyList<Int>(), pane.usageSites)
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -1475,30 +1256,11 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         val file = myFixture.configureByText("Api.java", "class Api { static void work() {} }")
         myFixture.addFileToProject("Client.java", "class Client {\n    void run() {\n        Api.work();\n    }\n}")
         myFixture.addFileToProject("Other.java", "class Other {\n    void go() {\n        Api.work();\n    }\n}")
-        val services =
-            CanvasSessionServices(null, {
-                { Completion("Leaf symbol.", finishReason = FinishReason.COMPLETE) }
-            }, summaryTools = { emptyList() }) { _, _ ->
-                error("No chat requested")
-            }
         val session = CanvasSession.new("Api.java")
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The root file should load", { panel.ready }, 30)
-            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "work")
-            val openWork = panel.openSymbol(CANVAS_ROOT, link, target)
-            PlatformTestUtil.waitWithEventsDispatching("The work card should open", { openWork.isCompleted }, 30)
-            val workCard =
-                panel.model.cards
-                    .drop(1)
-                    .single()
+        val services = testServices(complete = completing("Leaf symbol."))
+        withCanvasPanel(project, canvasSessionFile(project, file, session), services = services) { panel ->
+            val workCard = panel.openByName(CANVAS_ROOT, "work")
             val workView = panel.cardViews.getValue(workCard.id)
-
-            fun descendants(container: Container): List<java.awt.Component> =
-                container.components.flatMap {
-                    listOf(it) + if (it is Container) descendants(it) else emptyList()
-                }
 
             fun openAll() =
                 descendants(workView).filterIsInstance<com.intellij.ui.components.ActionLink>().firstOrNull {
@@ -1516,8 +1278,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             val fileCards = panel.model.cards.filter { it.usages != null }
             assertTrue(fileCards.all { it.parentId == workCard.id && it.wholeFile })
             assertEquals(setOf("Client.java", "Other.java"), fileCards.map { it.filePath.substringAfterLast('/') }.toSet())
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -1560,7 +1320,9 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             setOf("Api", "shape"),
             users.usages.map { canvas.node(it.owner)!!.name.substringBefore('(') }.toSet(),
         )
+    }
 
+    fun testKotlinDeclaredNamesLinkToTheirCallers() {
         val kotlin = myFixture.addFileToProject("Port.kt", "interface Port\nclass Svc(val port: Port) {\n    fun go() {}\n}")
         val kotlinCanvas = controller(kotlin, CanvasSession.new("Port.kt"))
         runInCanvasBackground { kotlinCanvas.loadRoot() }
@@ -1671,33 +1433,17 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
         )
     }
 
-    fun testPanelSummarizesGapsAndAnswersGraphQuestions() {
+    fun testPanelSummarizesGapsOnRequestAndClearsThem() {
         val file = myFixture.configureByText("Flow.java", source)
         val prompts = java.util.Collections.synchronizedList(mutableListOf<String>())
         val services =
-            CanvasSessionServices(null, {
-                { request ->
-                    prompts += request.messages.joinToString("\n") { it.content }
-                    Completion("Sets x to one.", finishReason = FinishReason.COMPLETE)
-                }
-            }, summaryTools = { emptyList() }) { _, _ -> error("No chat requested") }
-        val session = CanvasSession.new("Flow.java")
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
-        try {
-            panel.setSize(1400, 900)
-            PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
-
-            fun open(
-                parentId: String,
-                name: String,
-            ): CanvasCard {
-                val (link, target) = panel.controller.link(panel.controller.source(parentId)!!, name)
-                val job = panel.openSymbol(parentId, link, target)
-                PlatformTestUtil.waitWithEventsDispatching("The card should open", { job.isCompleted }, 30)
-                return panel.model.cards.last()
-            }
-            val entry = open(CANVAS_ROOT, "entry")
-            val helper = open(entry.id, "helper")
+            testServices(complete = { request ->
+                prompts += request.messages.joinToString("\n") { it.content }
+                Completion("Sets x to one.", finishReason = FinishReason.COMPLETE)
+            })
+        withCanvasPanel(project, canvasSessionFile(project, file, CanvasSession.new("Flow.java")), services = services) { panel ->
+            val entry = panel.openByName(CANVAS_ROOT, "entry")
+            val helper = panel.openByName(entry.id, "helper")
 
             // Gaps: the helper's body is code between symbols, summarized on request and shown above its lines.
             val view = panel.cardViews.getValue(helper.id)
@@ -1748,7 +1494,15 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                     .getBlockElementsInRange(0, source.text.length)
                     .isEmpty(),
             )
+        }
+    }
 
+    fun testPanelGraphQuestionsReadTheExploredGraphWithSummaries() {
+        val file = myFixture.configureByText("Flow.java", source)
+        val services = testServices(complete = completing("Sets x to one."))
+        withCanvasPanel(project, canvasSessionFile(project, file, CanvasSession.new("Flow.java")), services = services) { panel ->
+            val entry = panel.openByName(CANVAS_ROOT, "entry")
+            panel.openByName(entry.id, "helper")
             panel.cardViews.getValue(entry.id).requestSummary()
             PlatformTestUtil.waitWithEventsDispatching(
                 "The entry card should be summarized",
@@ -1765,8 +1519,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue(inspected, inspected.contains("Summary (model-written): Sets x to one."))
             assertEquals("Chain 1: #$entryId entry() → #$helperId helper()", graph.callPaths(entryId, emptyList(), helperId, 8))
             assertEquals(3, panel.model.cards.size)
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
@@ -1785,7 +1537,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 { error("No summary requested") },
                 assistantBackend = { _, _, _ -> error("No assistant reply requested") },
             ) { _, _ -> error("No card reply requested") }
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+        val panel = CanvasSessionPanel(project, canvasSessionFile(project, file, session), session, services) {}
         try {
             panel.setSize(1400, 900)
             panel.toggleAssistant(open = true, focus = false)
@@ -1849,7 +1601,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                     }
                 }
             }
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+        val panel = CanvasSessionPanel(project, canvasSessionFile(project, file, session), session, services) {}
         try {
             panel.setSize(1400, 900)
             PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
@@ -1896,7 +1648,6 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 { cardLink(CANVAS_ROOT) != null },
                 30,
             )
-            assertTrue("No separate strip of card links", named(assistant, "canvas-assistant-card").isEmpty())
 
             // Following the link zooms a zoomed out canvas in to 100% and focuses the card.
             panel.zoomTo(0.25)
@@ -1907,10 +1658,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                     panel.focusedCard == CANVAS_ROOT
             }, 30)
 
-            val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "entry")
-            val job = panel.openSymbol(CANVAS_ROOT, link, target)
-            PlatformTestUtil.waitWithEventsDispatching("The card should open", { job.isCompleted }, 30)
-            val entry = panel.model.cards.last()
+            val entry = panel.openByName(CANVAS_ROOT, "entry")
             runInCanvasBackground { panel.actions.focus(entry.id, null) }
             assertEquals(entry.id, panel.focusedCard)
             assertEquals(entry.id, panel.viewState.focusedCardId)

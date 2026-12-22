@@ -9,14 +9,10 @@ class AtomRowTransitionsTest {
     private val rows = AtomRowTransitions(holdMs = 700, collapseMs = 180, expandMs = 220)
 
     @Test
-    fun `untracked rows are shown`() {
+    fun `a marked row waits, then folds away`() {
         assertEquals(1.0, rows.shown("a"), 0.0)
         assertEquals(1.0, rows.alpha("a"), 0.0)
         assertFalse(rows.active)
-    }
-
-    @Test
-    fun `a marked row waits, then folds away`() {
         rows.hide("a", now = 0)
         assertTrue(rows.pending("a"))
         assertTrue(rows.step(500))
@@ -84,13 +80,5 @@ class AtomRowTransitionsTest {
         assertTrue(rows.gone("a"))
         assertEquals(1.0, rows.shown("b"), 0.0)
         assertFalse(rows.active)
-    }
-
-    @Test
-    fun `easing starts and ends at rest`() {
-        assertEquals(0.0, AtomRowTransitions.easeInOut(0.0), 1e-9)
-        assertEquals(1.0, AtomRowTransitions.easeInOut(1.0), 1e-9)
-        assertEquals(0.5, AtomRowTransitions.easeInOut(0.5), 1e-9)
-        assertEquals(1.0, AtomRowTransitions.easeOut(1.0), 1e-9)
     }
 }

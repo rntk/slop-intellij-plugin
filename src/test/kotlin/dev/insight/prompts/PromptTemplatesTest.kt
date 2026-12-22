@@ -3,13 +3,13 @@ package dev.insight.prompts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PromptTemplatesTest {
     @Test fun `bundled resources load as UTF8 without trailing line endings`() {
         val text = PromptTemplates.load("review-summary-writing.md")
-        assertTrue(text.startsWith("State the main purpose"))
+        val resource = javaClass.getResource("/prompts/review-summary-writing.md")!!.readText(Charsets.UTF_8)
+        assertEquals(resource.replace("\r\n", "\n").removeSuffix("\n"), text)
         assertFalse(text.endsWith("\n"))
     }
 

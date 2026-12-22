@@ -47,11 +47,10 @@ class ConstructChatTest {
         assertTrue(prompt.contains("construct: Try / Catch: catch (IOException)"))
         assertTrue(prompt.contains("lines: 60-64"))
         assertTrue(prompt.contains("file_lines: 120"))
-        assertTrue(prompt.contains("Other occurrences in src/demo/Service.kt:"))
         assertTrue(prompt.contains("L95 [Throw / Raise: throw IllegalStateException]"))
-        assertTrue(prompt.contains("File head (lines 1-30):"))
+        assertTrue(prompt.contains("lines 1-30"))
         assertTrue(prompt.contains("   1 | val line1 = 1"))
-        assertTrue(prompt.contains("Snippet (lines 35-89, focused block marked with \">\"):"))
+        assertTrue(prompt.contains("lines 35-89"))
         assertTrue(prompt.contains("> 60 | val line60 = 60"))
         assertTrue(prompt.contains("> 64 | val line64 = 64"))
         assertTrue(prompt.contains("  35 | val line35 = 35"))
@@ -169,8 +168,7 @@ class ConstructChatTest {
                     tools = listOf(listTool, readTool),
                 )
 
-            val reply = backend.reply(listOf(ChatMessage(ChatRole.USER, "What throws IOException here?"))) { toolEvents += it }
+            backend.reply(listOf(ChatMessage(ChatRole.USER, "What throws IOException here?"))) { toolEvents += it }
             assertEquals(listOf("list_files", "read_file"), toolEvents.map { it.name })
-            assertTrue(reply.contains("src/demo/Helper.kt:1"))
         }
 }

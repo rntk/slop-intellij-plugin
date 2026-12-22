@@ -30,17 +30,11 @@ class LlmJsonOutputTest {
             assertEquals(schema, request.responseFormat.getAsJsonObject("json_schema")["schema"])
             assertEquals(listOf("sys", "user"), request.messages.map { it.content })
             assertEquals(10_000, request.maxTokens)
-        }
 
-    @Test fun `asks for any JSON object without a schema`() =
-        runBlockingWithTimeout {
-            completeJson(replies({ Completion("{}") }), "s", "u", null, 100)
-            assertEquals("""{"type":"json_object"}""", requests.single().responseFormat.toString())
-        }
-
-    @Test fun `retains budgets above the default`() =
-        runBlockingWithTimeout {
+            // Without a schema any JSON object is asked for, and a larger budget is kept.
+            requests.clear()
             completeJson(replies({ Completion("{}") }), "s", "u", null, 15_000)
+            assertEquals("""{"type":"json_object"}""", requests.single().responseFormat.toString())
             assertEquals(15_000, requests.single().maxTokens)
         }
 

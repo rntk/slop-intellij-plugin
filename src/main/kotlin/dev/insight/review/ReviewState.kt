@@ -243,12 +243,6 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         if (expected != revision) throw ToolInputException(messages.changed)
     }
 
-    fun addNote(
-        expected: Int,
-        paths: List<String>,
-        text: String,
-    ): ReviewNote = addNotes(expected, listOf(ReviewNote(paths, text))).single()
-
     /** Validates every note before adding any, so a rejected batch leaves the canvas unchanged. */
     fun addNotes(
         expected: Int,
@@ -294,10 +288,6 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         }
         sourceCards[block.range] = block
         return block
-    }
-
-    fun removeSource(range: ReviewSourceRange) {
-        sourceCards.remove(range)
     }
 
     /** Empties the canvas; summaries and topics are kept for when their cards are shown again. */

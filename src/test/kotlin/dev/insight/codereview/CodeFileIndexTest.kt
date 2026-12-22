@@ -1,7 +1,6 @@
 package dev.insight.codereview
 
 import dev.insight.review.SourceChunk
-import dev.insight.review.reviewFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -107,19 +106,7 @@ class CodeFileIndexTest {
         val text = "fun a() = 1\nfun b() = 2\n"
         var reads = 0
         val file =
-            CodeFile.deferred(
-                path = "src/a.kt",
-                absolutePath = "/p/src/a.kt",
-                fingerprint = reviewFingerprint("code", "src/a.kt", text),
-                chunks = emptyList(),
-                stamp = 1,
-                length = text.length.toLong(),
-                fileTypeName = "Kotlin",
-                lineCount = 2,
-                textLength = text.length,
-                utf8Size = text.length,
-                store = null,
-            ) {
+            deferredCodeFile("src/a.kt", text) {
                 reads++
                 text
             }
@@ -135,26 +122,10 @@ class CodeFileIndexTest {
     @Test
     fun `changed deferred text invalidates the file even if an equal capture is cached`() {
         val text = "one\ntwo\nthree\n"
-        val fingerprint = reviewFingerprint("code", "src/a.kt", text)
-        val captured =
-            CodeFile.deferred("src/a.kt", "/p/src/a.kt", fingerprint, emptyList(), 1, 14, null, 3, 14, 14, null) { text }
+        val captured = deferredCodeFile("src/a.kt", text)
         assertEquals(text, captured.text)
         var invalidations = 0
-        val file =
-            CodeFile.deferred(
-                path = "src/a.kt",
-                absolutePath = "/p/src/a.kt",
-                fingerprint = fingerprint,
-                chunks = emptyList(),
-                stamp = 1,
-                length = 14,
-                fileTypeName = "Kotlin",
-                lineCount = 3,
-                textLength = 14,
-                utf8Size = 14,
-                store = null,
-                onInvalidated = { invalidations++ },
-            ) { "one\n" }
+        val file = deferredCodeFile("src/a.kt", text, onInvalidated = { invalidations++ }) { "one\n" }
         assertThrows(IllegalStateException::class.java) { file.text }
         assertThrows(IllegalStateException::class.java) { file.lines(1..3) }
         assertTrue(file.invalidated)
@@ -164,8 +135,7 @@ class CodeFileIndexTest {
 
     @Test
     fun `a deferred file that cannot be read again cannot provide evidence`() {
-        val file =
-            CodeFile.deferred("a.kt", "/p/a.kt", "f", emptyList(), 1, 3, null, 1, 3, 3, null) { null }
+        val file = deferredCodeFile("a.kt", "abc") { null }
         assertThrows(IllegalStateException::class.java) { file.text }
         assertThrows(IllegalStateException::class.java) { file.lines(1..1) }
         assertTrue(file.invalidated)

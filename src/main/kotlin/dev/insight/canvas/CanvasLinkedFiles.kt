@@ -33,20 +33,9 @@ internal class LinkedFilesCanvas(
 
 /**
  * Builds a new session rooted at the first of [files] that the canvas can show, with every other one as a whole-file card anchored
- * where the root mentions it, or at its top. Files the canvas cannot read are listed in [LinkedFilesCanvas.unavailable]. Off the EDT.
+ * where the root mentions it, or at its top, preserving each file's 1-based target line when present. Files the canvas cannot read
+ * are listed in [LinkedFilesCanvas.unavailable]. Off the EDT.
  */
-internal suspend fun prepareLinkedFilesCanvas(
-    project: Project,
-    files: List<VirtualFile>,
-    title: String,
-    initialLimit: Int = CANVAS_LOAD_CHUNK,
-): LinkedFilesCanvas? = prepareLinkedFilesCanvas(project, files.map { CanvasLinkedFile(it) }, title, initialLimit)
-
-/**
- * Builds a new session rooted at the first of [files] that the canvas can show, preserving each file's 1-based target line when
- * present. Files the canvas cannot read are listed in [LinkedFilesCanvas.unavailable]. Off the EDT.
- */
-@JvmName("prepareLinkedFilesWithLinesCanvas")
 internal suspend fun prepareLinkedFilesCanvas(
     project: Project,
     files: List<CanvasLinkedFile>,

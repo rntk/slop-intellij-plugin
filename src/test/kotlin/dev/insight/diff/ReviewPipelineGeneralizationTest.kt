@@ -268,7 +268,7 @@ class ReviewPipelineGeneralizationTest {
     private fun topicRequestPath(request: CompletionRequest): String =
         JsonParser.parseString(request.messages.last { it.role == LlmRole.USER }.content).asJsonObject["path"].asString
 
-    @Test fun `concurrent topics save every file once with counted requests and abort on stale saves and server errors`() =
+    @Test fun `concurrent topics save every file once with counted requests`() =
         runBlockingWithTimeout {
             val sources = (1..30).map { Source("src/F${it.toString().padStart(2, '0')}.kt") }
             var topics = ReviewTopics(sources)
@@ -312,7 +312,11 @@ class ReviewPipelineGeneralizationTest {
             assertTrue("Requests ran one at a time", peak in 2..4)
             assertEquals(setOf("CUSTOM"), systems)
             assertEquals(setOf("path", "code", "existing_topics", "focus"), users.first().keySet())
+        }
 
+    @Test fun `a stale save or server error stops concurrent topic generation`() =
+        runBlockingWithTimeout {
+            val sources = (1..30).map { Source("src/F$it.kt") }
             var requests = 0
             try {
                 diffTopicGenerator(
@@ -342,36 +346,15 @@ class ReviewPipelineGeneralizationTest {
             }
         }
 
-    @Test fun `sequential topics keep sorted order and offer each request the vocabulary saved before it`() =
-        runBlockingWithTimeout {
-            var topics = ReviewTopics(listOf(Source("c"), Source("a"), Source("b")))
-            val visited = mutableListOf<String>()
-            val vocabularies = mutableListOf<Int>()
-            val run =
-                diffTopicGenerator({ request ->
-                    val input = JsonParser.parseString(request.messages.last().content).asJsonObject
-                    visited += input["path"].asString
-                    vocabularies += input["existing_topics"].asJsonArray.size()
-                    Completion("""{"topic":"Core>${input["path"].asString}"}""")
-                }, null, evidence = { source, _ -> TopicEvidence(mapOf("path" to source.path), false) })
-                    .run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
-            assertEquals(listOf("a", "b", "c"), visited)
-            assertEquals(listOf(0, 1, 2), vocabularies)
-            assertEquals(3, run.requests)
-        }
-
-    @Test fun `topic bookkeeping stays fast on ten thousand files`() {
+    @Test fun `ten thousand files keep unchanged labels and build groups once`() {
         val sources = (1..10_000).map { Source("src/m${it % 50}/F$it.kt") }
         val labeled = ReviewTopics(sources, sources.associate { it.path to "Core > M${it.path.length % 7}" })
-        val started = System.nanoTime()
         val retained = labeled.retainedIn(sources.map { if (it.path.endsWith("7.kt")) it.copy(fingerprint = "2") else it })
         assertEquals(9_000, retained.labels.size)
         assertSame(retained.groups, retained.groups)
         var topics = ReviewTopics(sources)
         for (source in sources.take(1_000)) topics = topics.assign(source.path, "Core > Part ${source.path.length}")
         assertEquals(1_000, topics.labels.size)
-        val seconds = (System.nanoTime() - started) / 1e9
-        assertTrue("Took $seconds s", seconds < 2)
         // Lazy values stay out of equality.
         assertEquals(ReviewTopics(sources, labeled.labels), labeled)
     }

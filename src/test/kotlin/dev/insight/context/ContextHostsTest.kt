@@ -27,8 +27,6 @@ import dev.insight.diff.ReviewDiffCaret
 import dev.insight.diff.ReviewDiffSession
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.createDiffRequest
-import dev.insight.diff.wallLineSide
-import dev.insight.review.wall.WallLine
 
 /** The scopes the walls and the diff viewer hand the picker, from captured text. */
 class ContextHostsTest : BasePlatformTestCase() {
@@ -273,13 +271,5 @@ class ContextHostsTest : BasePlatformTestCase() {
         assertFalse(ContextSummaryGeneration.canGenerate(request))
         data.put(ContextKeys.VIRTUAL_FILE, source.parent)
         assertTrue(ContextSummaryGeneration.canGenerate(request))
-    }
-
-    fun testWallRowsMapToASideAndLine() {
-        assertEquals(SourceSide.AFTER to 7, wallLineSide(WallLine(WallLine.Kind.ADDED, "+x", null, 7)))
-        assertEquals(SourceSide.BEFORE to 3, wallLineSide(WallLine(WallLine.Kind.REMOVED, "-x", 3, null)))
-        assertEquals(SourceSide.AFTER to 5, wallLineSide(WallLine(WallLine.Kind.CONTEXT, " x", 4, 5)))
-        assertEquals(SourceSide.AFTER to null, wallLineSide(WallLine(WallLine.Kind.HUNK, "@@")))
-        assertEquals(SourceSide.AFTER to null, wallLineSide(null))
     }
 }

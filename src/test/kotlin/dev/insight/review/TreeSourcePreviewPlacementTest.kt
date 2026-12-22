@@ -90,9 +90,4 @@ class TreeSourcePreviewPlacementTest {
         assertFalse(headingToPreview(400, 380, 380, 390, window, 24))
         assertFalse(headingToPreview(400, 380, 402, 460, window, 24))
     }
-
-    @Test
-    fun patchCountsSkipHeaders() {
-        assertEquals(2 to 1, patchLineCounts("--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n---old\n+++new\n+more\n context"))
-    }
 }

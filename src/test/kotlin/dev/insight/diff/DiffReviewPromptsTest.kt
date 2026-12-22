@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiffReviewPromptsTest {
-    @Test fun `focused diff pins its whole patch and describes the line focus`() {
+    @Test fun `focused diff pins whole patches and claims line focus only while the file remains`() {
         val file = ReviewFile("a.kt", "/project/a.kt", null, "MODIFIED", "@@ -1 +1 @@\n-old\n+new", "fingerprint")
         val other = file.copy(path = "b.kt", patch = "unrelated patch")
         assertEquals("", diffFocusPrompt(listOf(file), null))
@@ -15,11 +15,7 @@ class DiffReviewPromptsTest {
         assertTrue(prompt.contains(file.patch))
         assertTrue(prompt.contains("The file's diff covers the whole file; the focus is lines 4-6 of it."))
         assertFalse(prompt.contains(other.patch))
-    }
-
-    @Test fun `removed focus files do not claim to pin a whole file diff`() {
-        val prompt = diffFocusPrompt(emptyList(), ChatFocus("gone", emptyList(), 4..6))
-        assertTrue(prompt.contains("The focus no longer has files"))
-        assertFalse(prompt.contains("The file's diff covers the whole file"))
+        val removed = diffFocusPrompt(emptyList(), ChatFocus("gone", emptyList(), 4..6))
+        assertFalse(removed.contains("The file's diff covers the whole file"))
     }
 }

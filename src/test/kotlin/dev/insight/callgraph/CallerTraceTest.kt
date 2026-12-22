@@ -132,7 +132,7 @@ class CallerTraceTest {
     @Test
     fun `loops end the trace and the tree marks them and lists shared callers once`() {
         val loop = trace(6)
-        assertEquals(emptyList<List<Int>>(), loop.chains(3).filter { it.first() == 6 })
+        assertEquals(listOf(listOf(7, 6)), loop.chains(3))
         val text = renderCallerTrace(loop, { names.getValue(it) })
         assertEquals("#6 loop\n  ← #7 loop2\n    ← #6 loop [loop]", text)
 

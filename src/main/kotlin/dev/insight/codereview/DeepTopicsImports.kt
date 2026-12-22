@@ -245,20 +245,6 @@ internal fun deriveImportGroupTopics(
 }
 
 /**
- * Derived topics of [importUnits] by unit path. An imported file shown in [units] uses their current [labels]; other
- * project files use their [saved] entries, `(qualified name, topic)` by absolute path.
- */
-internal fun deriveImportTopics(
-    importUnits: List<DeepTopicSource>,
-    units: List<DeepTopicSource>,
-    labels: Map<String, String>,
-    saved: Map<String, List<Pair<String, String>>>,
-): Map<String, DeepTopicDerivation> {
-    if (importUnits.isEmpty()) return emptyMap()
-    return deriveGroupedImportTopics(deepTopicImportGroups(importUnits), units, labels, saved)
-}
-
-/**
  * Derived topics of pre-grouped [importGroups] by unit path. An imported file shown in [units] uses their current
  * [labels]; other project files use their [saved] entries, `(qualified name, topic)` by absolute path.
  */

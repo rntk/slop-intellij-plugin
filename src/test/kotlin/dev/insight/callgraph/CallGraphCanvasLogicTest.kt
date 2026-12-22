@@ -15,6 +15,7 @@ import org.junit.Test
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.geom.Point2D
 
 class CallGraphCanvasLogicTest {
     private val none = FileGraphHighlight(emptySet(), emptySet())
@@ -95,37 +96,26 @@ class CallGraphCanvasLogicTest {
         assertFalse(emphasis(decorations = faint.copy(spotlight = setOf(1))).isFaint(1))
     }
 
-    @Test fun `edges to the right leave the right side and meet the left side`() {
+    @Test fun `edges attach to the sides facing each other and loop or bend otherwise`() {
         val from = Rectangle(0, 0, 100, 20)
-        val to = Rectangle(300, 40, 100, 20)
-        val curve = edgeCurve(from, to, 40.0)
-        assertEquals(100.0, curve.x1, 0.0)
-        assertEquals(10.0, curve.y1, 0.0)
-        assertEquals(300.0, curve.x2, 0.0)
-        assertEquals(50.0, curve.y2, 0.0)
-        assertEquals(200.0, curve.ctrlX1, 0.0)
-        assertEquals(200.0, curve.ctrlX2, 0.0)
-    }
+        val forward = edgeCurve(from, Rectangle(300, 40, 100, 20), 40.0)
+        assertEquals(Point2D.Double(100.0, 10.0), forward.p1)
+        assertEquals(Point2D.Double(300.0, 50.0), forward.p2)
+        assertTrue("A short edge still swings out", edgeCurve(from, Rectangle(110, 0, 100, 20), 40.0).ctrlX1 > 110.0)
 
-    @Test fun `short edges swing out by the bend`() {
-        val curve = edgeCurve(Rectangle(0, 0, 100, 20), Rectangle(110, 0, 100, 20), 40.0)
-        assertEquals(140.0, curve.ctrlX1, 0.0)
-    }
+        val self = edgeCurve(from, from, 40.0)
+        assertEquals(from.maxX, self.x1, 0.0)
+        assertEquals(from.maxX, self.x2, 0.0)
+        assertTrue(self.y1 < self.y2 && self.ctrlX1 > from.maxX)
 
-    @Test fun `self edges and edges back to the left take other shapes`() {
-        val box = Rectangle(10, 10, 100, 20)
-        val self = edgeCurve(box, box, 40.0)
-        assertEquals(box.maxX, self.x1, 0.0)
-        assertEquals(box.maxX, self.x2, 0.0)
-        assertEquals(box.centerY - 6, self.y1, 0.0)
         val back = edgeCurve(Rectangle(300, 0, 100, 20), Rectangle(0, 100, 100, 20), 40.0)
-        assertEquals(350.0, back.x1, 0.0)
-        assertEquals(20.0, back.y1, 0.0)
-        assertEquals(50.0, back.x2, 0.0)
-        assertEquals(120.0, back.y2, 0.0)
-        val same = edgeCurve(Rectangle(0, 0, 100, 20), Rectangle(0, 100, 100, 20), 40.0)
-        assertEquals(100.0, same.x1, 0.0)
-        assertEquals(140.0, same.ctrlX1, 0.0)
+        assertEquals(Point2D.Double(350.0, 20.0), back.p1)
+        assertEquals(Point2D.Double(50.0, 120.0), back.p2)
+
+        val sameColumn = edgeCurve(from, Rectangle(0, 100, 100, 20), 40.0)
+        assertEquals(100.0, sameColumn.x1, 0.0)
+        assertEquals(100.0, sameColumn.x2, 0.0)
+        assertTrue(sameColumn.ctrlX1 > from.maxX)
     }
 
     @Test fun `zooming keeps the anchor stationary`() {

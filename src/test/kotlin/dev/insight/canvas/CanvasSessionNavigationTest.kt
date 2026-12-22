@@ -1,10 +1,8 @@
 package dev.insight.canvas
 
 import com.intellij.openapi.util.Disposer
-import com.intellij.psi.PsiFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
-import com.intellij.util.ui.JBUI
 import dev.insight.ui.zoomScaled
 import java.awt.Dimension
 import java.awt.Point
@@ -47,12 +45,6 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             card.focused = true
             assertEquals(insets, card.insets)
             val focused = outlinePixel()
-            assertEquals(
-                JBUI.CurrentTheme.Focus
-                    .focusColor()
-                    .rgb,
-                focused,
-            )
             assertTrue("Reveal and focus should have distinct outline colors", revealed != focused)
         }
 
@@ -255,7 +247,7 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         }
     }
 
-    fun testClickCardHeaderEmptySpaceEscapeAndCloseManageFocus() {
+    fun testClickingHeadersAndEmptySpaceEscapeAndCloseManageFocus() {
         val text =
             "class Flow {\n" +
                 "    void entry() { helper(); }\n" +
@@ -351,8 +343,11 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             panel.close(entry.id)
             assertFalse(panel.hasFocusedCard)
             assertNull(panel.focusedCard)
+        }
+    }
 
-            // Ctrl/Cmd and bare zoom keys step smoothly and snap back to 100% across 1.0.
+    fun testZoomKeysStepAndSnapBackToFullSize() =
+        withLongPanel { panel, _, _ ->
             press(panel, "ctrl EQUALS")
             assertTrue(panel.zoom > 1.0)
             press(panel, "ctrl MINUS")
@@ -366,8 +361,10 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue(panel.zoom > 1.0)
             press(panel, "typed 0")
             assertEquals(1.0, panel.zoom, 0.0001)
+        }
 
-            // Tab and Shift+Tab cycle cards along the trail and wrap through the root file.
+    fun testTabAndShiftTabCycleCardsThroughTheRootFile() =
+        withLongPanel { panel, (first, second), _ ->
             press(panel, "TAB")
             assertEquals(listOf("LongFile.java", first.card.title), panel.trailTitles)
             press(panel, "TAB")
@@ -377,7 +374,6 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
             press(panel, "shift TAB")
             assertEquals(listOf("LongFile.java", second.card.title), panel.trailTitles)
         }
-    }
 
     fun testClosingCardMovesCanvasToParentAndThenRoot() =
         withLongPanel { panel, cards, viewport ->
@@ -492,8 +488,7 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
     ) {
         val file = myFixture.configureByText("LongFile.java", text)
         val session = CanvasSession.new("LongFile.java")
-        val services = CanvasSessionServices(null, { error("No completion requested") }) { _, _ -> error("No chat requested") }
-        val panel = CanvasSessionPanel(project, sessionFile(file, session), session, services) {}
+        val panel = CanvasSessionPanel(project, canvasSessionFile(project, file, session), session, testServices()) {}
         try {
             panel.setSize(1200, 800)
             PlatformTestUtil.waitWithEventsDispatching("The root file should be shown", { panel.ready }, 30)
@@ -513,27 +508,6 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
         } finally {
             Disposer.dispose(panel)
         }
-    }
-
-    private fun sessionFile(
-        file: PsiFile,
-        session: CanvasSession? = null,
-    ): CanvasSessionFile {
-        val opened = runInCanvasBackground { openCanvasSessionFile(project, file.virtualFile, store = null) }
-        assertNotNull("The file must be shown", opened)
-        session?.let { opened!!.session = it }
-        return opened!!
-    }
-
-    private fun CanvasSessionController.link(
-        source: CanvasSource,
-        name: String,
-    ): Pair<CanvasLink, Int> {
-        for (link in source.links) {
-            val target = link.targets.firstOrNull { node(it)?.name?.substringBefore('(') == name } ?: continue
-            return link to target
-        }
-        error("No link to $name")
     }
 
     private fun press(

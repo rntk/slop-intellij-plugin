@@ -238,18 +238,18 @@ class ReviewTreeBoardTest {
         assertNull(collectRelatedFiles(emptyList(), links))
     }
 
-    @Test fun `wrapSummaryLines wraps words, preserves paragraphs, and breaks long tokens`() {
-        val measure: (String) -> Int = { it.length * 10 }
-        assertEquals(emptyList<String>(), wrapSummaryLines("   \n\t ", 100, measure))
-        assertEquals(listOf("Short summary."), wrapSummaryLines("Short summary.", 200, measure))
+    @Test fun `wrapSummaryText wraps words, preserves paragraphs, and breaks long tokens`() {
+        fun wrap(
+            text: String,
+            width: Int,
+        ) = wrapSummaryText(text, width) { it.length * 10 }.map { it.text }
+        assertEquals(emptyList<String>(), wrap("   \n\t ", 100))
+        assertEquals(listOf("Short summary."), wrap("Short summary.", 200))
         assertEquals(
             listOf("Adds validation", "for user inputs", "Second part."),
-            wrapSummaryLines("Adds  validation   for user inputs\r\n\r\nSecond part.", 150, measure),
+            wrap("Adds  validation   for user inputs\r\n\r\nSecond part.", 150),
         )
-        assertEquals(
-            listOf("abcde", "fghij", "kl"),
-            wrapSummaryLines("abcdefghijkl", 50, measure),
-        )
+        assertEquals(listOf("abcde", "fghij", "kl"), wrap("abcdefghijkl", 50))
     }
 
     @Test fun `wrapSummaryText and lineLinkSpans preserve offsets across wrapped lines`() {

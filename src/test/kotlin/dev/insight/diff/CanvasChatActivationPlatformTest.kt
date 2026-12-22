@@ -13,7 +13,7 @@ import dev.insight.review.ChatFocus
 import dev.insight.review.chatFocusTitle
 import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewWorkspace
-import java.awt.Container
+import dev.insight.testing.descendants
 import javax.swing.JPanel
 import javax.swing.JRootPane
 
@@ -123,9 +123,4 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
             Disposer.dispose(window.disposable)
         }
     }
-
-    private fun descendants(container: Container): List<java.awt.Component> =
-        container.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 }

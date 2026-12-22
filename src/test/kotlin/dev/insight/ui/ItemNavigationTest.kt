@@ -37,4 +37,14 @@ class ItemNavigationTest {
         assertEquals("Overview", itemAnnouncement("Overview", null, -1, 7))
         assertEquals("Overview", itemAnnouncement("Overview", "foo", 7, 7))
     }
+
+    @Test
+    fun pageStepsMoveByThePageSizeAndStopAtTheEnds() {
+        assertEquals(5, stepIndex(0, 12, ItemStep.PAGE_NEXT, pageSize = 5))
+        assertEquals(11, stepIndex(9, 12, ItemStep.PAGE_NEXT, pageSize = 5))
+        assertEquals(4, stepIndex(9, 12, ItemStep.PAGE_PREVIOUS, pageSize = 5))
+        assertEquals(0, stepIndex(2, 12, ItemStep.PAGE_PREVIOUS, pageSize = 5))
+        assertEquals(0, stepIndex(-1, 12, ItemStep.PAGE_NEXT, pageSize = 5))
+        assertEquals(11, stepIndex(-1, 12, ItemStep.PAGE_PREVIOUS, pageSize = 5))
+    }
 }

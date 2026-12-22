@@ -1,14 +1,7 @@
 package dev.insight.codereview
 
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 
 @Suppress("ktlint:standard:function-naming")
 class CodeFileStructureTest : BasePlatformTestCase() {
@@ -54,7 +47,10 @@ class CodeFileStructureTest : BasePlatformTestCase() {
         )
         myFixture.addFileToProject("app/svc/SmtpClient.java", "package app.svc;\npublic class SmtpClient { static void deliver() { } }\n")
 
-        val snapshot = load(ReadAction.compute<CodeScope, Throwable> { codeScope(project, "app") })
+        val snapshot =
+            runOnEdtPumping(30) {
+                CodeReviewLoader(project).load(ReadAction.compute<CodeScope, Throwable> { codeScope(project, "app") }, null)
+            }
         val file = snapshot.byPath.getValue("app/Controller.java")
         val structure =
             ReadAction.compute<dev.insight.review.ui.FileStructure, Throwable> {
@@ -112,7 +108,10 @@ class CodeFileStructureTest : BasePlatformTestCase() {
         )
         myFixture.addFileToProject("local/First.java", "package local; class First { static void work() { Second.work(); } }\n")
         myFixture.addFileToProject("local/Second.java", "package local; class Second { static void work() {} }\n")
-        val snapshot = load(ReadAction.compute<CodeScope, Throwable> { codeScope(project, "local") })
+        val snapshot =
+            runOnEdtPumping(30) {
+                CodeReviewLoader(project).load(ReadAction.compute<CodeScope, Throwable> { codeScope(project, "local") }, null)
+            }
         val file = snapshot.byPath.getValue("local/Entry.java")
         val structure =
             ReadAction.compute<dev.insight.review.ui.FileStructure, Throwable> {
@@ -133,7 +132,10 @@ class CodeFileStructureTest : BasePlatformTestCase() {
 
     fun `test a file that differs from the snapshot is not analyzed`() {
         myFixture.addFileToProject("stale/A.java", "package stale;\nclass A {}\n")
-        val snapshot = load(ReadAction.compute<CodeScope, Throwable> { codeScope(project, "stale") })
+        val snapshot =
+            runOnEdtPumping(30) {
+                CodeReviewLoader(project).load(ReadAction.compute<CodeScope, Throwable> { codeScope(project, "stale") }, null)
+            }
         val file = snapshot.byPath.getValue("stale/A.java")
         val changed = CodeFile(file.path, file.absolutePath, "package stale;\nclass A { void a() {} }\n")
         assertThrows(IllegalStateException::class.java, "differs from the review snapshot") {
@@ -144,26 +146,5 @@ class CodeFileStructureTest : BasePlatformTestCase() {
                 ).build(changed)
             }
         }
-    }
-
-    private fun load(scope: CodeScope): CodeSnapshot {
-        val coroutines = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        var result: CodeSnapshot? = null
-        var failure: Throwable? = null
-        val job =
-            coroutines.launch {
-                try {
-                    result = CodeReviewLoader(project).load(scope, null)
-                } catch (e: Throwable) {
-                    failure = e
-                }
-            }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Code review loading did not finish", { job.isCompleted }, 30)
-        } finally {
-            coroutines.cancel()
-        }
-        failure?.let { throw it }
-        return result!!
     }
 }

@@ -1,6 +1,5 @@
 package dev.insight.codereview
 
-import dev.insight.review.RadarSymbolKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -12,18 +11,7 @@ class DeepTopicsDocumentTest {
         file: String,
         name: String,
         lines: IntRange,
-    ) = DeepTopicSource(
-        path = "$file#$name:${lines.first}",
-        filePath = file,
-        absolutePath = "/root/$file",
-        qualifiedName = name,
-        symbolKind = RadarSymbolKind.FUNCTION,
-        lines = lines,
-        fileText = text,
-        text = "",
-        symbolCounts = null,
-        fingerprint = "$file$name",
-    )
+    ) = deepTopicAtom(name, lines, file, text)
 
     @Test
     fun `files keep their atoms in source order whatever the topic order`() {

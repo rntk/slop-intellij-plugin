@@ -23,6 +23,41 @@ class SourceGapsTest {
     }
 
     @Test
+    fun `leading asterisks are a comment only when alone or followed by whitespace or a slash`() {
+        listOf("*", "  *  ", "* doc", "   * @param x", "*\ttabbed", "*/", "**/", "****").forEach {
+            assertTrue(it, isTrivialSourceLine(it))
+        }
+        listOf("*p = value", "    *count++", "**pp = q", "*(p + 1) = 0", "*this = other;").forEach {
+            assertFalse(it, isTrivialSourceLine(it))
+        }
+    }
+
+    @Test
+    fun `from is trivial only as a Python import`() {
+        listOf(
+            "from os import path",
+            "    from . import helpers",
+            "from ..pkg.sub import (",
+            "from package . module import name",
+            "from . module import name",
+            "from typing import(",
+            "from module import *",
+            "from module import \\",
+        ).forEach {
+            assertTrue(it, isTrivialSourceLine(it, "module.py"))
+        }
+        listOf("from here on we retry", "from = start", "from + offset", "from x imports y", "from a.b select c", "from package . module importish name").forEach {
+            assertFalse(it, isTrivialSourceLine(it, "module.py"))
+        }
+    }
+
+    @Test
+    fun `a gap made only of pointer writes is reported`() {
+        val lines = listOf("void reset(int *p, int **pp) {", "*p = 0;", "*count++;", "**pp = p;", "}")
+        assertEquals(listOf(2..4), findSourceGaps(lines, listOf(1..1, 5..5), sourcePath = "reset.c"))
+    }
+
+    @Test
     fun `empty, blank, and fully covered files return no gaps`() {
         assertEquals(emptyList<IntRange>(), findSourceGaps(emptyList(), emptyList()))
         assertEquals(emptyList<IntRange>(), findSourceGaps(listOf("", "  ", "// c"), emptyList()))

@@ -12,6 +12,7 @@ import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.testing.descendants
 import java.awt.Container
 import java.awt.event.MouseEvent
 import javax.swing.JComboBox
@@ -99,19 +100,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             )
 
             val link = chart.links.single { it.selection.target == "Format.kt" }
-            chart.dispatchEvent(
-                MouseEvent(
-                    chart,
-                    MouseEvent.MOUSE_CLICKED,
-                    0,
-                    0,
-                    chart.preferredSize.width / 2,
-                    (link.from.y + link.to.y) / 2,
-                    1,
-                    false,
-                    MouseEvent.BUTTON1,
-                ),
-            )
+            clickAt(chart, (link.from.y + link.to.y) / 2)
             assertEquals(MoveSelection("Service.kt", "Format.kt"), chart.selected)
             val second = detail(canvas)
             assertEquals(listOf("Service.kt", "Format.kt"), second.shown.map { it.file.path })
@@ -186,34 +175,10 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             val chart = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
             val other = chart.links.single { it.selection.target == "Format.kt" }
             val first = chart.selected!!
-            chart.dispatchEvent(
-                MouseEvent(
-                    chart,
-                    MouseEvent.MOUSE_CLICKED,
-                    0,
-                    0,
-                    chart.preferredSize.width / 2,
-                    (other.from.y + other.to.y) / 2,
-                    1,
-                    false,
-                    MouseEvent.BUTTON1,
-                ),
-            )
+            clickAt(chart, (other.from.y + other.to.y) / 2)
             assertFalse(verdict(canvas).isVisible)
             val back = chart.links.single { it.selection == first }
-            chart.dispatchEvent(
-                MouseEvent(
-                    chart,
-                    MouseEvent.MOUSE_CLICKED,
-                    0,
-                    0,
-                    chart.preferredSize.width / 2,
-                    (back.from.y + back.to.y) / 2,
-                    1,
-                    false,
-                    MouseEvent.BUTTON1,
-                ),
-            )
+            clickAt(chart, (back.from.y + back.to.y) / 2)
             assertEquals("Likely not a move · 10%", verdict(canvas).text)
             assertEquals(1, requests)
         } finally {
@@ -221,15 +186,15 @@ class CodeMoveCardTest : BasePlatformTestCase() {
         }
     }
 
-    private fun verdict(canvas: Container) = descendants(canvas).single { it.name == "move-verdict" } as JLabel
+    /** Clicks halfway across [chart], where the links between the two columns run. */
+    private fun clickAt(
+        chart: CodeMoveChart,
+        y: Int,
+    ) = chart.dispatchEvent(
+        MouseEvent(chart, MouseEvent.MOUSE_CLICKED, 0, 0, chart.preferredSize.width / 2, y, 1, false, MouseEvent.BUTTON1),
+    )
 
-    fun testVisibilityIsClearedWithTheOtherViews() {
-        val state = DiffReviewState()
-        state.show(CanvasTabKey.Moves)
-        assertTrue(state.isShown(CanvasTabKey.Moves))
-        state.clearNotes()
-        assertFalse(state.isShown(CanvasTabKey.Moves))
-    }
+    private fun verdict(canvas: Container) = descendants(canvas).single { it.name == "move-verdict" } as JLabel
 
     fun testMovesCardShowsLoadingStateUntilMovesArrive() {
         val files = files()
@@ -249,27 +214,5 @@ class CodeMoveCardTest : BasePlatformTestCase() {
         }
     }
 
-    fun testSetMovesAcceptsOnlyCurrentSnapshot() {
-        val state = DiffReviewState()
-        val firstFiles = files()
-        state.update(ReviewSnapshot(firstFiles, emptyList()))
-        assertNull(state.foundMoves)
-
-        val firstMoves = codeMoves(firstFiles)
-        assertTrue(state.setMoves(firstFiles, firstMoves))
-        assertSame(firstMoves, state.foundMoves)
-
-        val secondFiles = firstFiles.take(1)
-        state.update(ReviewSnapshot(secondFiles, emptyList()))
-        assertNull(state.foundMoves)
-        assertFalse(state.setMoves(firstFiles, firstMoves))
-        assertNull(state.foundMoves)
-    }
-
     private fun detail(canvas: Container) = descendants(canvas).filterIsInstance<CodeMoveDetail>().single()
-
-    private fun descendants(component: Container): List<java.awt.Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 }

@@ -1086,12 +1086,6 @@ internal class SummariesCanvasCards(
         refreshSummaries(tab)
     }
 
-    fun showMode(mode: ReviewSummariesMode) {
-        splitSummaries.view.mode = mode
-        splitSummaries.scroll = 0
-        refreshSummaries(splitSummaries)
-    }
-
     /** Open folders through the picked 1-based level and fold deeper folders. */
     private fun summaryLevels(
         tab: SummariesTab,

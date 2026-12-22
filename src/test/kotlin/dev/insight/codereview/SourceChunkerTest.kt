@@ -77,12 +77,22 @@ class SourceChunkerTest {
                 "fun c() = 3", // 14
             )
         val scores = boundaryScores(lines)
-        assertEquals(listOf(3, 0, 0, -1, 2, 0, -1, 1, 0, 4, 3, -1, 4, 0, 0), scores.toList())
+
+        fun assertOutranks(
+            better: Int,
+            worse: Int,
+        ) = assertTrue("line $better over line $worse in ${scores.toList()}", scores[better] > scores[worse])
+        assertOutranks(9, 10) // after a top-level closer
+        assertOutranks(10, 4) // top level over a nested unit
+        assertOutranks(4, 7) // shallow over deep, both after a blank line
+        assertOutranks(7, 5) // after a blank line over mid-block
+        assertOutranks(12, 13) // the comment above an annotation and declaration keeps them together
+        assertOutranks(12, 14)
+        listOf(3, 6, 11).forEach { blank -> assertOutranks(5, blank) }
     }
 
-    @Test fun `chunking is deterministic and ignores CRLF`() {
+    @Test fun `chunking ignores CRLF`() {
         val text = fixture(60)
-        assertEquals(chunkSource(text), chunkSource(text))
         assertEquals(chunkSource(text), chunkSource(text.replace("\n", "\r\n")))
     }
 

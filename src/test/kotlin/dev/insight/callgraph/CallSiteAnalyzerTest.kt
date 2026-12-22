@@ -157,45 +157,19 @@ class CallSiteAnalyzerTest : BasePlatformTestCase() {
         assertEquals(javaSites, sites(build(snapshot = true), "save"))
     }
 
-    fun testNestedClassesAndLambdaReturnsAreNotThisFunctionsExits() {
+    fun testCallsInLocalClassesAreNotTheOuterFunctionsCalls() {
         val built = build(snapshot = false)
         // `other` has one call; the local class's `audit()` belongs to `inner`, which is not a node of the chart's callers here.
         assertEquals(listOf("call store []"), sites(built, "other"))
-        // The `return` inside the lambda leaves the lambda, so only the two branch exits are reported.
-        assertEquals(
-            listOf("throw", "return"),
-            sites(build(snapshot = false), "save")
-                .filter {
-                    !it.startsWith("call")
-                }.map { it.substringBefore(" ") },
-        )
     }
 
     fun testCalleesRestrictCallsButNotExits() {
-        val built = build(snapshot = false)
-        assertEquals(
-            listOf(
-                "call audit [BRANCH:n < 0]",
-                "throw [BRANCH:!]",
-                "call audit []",
-                "return [ERROR:RuntimeException e]",
-                "call audit [CASE:!]",
-            ),
-            sites(built, "save", setOf("audit")),
-        )
-        assertEquals(
-            listOf("throw [BRANCH:!]", "return [ERROR:RuntimeException e]"),
-            sites(built, "save", emptySet()),
-        )
-    }
-
-    fun testSnapshotCalleesRestrictCallsButNotExits() {
-        val built = build(snapshot = true)
-        assertEquals(
-            listOf("throw [BRANCH:!]", "return [ERROR:RuntimeException e]"),
-            sites(built, "save", emptySet()),
-        )
-        assertEquals(javaSites.filter { "store" !in it && "count" !in it }, sites(built, "save", setOf("audit")))
+        for (snapshot in listOf(false, true)) {
+            val built = build(snapshot)
+            val message = "snapshot=$snapshot"
+            assertEquals(message, javaSites.filter { "store" !in it && "count" !in it }, sites(built, "save", setOf("audit")))
+            assertEquals(message, listOf("throw [BRANCH:!]", "return [ERROR:RuntimeException e]"), sites(built, "save", emptySet()))
+        }
     }
 
     fun testCallersAreDeduplicatedAndMissingOnesSkipped() {
@@ -277,15 +251,5 @@ class CallSiteAnalyzerTest : BasePlatformTestCase() {
         assertEquals("store()", first.text)
         assertEquals(java.indexOf("store();"), first.startOffset)
         assertEquals(java.indexOf("store();") + "store()".length, first.offset)
-    }
-
-    fun testWordsOfAPsiElementComeFromItsClassName() {
-        val file = myFixture.configureByText("Order.java", java)
-        val ifStatement =
-            generateSequence(
-                file.findElementAt(java.indexOf("if (n")),
-            ) { it.parent }.first { it.javaClass.simpleName.contains("If") }
-        assertTrue("If" in CallSiteAnalyzer.words(ifStatement))
-        assertFalse("Impl" in CallSiteAnalyzer.words(ifStatement))
     }
 }

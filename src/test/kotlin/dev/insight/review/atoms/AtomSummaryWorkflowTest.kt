@@ -1,12 +1,9 @@
 package dev.insight.review.atoms
 
-import com.google.gson.JsonParser
-import dev.insight.decisions.DecisionRequest
 import dev.insight.diff.walk.FakeDecisions
 import dev.insight.diff.walk.noul
-import dev.insight.llm.Completion
-import dev.insight.llm.CompletionRequest
 import dev.insight.review.Summary
+import dev.insight.review.SummarySource.Rows
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,43 +14,6 @@ import org.junit.Test
 import java.io.IOException
 
 class AtomSummaryWorkflowTest {
-    private fun unitsIn(request: CompletionRequest): Map<String, Int> =
-        JsonParser
-            .parseString(request.messages.last().content)
-            .asJsonObject["units"]
-            .asJsonObject
-            .entrySet()
-            .associate { (key, value) ->
-                val row =
-                    value.asJsonObject["parts"]
-                        .asJsonArray[0]
-                        .asJsonObject["evidence"]
-                        .asString
-                        .substringBefore('|')
-                        .toInt()
-                key to row
-            }
-
-    private fun citeFirstRow(request: CompletionRequest): Completion {
-        val answers =
-            unitsIn(request).entries.joinToString(",") { (key, row) ->
-                """"$key":[{"text":"Summary for $key.","from":$row,"to":$row}]"""
-            }
-        return Completion("""{$answers}""")
-    }
-
-    private fun pairLabels(
-        request: DecisionRequest,
-        ref: String,
-    ): Pair<String, String> {
-        val item =
-            request.state.asJsonObject["pairs"]
-                .asJsonArray
-                .map { it.asJsonObject }
-                .single { it["ref"].asString == ref }
-        return item["first"].asJsonObject["label"].asString to item["second"].asJsonObject["label"].asString
-    }
-
     @Test fun `run sequences merge, planned units, previous reuse, batch saves, and progress phases`() =
         runBlockingWithTimeout {
             val plannedUnit = AtomUnit.of(listOf(testAtom("planned", 1, path = "P.kt")))
@@ -213,5 +173,41 @@ class AtomSummaryWorkflowTest {
 
             assertEquals(listOf(1, 2), saves.map { it.count })
             assertEquals(listOf(1 to 3, 2 to 3), progress)
+        }
+
+    @Test fun `run reuses unchanged summaries and writes the rest`() =
+        runBlockingWithTimeout {
+            val atoms = listOf(testAtom("a", 1), testAtom("b", 10))
+            val first = AtomSummaryWorkflow(::citeFirstRow, null).run(atoms)
+            assertTrue(first.document.summaries.complete)
+
+            val shifted = listOf(testAtom("a", 3), testAtom("b2", 12))
+            var calls = 0
+            val saves = mutableListOf<Int>()
+            val second =
+                AtomSummaryWorkflow({
+                    calls++
+                    citeFirstRow(it)
+                }, null).run(shifted, first.document.summaries, save = { saves += it.count })
+            assertEquals(1, calls)
+            assertEquals(listOf(1, 2), saves)
+            val document = second.document
+            assertEquals(
+                listOf(Rows(3, 3)),
+                document.summaries
+                    .summary("A.kt#a")!!
+                    .segments
+                    .single()
+                    .sources,
+            )
+            assertEquals(
+                listOf(Rows(12, 12)),
+                document.summaries
+                    .summary("A.kt#b2")!!
+                    .segments
+                    .single()
+                    .sources,
+            )
+            assertEquals(listOf("A.kt#a", "A.kt#b2"), document.file("A.kt")!!.entries.map { it.unit.id })
         }
 }

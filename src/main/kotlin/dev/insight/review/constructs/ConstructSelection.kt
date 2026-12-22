@@ -16,27 +16,12 @@ fun categoryCheckState(
     }
 }
 
-/**
- * Toggles a whole [category]: a fully checked category becomes unchecked; a partial or unchecked one becomes fully
- * checked. Kinds of other categories are kept.
- */
-fun toggleCategory(
-    selection: Set<ConstructKind>,
-    category: ConstructCategory,
-): Set<ConstructKind> = withCategory(selection, category, categoryCheckState(category, selection) != CategoryCheckState.CHECKED)
-
 /** Selects ([checked]) or clears every kind of [category], keeping kinds of other categories. */
 fun withCategory(
     selection: Set<ConstructKind>,
     category: ConstructCategory,
     checked: Boolean,
 ): Set<ConstructKind> = if (checked) selection + category.kinds else selection - category.kinds.toSet()
-
-/** Adds or removes [kind] from [selection]. */
-fun toggleKind(
-    selection: Set<ConstructKind>,
-    kind: ConstructKind,
-): Set<ConstructKind> = if (kind in selection) selection - kind else selection + kind
 
 /**
  * Short button text for [selection]: "All constructs", "No constructs", fully selected category names joined with

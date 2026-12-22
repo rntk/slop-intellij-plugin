@@ -7,8 +7,7 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.buildSummaryTree
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.selfAndDescendants
 import java.awt.Point
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
@@ -50,10 +49,10 @@ class RadarViewTest : BasePlatformTestCase() {
                 val opened = mutableListOf<String>()
                 val canvas = NoteCanvas({ opened += it }, {}, project = project, vocabulary = vocabulary).apply { setSize(1600, 900) }
 
-                fun radar() = descendants(canvas).filterIsInstance<RadarChartPanel>().single()
+                fun radar() = selfAndDescendants(canvas).filterIsInstance<RadarChartPanel>().single()
                 try {
                     canvas.showNotes(state)
-                    if (topics) selectTopicsMode(descendants(canvas), "Radar")
+                    if (topics) selectTopicsMode(selfAndDescendants(canvas), "Radar")
                     val chart = radar().chart
                     assertEquals(3, chart.axes.size)
                     val initialPanel = radar().apply { setSize(800, 700) }
@@ -61,16 +60,16 @@ class RadarViewTest : BasePlatformTestCase() {
                         assertNull(chart.axes.first().path)
                         assertEquals("Context…", (initialPanel.contextMenuAt(Point(400, 120))?.getComponent(0) as? JMenuItem)?.text)
                     }
-                    val status = descendants(canvas).filterIsInstance<JLabel>().single { it.name?.endsWith("radar-status") == true }
+                    val status = selfAndDescendants(canvas).filterIsInstance<JLabel>().single { it.name?.endsWith("radar-status") == true }
                     assertTrue(status.text, status.text.contains(if (vocabulary == ReviewVocabulary.DIFF) "+8 −4" else "12 lines"))
                     val levels =
-                        descendants(canvas).filterIsInstance<JComboBox<*>>().single {
+                        selfAndDescendants(canvas).filterIsInstance<JComboBox<*>>().single {
                             it.name == (if (topics) "topic-level-selector" else "charts-radar-level-selector")
                         }
                     levels.selectedIndex = levels.itemCount - 1
                     assertEquals(4, radar().chart.axes.size)
                     assertTrue(radar().chart.axes.all { it.path != null })
-                    descendants(canvas).filterIsInstance<JCheckBox>().single { it.name?.endsWith("radar-log") == true }.doClick()
+                    selfAndDescendants(canvas).filterIsInstance<JCheckBox>().single { it.name?.endsWith("radar-log") == true }.doClick()
                     val panel = radar().apply { setSize(800, 700) }
                     val image = BufferedImage(800, 700, BufferedImage.TYPE_INT_ARGB)
                     image.createGraphics().also { panel.paint(it) }.dispose()
@@ -121,14 +120,14 @@ class RadarViewTest : BasePlatformTestCase() {
                 }
             val canvas = NoteCanvas({}, {}, vocabulary = ReviewVocabulary.CODE).apply { setSize(1600, 900) }
 
-            fun radar() = descendants(canvas).filterIsInstance<RadarChartPanel>().single()
+            fun radar() = selfAndDescendants(canvas).filterIsInstance<RadarChartPanel>().single()
 
-            fun switch() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name?.endsWith("radar-symbols") == true }
+            fun switch() = selfAndDescendants(canvas).filterIsInstance<JCheckBox>().single { it.name?.endsWith("radar-symbols") == true }
 
-            fun statusLabel() = descendants(canvas).filterIsInstance<JLabel>().single { it.name?.endsWith("radar-status") == true }
+            fun statusLabel() = selfAndDescendants(canvas).filterIsInstance<JLabel>().single { it.name?.endsWith("radar-status") == true }
             try {
                 canvas.showNotes(state)
-                if (topics) selectTopicsMode(descendants(canvas), "Radar")
+                if (topics) selectTopicsMode(selfAndDescendants(canvas), "Radar")
                 assertTrue(switch().isSelected)
                 assertTrue(dev.insight.review.RadarSeries.FUNCTIONS in radar().chart.series)
                 val status = statusLabel().text
@@ -143,41 +142,17 @@ class RadarViewTest : BasePlatformTestCase() {
                         MouseEvent(panel, MouseEvent.MOUSE_MOVED, 0, 0, commentsPoint.x, commentsPoint.y, 0, false),
                     )!!
                 assertTrue(legendTooltip, legendTooltip.contains("Comments") && legendTooltip.contains("3 total"))
-                panel.mouseListeners.forEach {
-                    it.mouseClicked(
-                        MouseEvent(panel, MouseEvent.MOUSE_CLICKED, 0, 0, commentsPoint.x, commentsPoint.y, 1, false, MouseEvent.BUTTON1),
-                    )
-                }
+                clickLegend(panel, dev.insight.review.RadarSeries.COMMENTS)
                 assertEquals(dev.insight.review.RadarSeries.COMMENTS, panel.selectedSeries)
                 assertEquals(listOf(dev.insight.review.RadarSeries.COMMENTS), panel.shownSeries)
                 assertTrue(statusLabel().text, statusLabel().text.contains("3 comments"))
                 val image = BufferedImage(800, 700, BufferedImage.TYPE_INT_ARGB)
                 image.createGraphics().also { panel.paint(it) }.dispose()
-                val functionsPoint = panel.legendPoint(dev.insight.review.RadarSeries.FUNCTIONS)!!
-                panel.mouseListeners.forEach {
-                    it.mouseClicked(
-                        MouseEvent(panel, MouseEvent.MOUSE_CLICKED, 0, 0, functionsPoint.x, functionsPoint.y, 1, false, MouseEvent.BUTTON1),
-                    )
-                }
+                clickLegend(panel, dev.insight.review.RadarSeries.FUNCTIONS)
                 assertEquals(dev.insight.review.RadarSeries.FUNCTIONS, panel.selectedSeries)
                 assertEquals(listOf(dev.insight.review.RadarSeries.FUNCTIONS), panel.shownSeries)
                 assertTrue(statusLabel().text, statusLabel().text.contains("6 functions"))
-                val selectedFunctionsPoint = panel.legendPoint(dev.insight.review.RadarSeries.FUNCTIONS)!!
-                panel.mouseListeners.forEach {
-                    it.mouseClicked(
-                        MouseEvent(
-                            panel,
-                            MouseEvent.MOUSE_CLICKED,
-                            0,
-                            0,
-                            selectedFunctionsPoint.x,
-                            selectedFunctionsPoint.y,
-                            1,
-                            false,
-                            MouseEvent.BUTTON1,
-                        ),
-                    )
-                }
+                clickLegend(panel, dev.insight.review.RadarSeries.FUNCTIONS)
                 assertNull(panel.selectedSeries)
                 assertEquals(panel.chart.series, panel.shownSeries)
                 assertTrue(statusLabel().text, statusLabel().text.contains("6 symbols · 3 comments"))
@@ -191,7 +166,12 @@ class RadarViewTest : BasePlatformTestCase() {
         }
     }
 
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            if (component is Container) component.components.flatMap(::descendants) else emptyList()
+    private fun clickLegend(
+        panel: RadarChartPanel,
+        series: dev.insight.review.RadarSeries,
+    ) {
+        val at = panel.legendPoint(series)!!
+        val click = MouseEvent(panel, MouseEvent.MOUSE_CLICKED, 0, 0, at.x, at.y, 1, false, MouseEvent.BUTTON1)
+        panel.mouseListeners.forEach { it.mouseClicked(click) }
+    }
 }

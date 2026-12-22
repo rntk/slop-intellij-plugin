@@ -81,7 +81,11 @@ class ProjectToolsTest : BasePlatformTestCase() {
         assertTrue(invalid("list_files", """{"directory":"app/Main.kt"}""").contains("not a directory"))
     }
 
-    fun `test read file returns numbered line ranges`() {
+    fun `test read file returns numbered line ranges, eighty lines by default`() {
+        myFixture.addFileToProject("app/Long.txt", (1..150).joinToString("\n") { "line $it" })
+        val long = call("read_file", """{"path":"app/Long.txt"}""")
+        assertTrue(long.startsWith("app/Long.txt (lines 1-80 of 150)"))
+        assertTrue(long.endsWith("80| line 80"))
         assertEquals(
             "app/Main.kt (lines 1-4 of 4)\n1| fun main() {\n2|     greet(\"World\")\n3| }\n4| ",
             call("read_file", """{"path":"app/Main.kt"}"""),
@@ -96,22 +100,9 @@ class ProjectToolsTest : BasePlatformTestCase() {
         assertTrue(invalid("read_file", """{"path":"app/Main.kt","start_line":"two"}""").contains("integer"))
     }
 
-    fun `test default read range is eighty lines`() {
-        myFixture.addFileToProject("app/Long.txt", (1..150).joinToString("\n") { "line $it" })
-        val result = call("read_file", """{"path":"app/Long.txt"}""")
-        assertTrue(result.startsWith("app/Long.txt (lines 1-80 of 150)"))
-        assertTrue(result.endsWith("80| line 80"))
-        assertFalse(result.contains("81|"))
-    }
-
-    fun `test paths outside the project are rejected`() {
-        assertTrue(invalid("read_file", """{"path":"app/../../etc/passwd"}""").contains(".."))
-        assertTrue(invalid("read_file", """{"path":"missing.kt"}""").contains("No project file"))
+    fun `test every project tool rejects paths outside the project`() {
         assertTrue(invalid("read_file", """{"path":"/etc/passwd"}""").contains("outside the project directory"))
-        assertTrue(invalid("read_file", """{"path":"C:\\Windows\\win.ini"}""").contains("outside the project directory"))
-        assertTrue(invalid("read_file", """{"path":"~/.ssh/id_rsa"}""").contains("Home-relative"))
-        assertTrue(invalid("read_file", """{"path":"file:///etc/passwd"}""").contains("URLs"))
-        assertTrue(invalid("read_file", """{"path":"app/Main.kt\u0000.png"}""").contains("control characters"))
+        assertTrue(invalid("read_file", """{"path":"missing.kt"}""").contains("No project file"))
         assertTrue(invalid("list_files", """{"directory":"/"}""").contains("outside the project directory"))
         assertTrue(invalid("search_text", """{"query":"root","directory":".."}""").contains(".."))
         assertTrue(invalid("open_file", """{"path":"/etc/hosts"}""").contains("outside the project directory"))

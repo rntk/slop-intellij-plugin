@@ -1,20 +1,11 @@
 package dev.insight.review.constructs
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.codereview.codeFile
 import dev.insight.diff.ReviewFile
 import dev.insight.testing.runBlockingWithTimeout
 
 @Suppress("ktlint:standard:function-naming")
 class ConstructAnalyzerTest : BasePlatformTestCase() {
-    private fun scanCode(
-        path: String,
-        text: String,
-    ): FileConstructs =
-        runBlockingWithTimeout {
-            ConstructAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
-        }
-
     fun `test Java error handling extraction`() {
         val code =
             """
@@ -35,7 +26,7 @@ class ConstructAnalyzerTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/demo/Service.java", code)
+        val result = scanConstructs(project, "src/demo/Service.java", code)
         assertNull(result.skippedReason)
         val summary = result.ranges.map { Triple(it.startLine, it.kind, it.label) }
         assertTrue(Triple(5, ConstructKind.THROW_RAISE, "throws") in summary)
@@ -72,7 +63,7 @@ class ConstructAnalyzerTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/demo/Loader.kt", code)
+        val result = scanConstructs(project, "src/demo/Loader.kt", code)
         val byLabel = result.ranges.associateBy { it.label }
         assertEquals(4, byLabel["requireNotNull(...)"]?.startLine)
         assertEquals(ConstructKind.ASSERTION, byLabel["requireNotNull(...)"]?.kind)
@@ -99,7 +90,7 @@ class ConstructAnalyzerTest : BasePlatformTestCase() {
                     raise RuntimeError("bad") from err
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/parser.py", code)
+        val result = scanConstructs(project, "src/parser.py", code)
         val items = result.ranges.map { Triple(it.startLine, it.kind, it.label) }
         assertTrue(Triple(2, ConstructKind.ASSERTION, "assert") in items)
         assertTrue(Triple(3, ConstructKind.TRY_CATCH, "try / except") in items)
@@ -134,7 +125,7 @@ class ConstructAnalyzerTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("cmd/main.go", code)
+        val result = scanConstructs(project, "cmd/main.go", code)
         val labels = result.ranges.map { it.label to it.kind }
         assertTrue(("recover()" to ConstructKind.PANIC_RECOVER) in labels)
         assertTrue(("if err != nil" to ConstructKind.ERROR_CHECK) in labels)
@@ -166,7 +157,7 @@ class ConstructAnalyzerTest : BasePlatformTestCase() {
             fn helper(x: i32) -> Result<i32, &'static str> { Ok(x) }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/lib.rs", code)
+        val result = scanConstructs(project, "src/lib.rs", code)
         val labels = result.ranges.map { it.label to it.kind }
         assertTrue(("assert_eq!" to ConstructKind.ASSERTION) in labels)
         assertTrue(("let ... else" to ConstructKind.RESULT_OPTION) in labels)
@@ -195,7 +186,7 @@ class ConstructAnalyzerTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/client.ts", code)
+        val result = scanConstructs(project, "src/client.ts", code)
         val labels = result.ranges.map { it.label to it.kind }
         assertTrue(("try / catch" to ConstructKind.TRY_CATCH) in labels)
         assertTrue(("throw" to ConstructKind.THROW_RAISE) in labels)

@@ -7,14 +7,6 @@ import dev.insight.testing.runBlockingWithTimeout
 
 @Suppress("ktlint:standard:function-naming")
 class CommentsConstructsTest : BasePlatformTestCase() {
-    private fun scanCode(
-        path: String,
-        text: String,
-    ): FileConstructs =
-        runBlockingWithTimeout {
-            ConstructAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
-        }
-
     private fun FileConstructs.comments(): List<ConstructRange> =
         ranges.filter { it.kind == ConstructKind.COMMENT || it.kind == ConstructKind.DOC_COMMENT }
 
@@ -38,7 +30,7 @@ class CommentsConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/demo/Service.java", code)
+        val result = scanConstructs(project, "src/demo/Service.java", code)
         assertNull(result.skippedReason)
         assertEquals(
             listOf(
@@ -66,7 +58,7 @@ class CommentsConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/demo/Work.kt", code)
+        val result = scanConstructs(project, "src/demo/Work.kt", code)
         assertNull(result.skippedReason)
         assertEquals(
             listOf(
@@ -94,7 +86,7 @@ class CommentsConstructsTest : BasePlatformTestCase() {
                     return x
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/worker.py", code)
+        val result = scanConstructs(project, "src/worker.py", code)
         assertNull(result.skippedReason)
         assertEquals(
             listOf(
@@ -121,7 +113,7 @@ class CommentsConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/client.ts", code)
+        val result = scanConstructs(project, "src/client.ts", code)
         assertNull(result.skippedReason)
         assertEquals(
             listOf(
@@ -144,7 +136,7 @@ class CommentsConstructsTest : BasePlatformTestCase() {
             func main() {}
             """.trimIndent() + "\n"
 
-        val result = scanCode("cmd/main.go", code)
+        val result = scanConstructs(project, "cmd/main.go", code)
         assertNull(result.skippedReason)
         assertEquals(
             listOf(
@@ -166,7 +158,7 @@ class CommentsConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/lib.rs", code)
+        val result = scanConstructs(project, "src/lib.rs", code)
         assertNull(result.skippedReason)
         assertEquals(
             listOf(

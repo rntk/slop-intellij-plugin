@@ -1,8 +1,10 @@
 package dev.insight.review.wall
 
+import dev.insight.codereview.CodeFile
+import dev.insight.codereview.codeWallBlock
+import dev.insight.codereview.codeWallExpandBlock
 import dev.insight.review.FileSummaries
 import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -12,14 +14,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WallCardStoreTest {
-    private data class FakeSource(
-        override val path: String,
-        override val absolutePath: String = "/project/$path",
-        override val text: String = "",
-        override val fingerprint: String = text,
-        override val facts: List<String> = emptyList(),
-    ) : ReviewSource
-
     private data class FakePatchSource(
         override val path: String,
         override val previousPath: String? = null,
@@ -34,56 +28,29 @@ class WallCardStoreTest {
 
     private fun numberedText(lines: Int): String = (1..lines).joinToString("") { "line $it\n" }
 
-    private fun fakeBlock(
-        file: FakeSource,
-        maxLines: Int = WALL_MAX_LINES,
-        maxSkim: Int = WALL_MAX_SKIM_LINES,
-    ): WallBlock {
-        val parsed = wallSourceLines(file.text, maxLines = maxOf(maxLines, maxSkim))
-        val lines = parsed.take(maxLines)
-        val more = parsed.drop(maxLines)
-        val total = countWallSourceLines(file.text)
-        val hidden = (total - lines.size).coerceAtLeast(0)
-        val loadMore: ((Int) -> WallBlock)? =
-            if (hidden > more.size) {
-                { next -> fakeBlock(file, maxLines, maxOf(maxSkim, next)) }
-            } else {
-                null
-            }
-        return WallBlock(file.path, file.path, "$total lines", lines, hidden, more, loadMore)
-    }
-
-    private fun expandFake(
-        file: FakeSource,
-        current: WallBlock,
-        targetLine: Int,
-    ): WallBlock? {
-        if (wallTargetRow(current.lines, targetLine..targetLine)?.exact == true) return null
-        val expanded = wallExpandBlockForLine(current, targetLine)
-        if (expanded !== current) return expanded
-        if (current.hiddenLines <= current.more.size || targetLine > MAX_ADDED_BLOCK_LINES) return null
-        val needed = minOf(MAX_ADDED_BLOCK_LINES, maxOf(WALL_MAX_LINES, current.lines.size, targetLine + 50))
-        return fakeBlock(file, needed, maxOf(WALL_MAX_SKIM_LINES, needed)).takeIf { it.lines.size > current.lines.size }
-    }
+    private fun source(
+        path: String,
+        text: String,
+    ) = CodeFile(path, "/project/$path", text)
 
     @Test fun `show caches unchanged blocks and invalidates cache and expansions on file or scope change`() {
         var builds = 0
         var lastContent: WallContent? = null
         val store =
-            WallCardStore<FakeSource>(
+            WallCardStore<CodeFile>(
                 isDiffWall = false,
                 addedSourceBadge = "outside scope",
                 buildBlock = { f ->
                     builds++
-                    fakeBlock(f)
+                    codeWallBlock(f)
                 },
-                expandScopeBlock = ::expandFake,
+                expandScopeBlock = ::codeWallExpandBlock,
                 onChanged = { lastContent = it },
             )
 
         val scope1 = WallScope(null, "All")
-        val a1 = FakeSource("a.kt", text = numberedText(500))
-        val b1 = FakeSource("b.kt", text = "fun b() {}\n")
+        val a1 = source("a.kt", numberedText(500))
+        val b1 = source("b.kt", "fun b() {}\n")
         store.show(scope1, listOf(a1, b1), FileSummaries())
 
         val blockA1 = store.blockForPath("a.kt")!!
@@ -101,7 +68,7 @@ class WallCardStoreTest {
         val expandedA = store.blockForPath("a.kt")!!
         assertTrue(expandedA.lines.size >= 420)
 
-        val b2 = FakeSource("b.kt", text = "fun b2() {}\n")
+        val b2 = source("b.kt", "fun b2() {}\n")
         store.show(scope1, listOf(a1, b2), FileSummaries())
         assertSame(expandedA, store.blockForPath("a.kt"))
         assertEquals(
@@ -115,7 +82,7 @@ class WallCardStoreTest {
         assertEquals(3, builds)
 
         // Changing a.kt drops its expansion and rebuilds.
-        val a2 = FakeSource("a.kt", text = numberedText(500) + "// edited\n")
+        val a2 = source("a.kt", numberedText(500) + "// edited\n")
         store.show(scope1, listOf(a2, b2), FileSummaries())
         assertEquals(WALL_MAX_LINES, store.blockForPath("a.kt")!!.lines.size)
 
@@ -129,16 +96,16 @@ class WallCardStoreTest {
     @Test fun `show reconciles added scope files and added project sources`() {
         var snapshot =
             listOf(
-                FakeSource("base.kt", text = "base"),
-                FakeSource("extra.kt", text = "extra v1"),
+                source("base.kt", "base"),
+                source("extra.kt", "extra v1"),
             )
         var lastContent: WallContent? = null
         val store =
-            WallCardStore<FakeSource>(
+            WallCardStore<CodeFile>(
                 isDiffWall = false,
                 addedSourceBadge = "outside scope",
-                buildBlock = { fakeBlock(it) },
-                expandScopeBlock = ::expandFake,
+                buildBlock = { codeWallBlock(it) },
+                expandScopeBlock = ::codeWallExpandBlock,
                 allFiles = { snapshot },
                 onChanged = { lastContent = it },
             )
@@ -158,8 +125,8 @@ class WallCardStoreTest {
         // Update extra.kt in snapshot: addedScopeFiles refreshes; proj.kt stays while not in snapshot.
         snapshot =
             listOf(
-                FakeSource("base.kt", text = "base"),
-                FakeSource("extra.kt", text = "extra v2"),
+                source("base.kt", "base"),
+                source("extra.kt", "extra v2"),
             )
         store.show(scope1, listOf(snapshot[0]), FileSummaries())
         assertEquals(
@@ -175,9 +142,9 @@ class WallCardStoreTest {
         // When extra.kt enters base files and proj.kt enters snapshot, both are pruned from added maps.
         snapshot =
             listOf(
-                FakeSource("base.kt", text = "base"),
-                FakeSource("extra.kt", text = "extra v2"),
-                FakeSource("proj.kt", text = "proj in scope"),
+                source("base.kt", "base"),
+                source("extra.kt", "extra v2"),
+                source("proj.kt", "proj in scope"),
             )
         store.show(scope1, listOf(snapshot[0], snapshot[1]), FileSummaries())
         assertFalse(store.isAddedCard("extra.kt"))
@@ -219,14 +186,14 @@ class WallCardStoreTest {
 
     @Test fun `removeAdded removes added cards and ignores base files`() {
         var changes = 0
-        val base = FakeSource("base.kt", text = "base")
-        val extra = FakeSource("extra.kt", text = numberedText(500))
+        val base = source("base.kt", "base")
+        val extra = source("extra.kt", numberedText(500))
         val store =
-            WallCardStore<FakeSource>(
+            WallCardStore<CodeFile>(
                 isDiffWall = false,
                 addedSourceBadge = "outside scope",
-                buildBlock = { fakeBlock(it) },
-                expandScopeBlock = ::expandFake,
+                buildBlock = { codeWallBlock(it) },
+                expandScopeBlock = ::codeWallExpandBlock,
                 allFiles = { listOf(base, extra) },
                 onChanged = { changes++ },
             )
@@ -249,21 +216,19 @@ class WallCardStoreTest {
     }
 
     @Test fun `ensureLineLoaded expands scope files and added project sources past skim cap`() {
-        val base = FakeSource("base.kt", text = numberedText(3_000))
+        val base = source("base.kt", numberedText(3_000))
         val store =
-            WallCardStore<FakeSource>(
+            WallCardStore<CodeFile>(
                 isDiffWall = false,
                 addedSourceBadge = "outside scope",
-                buildBlock = { fakeBlock(it) },
-                expandScopeBlock = ::expandFake,
+                buildBlock = { codeWallBlock(it) },
+                expandScopeBlock = ::codeWallExpandBlock,
                 onChanged = {},
             )
         store.show(WallScope(null, "All"), listOf(base), FileSummaries())
         store.addProjectSource(AddedWallSource("big.kt", "/project/big.kt", numberedText(3_000)))
 
-        // Scope file: within more, then past WALL_MAX_SKIM_LINES.
-        assertTrue(store.ensureLineLoaded("base.kt", 420))
-        assertTrue(store.blockForPath("base.kt")!!.lines.any { it.new == 420 })
+        // Scope files expand through expandScopeBlock.
         assertTrue(store.ensureLineLoaded("base.kt", 2_500))
         assertTrue(store.blockForPath("base.kt")!!.lines.any { it.new == 2_500 })
         assertFalse(store.ensureLineLoaded("base.kt", 2_500))

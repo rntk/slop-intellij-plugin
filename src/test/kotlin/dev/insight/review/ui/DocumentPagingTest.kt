@@ -8,8 +8,10 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.geom.Point2D
 
 class DocumentPagingTest {
     private val page = DOCUMENT_PAGE_FILES
@@ -96,6 +98,28 @@ class DocumentPagingTest {
         revealing.reveal = "file:$hidden"
         val revealed = ChangeSummaryDocumentPanel(card, revealing, ChangeSummaryActions({}, {}, {}, {}))
         assertNotNull(revealed.sectionBounds(panel.files.lastIndex))
+    }
+
+    @Test
+    fun testFullSummaryAppearsOnlyWhileFileIsHoveredAndCanExceedSectionHeight() {
+        val file = CodeFile("Entry.kt", "/repo/Entry.kt", "fun run() {}")
+        val panel =
+            StubDocumentPanel(listOf(file), mapOf(file.path to "A complete summary.\n".repeat(300))).apply {
+                animated = false
+                setSize(1600, 600)
+            }
+        val section = panel.sectionBounds(0)!!
+        val idle = panel.preferredDocumentSize()
+        assertNull(panel.shownNote())
+        movePointer(panel, panel.screenOf(Point2D.Double(section.centerX, section.y + section.height - 2.0)))
+        val note = panel.shownNote()!!
+        assertEquals("summary:${file.path}", note.name)
+        assertTrue(note.isVisible)
+        assertTrue(note.height > section.height)
+        // The note lies over the margin; the document keeps its layout.
+        assertEquals(idle, panel.preferredDocumentSize())
+        leavePointer(panel)
+        assertNull(panel.shownNote())
     }
 
     @Test

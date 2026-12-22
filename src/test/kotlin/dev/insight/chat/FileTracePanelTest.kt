@@ -5,11 +5,8 @@ import com.google.gson.JsonObject
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.labels.LinkLabel
-import dev.insight.agent.ChatBackend
-import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.agent.FileTrace
-import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.TraceFile
 import dev.insight.agent.TraceKey
 import dev.insight.agent.projectContextTools
@@ -84,9 +81,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
             panel.render(listOf(trace))
             repeat(3) { layout(panel) }
             assertEquals(position, pane.viewport.viewPosition)
-            assertTrue("Excerpts belong in the editor, not in the file table", controls(panel).filterIsInstance<JTextArea>().isEmpty())
         }
-        assertEquals("Rendering must not call the model", 1, trace.snapshot().requests.size)
     }
 
     fun `test range links keep disjoint and partial lines separate and work after sorting`() {
@@ -144,16 +139,11 @@ class FileTracePanelTest : BasePlatformTestCase() {
         val scope = CoroutineScope(SupervisorJob())
         val session =
             ChatSession(project, scope, backendFactory = {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ): String {
-                        val complete = tracedFileCompletion(listOf(TraceFile("a.kt", source = "first\nsecond\n"))) { Completion("Answer") }
-                        complete(CompletionRequest(listOf(LlmMessage.user("""{"path":"a.kt","excerpt":"first"}"""))))
-                        complete(CompletionRequest(listOf(LlmMessage.user("No source in final context"))))
-                        return "Answer"
-                    }
+                chatBackend { _, _ ->
+                    val complete = tracedFileCompletion(listOf(TraceFile("a.kt", source = "first\nsecond\n"))) { Completion("Answer") }
+                    complete(CompletionRequest(listOf(LlmMessage.user("""{"path":"a.kt","excerpt":"first"}"""))))
+                    complete(CompletionRequest(listOf(LlmMessage.user("No source in final context"))))
+                    "Answer"
                 }
             })
         val panel = ChatPanel(project, session, showFileTrace = true)

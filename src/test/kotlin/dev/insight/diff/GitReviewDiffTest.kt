@@ -122,7 +122,7 @@ class GitReviewDiffTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test discovery initializes mappings for a just configured root`() {
+    fun `test discovery lists the repository root with its branches`() {
         val repositories = onEdt { withContext(Dispatchers.IO) { GitReviewDiffProvider().repositories(project) } }
         assertTrue(repositories.single { it.path == root.path }.refs.containsAll(listOf("main", "topic")))
     }

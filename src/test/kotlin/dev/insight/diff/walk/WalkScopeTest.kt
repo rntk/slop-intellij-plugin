@@ -117,9 +117,7 @@ class WalkScopeTest {
             // The pick first, then the hunk one link away; covered sites and hunks two links away are never seeds.
             val turns = model.turnMessages
             assertEquals(2, turns.size)
-            assertTrue(
-                turns[0].contains("Scoped walkthrough. The reviewer picked Function a · A.kt: hunk src/A.kt#1, lines src/A.kt:6 (after)."),
-            )
+            for (part in listOf(scope.label, "hunk src/A.kt#1", "src/A.kt:6 (after)")) assertTrue(part, turns[0].contains(part))
             assertTrue(turns[0].contains("Seed hunk for this turn: src/A.kt#1"))
             assertFalse(turns[0].contains("Pending hunks"))
             assertTrue(turns[1].contains("Seed hunk for this turn: src/User.kt#1"))

@@ -4,7 +4,6 @@ import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.SourceOutline
-import dev.insight.review.reviewFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,7 +45,7 @@ class DeepTopicsImportsTest {
                     )
                 }.map { import(deepTopicImportPath(it.value), it.index + 1) }
         val units = deepTopicImportUnits(source, imports, occupied)
-        val derived = deriveImportTopics(units, emptyList(), emptyMap(), emptyMap())
+        val derived = deriveGroupedImportTopics(deepTopicImportGroups(units), emptyList(), emptyMap(), emptyMap())
         return units.map { derived.getValue(it.path).label }
     }
 
@@ -136,7 +135,9 @@ class DeepTopicsImportsTest {
         assertEquals(listOf(units), deepTopicImportGroups(units))
         assertEquals(
             setOf("Imports > net/*"),
-            deriveImportTopics(units, emptyList(), emptyMap(), emptyMap()).values.mapTo(HashSet()) { it.label },
+            deriveGroupedImportTopics(deepTopicImportGroups(units), emptyList(), emptyMap(), emptyMap())
+                .values
+                .mapTo(HashSet()) { it.label },
         )
     }
 
@@ -195,8 +196,8 @@ class DeepTopicsImportsTest {
         val run = extraction.units.single()
 
         val unlabeled =
-            deriveImportTopics(
-                extraction.imports,
+            deriveGroupedImportTopics(
+                deepTopicImportGroups(extraction.imports),
                 extraction.units,
                 emptyMap(),
                 mapOf(
@@ -207,7 +208,13 @@ class DeepTopicsImportsTest {
         assertEquals("Imports > dev.example.store.Storage", unlabeled.getValue(storageImport.path).label)
         assertTrue(unlabeled.getValue(storageImport.path).reason.contains("→ Persistence > Reads"))
 
-        val labeled = deriveImportTopics(extraction.imports, extraction.units, mapOf(run.path to "Service > Running"), emptyMap())
+        val labeled =
+            deriveGroupedImportTopics(
+                deepTopicImportGroups(extraction.imports),
+                extraction.units,
+                mapOf(run.path to "Service > Running"),
+                emptyMap(),
+            )
         assertTrue(labeled.getValue(serviceImport.path).reason.contains("→ Service > Running"))
     }
 
@@ -252,19 +259,7 @@ class DeepTopicsImportsTest {
         var diskText = sample
         var reads = 0
         val deferred =
-            CodeFile.deferred(
-                path = "src/Deferred.kt",
-                absolutePath = "/p/src/Deferred.kt",
-                fingerprint = reviewFingerprint("code", "src/Deferred.kt", sample),
-                chunks = emptyList(),
-                stamp = 1L,
-                length = sample.length.toLong(),
-                fileTypeName = "Kotlin",
-                lineCount = 7,
-                textLength = sample.length,
-                utf8Size = sample.length,
-                store = null,
-            ) {
+            deferredCodeFile("src/Deferred.kt", sample, "/p/src/Deferred.kt") {
                 reads++
                 diskText
             }
@@ -284,7 +279,7 @@ class DeepTopicsImportsTest {
 
         val groups = deepTopicImportGroups(units)
         assertEquals(listOf(units.take(2), units.drop(2)), groups)
-        val derived = deriveImportTopics(units, emptyList(), emptyMap(), emptyMap())
+        val derived = deriveGroupedImportTopics(deepTopicImportGroups(units), emptyList(), emptyMap(), emptyMap())
         assertEquals(
             listOf("Imports > com.google.gson.*", "Imports > com.google.gson.*", "Imports > com.google.gson.JsonArray"),
             units.map { derived.getValue(it.path).label },

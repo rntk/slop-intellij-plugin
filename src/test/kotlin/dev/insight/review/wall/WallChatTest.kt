@@ -35,75 +35,21 @@ class WallChatTest {
 
     @Test
     fun resizedSizeSupportsLeftwardExpansionAndClamping() {
-        assertEquals(
-            Dimension(460, 340),
-            wallChatResizedSize(
-                400,
-                340,
-                WallChatResizeEdge.RIGHT,
-                dx = 60,
-                dy = 40,
-                minWidth = 280,
-                minHeight = 220,
-                maxWidth = 800,
-                maxHeight = 700,
-            ),
+        fun assertResized(
+            case: String,
+            expected: Dimension,
+            edge: WallChatResizeEdge,
+            dx: Int,
+            dy: Int,
+        ) = assertEquals(
+            case,
+            expected,
+            wallChatResizedSize(400, 340, edge, dx, dy, minWidth = 280, minHeight = 220, maxWidth = 800, maxHeight = 700),
         )
-        assertEquals(
-            Dimension(480, 340),
-            wallChatResizedSize(
-                400,
-                340,
-                WallChatResizeEdge.LEFT,
-                dx = -80,
-                dy = 40,
-                minWidth = 280,
-                minHeight = 220,
-                maxWidth = 800,
-                maxHeight = 700,
-            ),
-        )
-        assertEquals(
-            Dimension(450, 410),
-            wallChatResizedSize(
-                400,
-                340,
-                WallChatResizeEdge.BOTTOM_LEFT,
-                dx = -50,
-                dy = 70,
-                minWidth = 280,
-                minHeight = 220,
-                maxWidth = 800,
-                maxHeight = 700,
-            ),
-        )
-        assertEquals(
-            Dimension(280, 220),
-            wallChatResizedSize(
-                400,
-                340,
-                WallChatResizeEdge.BOTTOM_RIGHT,
-                dx = -300,
-                dy = -300,
-                minWidth = 280,
-                minHeight = 220,
-                maxWidth = 800,
-                maxHeight = 700,
-            ),
-        )
-        assertEquals(
-            Dimension(800, 700),
-            wallChatResizedSize(
-                400,
-                340,
-                WallChatResizeEdge.BOTTOM_RIGHT,
-                dx = 900,
-                dy = 900,
-                minWidth = 280,
-                minHeight = 220,
-                maxWidth = 800,
-                maxHeight = 700,
-            ),
-        )
+        assertResized("right", Dimension(460, 340), WallChatResizeEdge.RIGHT, dx = 60, dy = 40)
+        assertResized("leftward", Dimension(480, 340), WallChatResizeEdge.LEFT, dx = -80, dy = 40)
+        assertResized("bottom left", Dimension(450, 410), WallChatResizeEdge.BOTTOM_LEFT, dx = -50, dy = 70)
+        assertResized("minimum", Dimension(280, 220), WallChatResizeEdge.BOTTOM_RIGHT, dx = -300, dy = -300)
+        assertResized("maximum", Dimension(800, 700), WallChatResizeEdge.BOTTOM_RIGHT, dx = 900, dy = 900)
     }
 }

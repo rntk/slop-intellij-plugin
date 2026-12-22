@@ -24,11 +24,6 @@ class CallGraphModelTest {
         expandable: suspend (String) -> Boolean = { true },
     ) = exploreCalls("a", direction, maxDepth, maxNodes, { callers[it].orEmpty() }, { callees[it].orEmpty() }, expandable)
 
-    @Test fun `direction labels are the display text`() {
-        assertEquals("Callers", CallDirection.CALLERS.toString())
-        assertEquals("Callers and callees", CallDirection.BOTH.label)
-    }
-
     @Test fun `highlight marks owned nodes and their neighbours across the file boundary`() {
         val graph =
             CallGraph(
@@ -45,7 +40,6 @@ class CallGraphModelTest {
         val graph = CallGraph(listOf(node(0, null), node(1, "a.kt")), setOf(CallGraphEdge(0, 1)), false)
         assertEquals(FileGraphHighlight(emptySet(), emptySet()), graph.highlightFile(null))
         assertEquals(FileGraphHighlight(emptySet(), emptySet()), graph.highlightFile("zzz"))
-        assertEquals(graph.nodes.first(), graph.root)
     }
 
     @Test fun `callees direction follows calls with positive levels`() =

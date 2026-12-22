@@ -8,14 +8,10 @@ import dev.insight.codereview.CodeFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.buildSummaryTree
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.selfAndDescendants
 import java.awt.event.KeyEvent
-import java.awt.event.MouseEvent
-import java.awt.image.BufferedImage
 import javax.swing.JPanel
 import javax.swing.JToggleButton
-import javax.swing.KeyStroke
 
 class TreeSourcePreviewTest : BasePlatformTestCase() {
     private val files =
@@ -29,9 +25,12 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
         try {
             val card = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(files))), ChartType.TREE)
             card.setSize(JBUI.scale(1200), JBUI.scale(800))
-            layoutTree(card)
-            val board = descendants(card).filterIsInstance<TreeBoardPanel>().single()
-            val toggle = descendants(card).filterIsInstance<JToggleButton>().single { it.name == "charts-tree-source-preview-toggle" }
+            card.layoutAll()
+            val board = selfAndDescendants(card).filterIsInstance<TreeBoardPanel>().single()
+            val toggle =
+                selfAndDescendants(
+                    card,
+                ).filterIsInstance<JToggleButton>().single { it.name == "charts-tree-source-preview-toggle" }
             assertFalse(toggle.isSelected)
 
             // Off: hovering shows nothing.
@@ -58,15 +57,14 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
             assertEquals("src/b.kt", tall.target.path)
             assertTrue(tall.height > canvas.height / 2)
             assertTrue(tall.y <= shortTop + JBUI.scale(30))
-            val image = BufferedImage(canvas.width, canvas.height, BufferedImage.TYPE_INT_ARGB)
-            image.createGraphics().also { board.paint(it) }.dispose()
+            board.paintToImage(canvas.width, canvas.height)
 
             // Folders stack their files.
             hover(board, "src")
             board.sourcePreview.flush()
             val folder = checkNotNull(board.sourcePreview.shown)
             assertTrue(folder.target.directory)
-            assertEquals(2, descendants(folder).count { it.name?.startsWith("charts-tree-source-preview:") == true })
+            assertEquals(2, selfAndDescendants(folder).count { it.name?.startsWith("charts-tree-source-preview:") == true })
 
             // Off again: the row icon still pins a preview, and it stays while other rows are hovered.
             toggle.doClick()
@@ -74,19 +72,7 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
             assertNull(board.sourcePreview.shown)
             hover(board, "src/a.kt")
             val eye = checkNotNull(board.canvas.previewButtonBounds(board.board.nodes.single { it.entry.path == "src/a.kt" }))
-            board.canvas.dispatchEvent(
-                MouseEvent(
-                    board.canvas,
-                    MouseEvent.MOUSE_CLICKED,
-                    0,
-                    0,
-                    eye.centerX.toInt(),
-                    eye.centerY.toInt(),
-                    1,
-                    false,
-                    MouseEvent.BUTTON1,
-                ),
-            )
+            board.clickOnBoard(eye)
             assertEquals("src/a.kt", board.pinnedPreviewPath)
             assertEquals("src/a.kt", builder.view.treePinnedPreview)
             assertEquals(
@@ -108,18 +94,18 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
             // The pin survives a rebuild of the page.
             val rebuilt = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(files)), revision = 0), ChartType.TREE)
             rebuilt.setSize(JBUI.scale(1200), JBUI.scale(800))
-            layoutTree(rebuilt)
-            val again = descendants(rebuilt).filterIsInstance<TreeBoardPanel>().single()
+            rebuilt.layoutAll()
+            val again = selfAndDescendants(rebuilt).filterIsInstance<TreeBoardPanel>().single()
             assertEquals("src/a.kt", again.pinnedPreviewPath)
 
             // Escape closes the pinned preview first, then P pins the cursor row again.
-            triggerKey(again, KeyEvent.VK_ESCAPE)
+            again.pressBoardKey(KeyEvent.VK_ESCAPE)
             assertNull(again.pinnedPreviewPath)
             assertNull(again.sourcePreview.shown?.takeIf { it.isVisible })
             again.moveCursor(again.board.indexOf("src/b.kt"))
-            triggerKey(again, KeyEvent.VK_P)
+            again.pressBoardKey(KeyEvent.VK_P)
             assertEquals("src/b.kt", again.pinnedPreviewPath)
-            triggerKey(again, KeyEvent.VK_P)
+            again.pressBoardKey(KeyEvent.VK_P)
             assertNull(again.pinnedPreviewPath)
         } finally {
             builder.dispose()
@@ -175,37 +161,6 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
         path: String,
     ) {
         val row = checkNotNull(board.rowScreenBounds(path))
-        board.canvas.dispatchEvent(
-            MouseEvent(
-                board.canvas,
-                MouseEvent.MOUSE_MOVED,
-                0,
-                0,
-                row.x + JBUI.scale(4),
-                row.centerY.toInt(),
-                0,
-                false,
-            ),
-        )
-    }
-
-    private fun triggerKey(
-        panel: TreeBoardPanel,
-        keyCode: Int,
-    ) {
-        val stroke = KeyStroke.getKeyStroke(keyCode, 0)
-        val actionId =
-            panel.getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(stroke)
-                ?: error("No binding for $keyCode")
-        panel.actionMap.get(actionId).actionPerformed(java.awt.event.ActionEvent(panel, 0, actionId.toString()))
-    }
-
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            if (component is Container) component.components.flatMap(::descendants) else emptyList()
-
-    private fun layoutTree(component: Container) {
-        component.doLayout()
-        component.components.filterIsInstance<Container>().forEach(::layoutTree)
+        board.moveOnBoard(row.x + JBUI.scale(4), row.centerY.toInt())
     }
 }

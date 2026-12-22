@@ -158,62 +158,47 @@ class CanvasSessionModelTest {
     }
 
     @Test
-    fun `chat tabs keep independent histories and drafts and choose an adjacent tab on close`() {
-        val model = model()
-        val card = model.open(CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 1, 0), "a", 0, "x")
-        val first = card.activeChatId
-        model.setDraft(card.id, "first draft")
-        val second = model.addChat(card.id)!!
-        model.setDraft(card.id, "second draft")
-        val reply = listOf(SavedMessage(ChatRole.ASSISTANT, "background reply"))
-        model.setMessages(card.id, reply, first)
-        assertTrue(model.card(card.id)!!.messages.isEmpty())
-        assertEquals("second draft", model.card(card.id)!!.draft)
-        model.selectChat(card.id, first)
-        assertEquals(reply, model.card(card.id)!!.messages)
-        assertEquals("first draft", model.card(card.id)!!.draft)
-        model.selectChat(card.id, "missing")
-        assertEquals(first, model.card(card.id)!!.activeChatId)
-        model.removeChat(card.id, first)
-        assertEquals(second.id, model.card(card.id)!!.activeChatId)
-        model.setMessages(card.id, reply, first)
-        assertTrue(model.card(card.id)!!.messages.isEmpty())
-        model.removeChat(card.id, second.id)
-        assertEquals(listOf(second.copy(draft = "second draft")), model.card(card.id)!!.chats)
-        assertNull(model.addChat("missing"))
-    }
+    fun `every card, the root included, keeps its own chat tabs and drafts and picks an adjacent tab on close`() {
+        for (id in listOf(CANVAS_ROOT, "card")) {
+            val model = model()
+            val card = model.open(CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 1, 0), "a", 0, "x")
+            val tabbed = if (id == CANVAS_ROOT) CANVAS_ROOT else card.id
+            val other = if (id == CANVAS_ROOT) card.id else CANVAS_ROOT
+            val changes = mutableListOf<CanvasChange>()
+            model.subscribe { changes += it }
 
-    @Test
-    fun `the root card has its own chat tabs, drafts and folding, apart from the cards`() {
-        val model = model()
-        val card = model.open(CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 1, 0), "a", 0, "x")
-        val changes = mutableListOf<CanvasChange>()
-        model.subscribe { changes += it }
-        val first = model.session.root.activeChatId
-        model.setDraft(CANVAS_ROOT, "about the file")
-        val second = model.addChat(CANVAS_ROOT)!!
-        assertEquals("Chat 2", second.title)
-        val reply = listOf(SavedMessage(ChatRole.ASSISTANT, "background reply"))
-        model.setMessages(CANVAS_ROOT, reply, first)
-        assertTrue(
-            model.session.root.messages
-                .isEmpty(),
-        )
-        model.selectChat(CANVAS_ROOT, first)
-        assertEquals(reply, model.session.root.messages)
-        assertEquals("about the file", model.session.root.draft)
-        assertEquals(true, model.toggleFolded(CANVAS_ROOT, CardSection.CHAT))
-        model.removeChat(CANVAS_ROOT, first)
-        model.removeChat(CANVAS_ROOT, second.id)
-        assertEquals(listOf(second), model.session.root.chats)
-        assertEquals(setOf(CardSection.CHAT), model.session.root.folded)
+            fun current() = model.card(tabbed)!!
 
-        assertEquals(listOf(CanvasChat()), model.card(card.id)!!.chats)
-        assertTrue(changes.all { it is CanvasChange.CardChanged && it.card.id == CANVAS_ROOT })
-        assertEquals(model.session.root, (changes.last() as CanvasChange.CardChanged).card)
-        val count = changes.size
-        model.selectChat(CANVAS_ROOT, "missing")
-        assertEquals("An unchanged root notifies nobody", count, changes.size)
+            val first = current().activeChatId
+            model.setDraft(tabbed, "first draft")
+            val second = model.addChat(tabbed)!!
+            assertEquals(id, "Chat 2", second.title)
+            model.setDraft(tabbed, "second draft")
+            val reply = listOf(SavedMessage(ChatRole.ASSISTANT, "background reply"))
+            model.setMessages(tabbed, reply, first)
+            assertTrue(id, current().messages.isEmpty())
+            assertEquals(id, "second draft", current().draft)
+            model.selectChat(tabbed, first)
+            assertEquals(id, reply, current().messages)
+            assertEquals(id, "first draft", current().draft)
+            val count = changes.size
+            model.selectChat(tabbed, "missing")
+            assertEquals(id, first, current().activeChatId)
+            assertEquals("$id: an unchanged card notifies nobody", count, changes.size)
+            assertEquals(id, true, model.toggleFolded(tabbed, CardSection.CHAT))
+            model.removeChat(tabbed, first)
+            assertEquals(id, second.id, current().activeChatId)
+            model.setMessages(tabbed, reply, first)
+            assertTrue(id, current().messages.isEmpty())
+            model.removeChat(tabbed, second.id)
+            assertEquals(id, listOf(second.copy(draft = "second draft")), current().chats)
+            assertEquals(id, setOf(CardSection.CHAT), current().folded)
+
+            assertEquals(id, listOf(CanvasChat()), model.card(other)!!.chats)
+            assertTrue(id, changes.all { it is CanvasChange.CardChanged && it.card.id == tabbed })
+            assertEquals(id, current(), (changes.last() as CanvasChange.CardChanged).card)
+            assertNull(id, model.addChat("missing"))
+        }
     }
 
     @Test

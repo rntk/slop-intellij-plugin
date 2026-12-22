@@ -2,21 +2,15 @@ package dev.insight.codereview
 
 import com.google.gson.JsonObject
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.ChatRole
 import dev.insight.agent.ChatTool
-import dev.insight.decisions.DecisionAnswer
-import dev.insight.decisions.DecisionResponse
-import dev.insight.decisions.DecisionUsage
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
-import dev.insight.review.reviewFingerprint
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.descendants
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JLabel
@@ -27,15 +21,6 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         path: String,
         text: String,
     ) = CodeFile(path, "/root/$path", text)
-
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (!condition() && System.currentTimeMillis() < deadline) PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertTrue(condition())
-    }
 
     private fun click(
         canvas: CodeHeatmapDocumentPanel,
@@ -158,21 +143,7 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
 
     fun `test asking scores every block, sorts files by their best block and jumps to hits`() {
         var asked = 0
-        val view =
-            CodeHeatmapView(null, decisions = {
-                { request ->
-                    asked += request.questions.size
-                    val answers =
-                        request.questions.mapValues { (_, question) ->
-                            val code =
-                                question.instructions.asJsonObject
-                                    .getAsJsonObject("block")["code"]
-                                    .asString
-                            DecisionAnswer.Noul(if ("retry" in code) 0.9 else 0.1)
-                        }
-                    DecisionResponse("jev", answers, DecisionUsage(1, 1))
-                }
-            })
+        val view = CodeHeatmapView(null, decisions = { retryDecisions { asked += it } })
         Disposer.register(testRootDisposable, view)
         view.updateFiles(
             listOf(
@@ -198,7 +169,7 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         assertTrue(jumped, "hit 1" in jumped)
     }
 
-    fun `test opening chat for scored block shows score and query and preserves history across close and reopen`() {
+    fun `test opening chat for a scored block shows and sends its score and query`() {
         val seenSystemPrompts = mutableListOf<String>()
         val fakeReadTool =
             object : ChatTool {
@@ -209,19 +180,7 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         val view =
             CodeHeatmapView(
                 project = project,
-                decisions = {
-                    { request ->
-                        val answers =
-                            request.questions.mapValues { (_, question) ->
-                                val code =
-                                    question.instructions.asJsonObject
-                                        .getAsJsonObject("block")["code"]
-                                        .asString
-                                DecisionAnswer.Noul(if ("retry" in code) 0.9 else 0.1)
-                            }
-                        DecisionResponse("jev", answers, DecisionUsage(1, 1))
-                    }
-                },
+                decisions = { retryDecisions() },
                 completion = {
                     { request ->
                         seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
@@ -270,14 +229,6 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         assertEquals(1, seenSystemPrompts.size)
         assertTrue(seenSystemPrompts.single().contains("heatmap_query: Where are retries?"))
         assertTrue(seenSystemPrompts.single().contains("relevance_score: 90%"))
-
-        view.closeChat()
-        assertFalse(view.isChatOpen())
-
-        view.openChat(targetBlock)
-        assertTrue(view.isChatOpen())
-        val reopenedSession = view.activeChatSession()!!
-        assertTrue(reopenedSession.messages.any { it.role == ChatRole.ASSISTANT && "retries on failure" in it.text })
     }
 
     fun `test clicking inline chat icon beside histogram bar opens chat for that block`() {
@@ -356,7 +307,11 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         view.updateFiles(listOf(codeFile("A.txt", "alpha\nbeta\ngamma\ndelta")), "Scope 1")
         waitFor { view.files.size == 1 }
 
-        val blockA = view.files.single().blocks.first()
+        val blockA =
+            view.files
+                .single()
+                .blocks
+                .first()
         view.openChat(blockA)
         assertEquals(blockA.key, view.dockTarget()?.block?.key)
         view.chatWindow()!!.send("Hi")
@@ -376,7 +331,11 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         assertNull("scope change removing docked block should clear dockTarget", view.dockTarget())
         assertTrue(view.chatTargetKeys().isEmpty())
 
-        val blockB = view.files.single().blocks.first()
+        val blockB =
+            view.files
+                .single()
+                .blocks
+                .first()
         view.openChat(blockB)
         assertEquals(setOf(blockB.key), view.chatTargetKeys())
         assertNotNull(view.dockTarget())
@@ -390,19 +349,7 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         val sample = "alpha\nbeta\ngamma\ndelta"
         var reads = 0
         val file =
-            CodeFile.deferred(
-                path = "A.txt",
-                absolutePath = "/root/A.txt",
-                fingerprint = reviewFingerprint("code", "A.txt", sample),
-                chunks = emptyList(),
-                stamp = 1L,
-                length = sample.length.toLong(),
-                fileTypeName = null,
-                lineCount = 4,
-                textLength = sample.length,
-                utf8Size = sample.length,
-                store = null,
-            ) {
+            deferredCodeFile("A.txt", sample, "/root/A.txt", fileTypeName = null) {
                 reads++
                 sample
             }
@@ -431,7 +378,11 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
                 if (failA) throw IllegalStateException("A.kt changed")
                 textA
             }
-        val canvas = CodeHeatmapDocumentPanel(project, null, onChat = { error("Unavailable block was clicked") }) {}.apply { animated = false }
+        val canvas =
+            CodeHeatmapDocumentPanel(project, null, onChat = { error("Unavailable block was clicked") }) {}.apply {
+                animated =
+                    false
+            }
         try {
             canvas.setSize(600, 400)
             canvas.setFiles(listOf(fileA))

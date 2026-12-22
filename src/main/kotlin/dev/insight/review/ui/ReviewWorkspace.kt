@@ -709,7 +709,6 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                 OpenFileDescriptor(project, virtualFile, (line - 1).coerceAtLeast(0), 0).navigate(true)
             }
         }
-        canvas.onReportViewerChanged = { scheduleTileRefresh() }
         return session.subscribe {
             before()
             scopedSummaryFill.resume()
@@ -1268,7 +1267,6 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         canvas.onRemoveConstructs = {}
         canvas.onOpenConstructFile = { _, _ -> }
         canvas.onRemoveReportViewer = {}
-        canvas.onReportViewerChanged = {}
         canvas.onTopicSummariesFinished = {}
         canvas.atomsActions = AtomsCanvasActions()
         artifactFiles.values.forEach {

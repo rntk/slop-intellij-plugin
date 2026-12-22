@@ -95,17 +95,6 @@ class ChangeSummaryTest {
         }
     }
 
-    @Test fun `single entry folder chains inside the tree stay separate folders`() {
-        val tree = buildSummaryTree(listOf(file("a/x.kt"), file("b/c/d/y.kt"), file("b/c/d/z.kt")))
-        assertEquals("", tree.root.path)
-        assertEquals("All changes", tree.root.label)
-        assertEquals(listOf("a", "b"), tree.labels(tree.root))
-        assertEquals(listOf("x.kt"), tree.labels(tree.byLocation("a/")))
-        assertEquals(listOf("c"), tree.labels(tree.byLocation("b/")))
-        assertEquals(listOf("d"), tree.labels(tree.byLocation("b/c/")))
-        assertEquals(listOf("y.kt", "z.kt"), tree.labels(tree.byLocation("b/c/d/")))
-    }
-
     @Test fun `large folders split into groups recursively so no node condenses more than the limit`() {
         val tree = buildSummaryTree((1..20).map { file("src/F${it.toString().padStart(2, '0')}.kt") })
         val src = tree.byLocation("src/")
@@ -203,7 +192,7 @@ class ChangeSummaryTest {
         assertEquals(listOf(next.byLocation("app/a.kt").id), state.summaries.ready())
         rejected { state.summarize(state.revision - 1, mapOf(next.byLocation("app/a.kt").id to "Stale.")) }
 
-        // A file leaving the diff restructures its folder: app/ now holds a single file and merges with it.
+        // A file leaving the diff restructures its folder; the remaining file and docs/ keep their summaries.
         state.update(state.snapshot.copy(files = state.snapshot.files.filter { it.path != "app/a.kt" }))
         assertEquals(
             "About app/b.kt.",
@@ -694,28 +683,27 @@ class ChangeSummaryTest {
                 .single()
                 .sources,
         )
+    }
 
-        // Focus is appended after the overview so the instructions and overview prefix stay cacheable across focus changes.
-        val focused = Model()
-        var focusedSaved = ReviewSummaries(tree)
-        runBlockingWithTimeout {
-            diffSummarizer(focused::complete, null)
-                .run(focusedSaved, "security", { focusedSaved.summarize(it).also { next -> focusedSaved = next } })
+    @Test fun `focus is appended after the unfocused system prompt so its prefix stays cacheable`() {
+        val tree = buildSummaryTree(listOf(file("app/a.kt"), file("app/b.kt")))
+
+        fun firstSystem(focus: String): String {
+            val model = Model()
+            var saved = ReviewSummaries(tree)
+            runBlockingWithTimeout {
+                diffSummarizer(model::complete, null).run(saved, focus, { saved.summarize(it).also { next -> saved = next } })
+            }
+            return model.requests
+                .first()
+                .messages
+                .first()
+                .content
         }
-        val baseSystem =
-            fileRequests
-                .first()
-                .messages
-                .first()
-                .content
-        val focusedSystem =
-            focused.requests
-                .first()
-                .messages
-                .first()
-                .content
-        assertTrue(focusedSystem.startsWith(baseSystem))
-        assertTrue(focusedSystem.endsWith("\n\nThe user asked to focus on: security"))
+        val base = firstSystem("")
+        val focused = firstSystem("security")
+        assertTrue(focused, focused.startsWith(base))
+        assertTrue(focused, focused.endsWith("\n\nThe user asked to focus on: security"))
     }
 
     @Test fun `a rejected answer is retried with the reason it failed`() {

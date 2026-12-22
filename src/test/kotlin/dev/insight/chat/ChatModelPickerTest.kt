@@ -43,10 +43,4 @@ class ChatModelPickerTest {
         assertEquals(null, configuredModelId(state, "gone"))
         assertEquals(null, configuredModelId(state, null))
     }
-
-    @Test
-    fun `replies are headed by the model that wrote them`() {
-        assertEquals("Insight", chatReplyLabel(null))
-        assertEquals("Insight · Fast", chatReplyLabel("Fast"))
-    }
 }

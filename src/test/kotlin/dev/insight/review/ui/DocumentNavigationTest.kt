@@ -2,7 +2,6 @@ package dev.insight.review.ui
 
 import dev.insight.codereview.CodeFile
 import dev.insight.codereview.deepTopicExtraction
-import dev.insight.review.ReviewSource
 import dev.insight.review.reviewFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -55,18 +54,7 @@ class DocumentNavigationTest {
             available = false
             file.dropText()
 
-            val panel =
-                object : DocumentColumnsPanel() {
-                    init {
-                        layoutDocument(listOf(source), emptyMap(), emptyList(), 0)
-                    }
-
-                    override fun openFile(file: ReviewSource) {}
-
-                    override fun isSelected(item: RailItem) = false
-
-                    override fun select(item: RailItem) {}
-                }
+            val panel = StubDocumentPanel(listOf(source))
             try {
                 val view = panel.sectionView(0) as SourceTextView
                 assertTrue(view.text.orEmpty().contains("changed or became unavailable"))
@@ -103,50 +91,17 @@ class DocumentNavigationTest {
         }
 
     @Test
-    fun testFocusedBodyOwnsBothAxesIncludingAtEdges() =
+    fun testKeysFromANestedScrollPaneMoveTheCanvas() =
         onEdt {
             val fixture = Fixture()
-
-            fun press(stroke: String) {
-                fixture.press(stroke, fixture.section)
-                assertEquals("$stroke keeps canvas still", Point(), fixture.canvas.viewport.viewPosition)
-            }
-            press("DOWN")
-            val step = fixture.body.viewport.viewPosition.y
-            assertTrue(step > 0)
-            press("UP")
-            assertEquals(Point(), fixture.body.viewport.viewPosition)
-            press("PAGE_DOWN")
-            val page = fixture.body.viewport.viewPosition.y
-            assertTrue(page > step)
-            assertTrue(page < fixture.body.viewport.height)
-            press("PAGE_UP")
-            assertEquals(Point(), fixture.body.viewport.viewPosition)
-            press("SPACE")
-            assertEquals(page, fixture.body.viewport.viewPosition.y)
-            press("shift SPACE")
-            assertEquals(Point(), fixture.body.viewport.viewPosition)
-            press("ctrl END")
-            assertEquals(Point(700, 800), fixture.body.viewport.viewPosition)
-            for (stroke in listOf("DOWN", "RIGHT", "PAGE_DOWN", "shift PAGE_DOWN", "END")) press(stroke)
-            assertEquals(Point(700, 800), fixture.body.viewport.viewPosition)
-            press("ctrl HOME")
-            for (stroke in listOf("UP", "LEFT", "PAGE_UP", "shift PAGE_UP", "HOME")) press(stroke)
-            assertEquals(Point(), fixture.body.viewport.viewPosition)
-            press("shift DOWN")
-            assertTrue(fixture.body.viewport.viewPosition.x > 0)
-        }
-
-    @Test
-    fun testUnscrollableBodyAxisMovesCanvasAndScrollableAxisStaysInBody() =
-        onEdt {
-            val fixture = Fixture(bodyHeight = 200)
-            fixture.press("DOWN", fixture.body.viewport.view)
+            val owner = fixture.body.viewport.view
+            fixture.press("DOWN", owner)
             assertTrue(fixture.canvas.viewport.viewPosition.y > 0)
-            val canvas = fixture.canvas.viewport.viewPosition
-            fixture.press("RIGHT", fixture.body.viewport.view)
-            assertTrue(fixture.body.viewport.viewPosition.x > 0)
-            assertEquals(canvas, fixture.canvas.viewport.viewPosition)
+            fixture.press("shift DOWN", owner)
+            assertTrue(fixture.canvas.viewport.viewPosition.x > 0)
+            fixture.press("ctrl END", owner)
+            assertEquals(Point(1400, 1600), fixture.canvas.viewport.viewPosition)
+            assertEquals(Point(), fixture.body.viewport.viewPosition)
         }
 
     @Test
@@ -188,25 +143,13 @@ class DocumentNavigationTest {
             }
         }
 
-    private class Fixture(
-        bodyHeight: Int = 1000,
-    ) {
-        val panel =
-            object : DocumentColumnsPanel() {
-                override fun openFile(file: ReviewSource) {}
-
-                override fun isSelected(item: RailItem) = false
-
-                override fun select(item: RailItem) {}
-            }
+    private class Fixture {
+        val panel = StubDocumentPanel()
         val section = JPanel().apply { name = "file:Example.kt" }
         val body =
             JScrollPane(JPanel()).apply {
-                name = "document-source-scroll"
                 viewport.extentSize = Dimension(300, 200)
-                viewport.viewSize = Dimension(1000, bodyHeight)
-                verticalScrollBar.unitIncrement = 20
-                horizontalScrollBar.unitIncrement = 24
+                viewport.viewSize = Dimension(1000, 1000)
             }
         val canvas =
             JScrollPane(panel).apply {

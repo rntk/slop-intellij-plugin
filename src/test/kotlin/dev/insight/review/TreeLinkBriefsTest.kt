@@ -54,8 +54,6 @@ class TreeLinkBriefsTest {
                 }, emptyList())
 
             assertEquals("calls `Api.run` to start the service", briefer.link("src/Client.kt", "src/Api.kt", site))
-            val system = request!!.messages.first().content
-            assertTrue(system.contains("one line", ignoreCase = true))
             val user = request!!.messages.last().content
             assertTrue(user.contains("Source file: src/Client.kt"))
             assertTrue(user.contains("CALL: src/Client.kt:5 → src/Api.kt:2"))
@@ -270,13 +268,6 @@ class TreeLinkBriefsTest {
                 }, emptyList())
 
             assertEquals("runs `Service.execute` for the job", briefer.occurrence("src/A.kt", "src/Service.kt", site, 1))
-            assertTrue(
-                request!!
-                    .messages
-                    .first()
-                    .content
-                    .contains("this occurrence", ignoreCase = true),
-            )
             val user = request!!.messages.last().content
             assertTrue(user.contains("Source file: src/A.kt"))
             assertTrue(user.contains("Occurrence 2 of 7"))

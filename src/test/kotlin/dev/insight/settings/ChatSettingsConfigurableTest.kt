@@ -397,6 +397,32 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test Apply rejects invalid edits without writing credentials or state`() {
+        val cases =
+            listOf<Pair<String, () -> Unit>>(
+                "LLM requests" to {
+                    concurrencyField("Max concurrent LLM requests:").text = "0"
+                    editor.apiKey.text = "edited-key"
+                },
+                "non-HTTPS" to {
+                    labeledField("Server URL:").text = "http://remote.example"
+                    (labeledField("API key:") as JPasswordField).text = "decisions-key"
+                },
+                "Local" to { editor.serverUrl.text = "ftp://localhost" },
+            )
+        for ((expected, edit) in cases) {
+            configurable.reset()
+            show("Local")
+            edit()
+            editor.model.text = "edited-model"
+            try {
+                assertApplyRejected(expected)
+            } catch (e: AssertionError) {
+                throw AssertionError("case $expected: ${e.message}", e)
+            }
+        }
+    }
+
     private fun assertApplyRejected(
         expected: String,
         localDefault: Boolean = true,
@@ -419,25 +445,5 @@ class ChatSettingsConfigurableTest : BasePlatformTestCase() {
         assertEquals(cloudKey, key("cloud"))
         assertNull(settings.decisionsApiKey)
         assertTrue(configurable.isModified)
-    }
-
-    fun `test Apply rejects invalid limits without writing credentials or state`() {
-        concurrencyField("Max concurrent LLM requests:").text = "0"
-        editor.apiKey.text = "edited-key"
-        editor.model.text = "edited-model"
-        assertApplyRejected("LLM requests")
-    }
-
-    fun `test Apply rejects a Decisions key paired with a non secure URL`() {
-        labeledField("Server URL:").text = "http://remote.example"
-        (labeledField("API key:") as JPasswordField).text = "decisions-key"
-        editor.model.text = "edited-model"
-        assertApplyRejected("non-HTTPS")
-    }
-
-    fun `test Apply rejects an invalid endpoint`() {
-        editor.serverUrl.text = "ftp://localhost"
-        editor.model.text = "edited-model"
-        assertApplyRejected("Local")
     }
 }

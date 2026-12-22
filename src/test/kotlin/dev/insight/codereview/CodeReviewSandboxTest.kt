@@ -1,18 +1,11 @@
 package dev.insight.codereview
 
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.EscapingProject
 import dev.insight.agent.findSourceFile
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import org.junit.Assert
 import java.nio.file.Files
 import java.nio.file.Path
@@ -39,22 +32,10 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
         return ReadAction.compute<CodeScope, Throwable> { codeScope(project, file, disk.sandbox(project)) }
     }
 
-    private fun <T> onEdt(block: suspend () -> T): T {
-        val coroutines = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        var result: Result<T>? = null
-        coroutines.launch { result = runCatching { block() } }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Capture should finish", { result != null }, 20)
-            return result!!.getOrThrow()
-        } finally {
-            coroutines.cancel()
-        }
-    }
-
     private fun load(
         scope: CodeScope,
         previous: CodeSnapshot? = null,
-    ) = onEdt { CodeReviewLoader(project, disk.sandbox(project)).load(scope, previous) }
+    ) = runOnEdtPumping { CodeReviewLoader(project, disk.sandbox(project)).load(scope, previous) }
 
     private fun assertNoSecrets(snapshot: CodeSnapshot) {
         for (file in snapshot.files) {
@@ -96,7 +77,7 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
         Files.createSymbolicLink(disk.directory.resolve("app/A.kt"), Path.of("../../outside/secret.txt"))
 
         // The VFS still holds the regular file; the real path on disk decides.
-        val result = onEdt { CodeReviewLoader(project, disk.sandbox(project)).loadFile("app/A.kt", file) }
+        val result = runOnEdtPumping { CodeReviewLoader(project, disk.sandbox(project)).loadFile("app/A.kt", file) }
         assertTrue(result is CodeReviewLoader.LoadResult.Skipped)
         val error = Assert.assertThrows(IllegalArgumentException::class.java) { load(scope) }
         assertTrue(error.message.orEmpty().contains("outside the project directory"))
@@ -105,10 +86,10 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
     fun `test loading one file refuses outside and credential files`() {
         val loader = CodeReviewLoader(project, disk.sandbox(project))
         for (path in listOf("app/leak.txt", "leak-dir/secret.txt", "up/outside/secret.txt", ".env", "keys/id_rsa", "app/key-alias.txt")) {
-            val result = onEdt { loader.loadFile(path, disk.file(path)) }
+            val result = runOnEdtPumping { loader.loadFile(path, disk.file(path)) }
             assertTrue(path, result is CodeReviewLoader.LoadResult.Skipped)
         }
-        assertTrue(onEdt { loader.loadFile("app/A.kt", disk.file("app/A.kt")) } is CodeReviewLoader.LoadResult.Loaded)
+        assertTrue(runOnEdtPumping { loader.loadFile("app/A.kt", disk.file("app/A.kt")) } is CodeReviewLoader.LoadResult.Loaded)
     }
 
     fun `test deferred text rechecks disk size before the VFS sees a replacement`() {
@@ -119,8 +100,8 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
         val index = CodeFileIndex(disk.directory.resolve("test-index").resolve("code-files.idx"))
         val loader = CodeReviewLoader(project, disk.sandbox(project), fileIndex = index)
         val scope = scopeOf("app")
-        onEdt { loader.load(scope, null, limits) }
-        val snapshot = onEdt { loader.load(scope, null, limits) }
+        runOnEdtPumping { loader.load(scope, null, limits) }
+        val snapshot = runOnEdtPumping { loader.load(scope, null, limits) }
         val deferred = snapshot.byPath.getValue(path)
         assertTrue(deferred.deferred)
         val modified = virtual.timeStamp
@@ -136,7 +117,7 @@ class CodeReviewSandboxTest : BasePlatformTestCase() {
         )
 
         Files.writeString(diskPath, original)
-        val reloaded = onEdt { loader.load(scope, snapshot, limits) }.byPath.getValue(path)
+        val reloaded = runOnEdtPumping { loader.load(scope, snapshot, limits) }.byPath.getValue(path)
         assertFalse(reloaded.deferred)
         assertEquals(original, reloaded.text)
     }

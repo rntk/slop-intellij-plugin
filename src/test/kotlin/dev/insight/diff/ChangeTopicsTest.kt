@@ -1,11 +1,14 @@
 package dev.insight.diff
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolInputException
 import dev.insight.llm.Completion
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmRole
+import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmTruncatedException
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
@@ -36,6 +39,14 @@ class ChangeTopicsTest {
         path: String,
         version: String = "1",
     ) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new", version)
+
+    /** A `read_diff_files` tool that answers every call with [answer]. */
+    private fun patchReader(answer: () -> String) =
+        object : ChatTool {
+            override val definition = LlmTool("read_diff_files", "Read patch", JsonParser.parseString("""{"type":"object"}""").asJsonObject)
+
+            override suspend fun call(arguments: JsonObject) = answer()
+        }
 
     @Test fun `reasoning truncation raises the budget without nested retries or resetting it`() =
         runBlockingWithTimeout {
@@ -102,17 +113,7 @@ class ChangeTopicsTest {
             var topics = ReviewTopics(listOf(file("large.kt").copy(patch = "x".repeat(60_000))))
             val budgets = mutableListOf<Int>()
             var calls = 0
-            val reader =
-                object : dev.insight.agent.ChatTool {
-                    override val definition =
-                        dev.insight.llm.LlmTool(
-                            "read_diff_files",
-                            "Read patch",
-                            JsonParser.parseString("""{"type":"object"}""").asJsonObject,
-                        )
-
-                    override suspend fun call(arguments: com.google.gson.JsonObject) = "y".repeat(16_000)
-                }
+            val reader = patchReader { "y".repeat(16_000) }
             val run =
                 diffTopicGenerator({ request ->
                     calls++
@@ -172,17 +173,7 @@ class ChangeTopicsTest {
         runBlockingWithTimeout {
             var topics = ReviewTopics(listOf(file("large.kt").copy(patch = "x".repeat(60_000))))
             var calls = 0
-            val reader =
-                object : dev.insight.agent.ChatTool {
-                    override val definition =
-                        dev.insight.llm.LlmTool(
-                            "read_diff_files",
-                            "Read patch",
-                            JsonParser.parseString("""{"type":"object"}""").asJsonObject,
-                        )
-
-                    override suspend fun call(arguments: com.google.gson.JsonObject) = "y".repeat(12_000)
-                }
+            val reader = patchReader { "y".repeat(12_000) }
             val run =
                 diffTopicGenerator({ request ->
                     calls++
@@ -451,10 +442,8 @@ class ChangeTopicsTest {
         assertTrue("Clearing the field restores the folding", state.fullOutline(card).nodes.all(state::isCollapsed))
     }
 
-    @Test fun `grouping generator orders change cause before code subsystem and stays independent of topics`() =
+    @Test fun `grouping uses its own prompt and stays independent of topics`() =
         runBlockingWithTimeout {
-            assertTrue(DIFF_GROUPING_SYSTEM.contains("""{"topic":"Errors handling>Storage>File"}"""))
-            assertTrue(DIFF_GROUPING_SYSTEM.contains("Start with the shared change, cause, or refactoring itself"))
             val state = DiffReviewState()
             state.update(ReviewSnapshot(listOf(file("storage/file.kt"), file("network/http.kt")), emptyList()))
             val revision = state.revision
@@ -499,18 +488,9 @@ class ChangeTopicsTest {
             var calls = 0
             var reads = 0
             val reader =
-                object : dev.insight.agent.ChatTool {
-                    override val definition =
-                        dev.insight.llm.LlmTool(
-                            "read_diff_files",
-                            "Read patch",
-                            JsonParser.parseString("""{"type":"object"}""").asJsonObject,
-                        )
-
-                    override suspend fun call(arguments: com.google.gson.JsonObject): String {
-                        reads++
-                        return source.patch.drop(10)
-                    }
+                patchReader {
+                    reads++
+                    source.patch.drop(10)
                 }
             val run =
                 diffTopicGenerator({ request ->

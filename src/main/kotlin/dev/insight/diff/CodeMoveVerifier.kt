@@ -145,13 +145,7 @@ internal class CodeMoveVerifier(
             addProperty("code", text?.let { moveSnippet(it, matches, CONTEXT) } ?: "(not available)")
         }
 
-        /** [lines] of [text] with [context] lines around them, numbered, the matched ones marked with `>`. */
-        fun moveSnippet(
-            text: String,
-            lines: IntRange,
-            context: Int = CONTEXT,
-        ): String = moveSnippet(text, lines.toSet(), context)
-
+        /** The [matches] lines of [text] with [context] lines around them, numbered and marked with `>`. */
         private fun moveSnippet(
             text: String,
             matches: Set<Int>,

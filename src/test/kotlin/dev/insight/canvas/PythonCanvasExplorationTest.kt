@@ -1,12 +1,7 @@
 package dev.insight.canvas
 
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.testing.runBlockingWithTimeout
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 
 /** Follows real source links through cards, including bindings whose PSI excludes their initializer. */
 class PythonCanvasExplorationTest : BasePlatformTestCase() {
@@ -24,7 +19,7 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
                 """.trimIndent(),
             )
         val file = myFixture.configureByText("entry.py", "def main():\n    pass\n")
-        val opened = background { openCanvasSessionFile(project, file.virtualFile, store = null) }!!
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, file.virtualFile, store = null) }!!
         val path = relativePath(project, other.virtualFile.path)
         val saved =
             CanvasCard(
@@ -48,7 +43,7 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
                 CanvasSessionModel(session),
             )
         Disposer.register(testRootDisposable, controller)
-        background {
+        runInCanvasBackground {
             controller.loadRoot()
             controller.restore()
         }
@@ -69,19 +64,9 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
         assertFalse("Restoring one card must not resolve unrelated bodies: $names", "unopened_call" in names)
     }
 
-    private fun <T> background(block: suspend () -> T): T {
-        val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Canvas analysis should finish", { task.isCompleted }, 30)
-            return runBlockingWithTimeout { task.await() }.getOrThrow()
-        } finally {
-            task.cancel()
-        }
-    }
-
     private fun canvas(source: String): CanvasSessionController {
         val file = myFixture.configureByText("entry.py", source.trimIndent())
-        val opened = background { openCanvasSessionFile(project, file.virtualFile, store = null) }!!
+        val opened = runInCanvasBackground { openCanvasSessionFile(project, file.virtualFile, store = null) }!!
         return CanvasSessionController(
             project,
             file.virtualFile,
@@ -90,7 +75,7 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
             CanvasSessionModel(opened.session),
         ).also {
             Disposer.register(testRootDisposable, it)
-            background { it.loadRoot() }
+            runInCanvasBackground { it.loadRoot() }
         }
     }
 
@@ -106,7 +91,7 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
         assertNotNull("No link at '$text' in ${source.text}", link)
         val target = link!!.targets.singleOrNull { node(it)?.name?.substringBefore('(') == name }
         assertNotNull("No target '$name' at '$text': ${link.targets.map { node(it)?.name }}", target)
-        return background { openSymbol(parent?.id ?: CANVAS_ROOT, link.range.first, link.range.last + 1, target!!) }
+        return runInCanvasBackground { openSymbol(parent?.id ?: CANVAS_ROOT, link.range.first, link.range.last + 1, target!!) }
     }
 
     fun testAttributeAssignmentCardKeepsConstructorAndConfigurationClickable() {
@@ -154,7 +139,8 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
                 canvas.node(it)?.name?.substringBefore('(') in
                     setOf("RSSTagRoutes", "__init__")
             }
-        val next = background { canvas.openSymbol(routes.id, constructor.range.first, constructor.range.last + 1, classOrConstructor) }
+        val next =
+            runInCanvasBackground { canvas.openSymbol(routes.id, constructor.range.first, constructor.range.last + 1, classOrConstructor) }
         assertEquals(routes.id, next.parentId)
         assertTrue(next.text, next.text.contains("self.host = host"))
 
@@ -169,7 +155,7 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
             "The enclosing method on the parameter's line should be clickable",
             initFromParameter.text.contains("self.routes = RSSTagRoutes"),
         )
-        val usages = background { canvas.findUsages(canvas.source(parameter.id)!!.node!!) }
+        val usages = runInCanvasBackground { canvas.findUsages(canvas.source(parameter.id)!!.node!!) }
         assertTrue(
             "Finding usages of the parameter should find its uses in __init__",
             usages.usages.any { it.ownerName.startsWith("__init__") },

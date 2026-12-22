@@ -94,7 +94,9 @@ class ChunkedSummaryTreeTest {
         val single = buildSummaryTree(listOf(Source("src/a.kt"), Source("src/b.kt")), rootLabel = "Whole scope")
         assertEquals("Whole scope", single.root.label)
         assertEquals(listOf("src"), single.labels(single.root))
+    }
 
+    @Test fun `review file facts name the status and a rename's previous path`() {
         val renamed = ReviewFile("new.kt", "/repo/new.kt", "old.kt", "renamed", "", "1")
         assertEquals(listOf("renamed", "renamed from old.kt"), renamed.facts)
         assertEquals(listOf("added"), ReviewFile("a.kt", "/repo/a.kt", null, "added", "", "1").facts)

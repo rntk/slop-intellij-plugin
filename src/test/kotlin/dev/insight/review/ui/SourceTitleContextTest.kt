@@ -40,9 +40,9 @@ class SourceTitleContextTest : BasePlatformTestCase() {
         var opened: IntRange? = null
         val host = AtomsContextHost(openOnCanvas = { opened = it.lines }, reviewDestinations = { emptyMap() })
         val pick = sourceRangeContextPick(project, file, 3..5, host)!!
-        assertNotNull(pick.data[ContextKeys.OPEN_ON_CANVAS])
+        pick.data[ContextKeys.OPEN_ON_CANVAS]!!.invoke(pick.candidates.first())
+        assertEquals(3..5, opened)
         assertNull(sourceRangeContextPick(project, file, 3..5)!!.data[ContextKeys.OPEN_ON_CANVAS])
-        assertNull(opened)
     }
 
     fun testADiffTitlePicksTheChangedFile() {

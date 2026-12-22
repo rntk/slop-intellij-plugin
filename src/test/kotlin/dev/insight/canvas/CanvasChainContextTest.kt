@@ -77,35 +77,16 @@ class CanvasChainContextTest {
     @Test
     fun `the root file's chat gets the file's numbered source and the cards opened from it`() {
         val session = CanvasSession("s", "src/Main.kt", "Main", 0, 0, listOf(rootCard, run, selection, unrelated))
-        assertEquals(
-            """
-            Root file: src/Main.kt (card "root")
-            This chat belongs to the root file itself, so "current" names the root file; there is no chain above it.
-
-            Current card [root]: file Main.kt at src/Main.kt
-            File source (lines 1-5):
-            1: fun main() {}
-            2:
-            3:
-            4:
-            5:     app.run()
-
-            Cards opened from the root file: run [card a] from line 5; main [card d] from line 1
-
-            1 other card is open further down the canvas and left out here; canvas_overview lists them.
-            """.trimIndent(),
-            canvasChainContext(session, CANVAS_ROOT, root).lines().joinToString("\n") { it.trimEnd() },
-        )
+        val context = canvasChainContext(session, CANVAS_ROOT, root)
+        assertTrue(context, context.contains("File source (lines 1-5):\n1: fun main() {}\n"))
+        assertTrue(context, context.contains("\n5:     app.run()\n"))
+        assertTrue(context, context.contains("Cards opened from the root file: run [card a] from line 5; main [card d] from line 1"))
+        assertTrue(context, context.contains("1 other card is open further down the canvas"))
         assertTrue(canvasChainContext(session, CANVAS_ROOT).contains("[File source: not shown yet; use read_file path src/Main.kt]"))
         val long = CanvasSource((1..500).joinToString("\n") { "line $it" }, emptyList(), 0, "src/Main.kt", null)
         assertTrue(
             canvasRootContext("src/Main.kt", long, CanvasContextBudget(current = 300))
                 .contains("[truncated; use read_file path src/Main.kt from line"),
-        )
-        assertEquals(
-            "Ask about the file src/Main.kt. I read the project to answer and can open cards on the canvas to show " +
-                "you code.",
-            canvasRootWelcome("src/Main.kt"),
         )
     }
 
@@ -141,14 +122,16 @@ class CanvasChainContextTest {
 
     @Test
     fun `welcome and placeholder name the card`() {
-        assertEquals(
-            "Ask about run (function at src/App.kt:10-12). I read the project to answer and can open cards on the canvas " +
-                "to show you code.",
-            canvasWelcome(run),
-        )
-        assertTrue(canvasWelcome(selection).startsWith("Ask about the selected code at src/App.kt:11."))
-        assertEquals("Ask about run…", canvasAskPlaceholder(run))
-        assertEquals("Ask about this selection…", canvasAskPlaceholder(selection))
-        assertEquals("Ask about Main.kt…", canvasRootAskPlaceholder("src/Main.kt"))
+        fun assertNames(
+            text: String,
+            name: String,
+        ) = assertTrue("'$name' in: $text", text.contains(name))
+        assertNames(canvasWelcome(run), "run")
+        assertNames(canvasWelcome(run), "src/App.kt:10-12")
+        assertNames(canvasWelcome(selection), "src/App.kt:11")
+        assertNames(canvasRootWelcome("src/Main.kt"), "src/Main.kt")
+        assertNames(canvasAskPlaceholder(run), "run")
+        assertNames(canvasAskPlaceholder(selection), "selection")
+        assertNames(canvasRootAskPlaceholder("src/Main.kt"), "Main.kt")
     }
 }

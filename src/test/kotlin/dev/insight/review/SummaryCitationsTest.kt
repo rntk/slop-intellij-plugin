@@ -5,6 +5,7 @@ import dev.insight.review.SummarySource.Rows
 import dev.insight.review.ui.SegmentRef
 import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryWord
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

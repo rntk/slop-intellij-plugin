@@ -15,8 +15,6 @@ import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import java.awt.Component
-import java.awt.Container
 
 class SourceChainActionsTest : FileEditorManagerTestCase() {
     private val source =
@@ -28,10 +26,6 @@ class SourceChainActionsTest : FileEditorManagerTestCase() {
             void helper() {}
         }
         """.trimIndent()
-
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            (component as? Container)?.components.orEmpty().flatMap(::descendants)
 
     private fun <T> background(block: suspend () -> T): T {
         val task = CoroutineScope(Dispatchers.Default).async { runCatching { block() } }

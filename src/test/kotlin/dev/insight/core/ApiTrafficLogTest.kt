@@ -12,17 +12,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
-import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLSession
 
 class ApiTrafficLogTest {
     @get:Rule val folder = TemporaryFolder()
@@ -39,23 +34,7 @@ class ApiTrafficLogTest {
         status: Int,
         body: String,
         headers: Map<String, List<String>> = mapOf("Content-Type" to listOf("application/json")),
-    ) = object : HttpResponse<String> {
-        override fun statusCode() = status
-
-        override fun request() = request
-
-        override fun previousResponse() = Optional.empty<HttpResponse<String>>()
-
-        override fun headers() = HttpHeaders.of(headers) { _, _ -> true }
-
-        override fun body() = body
-
-        override fun sslSession() = Optional.empty<SSLSession>()
-
-        override fun uri() = request.uri()
-
-        override fun version() = HttpClient.Version.HTTP_1_1
-    }
+    ) = fakeResponse(request, status, body, headers)
 
     @Test fun `pairs requests with responses, persists them and reloads after restart`() {
         val file = folder.root.toPath().resolve("logs/llm.jsonl")

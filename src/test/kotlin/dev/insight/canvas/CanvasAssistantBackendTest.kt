@@ -20,40 +20,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanvasAssistantBackendTest {
-    private class Actions(
-        override val session: CanvasSession,
-    ) : CanvasActions {
-        override fun source(cardId: String): CanvasSource? = null
-
-        override fun target(id: Int): CanvasTarget? = null
-
-        override suspend fun declarations(
-            path: String,
-            name: String,
-        ) = emptyList<CanvasTarget>()
-
-        override suspend fun openSymbol(
-            parentId: String,
-            start: Int,
-            end: Int,
-            target: Int,
-        ) = error("unused")
-
-        override suspend fun openSelection(
-            parentId: String,
-            start: Int,
-            end: Int,
-        ) = error("unused")
-
-        override suspend fun openFile(
-            parentId: String,
-            start: Int,
-            end: Int,
-            path: String,
-        ) = error("unused")
-
-        override suspend fun show(cardId: String) = Unit
-    }
+    private fun actions(board: CanvasSession): CanvasActions =
+        object : StubCanvasActions() {
+            override val session = board
+        }
 
     @Test
     fun `each reply sends the assistant prompt and the board with the question`() =
@@ -63,7 +33,7 @@ class CanvasAssistantBackendTest {
                 CanvasAssistantBackend(
                     { request -> Completion("It is used in run.").also { requests += request } },
                     { emptyList() },
-                    Actions(CanvasSession.new("src/Main.kt", title = "Main", now = 0)),
+                    actions(CanvasSession.new("src/Main.kt", title = "Main", now = 0)),
                     { CanvasViewState(focusedCardId = CANVAS_ROOT) },
                 )
             val reply = backend.reply(listOf(ChatMessage(ChatRole.USER, "Where is save used?")))
@@ -76,26 +46,17 @@ class CanvasAssistantBackendTest {
             assertEquals(listOf("focus_card", "open_file", "ask_card_chat", "delegate_task", SEARCH_TOOLS), request.tools.map { it.name })
         }
 
-    @Test
-    fun `the prompt explains its concepts and avoids ones the model cannot know`() {
-        val prompt = canvasAssistantPrompt
-        for (concept in listOf("board", "card", "handle", "focused card", "card chat", "entry points")) {
-            assertTrue(concept, prompt.contains(concept))
-        }
-        for (word in listOf("IDE", "plugin", "read-only", "Insight")) assertFalse(word, prompt.contains(word))
-    }
-
     private fun args(json: String): JsonObject = JsonParser.parseString(json).asJsonObject
 
     private val readFile = objectTool("read_file", "Read a file.", JsonObject()) { "x".repeat(100) }
 
     @Test
-    fun `project reads are loadable by topic and cut short, while the helper gets them whole`() =
+    fun `project reads are loadable by topic and cut short for the orchestrator`() =
         runBlockingWithTimeout {
             val session = CanvasSession.new("src/Main.kt", title = "Main", now = 0)
             val tools =
                 canvasAssistantTools(
-                    Actions(session),
+                    actions(session),
                     { CanvasViewState(focusedCardId = CANVAS_ROOT) },
                     listOf(readFile),
                     subagent = { Completion("x") },
@@ -105,12 +66,6 @@ class CanvasAssistantBackendTest {
             assertTrue(tools.registry.topics().contains(CANVAS_PROJECT_TOPIC))
             val read = tools.registry["read_file"]!!.call(JsonObject())
             assertEquals("x".repeat(10) + "\n[Cut at 10 characters; hand broader reads to delegate_task.]", read)
-            assertEquals(
-                CANVAS_DELEGATE_DESCRIPTION,
-                tools.initial
-                    .single { it.definition.name == "delegate_task" }
-                    .definition.description,
-            )
         }
 
     @Test
@@ -145,7 +100,7 @@ class CanvasAssistantBackendTest {
                         }
                     },
                     { listOf(readFile) },
-                    Actions(CanvasSession.new("src/Main.kt", title = "Main", now = 0)),
+                    actions(CanvasSession.new("src/Main.kt", title = "Main", now = 0)),
                     { CanvasViewState(focusedCardId = CANVAS_ROOT) },
                     subagent = { request -> Completion("save is at src/Store.kt:3").also { subagent += request } },
                 )

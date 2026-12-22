@@ -86,14 +86,6 @@ class ControlStructureTest {
         assertTrue(read)
     }
 
-    @Test fun `exit keywords`() {
-        assertEquals("return", exitKeyword(RETURN))
-        assertEquals("throw", exitKeyword(THROW))
-        assertEquals("raise", exitKeyword(RAISE))
-        assertNull(exitKeyword(IF))
-        assertNull(exitKeyword(OTHER))
-    }
-
     @Test fun `loop frame appears once the call is past the header`() {
         val text = "for (int i = 0; i < n; i++) { work(); }"
         assertNull(loopFrame(text, 10, 12))

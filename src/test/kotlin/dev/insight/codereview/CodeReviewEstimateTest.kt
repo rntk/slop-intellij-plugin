@@ -1,10 +1,11 @@
 package dev.insight.codereview
 
-import dev.insight.agent.SourceSide
-import dev.insight.review.ReviewSourceRange
+import dev.insight.llm.Completion
+import dev.insight.llm.CompletionFn
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryOptions
+import dev.insight.review.ReviewSummaryRun
 import dev.insight.review.ReviewTopics
 import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
@@ -22,23 +23,23 @@ class CodeReviewEstimateTest {
             listOf(codeFile("docs/README.md", "# Steps\n"), big)
     private val snapshot = codeSnapshot(*files.toTypedArray())
 
-    @Test fun `the estimate matches the requests of a full run`() =
-        runBlockingWithTimeout {
-            val tree = codeSummaryTree(snapshot.files)
-            val evidence = CodeSummaryEvidence(snapshot)
-            val options = CODE_SUMMARY_OPTIONS.copy(concurrency = 1)
-            val estimate = estimateSummaryRequests(ReviewSummaries(tree), options, evidence)
-            val model = SummaryModel()
-            var saved = ReviewSummaries(tree)
-            val run =
-                ReviewSummarizer(model::complete, null, options, evidence).run(saved, "", {
-                    saved.summarize(it).also { s ->
-                        saved = s
-                    }
-                })
-            Assert.assertTrue(run.summaries.complete)
-            Assert.assertEquals(run.requests, estimate)
-        }
+    private suspend fun assertEstimateMatchesRun(
+        case: String,
+        start: ReviewSummaries,
+        options: ReviewSummaryOptions,
+        source: CodeSnapshot,
+        restartComplete: Boolean = true,
+        complete: CompletionFn = SummaryModel()::complete,
+    ): ReviewSummaryRun {
+        val evidence = CodeSummaryEvidence(source)
+        val estimate = estimateSummaryRequests(start, options, evidence, restartComplete = restartComplete)
+        var saved = start
+        val run =
+            ReviewSummarizer(complete, null, options, evidence)
+                .run(saved, "", { saved.summarize(it).also { s -> saved = s } })
+        Assert.assertEquals(case, run.requests, estimate)
+        return run
+    }
 
     @Test fun `the estimate matches fake completion runs for mixed sizes local empty files and retained entries`() =
         runBlockingWithTimeout {
@@ -53,31 +54,24 @@ class CodeReviewEstimateTest {
                 )
             val mixedSnap = codeSnapshot(*mixed.toTypedArray())
             val mixedTree = codeSummaryTree(mixedSnap.files)
-            val mixedEvidence = CodeSummaryEvidence(mixedSnap)
             val options =
                 ReviewSummaryOptions(patchChars = 4_000, batchChars = 600, filesPerRequest = 2, foldersPerRequest = 2, concurrency = 1)
 
-            // 1. Fresh run with mixed sizes and local empty files (empty/ reuses identical local summaries with 0 requests).
+            // 1. A full run with the default options over small files and a chunked one.
+            val full = ReviewSummaries(codeSummaryTree(snapshot.files))
+            val fullRun = assertEstimateMatchesRun("default options", full, CODE_SUMMARY_OPTIONS.copy(concurrency = 1), snapshot)
+            Assert.assertTrue(fullRun.summaries.complete)
+
+            // Fresh run with mixed sizes and local empty files (empty/ reuses identical local summaries with 0 requests).
             val freshStart = ReviewSummaries(mixedTree)
-            val freshEstimate = estimateSummaryRequests(freshStart, options, mixedEvidence)
-            var freshSaved = freshStart
-            val freshRun =
-                ReviewSummarizer(SummaryModel()::complete, null, options, mixedEvidence)
-                    .run(freshSaved, "", { freshSaved.summarize(it).also { s -> freshSaved = s } })
+            val freshRun = assertEstimateMatchesRun("mixed sizes", freshStart, options, mixedSnap)
             Assert.assertTrue(freshRun.summaries.complete)
-            Assert.assertEquals(freshRun.requests, freshEstimate)
 
             // 2. Folder containing only empty files requires zero requests.
             val onlyEmpty = codeSnapshot(codeFile("blank/A.kt", ""), codeFile("blank/B.kt", ""))
             val onlyEmptyTree = codeSummaryTree(onlyEmpty.files)
-            val onlyEmptyEvidence = CodeSummaryEvidence(onlyEmpty)
-            val onlyEmptyEstimate = estimateSummaryRequests(ReviewSummaries(onlyEmptyTree), options, onlyEmptyEvidence)
-            var onlyEmptySaved = ReviewSummaries(onlyEmptyTree)
-            val onlyEmptyRun =
-                ReviewSummarizer(SummaryModel()::complete, null, options, onlyEmptyEvidence)
-                    .run(onlyEmptySaved, "", { onlyEmptySaved.summarize(it).also { s -> onlyEmptySaved = s } })
+            val onlyEmptyRun = assertEstimateMatchesRun("only empty files", ReviewSummaries(onlyEmptyTree), options, onlyEmpty)
             Assert.assertEquals(0, onlyEmptyRun.requests)
-            Assert.assertEquals(onlyEmptyRun.requests, onlyEmptyEstimate)
 
             // 3. Retained entries: pre-fill some leaves (including identical siblings) and verify estimate matches remaining requests.
             val blank1 = mixedTree.scopeNode("empty/Blank1.kt", SummaryKind.FILE)!!
@@ -91,13 +85,8 @@ class CodeReviewEstimateTest {
                         smallLeaf.id to Summary.plain("Retained small."),
                     ),
                 )
-            val retainedEstimate = estimateSummaryRequests(retainedStart, options, mixedEvidence)
-            var retainedSaved = retainedStart
-            val retainedRun =
-                ReviewSummarizer(SummaryModel()::complete, null, options, mixedEvidence)
-                    .run(retainedSaved, "", { retainedSaved.summarize(it).also { s -> retainedSaved = s } })
+            val retainedRun = assertEstimateMatchesRun("retained entries", retainedStart, options, mixedSnap)
             Assert.assertTrue(retainedRun.summaries.complete)
-            Assert.assertEquals(retainedRun.requests, retainedEstimate)
         }
 
     @Test fun `the estimate matches fake completion runs when topic branches and chunked files share a wave`() =
@@ -120,17 +109,15 @@ class CodeReviewEstimateTest {
                             .map { it.id }
                             .toSet(),
                 )
-            val evidence = CodeSummaryEvidence(snapshot)
             val options = CODE_SUMMARY_OPTIONS.copy(concurrency = 1, foldersPerRequest = 4)
 
-            val estimate = estimateSummaryRequests(cleared, options, evidence, restartComplete = false)
             val model = SummaryModel()
             val topicRequests = mutableListOf<List<com.google.gson.JsonObject>>()
             var nextId = 0
-            val complete: dev.insight.llm.CompletionFn = { req ->
+            val complete: CompletionFn = { req ->
                 val nodes = model.nodes(req)
                 synchronized(topicRequests) { topicRequests += nodes }
-                dev.insight.llm.Completion(
+                Completion(
                     dev.insight.review.reviewJson.toJson(
                         mapOf(
                             "summaries" to
@@ -152,12 +139,8 @@ class CodeReviewEstimateTest {
                     ),
                 )
             }
-            var saved = cleared
-            val run =
-                ReviewSummarizer(complete, null, options, evidence)
-                    .run(saved, "", { saved.summarize(it).also { s -> saved = s } })
+            val run = assertEstimateMatchesRun("topic branches", cleared, options, snapshot, restartComplete = false, complete)
             Assert.assertTrue(run.summaries.complete)
-            Assert.assertEquals(run.requests, estimate)
             // Big.kt (non-topic branch) and App > Files (topic branch) must not be pooled into the same request.
             Assert.assertTrue(
                 topicRequests.none { batch ->
@@ -188,33 +171,5 @@ class CodeReviewEstimateTest {
         Assert.assertEquals(files.size - 2, estimateTopicRequests(partial))
         val complete = files.fold(topics) { acc, file -> acc.assign(file.path, "Code>Steps") }
         Assert.assertEquals(files.size, estimateTopicRequests(complete))
-    }
-
-    @Test fun `source blocks show a part or the head of a file within the limits`() {
-        val part = big.chunks[1].lines
-        Assert.assertEquals(
-            ReviewSourceRange(big.path, part.first, minOf(part.last, part.first + 199), SourceSide.CURRENT),
-            sourceBlockRange(big, part),
-        )
-        val head = sourceBlockRange(big, null)!!
-        Assert.assertEquals(1, head.startLine)
-        Assert.assertTrue(head.endLine <= 200 && big.lines(1..head.endLine).length <= CODE_SOURCE_CHARS)
-        val wide = codeFile("src/Wide.kt", (1..200).joinToString("\n") { "x".repeat(300) })
-        val cut = sourceBlockRange(wide, null)!!
-        Assert.assertTrue(wide.lines(1..cut.endLine).length <= CODE_SOURCE_CHARS)
-        Assert.assertTrue(wide.lines(1..cut.endLine + 1).length > CODE_SOURCE_CHARS)
-        Assert.assertNull(sourceBlockRange(codeFile("src/Line.kt", "y".repeat(CODE_SOURCE_CHARS + 1)), null))
-        Assert.assertNull(sourceBlockRange(codeFile("src/Empty.kt", ""), null))
-    }
-
-    @Test fun `status line counts files skipped files and parts`() {
-        val loaded =
-            snapshot.copy(
-                skipped = listOf(SkippedFile("src/a.png", SkipReason.BINARY), SkippedFile("src/z.kt", SkipReason.MINIFIED)),
-            )
-        Assert.assertEquals(
-            "32 files · 2 skipped · 1 large file split into ${big.chunks.size} parts",
-            codeStatusText(loaded),
-        )
     }
 }

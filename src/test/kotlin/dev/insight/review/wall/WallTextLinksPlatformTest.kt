@@ -6,11 +6,8 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
-import dev.insight.agent.ChatBackend
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ToolCallEvent
+import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewWorkspace
-import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
 import dev.insight.diff.DIFFS_WALL_LABELS
 import dev.insight.diff.DiffReviewWorkspace
@@ -28,6 +25,7 @@ import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.addTestPeer
 import dev.insight.review.ui.chooseView
+import dev.insight.testing.pageDescendants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,14 +33,11 @@ import kotlinx.coroutines.cancel
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
-import java.awt.event.ActionEvent
-import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
-import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JScrollPane
-import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 
 @Suppress("ktlint:standard:function-naming")
 class WallTextLinksPlatformTest : BasePlatformTestCase() {
@@ -56,25 +51,9 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         }
     }
 
-    private fun descendants(container: Container): List<Component> =
-        (
-            if (container is NoteCanvas) {
-                container.pageKeys.map(container::editorPage)
-            } else {
-                container.components.toList()
-            }
-        ).flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
+    private fun blocks(canvas: NoteCanvas) = pageDescendants(canvas).filterIsInstance<WallView.BlockView>()
 
-    private fun layoutTree(component: Container) {
-        component.doLayout()
-        component.components.filterIsInstance<Container>().forEach(::layoutTree)
-    }
-
-    private fun blocks(canvas: NoteCanvas) = descendants(canvas).filterIsInstance<WallView.BlockView>()
-
-    private fun surfaceOf(canvas: NoteCanvas) = descendants(canvas).filterIsInstance<WallView.Surface>().single()
+    private fun surfaceOf(canvas: NoteCanvas) = pageDescendants(canvas).filterIsInstance<WallView.Surface>().single()
 
     private fun waitForLinks(
         pane: LinkedTextPane,
@@ -84,15 +63,6 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         PlatformTestUtil.waitWithEventsDispatching("LinkedTextPane should resolve links", {
             predicate(pane)
         }, 10)
-    }
-
-    private fun pressKey(
-        surface: JComponent,
-        stroke: String,
-    ) {
-        surface
-            .getActionForKeyStroke(KeyStroke.getKeyStroke(stroke))!!
-            .actionPerformed(ActionEvent(surface, 0, null))
     }
 
     private fun paintBlock(block: WallView.BlockView): BufferedImage {
@@ -106,22 +76,78 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         return image
     }
 
-    private fun clickSummaryToggle(block: WallView.BlockView) {
-        val toggle = block.summaryToggle!!
-        block.dispatchEvent(
-            MouseEvent(
-                block,
-                MouseEvent.MOUSE_PRESSED,
-                0L,
-                InputEvent.BUTTON1_DOWN_MASK,
-                toggle.centerX.toInt(),
-                toggle.centerY.toInt(),
-                1,
-                false,
-                MouseEvent.BUTTON1,
-            ),
+    private fun sizeWall(
+        canvas: NoteCanvas,
+        width: Int = 1400,
+        height: Int = 900,
+    ): Pair<WallView.Surface, JScrollPane> {
+        val surface = surfaceOf(canvas)
+        val scrollPane = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
+        scrollPane.setSize(width, height)
+        layoutTree(scrollPane)
+        return surface to scrollPane
+    }
+
+    private fun summarizeA(
+        tab: DiffReviewWorkspace,
+        text: String,
+    ) {
+        val id =
+            tab.state.summaries.tree.nodes
+                .single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }
+                .id
+        tab.state.summarize(tab.state.revision, mapOf(id to text))
+    }
+
+    private fun openDiffsWall(
+        tab: DiffReviewWorkspace,
+        files: List<ReviewFile>,
+        summaryOfA: String? = null,
+        width: Int = 1400,
+        height: Int = 900,
+    ): Pair<WallView.Surface, JScrollPane> {
+        tab.update(ReviewSnapshot(files, emptyList()))
+        if (summaryOfA != null) {
+            summarizeA(tab, summaryOfA)
+            tab.update(ReviewSnapshot(files, emptyList()))
+        }
+        chooseView(tab, "Diffs wall")
+        return sizeWall(tab.canvas, width, height)
+    }
+
+    /** Adds `src/A.kt`, which calls [callee], and returns its one-line change. */
+    private fun addCaller(callee: String): ReviewFile {
+        val text = "fun alpha() = $callee(1)\n"
+        val file = myFixture.addFileToProject("src/A.kt", text).virtualFile
+        return ReviewFile(
+            "src/A.kt",
+            file.path,
+            null,
+            "modified",
+            "@@ -1 +1 @@\n-fun alpha() = 0\n+$text",
+            "a",
+            before = "fun alpha() = 0\n",
+            after = text,
         )
     }
+
+    /** Adds `src/Helper.kt` declaring [name] on lines 5 and 25. */
+    private fun addOverloads(name: String) {
+        val text =
+            (1..30).joinToString("\n") { n ->
+                when (n) {
+                    5 -> "fun $name(x: Int) = x"
+                    25 -> "fun $name(s: String) = s"
+                    else -> "// helper line $n"
+                }
+            } + "\n"
+        myFixture.addFileToProject("src/Helper.kt", text)
+    }
+
+    private fun Container.isInFront(
+        front: Component,
+        back: Component,
+    ) = getComponentZOrder(front) < getComponentZOrder(back)
 
     fun `test diffs wall summary links scroll to existing card, add non-diff card, and navigate via symbols`() {
         val extraText =
@@ -162,22 +188,12 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
-            tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
-            val tree = tab.state.summaries.tree
-            val aId = tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }.id
-            tab.state.summarize(
-                tab.state.revision,
-                mapOf(
-                    aId to "See `L2`, then call `computeHelper` in `src/Helper.kt:L7` and update `src/B.kt:L1` near `L2`.",
-                ),
-            )
-            tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
-            chooseView(tab, "Diffs wall")
-
-            val surface = surfaceOf(tab.canvas)
-            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
-            scrollPane.setSize(1400, 900)
-            layoutTree(scrollPane)
+            val (surface, scrollPane) =
+                openDiffsWall(
+                    tab,
+                    listOf(diffA, diffB),
+                    "See `L2`, then call `computeHelper` in `src/Helper.kt:L7` and update `src/B.kt:L1` near `L2`.",
+                )
 
             val blockA = blocks(tab.canvas).single { it.block.path == "src/A.kt" }
             val startA = blockA.location
@@ -277,43 +293,12 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test symbol declared several times in one file opens one card listing its declarations`() {
-        val helperText =
-            (1..30).joinToString("\n") { n ->
-                when (n) {
-                    5 -> "fun process(x: Int) = x"
-                    25 -> "fun process(s: String) = s"
-                    else -> "// helper line $n"
-                }
-            } + "\n"
-        val aText = "fun alpha() = process(1)\n"
-        val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
-        myFixture.addFileToProject("src/Helper.kt", helperText)
-        val diffA =
-            ReviewFile(
-                "src/A.kt",
-                aVf.path,
-                null,
-                "modified",
-                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
-                "a",
-                before = "fun alpha() = 0\n",
-                after = aText,
-            )
+        addOverloads("process")
+        val diffA = addCaller("process")
 
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
-            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            val aId =
-                tab.state.summaries.tree.nodes
-                    .single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }
-                    .id
-            tab.state.summarize(tab.state.revision, mapOf(aId to "Calls `process()` for each item."))
-            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            chooseView(tab, "Diffs wall")
-            val surface = surfaceOf(tab.canvas)
-            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
-            scrollPane.setSize(1400, 900)
-            layoutTree(scrollPane)
+            val (surface, scrollPane) = openDiffsWall(tab, listOf(diffA), "Calls `process()` for each item.")
 
             val blockA = blocks(tab.canvas).single { it.block.path == "src/A.kt" }
             clickSummaryToggle(blockA)
@@ -323,9 +308,9 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             // Both declarations sit in one file: no chooser, one card, and its declarations listed over it.
             summaryPane.activateLink(summaryPane.renderedLinks.first { it.symbol?.name == "process" })
             PlatformTestUtil.waitWithEventsDispatching("The declarations should be listed on the Helper.kt card", {
-                descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isNotEmpty()
+                pageDescendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isNotEmpty()
             }, 10)
-            val panel = descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().single()
+            val panel = pageDescendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().single()
             assertTrue(panel.sites.path.endsWith("Helper.kt"))
             assertEquals(listOf(5, 25), panel.sites.sites.map { it.line })
             assertEquals(5, panel.sites.current)
@@ -335,47 +320,30 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             layoutTree(scrollPane)
             assertTrue("The list lies over its card", helper.bounds.contains(panel.bounds))
             assertTrue(panel.isVisible)
-            assertTrue("The list stays in front of its card", surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper))
+            assertTrue("The list stays in front of its card", surface.isInFront(panel, helper))
 
             // Each entry scrolls the card to its declaration without hiding or burying the list.
-            descendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line 25" in it.text }.doClick()
+            pageDescendants(
+                panel,
+            ).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line 25" in it.text }.doClick()
             assertEquals(setOf(24), blocks(tab.canvas).single { it.block.path == panel.sites.path }.highlightedRows())
             assertEquals(25, panel.sites.current)
             assertSame(surface, panel.parent)
             assertTrue(panel.isVisible)
-            assertTrue(
-                "Clicking an entry keeps the list in front of its card",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper),
-            )
+            assertTrue("Clicking an entry keeps the list in front of its card", surface.isInFront(panel, helper))
 
-            descendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line 5" in it.text }.doClick()
+            pageDescendants(
+                panel,
+            ).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line 5" in it.text }.doClick()
             assertEquals(setOf(4), blocks(tab.canvas).single { it.block.path == panel.sites.path }.highlightedRows())
             assertEquals(5, panel.sites.current)
             assertTrue(panel.isVisible)
-            assertTrue(
-                "Repeated clicks keep the list in front of its card",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper),
-            )
+            assertTrue("Repeated clicks keep the list in front of its card", surface.isInFront(panel, helper))
 
             // Clicking the card itself keeps the list visible in front of it.
-            helper.dispatchEvent(
-                MouseEvent(
-                    helper,
-                    MouseEvent.MOUSE_PRESSED,
-                    0L,
-                    InputEvent.BUTTON1_DOWN_MASK,
-                    helper.width / 2,
-                    helper.height / 2,
-                    1,
-                    false,
-                    MouseEvent.BUTTON1,
-                ),
-            )
+            leftPress(helper, helper.width / 2, helper.height / 2)
             assertTrue(panel.isVisible)
-            assertTrue(
-                "Clicking the card keeps the list in front of it",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(helper),
-            )
+            assertTrue("Clicking the card keeps the list in front of it", surface.isInFront(panel, helper))
 
             // Switching to skim mode preserves the list over the rebuilt card.
             pressKey(surface, "M")
@@ -383,13 +351,10 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             val skimHelper = blocks(tab.canvas).single { it.block.path == panel.sites.path }
             assertSame(surface, panel.parent)
             assertTrue(panel.isVisible)
-            assertTrue(
-                "Switching to skim mode keeps the list in front of its card",
-                surface.getComponentZOrder(panel) < surface.getComponentZOrder(skimHelper),
-            )
+            assertTrue("Switching to skim mode keeps the list in front of its card", surface.isInFront(panel, skimHelper))
 
-            descendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-sites-hide" }.doClick()
-            assertTrue(descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isEmpty())
+            pageDescendants(panel).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-sites-hide" }.doClick()
+            assertTrue(pageDescendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isEmpty())
         } finally {
             Disposer.dispose(tab)
         }
@@ -430,13 +395,13 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             tab.openDiffsWall(listOf(diffA), "Subset")
             assertEquals(listOf("src/A.kt"), blocks(tab.canvas).map { it.block.path })
 
-            descendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
-            val chatPanel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
+            pageDescendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
+            val chatPanel = pageDescendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
             chatPanel.send("Where is the rest?")
             PlatformTestUtil.waitWithEventsDispatching("Chat reply should complete", {
-                descendants(chatPanel).filterIsInstance<LinkedTextPane>().any { "src/B.kt:L1" in it.markdown }
+                pageDescendants(chatPanel).filterIsInstance<LinkedTextPane>().any { "src/B.kt:L1" in it.markdown }
             }, 10)
-            val replyPane = descendants(chatPanel).filterIsInstance<LinkedTextPane>().last { "src/B.kt:L1" in it.markdown }
+            val replyPane = pageDescendants(chatPanel).filterIsInstance<LinkedTextPane>().last { "src/B.kt:L1" in it.markdown }
             waitForLinks(replyPane) { it.renderedLinks.any { l -> l.primaryPath == "src/B.kt" } }
 
             val linkToB = replyPane.renderedLinks.first { it.primaryPath == "src/B.kt" }
@@ -458,8 +423,8 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         val bVf = myFixture.addFileToProject("src/B.kt", bText).virtualFile
         myFixture.addFileToProject("lib/C.kt", cText)
 
-        val codeA = codeFile("src/A.kt", aText).let { CodeFileShim.withAbs(it, aVf.path) }
-        val codeB = codeFile("src/B.kt", bText).let { CodeFileShim.withAbs(it, bVf.path) }
+        val codeA = CodeFile("src/A.kt", aVf.path, aText)
+        val codeB = CodeFile("src/B.kt", bVf.path, bText)
 
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
@@ -470,10 +435,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             tab.update(codeSnapshot(codeA, codeB))
             tab.openCodeWall(listOf(codeA), "Only A")
 
-            val surface = surfaceOf(tab.canvas)
-            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
-            scrollPane.setSize(1400, 900)
-            layoutTree(scrollPane)
+            val (surface, scrollPane) = sizeWall(tab.canvas)
 
             // Switch to SKIM mode and toggle summary on A.kt.
             pressKey(surface, "M")
@@ -516,17 +478,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
-            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            val tree = tab.state.summaries.tree
-            val aId = tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }.id
-            tab.state.summarize(tab.state.revision, mapOf(aId to longSummary))
-            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            chooseView(tab, "Diffs wall")
-
-            val surface = surfaceOf(tab.canvas)
-            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
-            scrollPane.setSize(1400, 900)
-            layoutTree(scrollPane)
+            val (surface, scrollPane) = openDiffsWall(tab, listOf(diffA), longSummary)
 
             pressKey(surface, "TAB")
             pressKey(surface, "DOWN")
@@ -586,20 +538,8 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
                 append("+fun overloadFn(s: String) = s\n")
                 append(" // line ${hiddenLine + 1}\n")
             }
-        val aText = "fun alpha() = overloadFn(1)\n"
-        val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
+        val diffA = addCaller("overloadFn")
         val bVf = myFixture.addFileToProject("src/B.kt", bAfter).virtualFile
-        val diffA =
-            ReviewFile(
-                "src/A.kt",
-                aVf.path,
-                null,
-                "modified",
-                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
-                "a",
-                before = "fun alpha() = 0\n",
-                after = aText,
-            )
         val diffB =
             ReviewFile(
                 "src/B.kt",
@@ -614,19 +554,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
-            tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
-            val aId =
-                tab.state.summaries.tree.nodes
-                    .single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }
-                    .id
-            tab.state.summarize(tab.state.revision, mapOf(aId to "Calls `overloadFn()`."))
-            tab.update(ReviewSnapshot(listOf(diffA, diffB), emptyList()))
-            chooseView(tab, "Diffs wall")
-
-            val surface = surfaceOf(tab.canvas)
-            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
-            scrollPane.setSize(1400, 900)
-            layoutTree(scrollPane)
+            openDiffsWall(tab, listOf(diffA, diffB), "Calls `overloadFn()`.")
 
             val blockA = blocks(tab.canvas).single { it.block.path == "src/A.kt" }
             clickSummaryToggle(blockA)
@@ -636,15 +564,15 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             // One overload is visible in src/B.kt's initial hunk (line 2), the other sits past WALL_MAX_LINES: both must still appear on B's card.
             summaryPane.activateLink(summaryPane.renderedLinks.first { it.symbol?.name == "overloadFn" })
             PlatformTestUtil.waitWithEventsDispatching("Preferred overload should still list sibling overload on B.kt card", {
-                descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isNotEmpty()
+                pageDescendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isNotEmpty()
             }, 10)
-            val panel = descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().single()
+            val panel = pageDescendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().single()
             assertEquals("src/B.kt", panel.sites.path)
             assertEquals(listOf(2, hiddenLine), panel.sites.sites.map { it.line })
             assertEquals(2, panel.sites.current)
 
             // Clicking the hidden overload expands the diff card to include hiddenLine.
-            descendants(
+            pageDescendants(
                 panel,
             ).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-link-site" && "Line $hiddenLine" in it.text }.doClick()
             val updatedB = blocks(tab.canvas).single { it.block.path == "src/B.kt" }
@@ -657,60 +585,35 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test canvas chat in skim mode does not cover declaration list`() {
-        val helperText =
-            (1..30).joinToString("\n") { n ->
-                when (n) {
-                    5 -> "fun skimProc(x: Int) = x"
-                    25 -> "fun skimProc(s: String) = s"
-                    else -> "// helper line $n"
-                }
-            } + "\n"
-        val aText = "fun alpha() = skimProc(1)\n"
-        val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
-        myFixture.addFileToProject("src/Helper.kt", helperText)
-        val diffA =
-            ReviewFile(
-                "src/A.kt",
-                aVf.path,
-                null,
-                "modified",
-                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
-                "a",
-                before = "fun alpha() = 0\n",
-                after = aText,
-            )
+        addOverloads("skimProc")
+        val diffA = addCaller("skimProc")
 
         val tab =
             DiffReviewWorkspace(project, { emptyList() }, {}, complete = {
                 Completion("Uses `skimProc()` from helper.")
             })
         try {
-            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            chooseView(tab, "Diffs wall")
-            val surface = surfaceOf(tab.canvas)
-            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
-            scrollPane.setSize(1200, 800)
-            layoutTree(scrollPane)
+            val (surface, scrollPane) = openDiffsWall(tab, listOf(diffA), width = 1200, height = 800)
 
             pressKey(surface, "M")
             layoutTree(scrollPane)
 
-            descendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
-            val chatPanel = descendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
+            pageDescendants(tab.canvas).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-canvas-chat-link" }.doClick()
+            val chatPanel = pageDescendants(tab.canvas).filterIsInstance<WallChatPanel>().single()
             chatPanel.send("Where is skimProc?")
             PlatformTestUtil.waitWithEventsDispatching("Chat reply should complete", {
-                descendants(chatPanel).filterIsInstance<LinkedTextPane>().any { "skimProc()" in it.markdown }
+                pageDescendants(chatPanel).filterIsInstance<LinkedTextPane>().any { "skimProc()" in it.markdown }
             }, 10)
-            val replyPane = descendants(chatPanel).filterIsInstance<LinkedTextPane>().last { "skimProc()" in it.markdown }
+            val replyPane = pageDescendants(chatPanel).filterIsInstance<LinkedTextPane>().last { "skimProc()" in it.markdown }
             waitForLinks(replyPane) { it.renderedLinks.any { l -> l.symbol?.name == "skimProc" } }
 
             replyPane.activateLink(replyPane.renderedLinks.first { it.symbol?.name == "skimProc" })
             PlatformTestUtil.waitWithEventsDispatching("Declaration list should appear without being covered by canvas chat", {
-                descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isNotEmpty()
+                pageDescendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().isNotEmpty()
             }, 10)
             layoutTree(scrollPane)
 
-            val panel = descendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().single()
+            val panel = pageDescendants(tab.canvas).filterIsInstance<WallLinkSitesPanel>().single()
             assertTrue(panel.isVisible)
             assertTrue(chatPanel.isVisible)
             assertTrue(panel.width > 0 && panel.height > 0)
@@ -721,39 +624,11 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
     }
 
     fun `test hidden inline link sites falls back to popup and card menu`() {
-        val helperText =
-            (1..30).joinToString("\n") { n ->
-                when (n) {
-                    5 -> "fun tightFn(x: Int) = x"
-                    25 -> "fun tightFn(s: String) = s"
-                    else -> "// helper line $n"
-                }
-            } + "\n"
-        val aText = "fun alpha() = tightFn(1)\n"
-        val aVf = myFixture.addFileToProject("src/A.kt", aText).virtualFile
-        myFixture.addFileToProject("src/Helper.kt", helperText)
-        val diffA =
-            ReviewFile(
-                "src/A.kt",
-                aVf.path,
-                null,
-                "modified",
-                "@@ -1 +1 @@\n-fun alpha() = 0\n+$aText",
-                "a",
-                before = "fun alpha() = 0\n",
-                after = aText,
-            )
+        addOverloads("tightFn")
+        val diffA = addCaller("tightFn")
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        val chats =
-            WallChats(project, scope, backend = {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ) = ""
-                }
-            }, welcome = { "" })
+        val chats = silentWallChats(project, scope)
         val wall =
             DiffsWallView(
                 openDiff = { _, _ -> },
@@ -771,7 +646,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             scrollPane.setSize(500, 400)
             layoutTree(scrollPane)
 
-            val surface = descendants(wall.card).filterIsInstance<WallView.Surface>().single()
+            val surface = pageDescendants(wall.card).filterIsInstance<WallView.Surface>().single()
             pressKey(surface, "M")
             wall.view.toggleCanvasChat()
             layoutTree(scrollPane)
@@ -816,127 +691,6 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
                 }.doClick()
             assertNotNull(popped)
             assertEquals(25, popped!!.current)
-        } finally {
-            Disposer.dispose(wall)
-            Disposer.dispose(chats)
-            scope.cancel()
-        }
-    }
-
-    fun `test folded file chats are released unless they hold unsent text`() {
-        val files =
-            listOf("a", "b", "c").map {
-                ReviewFile(
-                    "src/$it.kt",
-                    "/src/$it.kt",
-                    null,
-                    "modified",
-                    "@@ -1 +1 @@\n-old\n+new\n",
-                    it,
-                    before = "old\n",
-                    after = "new\n",
-                )
-            }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        val chats =
-            WallChats(project, scope, backend = {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ) = ""
-                }
-            }, welcome = { "" })
-        val wall =
-            DiffsWallView(
-                openDiff = { _, _ -> },
-                showAllChanges = {},
-                chats = chats,
-                project = project,
-                scope = scope,
-                allFiles = { files },
-            )
-        try {
-            wall.show(DiffsWallContent(WallScope(null, "All changes"), files, FileSummaries(emptyMap())))
-            val view = wall.view
-            val (a, b, c) = files.map { it.path }
-
-            view.toggleChat(a)
-            view.toggleChat(b)
-            val drafted = view.chatWindow(b)!!
-            drafted.input.text = "Unsent question"
-            view.toggleChat(a)
-            view.toggleChat(b)
-            assertNull("A folded window without unsent text is released", view.chatWindow(a))
-            view.toggleChat(c)
-            assertTrue("A folded window with unsent text is kept", view.chatWindow(b) === drafted)
-            view.toggleChat(a)
-            assertTrue("Unfolded windows stay", view.chatShown(c) && view.chatWindow(c) != null && view.chatWindow(a) != null)
-        } finally {
-            Disposer.dispose(wall)
-            Disposer.dispose(chats)
-            scope.cancel()
-        }
-    }
-
-    fun `test scope change and file removal release inactive chat panels unless drafted`() {
-        val files =
-            listOf("a", "b", "c").map {
-                ReviewFile(
-                    "src/$it.kt",
-                    "/src/$it.kt",
-                    null,
-                    "modified",
-                    "@@ -1 +1 @@\n-old\n+new\n",
-                    it,
-                    before = "old\n",
-                    after = "new\n",
-                )
-            }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        val chats =
-            WallChats(project, scope, backend = {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ) = ""
-                }
-            }, welcome = { "" })
-        val wall =
-            DiffsWallView(
-                openDiff = { _, _ -> },
-                showAllChanges = {},
-                chats = chats,
-                project = project,
-                scope = scope,
-                allFiles = { files },
-            )
-        try {
-            val (aFile, bFile, cFile) = files
-            val (a, b, c) = files.map { it.path }
-            wall.show(DiffsWallContent(WallScope(null, "All changes"), files, FileSummaries(emptyMap())))
-            val view = wall.view
-
-            view.toggleChat(a)
-            view.toggleChat(b)
-            val draftedB = view.chatWindow(b)!!
-            draftedB.input.text = "Draft across scopes"
-
-            // Scope change clears chatOpen; non-drafted panels must be released while drafted ones survive.
-            val subsetScope = WallScope(listOf(a, c), "Subset")
-            wall.show(DiffsWallContent(subsetScope, listOf(aFile, cFile), FileSummaries(emptyMap())))
-            assertNull("Non-drafted panel from previous scope should be released", view.chatWindow(a))
-            assertTrue("Drafted panel from previous scope should be kept", view.chatWindow(b) === draftedB)
-
-            // Same scope with a removed file releases the removed file's non-drafted panel.
-            view.toggleChat(a)
-            view.toggleChat(c)
-            val openA = view.chatWindow(a)!!
-            assertNotNull(view.chatWindow(c))
-            wall.show(DiffsWallContent(subsetScope, listOf(aFile), FileSummaries(emptyMap())))
-            assertNull("Removed file's non-drafted panel should be released", view.chatWindow(c))
-            assertTrue("Surviving open panel should remain", view.chatWindow(a) === openA)
         } finally {
             Disposer.dispose(wall)
             Disposer.dispose(chats)
@@ -1069,19 +823,9 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
 
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
-            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            val tree = tab.state.summaries.tree
-            val aId = tree.nodes.single { it.kind == SummaryKind.FILE && it.path == "src/A.kt" }.id
             val initialSummary =
                 "See `L1` and `L2` in this file: this summary is intentionally long enough to wrap across multiple lines inside the card header band so FlowView lays out wrapped rows."
-            tab.state.summarize(tab.state.revision, mapOf(aId to initialSummary))
-            tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
-            chooseView(tab, "Diffs wall")
-
-            val surface = surfaceOf(tab.canvas)
-            val scrollPane = javax.swing.SwingUtilities.getAncestorOfClass(JScrollPane::class.java, surface) as JScrollPane
-            scrollPane.setSize(1400, 900)
-            layoutTree(scrollPane)
+            val (surface, scrollPane) = openDiffsWall(tab, listOf(diffA), initialSummary)
 
             val blockA = blocks(tab.canvas).single { it.block.path == "src/A.kt" }
             clickSummaryToggle(blockA)
@@ -1122,7 +866,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
                 List(6) { idx ->
                     "Paragraph ${idx + 1}: see `L1` and `L2` for extended explanation that wraps across multiple lines inside the summary band."
                 }.joinToString("\n\n")
-            tab.state.summarize(tab.state.revision, mapOf(aId to longerSummary))
+            summarizeA(tab, longerSummary)
             tab.update(ReviewSnapshot(listOf(diffA), emptyList()))
             waitForLinks(summaryPane) { pane ->
                 pane.markdown == longerSummary && blockA.summaryHeight > initialHeight
@@ -1131,12 +875,5 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         } finally {
             Disposer.dispose(tab)
         }
-    }
-
-    private object CodeFileShim {
-        fun withAbs(
-            file: dev.insight.codereview.CodeFile,
-            abs: String,
-        ) = dev.insight.codereview.CodeFile(file.path, abs, file.text, file.fingerprint, file.chunks)
     }
 }

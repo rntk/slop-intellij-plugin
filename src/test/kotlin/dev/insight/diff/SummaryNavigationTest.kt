@@ -19,7 +19,7 @@ import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryCanvasActions
-import java.awt.Component
+import dev.insight.testing.descendants
 import java.awt.Container
 
 class SummaryNavigationTest : BasePlatformTestCase() {
@@ -196,9 +196,4 @@ class SummaryNavigationTest : BasePlatformTestCase() {
         container.doLayout()
         container.components.filterIsInstance<Container>().forEach(::layoutTree)
     }
-
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 }

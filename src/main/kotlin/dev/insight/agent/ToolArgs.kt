@@ -124,20 +124,3 @@ internal fun JsonObject.lenientBoolean(name: String): Boolean? {
         }
     return flag ?: throw ToolInputException("$name must be true or false")
 }
-
-/** Distinct nonnegative integer IDs; the array must hold [count] of them before duplicates are removed. */
-internal fun JsonObject.lenientIds(
-    name: String,
-    count: IntRange,
-    label: String = name,
-): List<Int> {
-    val array =
-        get(name)?.takeIf { it.isJsonArray }?.asJsonArray
-            ?: throw ToolInputException("$label must be an array of ${count.first} to ${count.last} IDs")
-    if (array.size() !in count) throw ToolInputException("$label must contain ${count.first} to ${count.last} IDs")
-    return array
-        .map { value ->
-            (if (value.isJsonPrimitive) value.asString.trim().toIntOrNull() else null)?.takeIf { it >= 0 }
-                ?: throw ToolInputException("$label must contain nonnegative integers")
-        }.distinct()
-}

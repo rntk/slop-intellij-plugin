@@ -8,6 +8,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.util.ui.UIUtil
+import dev.insight.testing.selfAndDescendants
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
@@ -17,10 +18,6 @@ import javax.swing.JScrollPane
 import javax.swing.JTextArea
 
 class SourceChainEditorTest : FileEditorManagerTestCase() {
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            (component as? Container)?.components.orEmpty().flatMap(::descendants)
-
     private fun layout(component: Component) {
         if (component is Container) {
             component.doLayout()
@@ -47,7 +44,7 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
             assertEquals("Side by side: entry → step", file.name)
             assertFalse(file.isWritable)
             val summaries =
-                descendants(manager.getSelectedEditor(file)!!.component)
+                selfAndDescendants(manager.getSelectedEditor(file)!!.component)
                     .filterIsInstance<JTextArea>()
                     .filter { it.name == "source-chain-summary" }
             assertEquals(listOf("Calls <step>.\nKeeps the flow moving."), summaries.map { it.text })
@@ -91,15 +88,15 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching(
                 "Missing source should finish resolving",
                 {
-                    descendants(editor.component).filterIsInstance<JLabel>().any { it.text == "Source is no longer available." } &&
+                    selfAndDescendants(editor.component).filterIsInstance<JLabel>().any { it.text == "Source is no longer available." } &&
                         EditorFactory.getInstance().allEditors.any { it !in before }
                 },
                 10,
             )
-            assertFalse(descendants(editor.component).any { it.name == "source-chain-summary" })
+            assertFalse(selfAndDescendants(editor.component).any { it.name == "source-chain-summary" })
             val viewer = EditorFactory.getInstance().allEditors.single { it !in before }
             assertEquals(0, viewer.caretModel.logicalPosition.line)
-            val picker = descendants(editor.component).filterIsInstance<JComboBox<*>>().single()
+            val picker = selfAndDescendants(editor.component).filterIsInstance<JComboBox<*>>().single()
             picker.selectedIndex = 1
             assertEquals(0, viewer.caretModel.logicalPosition.line)
         } finally {
@@ -123,7 +120,7 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
             assertTrue(EditorFactory.getInstance().allEditors.count { it !in before } <= 3)
             editor.component.setSize(1100, 800)
             layout(editor.component)
-            val picker = descendants(editor.component).filterIsInstance<JComboBox<*>>().single()
+            val picker = selfAndDescendants(editor.component).filterIsInstance<JComboBox<*>>().single()
             picker.selectedIndex = 18
             val shown = EditorFactory.getInstance().allEditors.filter { it !in before }
             assertTrue(shown.any { it.caretModel.logicalPosition.line == 18 })
@@ -152,7 +149,7 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
                 ),
             )
         try {
-            val picker = descendants(editor.component).filterIsInstance<JComboBox<*>>().single()
+            val picker = selfAndDescendants(editor.component).filterIsInstance<JComboBox<*>>().single()
             picker.selectedIndex = 1
             UIUtil.dispatchAllInvocationEvents()
             val viewers = EditorFactory.getInstance().allEditors.filter { it !in before }
@@ -183,8 +180,8 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
             editor.component.setSize(1100, 800)
             layout(editor.component)
             UIUtil.dispatchAllInvocationEvents()
-            val picker = descendants(editor.component).filterIsInstance<JComboBox<*>>().single()
-            val scroll = descendants(editor.component).filterIsInstance<JScrollPane>().first()
+            val picker = selfAndDescendants(editor.component).filterIsInstance<JComboBox<*>>().single()
+            val scroll = selfAndDescendants(editor.component).filterIsInstance<JScrollPane>().first()
 
             fun firstViewer() =
                 EditorFactory.getInstance().allEditors.single {

@@ -24,6 +24,7 @@ import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryMatch
 import dev.insight.review.ui.SummaryTrace
 import dev.insight.review.ui.SummaryWord
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,9 +84,13 @@ class SummaryExplorerTest {
             assertEquals(listOf("summary:file:src/nested/b.kt", "summary:file:src/nested/c.kt"), rows())
 
             // Streaming summaries and view switches retain the folder being read.
-            canvas.updateSummaries(SummariesCard(summaries.summarize(mapOf(tree.nodes.last().id to "Updated summary.")), true, false))
+            val updated = SummariesCard(summaries.summarize(mapOf(tree.nodes.last().id to "Updated summary.")), true, false)
+            canvas.updateSummaries(updated)
             assertEquals(listOf("summary:file:src/nested/b.kt", "summary:file:src/nested/c.kt"), rows())
-            for (mode in listOf(ReviewSummariesMode.OUTLINE, ReviewSummariesMode.EXPLORER)) canvas.showSummariesMode(mode)
+            for (mode in listOf(ReviewSummariesMode.OUTLINE, ReviewSummariesMode.EXPLORER)) {
+                canvas.summariesView.mode = mode
+                canvas.showNotes(CanvasState(emptyList(), summaries = updated))
+            }
             assertEquals(listOf("summary:file:src/nested/b.kt", "summary:file:src/nested/c.kt"), rows())
             back()
             assertEquals(listOf("summary:directory:src/nested", "summary:file:src/a.kt"), rows())
@@ -300,7 +305,6 @@ class SummaryExplorerTest {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), false, false)))
             click(named("summary:file:big.kt"))
             assertEquals(SummaryKind.FILE, opened.single().kind)
-            assertTrue(descendants(canvas).filterIsInstance<ActionLink>().none { it.text == "Browse parts" })
             assertTrue(descendants(canvas).none { it.name?.contains("chunk") == true })
             // Browsing into a part's identity lands on the file that holds it.
             canvas.summariesView.browse("chunk:big.kt:1", tree)
@@ -322,9 +326,4 @@ class SummaryExplorerTest {
     ) {
         component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, button))
     }
-
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 }

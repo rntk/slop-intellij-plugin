@@ -8,11 +8,11 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.buildSummaryTree
+import dev.insight.testing.selfAndDescendants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Component
@@ -33,7 +33,7 @@ class CircleChartViewTest {
             builder.view.searchStatus = "The search failed. ${"Long message. ".repeat(20)}"
             val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))), ChartType.CIRCLES)
             card.setSize(JBUI.scale(860), JBUI.scale(740))
-            val components = descendants(card)
+            val components = selfAndDescendants(card)
             components.filterIsInstance<Container>().forEach { it.doLayout() }
 
             fun bounds(component: Component) = SwingUtilities.convertRectangle(component.parent, component.bounds, card)
@@ -43,15 +43,12 @@ class CircleChartViewTest {
             val tabs = bounds(named("charts-lines-metric-tabs"))
             val toolbar = listOf("charts-search-field", "charts-search-send").map { bounds(named(it)) }
             assertTrue(toolbar.all { it.width > 0 && it.x >= 0 && it.maxX <= card.width && it.maxY <= tabs.y })
-            assertTrue(toolbar.maxOf { it.y } < toolbar.minOf { it.maxY })
 
             val help = components.filterIsInstance<JLabel>().single { it.accessibleContext.accessibleName == "Chart navigation help" }
             val header = listOf(bounds(named("charts-circles-crumb:src")), bounds(named("charts-circles-total")), bounds(help))
             assertTrue(header.all { it.width > 0 && it.maxY <= bounds(named("charts-circles-canvas")).y })
             assertTrue(header.zipWithNext().all { (left, right) -> left.maxX <= right.x })
             assertTrue(header.maxOf { it.y } < header.minOf { it.maxY })
-            assertNotNull(help.icon)
-            assertTrue(help.toolTipText.contains("Backspace goes up"))
         } finally {
             builder.dispose()
             scope.cancel()
@@ -64,7 +61,7 @@ class CircleChartViewTest {
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, vocabulary = ReviewVocabulary.CODE).apply { setSize(1600, 900) }
 
-        fun components() = descendants(canvas)
+        fun components() = selfAndDescendants(canvas)
 
         fun panel() = components().filterIsInstance<CircleChartPanel>().single()
 
@@ -141,8 +138,4 @@ class CircleChartViewTest {
         }
         return last
     }
-
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

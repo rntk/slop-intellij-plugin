@@ -1,5 +1,7 @@
 package dev.insight.review.ui
 
+import dev.insight.review.ReviewSource
+import dev.insight.testing.descendants
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -51,9 +53,6 @@ internal fun linkLabels(panel: DocumentColumnsPanel): List<String> {
     paintOnce(panel)
     return panel.linkAreas().map { it.first }
 }
-
-internal fun allDescendants(container: Container): List<Component> =
-    container.components.flatMap { listOf(it) + ((it as? Container)?.let(::allDescendants) ?: emptyList()) }
 
 /** The entry menus of every rail card and file in the Document panels under [root], as right clicks would show them. */
 internal fun documentEntryMenus(root: Container): List<javax.swing.JPopupMenu> =
@@ -132,4 +131,34 @@ private fun showAllColumns(panel: DocumentColumnsPanel) {
 
 /** The Document panels in [root], [root] itself included. */
 private fun documentPanels(root: Container): List<DocumentColumnsPanel> =
-    (listOf(root) + allDescendants(root)).filterIsInstance<DocumentColumnsPanel>()
+    (listOf(root) + descendants(root)).filterIsInstance<DocumentColumnsPanel>()
+
+/** [count] is the click count the events report, 2 for the second click of a double click. */
+internal fun clickAt(
+    canvas: Component,
+    at: Point2D,
+    count: Int,
+) {
+    val x = at.x.toInt()
+    val y = at.y.toInt()
+    canvas.dispatchEvent(
+        MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, x, y, count, false, MouseEvent.BUTTON1),
+    )
+    canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, count, false, MouseEvent.BUTTON1))
+}
+
+/** A Document panel with no behaviour of its own, laid out with [files] when there are any. */
+internal class StubDocumentPanel(
+    files: List<ReviewSource> = emptyList(),
+    summaries: Map<String, String?> = emptyMap(),
+) : DocumentColumnsPanel() {
+    init {
+        if (files.isNotEmpty()) layoutDocument(files, summaries, emptyList(), 0)
+    }
+
+    override fun openFile(file: ReviewSource) {}
+
+    override fun isSelected(item: RailItem) = false
+
+    override fun select(item: RailItem) {}
+}

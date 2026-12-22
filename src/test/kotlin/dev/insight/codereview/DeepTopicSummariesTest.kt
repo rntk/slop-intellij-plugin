@@ -1,13 +1,8 @@
 package dev.insight.codereview
 
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
-import dev.insight.llm.LlmRole
-import dev.insight.review.OutlineDeclaration
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import dev.insight.review.Summary
@@ -24,17 +19,12 @@ import org.junit.Test
 class DeepTopicSummariesTest {
     private val text = (1..12).joinToString("\n") { if (it in setOf(4, 8, 12)) "" else "line $it" } + "\n"
 
-    private fun decl(
-        name: String,
-        lines: IntRange,
-    ) = OutlineDeclaration(RadarSymbolKind.FUNCTION, name, lines, bytes = 10, symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 1)))
-
     private val units =
         extractDeepTopicUnitsFromOutline(
             "src/Store.kt",
             "/p/src/Store.kt",
             text,
-            SourceOutline(listOf(decl("load", 1..3), decl("save", 5..7), decl("render", 9..11))),
+            SourceOutline(listOf(outlineDeclaration("load", 1..3), outlineDeclaration("save", 5..7), outlineDeclaration("render", 9..11))),
         )
     private val load = units[0]
     private val save = units[1]
@@ -146,7 +136,7 @@ class DeepTopicSummariesTest {
     fun `unknown gap units summarize with unknown gap symbol_kind and exact lines`() =
         runBlockingWithTimeout {
             val gapText = "val config = 1\nfun load() {\n    read()\n}\n"
-            val outline = SourceOutline(listOf(decl("load", 2..4)))
+            val outline = SourceOutline(listOf(outlineDeclaration("load", 2..4)))
             val gapUnits = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", gapText, outline)
             val gap = gapUnits.single { it.isGap }
             val loadUnit = gapUnits.single { !it.isGap }
@@ -179,12 +169,7 @@ class DeepTopicSummariesTest {
 private class TopicSummaryModel {
     val requests = mutableListOf<CompletionRequest>()
 
-    fun nodes(request: CompletionRequest): List<JsonObject> =
-        JsonParser
-            .parseString(request.messages.last { it.role == LlmRole.USER }.content)
-            .asJsonObject["nodes"]
-            .asJsonArray
-            .map { it.asJsonObject }
+    fun nodes(request: CompletionRequest): List<JsonObject> = summaryNodes(request)
 
     fun complete(request: CompletionRequest): Completion {
         synchronized(requests) { requests += request }

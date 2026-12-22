@@ -84,6 +84,11 @@ class ReviewRadarTest {
     }
 
     @Test
+    fun patchLineCountsSkipHeaders() {
+        assertEquals(2 to 1, patchLineCounts("--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n---old\n+++new\n+more\n context"))
+    }
+
+    @Test
     fun countsSourceLines() {
         assertEquals(3, radarLines(CodeFile("a.kt", "/repo/a.kt", "a\nb\nc\n")).source)
         assertEquals(2, radarLines(CodeFile("b.kt", "/repo/b.kt", "a\nb")).source)

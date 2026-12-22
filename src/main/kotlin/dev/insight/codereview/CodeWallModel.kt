@@ -5,7 +5,6 @@ import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallBlock
-import dev.insight.review.wall.WallContent
 import dev.insight.review.wall.WallScope
 import dev.insight.review.wall.wallExpandBlockForLine
 import dev.insight.review.wall.wallSourceLines
@@ -19,10 +18,7 @@ internal data class CodeWallContent(
     val scope: WallScope,
     val files: List<CodeFile>,
     val summaries: FileSummaries = FileSummaries(),
-) {
-    /** The wall's content: one source block per file. */
-    fun toWall(): WallContent = WallContent(scope, files.map { codeWallBlock(it) }, summaries)
-}
+)
 
 /**
  * [file] as a wall block of at most [maxLines] numbered source lines (keeping up to [WALL_MAX_SKIM_LINES] total lines for the

@@ -107,6 +107,7 @@ class WalkBoardTest {
         assertEquals(3, board.openGroup("root", rename).added.size)
         assertEquals(0, board.remaining(rename))
         assertEquals("Columns keep growing downward", (0 until 15).map { it * 110 }, sites.map { board.card(it)!!.rect.y })
+        assertEquals("Same-edit sites open to the right", List(15) { 400 }, sites.map { board.card(it)!!.rect.x })
         assertEquals("show 9 more", walkMoreLabel(9))
     }
 
@@ -185,18 +186,9 @@ class WalkBoardTest {
         board.openStep(WalkStep("S2", "t", "e", "c", listOf("c")))
         assertEquals(300, board.card(walkNoteId("S2"))!!.rect.y)
         assertEquals(WalkRect(0, 0, 300, 445), board.bounds())
-        assertEquals("c", board.cardAt(10, 400)?.id)
-        assertNull(board.cardAt(-5, 0))
         board.clear()
         assertTrue(board.isEmpty)
         assertNull(board.bounds())
-    }
-
-    @Test fun `links read left to right from what came first`() {
-        assertEquals(WalkSide.LEFT, walkSide(LinkDirection.INCOMING))
-        assertEquals(WalkSide.RIGHT, walkSide(LinkDirection.OUTGOING))
-        assertEquals(WalkSide.RIGHT, walkSide(LinkDirection.SYMMETRIC))
-        assertEquals("caused by", WalkGroupKey(WalkRelation.CAUSES, LinkDirection.INCOMING).label)
     }
 
     @Test fun `resizing a card grows it, pushes overlapping cards down, and keeps other columns intact`() {

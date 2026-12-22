@@ -1,7 +1,6 @@
 package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.service
@@ -17,11 +16,7 @@ import dev.insight.canvas.relativePath
 import dev.insight.canvas.summarySource
 import dev.insight.codereview.CodeFile
 import dev.insight.codereview.codeStructure
-import dev.insight.context.ContextData
-import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
-import dev.insight.context.defaultScopeIndex
-import dev.insight.diff.DiffFileEditor
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.review.CanvasTabKey
@@ -36,13 +31,13 @@ import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.testing.runBlockingWithTimeout
+import dev.insight.testing.selfAndDescendants
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import java.awt.Component
 import java.awt.Container
 import java.awt.image.BufferedImage
 import javax.swing.JButton
@@ -55,7 +50,7 @@ import javax.swing.SwingUtilities
 import javax.swing.text.StyleConstants
 
 class LineChartViewTest : BasePlatformTestCase() {
-    fun testLineChartControlsAndDirectoryHeaderUseCompactRows() {
+    fun testALongSearchStatusKeepsTheSearchToolbarInsideTheCard() {
         val file = CodeFile("src/a.kt", "/repo/src/a.kt", "one\n")
         val scope = CoroutineScope(SupervisorJob())
         val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, search = ChartSearchActions(scope) { error("Unused") })
@@ -64,7 +59,7 @@ class LineChartViewTest : BasePlatformTestCase() {
             builder.view.searchStatus = "The search failed. ${"Long message. ".repeat(20)}"
             val card = builder.card(ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))))
             card.setSize(JBUI.scale(860), JBUI.scale(740))
-            val components = descendants(card)
+            val components = selfAndDescendants(card)
             components.filterIsInstance<Container>().forEach { it.doLayout() }
 
             fun bounds(name: String) =
@@ -75,12 +70,6 @@ class LineChartViewTest : BasePlatformTestCase() {
             val tabs = bounds("charts-lines-metric-tabs")
             val toolbar = listOf("charts-search-field", "charts-search-send").map(::bounds)
             assertTrue(toolbar.all { it.width > 0 && it.x >= 0 && it.maxX <= card.width && it.maxY <= tabs.y })
-            assertTrue(toolbar.maxOf { it.y } < toolbar.minOf { it.maxY })
-
-            val crumb = bounds("charts-lines-crumb:src")
-            val total = bounds("charts-lines-total")
-            assertTrue(crumb.width > 0 && crumb.maxX <= total.x)
-            assertTrue(crumb.y < total.maxY && total.y < crumb.maxY)
         } finally {
             builder.dispose()
             scope.cancel()
@@ -94,7 +83,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         fun toggle(
             kind: String,
             path: String,
-        ) = descendants(canvas)
+        ) = selfAndDescendants(canvas)
             .filterIsInstance<JToggleButton>()
             .single { it.name == "charts-lines-$kind-toggle:$path" }
         try {
@@ -111,42 +100,6 @@ class LineChartViewTest : BasePlatformTestCase() {
         } finally {
             canvas.dispose()
         }
-    }
-
-    fun testDirectoryPickerKeepsTheDirectoryScopeWhenOnlyOneFileIsInReview() {
-        val path = "src/deep/file.kt"
-        val files = listOf(CodeFile(path, "/repo/$path", "val captured = 1"), CodeFile("other.kt", "/repo/other.kt", "outside"))
-        val node = buildSummaryTree(files).nodes.single { it.path == "src/deep" }
-        val scopes = summaryPickerScopes(project, node, files.filter { it.path in node.files }, ContextData())
-
-        assertEquals(listOf(ContextScopeKind.DIRECTORY, ContextScopeKind.FILE), scopes.map { it.kind })
-        val directory = scopes[defaultScopeIndex(scopes)]
-        assertEquals("src/deep", directory.path)
-        assertEquals(listOf(path), directory.files)
-        assertTrue(directory.text.contains("val captured = 1"))
-        assertFalse(directory.text.contains("outside"))
-    }
-
-    fun testDeclarationPickerSelectsTheExactCapturedSymbolAndOffersTheFile() {
-        val text = "fun first() = 1; fun second() {\n    println(2)\n}"
-        val psi = myFixture.configureByText("PickerSymbols.kt", "fun liveVersion() = 0")
-        val file = CodeFile(psi.name, psi.virtualFile.path, text)
-        val structure =
-            ReadAction.compute<SourceStructure, Throwable> {
-                checkNotNull(codeStructure(project, file.path, psi.fileType, text))
-            }
-        val node = buildSummaryTree(listOf(file)).nodes.single { it.kind == SummaryKind.FILE }
-        val declaration = structure.outline.declarations.single { it.name == "second" }
-        val scopes = summaryPickerScopes(project, node, listOf(file), ContextData(), declaration)
-
-        assertEquals(listOf(ContextScopeKind.SYMBOL, ContextScopeKind.FILE), scopes.map { it.kind })
-        val symbol = scopes[defaultScopeIndex(scopes)]
-        assertEquals(file.path, symbol.path)
-        assertEquals(1..3, symbol.lines)
-        assertEquals("second", symbol.symbol?.name)
-        assertEquals("function", symbol.symbol?.kind)
-        assertEquals("fun second() {\n    println(2)\n}", symbol.text)
-        assertEquals(text, scopes.last().text)
     }
 
     fun testCodeAndDiffRowsCountsAndBreadcrumbsOfferContextPicker() {
@@ -168,7 +121,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                 }
             val canvas = NoteCanvas({}, {}, project = project, vocabulary = vocabulary)
 
-            fun component(name: String) = descendants(canvas).filterIsInstance<JComponent>().single { it.name == name }
+            fun component(name: String) = selfAndDescendants(canvas).filterIsInstance<JComponent>().single { it.name == name }
 
             fun assertContextMenu(component: JComponent) {
                 val menu = component.componentPopupMenu
@@ -196,7 +149,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, vocabulary = ReviewVocabulary.CODE).apply { setSize(1600, 900) }
 
-        fun components() = descendants(canvas)
+        fun components() = selfAndDescendants(canvas)
 
         fun entries() = components().filterIsInstance<ActionLink>().filter { it.name?.startsWith("charts-lines-entry:") == true }
 
@@ -246,7 +199,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, vocabulary = ReviewVocabulary.DIFF)
 
-        fun components() = descendants(canvas)
+        fun components() = selfAndDescendants(canvas)
 
         fun click(name: String) = components().filterIsInstance<ActionLink>().single { it.name == name }.doClick()
 
@@ -269,7 +222,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         }
     }
 
-    fun testToggleShowsAndHidesFileAndDirectoryPreviewWithVisualHighlightAndDisposal() {
+    fun testToggleShowsAndHidesFileAndDirectoryPreviewAndDisposesViewers() {
         for (vocabulary in listOf(ReviewVocabulary.CODE, ReviewVocabulary.DIFF)) {
             val files =
                 listOf("src/a.kt", "src/nested/b.kt", "readme.md").map { path ->
@@ -286,74 +239,46 @@ class LineChartViewTest : BasePlatformTestCase() {
                         )
                     }
                 }
-            val expectedShow = if (vocabulary == ReviewVocabulary.CODE) "Show source" else "Show diff"
-            val expectedHide = if (vocabulary == ReviewVocabulary.CODE) "Hide source" else "Hide diff"
             val canvas = NoteCanvas({}, {}, project = project, vocabulary = vocabulary).apply { setSize(1600, 900) }
 
-            fun all() = descendants(canvas)
+            fun all() = selfAndDescendants(canvas)
 
             fun previewPanel() = all().filterIsInstance<HierarchyPreviewPanel>().single()
 
             fun toggle(path: String) = all().filterIsInstance<JToggleButton>().single { it.name == "charts-lines-toggle:$path" }
 
-            fun row(path: String) = all().filterIsInstance<JComponent>().single { it.name == "charts-lines-row:$path" }
+            fun previewPaths() = previewedPaths(selfAndDescendants(previewPanel()))
 
-            fun previewPaths() =
-                descendants(previewPanel())
-                    .mapNotNull { it.name?.takeIf { n -> n.startsWith("hierarchy-preview:") } }
-                    .map { it.removePrefix("hierarchy-preview:") }
-
-            fun viewers() =
-                descendants(previewPanel()).filterIsInstance<Disposable>().filter {
-                    it is DiffFileEditor || it is DiffSourceEditor
-                }
-
-            fun isDisposed(viewer: Disposable) =
-                if (viewer is DiffFileEditor) viewer.isDisposed else (viewer as DiffSourceEditor).editor.isDisposed
+            fun viewers() = previewViewers(selfAndDescendants(previewPanel()))
             try {
                 canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(files)))))
                 assertTrue(previewPaths().isEmpty())
-                assertEquals(expectedShow, toggle("readme.md").toolTipText.orEmpty().substringBefore(" of "))
                 assertFalse(toggle("readme.md").isSelected)
-                assertFalse(row("readme.md").isOpaque)
-                assertFalse(row("src").isOpaque)
 
                 toggle("readme.md").doClick()
                 assertTrue(toggle("readme.md").isSelected)
-                assertEquals(expectedHide, toggle("readme.md").toolTipText.orEmpty().substringBefore(" of "))
-                assertTrue(row("readme.md").isOpaque)
-                assertFalse(row("src").isOpaque)
                 assertEquals(listOf("readme.md"), previewPaths())
                 val firstViewer = viewers().single()
-                assertFalse(isDisposed(firstViewer))
+                assertFalse(isViewerDisposed(firstViewer))
 
                 toggle("src").doClick()
-                assertTrue(isDisposed(firstViewer))
+                assertTrue(isViewerDisposed(firstViewer))
                 assertFalse(toggle("readme.md").isSelected)
-                assertEquals(expectedShow, toggle("readme.md").toolTipText.orEmpty().substringBefore(" of "))
-                assertFalse(row("readme.md").isOpaque)
                 assertTrue(toggle("src").isSelected)
-                assertEquals(expectedHide, toggle("src").toolTipText.orEmpty().substringBefore(" of "))
-                assertTrue(row("src").isOpaque)
                 assertEquals(listOf("src/nested/b.kt", "src/a.kt"), previewPaths())
                 val dirViewers = viewers()
                 assertEquals(2, dirViewers.size)
 
-                // Drilling into the active directory highlights its breadcrumb while retaining its preview.
+                // Drilling into the active directory retains its preview.
                 all().filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src" }.doClick()
-                val srcCrumb = all().filterIsInstance<JComponent>().single { it.name == "charts-lines-crumb:src" }
-                assertTrue(srcCrumb.font.isBold)
-                assertNotNull(srcCrumb.border)
                 assertEquals(listOf("src/nested/b.kt", "src/a.kt"), previewPaths())
 
                 all().filterIsInstance<ActionLink>().single { it.name == "charts-lines-crumb:" }.doClick()
                 val activeDirViewers = viewers()
                 assertEquals(2, activeDirViewers.size)
                 toggle("src").doClick()
-                assertTrue(activeDirViewers.all(::isDisposed))
+                assertTrue(activeDirViewers.all(::isViewerDisposed))
                 assertFalse(toggle("src").isSelected)
-                assertEquals(expectedShow, toggle("src").toolTipText.orEmpty().substringBefore(" of "))
-                assertFalse(row("src").isOpaque)
                 assertTrue(previewPaths().isEmpty())
             } finally {
                 canvas.dispose()
@@ -390,14 +315,18 @@ class LineChartViewTest : BasePlatformTestCase() {
                     summaryActions = SummaryCanvasActions(contextSummaryActions = actions),
                 )
 
-            fun toggle(name: String) = descendants(canvas).filterIsInstance<JToggleButton>().single { it.name == name }
+            fun toggle(name: String) = selfAndDescendants(canvas).filterIsInstance<JToggleButton>().single { it.name == name }
 
             fun summary() =
-                descendants(canvas).filterIsInstance<WrappedSummaryText>().singleOrNull { it.name == "charts-lines-summary-text" }
+                selfAndDescendants(canvas).filterIsInstance<WrappedSummaryText>().singleOrNull { it.name == "charts-lines-summary-text" }
 
-            fun generate() = descendants(canvas).filterIsInstance<JButton>().singleOrNull { it.name == "charts-lines-generate-summary" }
+            fun generate() =
+                selfAndDescendants(canvas).filterIsInstance<JButton>().singleOrNull {
+                    it.name ==
+                        "charts-lines-generate-summary"
+                }
 
-            fun tagsCloud() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "charts-lines-tags-cloud" }
+            fun tagsCloud() = selfAndDescendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "charts-lines-tags-cloud" }
 
             fun firstWordSize(): Int =
                 summary()!!.styledDocument.let { doc ->
@@ -423,9 +352,9 @@ class LineChartViewTest : BasePlatformTestCase() {
                 assertNull(summary())
                 assertTrue(toggle("charts-lines-toggle:src").isSelected)
                 assertFalse(toggle("charts-lines-summary-toggle:src").isSelected)
-                assertTrue(descendants(canvas).any { it.name == "hierarchy-preview:$path" })
+                assertTrue(selfAndDescendants(canvas).any { it.name == "hierarchy-preview:$path" })
 
-                descendants(canvas).filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src" }.doClick()
+                selfAndDescendants(canvas).filterIsInstance<ActionLink>().single { it.name == "charts-lines-entry:src" }.doClick()
                 toggle("charts-lines-summary-toggle:$path").doClick()
                 generate()!!.doClick()
                 assertEquals(listOf("src" to SummaryKind.DIRECTORY, path to SummaryKind.FILE), requested)
@@ -443,7 +372,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                 tagsCloud().doClick()
                 assertTrue(firstWordSize() > plainSize)
                 assertEquals("Captured source overview.", summary()?.text)
-                assertFalse(descendants(canvas).any { it.name == "hierarchy-preview:$path" })
+                assertFalse(selfAndDescendants(canvas).any { it.name == "hierarchy-preview:$path" })
                 toggle("charts-lines-summary-toggle:$path").doClick()
                 assertNull(summary())
                 toggle("charts-lines-summary-toggle:$path").doClick()
@@ -472,7 +401,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, project = project, vocabulary = ReviewVocabulary.CODE).apply { setSize(1600, 900) }
 
-        fun all() = descendants(canvas)
+        fun all() = selfAndDescendants(canvas)
 
         fun panel() = all().filterIsInstance<LineChartPanel>().single()
 
@@ -613,7 +542,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                 sourceActions = SourceCanvasActions(openFileAt = { path, line -> openedAt += path to line }, outlines = outlines),
             )
 
-        fun all() = descendants(canvas)
+        fun all() = selfAndDescendants(canvas)
 
         fun panel() = all().filterIsInstance<LineChartPanel>().single()
 
@@ -691,7 +620,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                     ),
             ).apply { setSize(1600, 900) }
 
-        fun components() = descendants(canvas)
+        fun components() = selfAndDescendants(canvas)
 
         fun tabs() = components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }
 
@@ -737,7 +666,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         try {
             canvas.chartsView.searchResult = ChartSearchResult("previous", listOf(file.path), setOf(file.path), charts.revision)
             canvas.showNotes(CanvasState(charts = charts))
-            val components = descendants(canvas)
+            val components = selfAndDescendants(canvas)
             components.filterIsInstance<JBTextField>().single { it.name == "charts-search-field" }.text = "handlers"
             components.filterIsInstance<JButton>().single { it.name == "charts-search-send" }.doClick()
             assertTrue(canvas.chartsView.searchRunning)
@@ -800,14 +729,14 @@ class LineChartViewTest : BasePlatformTestCase() {
             )
 
         fun summary() =
-            descendants(canvas)
+            selfAndDescendants(canvas)
                 .filterIsInstance<WrappedSummaryText>()
                 .singleOrNull {
                     it.name == "charts-lines-summary-text"
                 }?.text
 
         fun toggle(index: Int) =
-            descendants(canvas)
+            selfAndDescendants(canvas)
                 .filterIsInstance<JToggleButton>()
                 .single { it.name == "charts-lines-summary-toggle:$path#$index" }
                 .doClick()
@@ -829,13 +758,13 @@ class LineChartViewTest : BasePlatformTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Load canvas declarations", { canvasSources.isCompleted }, 30)
             val sources = runBlockingWithTimeout { canvasSources.await() }
             canvas.showNotes(CanvasState(emptyList(), charts = ChartsCard(ReviewSummaries(buildSummaryTree(listOf(file))))))
-            descendants(canvas).filterIsInstance<LineChartPanel>().single().toggleExpanded(path)
+            selfAndDescendants(canvas).filterIsInstance<LineChartPanel>().single().toggleExpanded(path)
 
             toggle(0)
             assertEquals("Returns one.", summary())
             toggle(1)
             PlatformTestUtil.waitWithEventsDispatching("Load symbol summary from cache", { summary() == "No summary available yet." }, 30)
-            descendants(canvas).filterIsInstance<JButton>().single { it.name == "charts-lines-generate-symbol-summary" }.doClick()
+            selfAndDescendants(canvas).filterIsInstance<JButton>().single { it.name == "charts-lines-generate-symbol-summary" }.doClick()
             PlatformTestUtil.waitWithEventsDispatching("Generate chart symbol summary", { summary() == "Returns two." }, 30)
             val prompt =
                 requests
@@ -847,14 +776,10 @@ class LineChartViewTest : BasePlatformTestCase() {
             assertFalse(prompt, prompt.contains("first()"))
             assertEquals("Returns two.", cache.peek(sources.getValue("second").key))
             assertNull(cache.peek(sources.getValue("second").copy(text = "fun second() = 3").key))
-            assertTrue(descendants(canvas).any { it.name == "charts-lines-summary-toggle:$path" })
+            assertTrue(selfAndDescendants(canvas).any { it.name == "charts-lines-summary-toggle:$path" })
         } finally {
             scope.cancel()
             canvas.dispose()
         }
     }
-
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

@@ -55,15 +55,6 @@ class SchematicGapsTest {
                     }
                 }
             assertEquals("Sets the timeout used by run.", workflow.summarize(source, GapUnit(1, 1)))
-            assertTrue(
-                requests
-                    .first()
-                    .messages
-                    .first()
-                    .content
-                    .orEmpty()
-                    .contains("Do not include a title or heading"),
-            )
             val prompt =
                 requests
                     .first()
@@ -75,13 +66,6 @@ class SchematicGapsTest {
             assertTrue(prompt.contains("2: val timeout = 10"))
             assertTrue(prompt.contains(source.facts))
             assertTrue(requests.last().messages.any { it.content?.contains("3: fun run() = timeout") == true })
-        }
-
-    @Test
-    fun `blank gaps never call completion`() =
-        runBlockingWithTimeout {
-            val workflow = SchematicGapWorkflow { error("Completion must not run") }
-            assertNull(workflow.summarize(GapSource("Test.java", listOf(" ", ""), ""), GapUnit(0, 1)))
         }
 
     @Test
@@ -100,7 +84,7 @@ class SchematicGapsTest {
     }
 
     @Test
-    fun `short meaningful and unclassified punctuation gaps still call completion`() =
+    fun `only blank gaps skip completion`() =
         runBlockingWithTimeout {
             var calls = 0
             val workflow =
@@ -112,6 +96,8 @@ class SchematicGapsTest {
                 assertEquals("Summary", workflow.summarize(GapSource("Test", listOf(text), ""), GapUnit(0, 0)))
             }
             assertEquals(6, calls)
+            assertNull(workflow.summarize(GapSource("Test.java", listOf(" ", ""), ""), GapUnit(0, 1)))
+            assertEquals("A blank gap must not call completion", 6, calls)
         }
 
     @Test

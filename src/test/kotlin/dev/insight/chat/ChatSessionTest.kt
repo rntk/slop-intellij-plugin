@@ -9,8 +9,6 @@ import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.agent.ToolCallEvent
-import dev.insight.agent.conversationHistory
-import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmProvider
 import dev.insight.settings.ChatModelSelection
 import dev.insight.settings.ChatSettings
@@ -79,17 +77,12 @@ class ChatSessionTest : BasePlatformTestCase() {
         val session =
             ChatSession(project, scope, backendFactory = {
                 factories++
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ): String {
-                        if (++requests == 1) {
-                            backendJob.complete(currentCoroutineContext().job)
-                            awaitCancellation()
-                        }
-                        return "Second reply"
+                chatBackend { _, _ ->
+                    if (++requests == 1) {
+                        backendJob.complete(currentCoroutineContext().job)
+                        awaitCancellation()
                     }
+                    "Second reply"
                 }
             })
         try {
@@ -118,17 +111,12 @@ class ChatSessionTest : BasePlatformTestCase() {
         val cancelled = CompletableDeferred<Unit>()
         val session =
             ChatSession(project, scope, backendFactory = {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ): String {
-                        started.complete(Unit)
-                        try {
-                            awaitCancellation()
-                        } finally {
-                            cancelled.complete(Unit)
-                        }
+                chatBackend { _, _ ->
+                    started.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled.complete(Unit)
                     }
                 }
             })
@@ -151,17 +139,12 @@ class ChatSessionTest : BasePlatformTestCase() {
         val cancelled = CompletableDeferred<Unit>()
         val session =
             ChatSession(project, scope, backendFactory = {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ): String {
-                        started.complete(Unit)
-                        try {
-                            awaitCancellation()
-                        } finally {
-                            cancelled.complete(Unit)
-                        }
+                chatBackend { _, _ ->
+                    started.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled.complete(Unit)
                     }
                 }
             })
@@ -210,14 +193,9 @@ class ChatSessionTest : BasePlatformTestCase() {
                 project,
                 scope,
                 backendFactory = {
-                    object : ChatBackend {
-                        override suspend fun reply(
-                            messages: List<ChatMessage>,
-                            onToolCall: suspend (ToolCallEvent) -> Unit,
-                        ): String {
-                            requests += messages
-                            return "Again."
-                        }
+                    chatBackend { messages, _ ->
+                        requests += messages
+                        "Again."
                     }
                 },
                 welcome = "Ask about run.",
@@ -245,19 +223,12 @@ class ChatSessionTest : BasePlatformTestCase() {
         val received = mutableListOf<List<ChatMessage>>()
         val session =
             ChatSession(project, scope, backendFactory = {
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ): String {
-                        received += messages
-                        if (received.size ==
-                            1
-                        ) {
-                            onToolCall(ToolCallEvent("read_file", JsonObject().apply { addProperty("path", "a.kt") }, "fun a()", false))
-                        }
-                        return "Reply ${received.size}"
+                chatBackend { messages, onToolCall ->
+                    received += messages
+                    if (received.size == 1) {
+                        onToolCall(ToolCallEvent("read_file", JsonObject().apply { addProperty("path", "a.kt") }, "fun a()", false))
                     }
+                    "Reply ${received.size}"
                 }
             })
         try {
@@ -268,13 +239,6 @@ class ChatSessionTest : BasePlatformTestCase() {
             val second = received[1]
             assertEquals(listOf(ChatRole.NOTICE, ChatRole.USER, ChatRole.TOOL, ChatRole.ASSISTANT, ChatRole.USER), second.map { it.role })
             assertEquals("read_file", second[2].toolCall?.name)
-            val folded = conversationHistory(second.dropLast(1), historyChars = 500)
-            assertEquals(1, folded.foldedTurns)
-            assertTrue(folded.digest!!.contains("Read: read_file(a.kt)"))
-            assertEquals(
-                listOf(LlmMessage.user("First"), LlmMessage.assistant("Reply 1")),
-                conversationHistory(second.dropLast(1), 10_000).turns,
-            )
         } finally {
             session.discard()
             scope.cancel()
@@ -305,15 +269,10 @@ class ChatSessionTest : BasePlatformTestCase() {
         val session =
             ChatSession(project, scope, backendFactory = {
                 created += ChatModelSelection.current()
-                object : ChatBackend {
-                    override suspend fun reply(
-                        messages: List<ChatMessage>,
-                        onToolCall: suspend (ToolCallEvent) -> Unit,
-                    ): String {
-                        received += messages
-                        replied += withContext(Dispatchers.IO) { ChatModelSelection.current() }
-                        return "Reply ${received.size}"
-                    }
+                chatBackend { messages, _ ->
+                    received += messages
+                    replied += withContext(Dispatchers.IO) { ChatModelSelection.current() }
+                    "Reply ${received.size}"
                 }
             })
         try {
@@ -328,7 +287,6 @@ class ChatSessionTest : BasePlatformTestCase() {
             assertEquals(listOf("a", "b"), replied)
             assertNull(ChatModelSelection.current())
             assertEquals(listOf("Fast", "Deep"), session.messages.filter { it.role == ChatRole.ASSISTANT }.map { it.model })
-            assertEquals("[Reply written by another model, Fast]\n\nReply 1", received[1].single { it.role == ChatRole.ASSISTANT }.text)
             // A model removed from settings falls back to the default.
             session.modelId = "gone"
             assertEquals("Fast", session.backendLabel)

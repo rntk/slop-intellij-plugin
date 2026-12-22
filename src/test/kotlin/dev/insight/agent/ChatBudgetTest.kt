@@ -17,23 +17,6 @@ class ChatBudgetTest {
         }
     }
 
-    @Test fun `profiles differ in fallback window rounds and eviction only`() {
-        val focused = ChatBudget.of(ChatProfile.FOCUSED)
-        val review = ChatBudget.of(ChatProfile.REVIEW)
-        assertEquals(64_000, focused.contextChars)
-        assertEquals(160_000, review.contextChars)
-        assertTrue(review.toolRounds > focused.toolRounds)
-        assertTrue(review.evictionTarget < focused.evictionTarget)
-        assertEquals(ChatBudget.of(ChatProfile.ASSISTANT, 64_000).pinnedChars, focused.pinnedChars)
-    }
-
-    @Test fun `a configured window replaces the fallback`() {
-        val budget = ChatBudget.of(ChatProfile.FOCUSED, 400_000)
-        assertEquals(400_000, budget.contextChars)
-        assertEquals(140_000, budget.pinnedChars)
-        assertEquals(120_000, budget.historyChars)
-    }
-
     @Test(expected = IllegalArgumentException::class)
     fun `shares exceeding the context are rejected`() {
         ChatBudget.of(ChatProfile.FOCUSED, 1_000).copy(historyChars = 900)

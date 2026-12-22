@@ -43,20 +43,6 @@ class CanvasUsageSitesTest {
     }
 
     @Test
-    fun `the used-by title counts sites and files`() {
-        val one = CanvasUsageSearch(1, "work", listOf(usage("A.kt", 1, "a()")), truncated = false)
-        assertEquals("Used by 1 site in 1 file", canvasUsedByTitle(one))
-        val many =
-            CanvasUsageSearch(
-                1,
-                "work",
-                listOf(usage("A.kt", 1, "a()"), usage("A.kt", 2, "b()"), usage("B.kt", 1, "c()")),
-                truncated = true,
-            )
-        assertEquals("Used by 3+ sites in 2 files", canvasUsedByTitle(many))
-    }
-
-    @Test
     fun `a card keeps its usage sites until cleared`() {
         val model = CanvasSessionModel(CanvasSession.new("src/Api.kt"), ids = { "c1" })
         val card = model.open(CANVAS_ROOT, CardKind.SELECTION, CardAnchor(0, 3, 0), "src/Api.kt", 0, "fun")

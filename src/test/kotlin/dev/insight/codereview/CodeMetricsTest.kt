@@ -48,4 +48,37 @@ class CodeMetricsTest {
         assertEquals("Not source code", skipped.skipped)
         assertNull(skipped.after)
     }
+
+    @Test
+    fun testTrendPathSpecsRespectsScope() {
+        val fileA = CodeFile("src/a.kt", "/repo/src/a.kt", "fun a() = 1\n")
+        val fileB = CodeFile("lib/b.kt", "/repo/lib/b.kt", "fun b() = 2\n")
+
+        assertEquals(
+            emptyList<String>(),
+            trendPathSpecs("/repo", CodeSnapshot(CodeScope("", "/repo"), listOf(fileA, fileB))),
+        )
+        assertEquals(
+            listOf("src"),
+            trendPathSpecs("/repo", CodeSnapshot(CodeScope("src", "/repo/src"), listOf(fileA))),
+        )
+        assertEquals(
+            listOf("src/a.kt"),
+            trendPathSpecs("/repo", CodeSnapshot(CodeScope("src/a.kt", "/repo/src/a.kt", entry = true), listOf(fileA))),
+        )
+        assertEquals(
+            listOf("src/a.kt", "lib/b.kt"),
+            trendPathSpecs(
+                "/repo",
+                CodeSnapshot(CodeScope("walk", "", filePaths = listOf("src/a.kt", "lib/b.kt")), listOf(fileA, fileB)),
+            ),
+        )
+        assertEquals(
+            listOf("subproj/src"),
+            trendPathSpecs(
+                "/gitroot",
+                CodeSnapshot(CodeScope("src", "/gitroot/subproj/src"), listOf(CodeFile("src/a.kt", "/gitroot/subproj/src/a.kt", ""))),
+            ),
+        )
+    }
 }

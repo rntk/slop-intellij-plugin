@@ -2,6 +2,8 @@ package dev.insight.context
 
 import dev.insight.agent.SourceSide
 import dev.insight.diff.ReviewFile
+import dev.insight.diff.wallLineSide
+import dev.insight.review.wall.WallLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -136,24 +138,35 @@ class ContextScopesTest {
     }
 
     @Test
-    fun emptyBeforeSideOmitsFileScopeWhenAfterIsPopulated() {
-        val emptyBeforeFile = file(patch = "@@ -0,0 +1,2 @@\n+first\n+second\n").copy(before = "", after = "first\nsecond\n")
-        val scopes = diffScopes(emptyBeforeFile, 1, SourceSide.BEFORE, emptyList(), null)
-        assertTrue(scopes.none { it.kind == ContextScopeKind.FILE })
-        val lineScope = scopes.first()
-        assertEquals(ContextScopeKind.LINE, lineScope.kind)
-        assertEquals(SourceSide.BEFORE, lineScope.side)
-        assertEquals("", lineScope.text)
+    fun emptyOrUnavailableBeforeSideOmitsFileScope() {
+        val emptyBefore = file(patch = "@@ -0,0 +1,2 @@\n+first\n+second\n").copy(before = "", after = "first\nsecond\n")
+        val cases =
+            listOf(
+                Triple("empty", emptyBefore to 1, ""),
+                Triple("unavailable, line from the patch row", file().copy(before = null) to 3, "line 3"),
+            )
+        for ((name, input, expectedText) in cases) {
+            val (file, line) = input
+            val scopes = diffScopes(file, line, SourceSide.BEFORE, emptyList(), null)
+            val lineScope = scopes.first()
+            assertEquals(name, ContextScopeKind.LINE, lineScope.kind)
+            assertEquals(name, SourceSide.BEFORE, lineScope.side)
+            assertEquals(name, expectedText, lineScope.text)
+            assertTrue(name, scopes.none { it.kind == ContextScopeKind.FILE })
+        }
     }
 
     @Test
-    fun unavailableBeforeSideKeepsPatchRowLineAndOmitsFileScope() {
-        val scopes = diffScopes(file().copy(before = null), 3, SourceSide.BEFORE, emptyList(), null)
-        val lineScope = scopes.first()
-        assertEquals(ContextScopeKind.LINE, lineScope.kind)
-        assertEquals(SourceSide.BEFORE, lineScope.side)
-        assertEquals("line 3", lineScope.text)
-        assertTrue(scopes.none { it.kind == ContextScopeKind.FILE })
+    fun wallRowsMapToASideAndLine() {
+        val cases =
+            listOf(
+                WallLine(WallLine.Kind.ADDED, "+x", null, 7) to (SourceSide.AFTER to 7),
+                WallLine(WallLine.Kind.REMOVED, "-x", 3, null) to (SourceSide.BEFORE to 3),
+                WallLine(WallLine.Kind.CONTEXT, " x", 4, 5) to (SourceSide.AFTER to 5),
+                WallLine(WallLine.Kind.HUNK, "@@") to (SourceSide.AFTER to null),
+                null to (SourceSide.AFTER to null),
+            )
+        for ((row, expected) in cases) assertEquals(row.toString(), expected, wallLineSide(row))
     }
 
     @Test

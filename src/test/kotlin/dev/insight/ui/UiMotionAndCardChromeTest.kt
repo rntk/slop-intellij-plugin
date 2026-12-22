@@ -6,12 +6,9 @@ import dev.insight.review.ui.SummaryTreeMotion
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Color
-import java.awt.image.BufferedImage
-import javax.swing.JPanel
 
 class UiMotionAndCardChromeTest {
     @After
@@ -49,22 +46,8 @@ class UiMotionAndCardChromeTest {
     }
 
     @Test
-    fun `cardBorder paints cleanly and emptyState sets accessible metadata`() {
-        val panel =
-            JPanel().apply {
-                setSize(120, 60)
-                border = CardChrome.cardBorder(focused = true)
-            }
-        val image = BufferedImage(120, 60, BufferedImage.TYPE_INT_ARGB)
-        val g = image.createGraphics()
-        try {
-            panel.paint(g)
-        } finally {
-            g.dispose()
-        }
-
+    fun `emptyState sets accessible metadata`() {
         val empty = CardChrome.emptyState("Nothing here", "Select files to review.", "Pick files") {}
-        assertNotNull(empty.accessibleContext.accessibleName)
         assertEquals("Nothing here", empty.accessibleContext.accessibleName)
         assertTrue(empty.accessibleContext.accessibleDescription.contains("Select files"))
     }

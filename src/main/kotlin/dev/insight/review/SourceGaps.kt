@@ -2,7 +2,12 @@ package dev.insight.review
 
 internal const val DEFAULT_GAP_MAX_LINES = 200
 
-private val TRIVIAL_PREFIXES = listOf("import ", "package ", "using ", "#include", "from ", "require(", "//", "/*", "*", "#!", "@file:")
+private val TRIVIAL_PREFIXES = listOf("import ", "package ", "using ", "#include", "require(", "//", "/*", "#!", "@file:")
+
+/** Matches up to the `import` keyword, so a parenthesized list may continue on later lines. */
+private val PYTHON_FROM_IMPORT = Regex(
+    """^from\s+(?:(?:\.\s*)*[\p{L}\p{N}_]+(?:\s*\.\s*[\p{L}\p{N}_]+)*|\.(?:\s*\.)*)\s+import(?=[\s(*\\]|$)""",
+)
 
 /** A line with no behaviour of its own: blank, punctuation only, an import or package line, or a comment. */
 internal fun isTrivialSourceLine(
@@ -20,7 +25,16 @@ private fun isTrivialSourceLine(
     return text.isEmpty() ||
         text.all { it in "{}()[];,." } ||
         (python && text.startsWith('#')) ||
-        TRIVIAL_PREFIXES.any { text.startsWith(it) }
+        TRIVIAL_PREFIXES.any { text.startsWith(it) } ||
+        isCommentContinuation(text) ||
+        (text.startsWith("from ") && PYTHON_FROM_IMPORT.containsMatchIn(text))
+}
+
+/** A block comment's `*` line, its end or a row of asterisks, as opposed to a pointer write such as `*p = value`. */
+private fun isCommentContinuation(text: String): Boolean {
+    if (!text.startsWith('*')) return false
+    val next = text.firstOrNull { it != '*' }
+    return next == null || next == '/' || next.isWhitespace()
 }
 
 /**

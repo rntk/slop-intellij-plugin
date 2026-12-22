@@ -32,9 +32,7 @@ enum class AtomGrouping {
  * Single-entry memo for a two-input projection: consecutive calls with unchanged inputs return the same result
  * reference until either input changes or [clear] is called.
  */
-internal class IdentityMemo<A : Any, B : Any, R : Any>(
-    private val firstByIdentity: Boolean = true,
-) {
+internal class IdentityMemo<A : Any, B : Any, R : Any> {
     private var lastA: A? = null
     private var lastB: B? = null
     private var lastResult: R? = null
@@ -44,8 +42,7 @@ internal class IdentityMemo<A : Any, B : Any, R : Any>(
         b: B,
         compute: (A, B) -> R,
     ): R {
-        val sameA = if (firstByIdentity) lastA === a else lastA == a
-        if (sameA && lastB === b) lastResult?.let { return it }
+        if (lastA == a && lastB === b) lastResult?.let { return it }
         return compute(a, b).also {
             lastA = a
             lastB = b
@@ -136,7 +133,7 @@ class AtomViewState<S : ReviewSource> {
     /** The part of the review the view shows and runs on; null for the whole review. */
     var scope: AtomScope? = null
 
-    private val scoped = IdentityMemo<AtomScope, List<S>, List<S>>(firstByIdentity = false)
+    private val scoped = IdentityMemo<AtomScope, List<S>, List<S>>()
 
     /** The files of [files] in [scope], the same list while neither changes so the view can tell when to rebuild. */
     fun filesIn(files: List<S>): List<S> {

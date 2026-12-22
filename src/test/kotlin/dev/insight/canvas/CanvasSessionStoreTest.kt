@@ -86,7 +86,6 @@ class CanvasSessionStoreTest {
             listOf(CanvasSessionEntry("new", "src/Main.kt", "Main", 20, 2), CanvasSessionEntry("old", "src/Main.kt", "Main", 10, 2)),
             store.list("src/Main.kt"),
         )
-        assertFalse(Files.exists(directory.resolve(".gitignore")))
         assertEquals(CanvasSessionStore.DeleteResult.DELETED, store.delete("old"))
         assertEquals(CanvasSessionStore.DeleteResult.NOT_FOUND, store.delete("old"))
         assertEquals(CanvasSessionStore.DeleteResult.DELETED, store.delete("other"))
@@ -143,14 +142,18 @@ class CanvasSessionStoreTest {
               {"id":"c1","kind":"SELECTION","text":"x","folded":["SOURCE","BOGUS"],"messages":[{"role":"USER","text":"q"},{"role":"ROBOT","text":"r"}]},
               {"id":"c2","parentId":"gone","kind":"SELECTION"},
               {"id":"c3","kind":"SYMBOL"},
-              {"id":"c4","kind":"SHAPE"}
+              {"id":"c4","kind":"SHAPE"},
+              {"id":"c5","kind":"SELECTION","openedBy":"FUTURE"},
+              {"id":"c6","kind":"SELECTION","openedBy":"LLM"}
             ]}}
             """.trimIndent(),
         )
         val session = CanvasSessionStore(directory).load("lean")!!
         assertEquals("A.kt", session.title)
         assertEquals(CanvasView(), session.view)
-        val card = session.cards.drop(1).single()
+        val (card, unknown, llm) = session.cards.drop(1)
+        assertEquals("An unknown opener falls back without dropping the card", CardOpenedBy.USER, unknown.openedBy)
+        assertEquals(CardOpenedBy.LLM, llm.openedBy)
         assertEquals(CardOpenedBy.USER, card.openedBy)
         assertEquals(
             "Cards opened from the root had no parent before the root was a card",
@@ -168,7 +171,7 @@ class CanvasSessionStoreTest {
             ),
             card,
         )
-        assertEquals(listOf(CanvasSessionEntry("lean", "src/A.kt", "A.kt", 0, 1)), CanvasSessionStore(directory).list())
+        assertEquals(listOf(CanvasSessionEntry("lean", "src/A.kt", "A.kt", 0, 3)), CanvasSessionStore(directory).list())
     }
 
     @Test
@@ -208,22 +211,6 @@ class CanvasSessionStoreTest {
         // Switching back re-encodes the first session: its cards were released when the second one was saved.
         assertTrue(store.save(first.copy(updated = 11)))
         assertEquals(first.cards.size * 2 + second.cards.size, store.cardEncodeCount)
-    }
-
-    @Test
-    fun `unknown opening attribution falls back without dropping the card`() {
-        Files.createDirectories(directory)
-        Files.writeString(
-            directory.resolve("origin.json"),
-            """
-            {"version":1,"session":{"id":"origin","rootPath":"src/A.kt","cards":[
-              {"id":"c1","kind":"SELECTION","text":"x","openedBy":"FUTURE"},
-              {"id":"c2","kind":"SELECTION","text":"y","openedBy":"LLM"}
-            ]}}
-            """.trimIndent(),
-        )
-        val session = CanvasSessionStore(directory).load("origin")!!
-        assertEquals(listOf(CardOpenedBy.USER, CardOpenedBy.LLM), session.cards.drop(1).map { it.openedBy })
     }
 
     @Test

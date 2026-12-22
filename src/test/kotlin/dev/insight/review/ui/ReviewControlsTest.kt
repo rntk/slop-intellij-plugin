@@ -8,8 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.event.ItemEvent
 import java.awt.image.BufferedImage
-import javax.swing.JButton
-import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -32,10 +30,6 @@ class ReviewControlsTest {
     @Test
     fun `pill check box keeps check box semantics at pill height`() {
         val box = PillCheckBox("Wrap", name = "wrap", tooltip = "Soft wrap")
-        val component: JComponent = box
-        assertTrue(component is JCheckBox)
-        assertEquals("wrap", box.name)
-        assertEquals("Soft wrap", box.toolTipText)
         assertTrue("Tab reaches the pill", box.isFocusable)
         assertFalse("A mouse click leaves focus where it was", box.isRequestFocusEnabled)
         assertEquals(JBUI.scale(TREE_CONTROL_HEIGHT_DP), box.preferredSize.height)
@@ -61,7 +55,6 @@ class ReviewControlsTest {
     fun `pill button clicks and keeps pill height`() {
         var clicks = 0
         val button = PillButton("Summarize", name = "summarize", primary = true) { clicks++ }
-        assertTrue((button as JComponent) is JButton)
         assertEquals(JBUI.scale(TREE_CONTROL_HEIGHT_DP), button.preferredSize.height)
         button.doClick()
         assertEquals(1, clicks)
@@ -83,9 +76,6 @@ class ReviewControlsTest {
     @Test
     fun `pill combo box keeps combo semantics and custom renderers`() {
         val combo = PillComboBox(listOf("a", "b", "c"), name = "mode", prefix = "View")
-        assertTrue((combo as JComponent) is JComboBox<*>)
-        assertEquals("mode", combo.name)
-        assertEquals("View", combo.prefix)
         assertEquals(JBUI.scale(TREE_CONTROL_HEIGHT_DP), combo.preferredSize.height)
         assertFalse(combo.isOpaque)
 

@@ -8,7 +8,6 @@ import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.constructs.RankBatchResult
-import dev.insight.review.reviewFingerprint
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,27 +17,9 @@ import java.io.IOException
 class CodeHeatmapTest {
     private val text = (1..100).joinToString("\n") { "line $it" }
 
-    private fun atom(
-        name: String,
-        lines: IntRange,
-        file: String = "A.kt",
-        source: String = text,
-    ) = DeepTopicSource(
-        path = "$file#$name:${lines.first}",
-        filePath = file,
-        absolutePath = "/root/$file",
-        qualifiedName = name,
-        symbolKind = RadarSymbolKind.FUNCTION,
-        lines = lines,
-        fileText = source,
-        text = "",
-        symbolCounts = null,
-        fingerprint = "$file$name",
-    )
-
     @Test
     fun `declarations become blocks and code between them becomes its own block`() {
-        val file = heatFiles(listOf(atom("b", 20..60), atom("a", 5..10))).single()
+        val file = heatFiles(listOf(deepTopicAtom("b", 20..60), deepTopicAtom("a", 5..10))).single()
         assertEquals(listOf("other code", "a", "other code", "b", "other code"), file.blocks.map { it.name })
         assertEquals(listOf(1..4, 5..10, 11..19, 20..60, 61..100), file.blocks.map { it.lines })
         assertEquals("line 5\nline 6\nline 7\nline 8\nline 9\nline 10", file.blocks[1].code)
@@ -47,7 +28,7 @@ class CodeHeatmapTest {
     @Test
     fun `short or blank gaps are not blocks`() {
         val source = "x\n\n\nfun a\nend\n\nfun b\nend"
-        val file = heatFiles(listOf(atom("a", 4..5, source = source), atom("b", 7..8, source = source))).single()
+        val file = heatFiles(listOf(deepTopicAtom("a", 4..5, source = source), deepTopicAtom("b", 7..8, source = source))).single()
         assertEquals(listOf("a", "b"), file.blocks.map { it.name })
     }
 
@@ -55,7 +36,7 @@ class CodeHeatmapTest {
     fun `board search prefers file paths and finds the exact line outside scored blocks`() =
         runBlocking {
             val path = "network/RetryPolicy.kt"
-            val file = heatFiles(listOf(atom("retry", 1..1, path, "fun retry() {}\n\tlog(\"attempt failed\")"))).single()
+            val file = heatFiles(listOf(deepTopicAtom("retry", 1..1, path, "fun retry() {}\n\tlog(\"attempt failed\")"))).single()
             val other = HeatFile("Notes.txt", "/root/Notes.txt", "network/RetryPolicy.kt", emptyList())
             val files = listOf(other, file)
 
@@ -70,7 +51,7 @@ class CodeHeatmapTest {
     fun `board search matches camel humps in symbols and source identifiers`() =
         runBlocking {
             val source = "fun retryWithBackoff() {}\n    scheduleNextAttempt()"
-            val file = heatFiles(listOf(atom("Retry.retryWithBackoff", 1..1, source = source))).single()
+            val file = heatFiles(listOf(deepTopicAtom("Retry.retryWithBackoff", 1..1, source = source))).single()
 
             assertEquals(HeatBoardHit(file, "Retry.retryWithBackoff", 1), searchHeatBoard(listOf(file), "RWB").first())
             val code = searchHeatBoard(listOf(file), "SNA").single()
@@ -84,15 +65,15 @@ class CodeHeatmapTest {
         assertEquals(listOf(1..32, 33..70), heatWindows(1..70, maxLines = 48, window = 32))
         assertEquals(listOf(1..32, 33..64, 65..90), heatWindows(1..90, maxLines = 48, window = 32))
         assertEquals(listOf(5..40), heatWindows(5..40, maxLines = 48, window = 32))
-        val file = heatFiles(listOf(atom("big", 1..100)), maxLines = 48, window = 32).single()
+        val file = heatFiles(listOf(deepTopicAtom("big", 1..100)), maxLines = 48, window = 32).single()
         assertEquals("big (lines 1-32)", file.blocks.first().name)
     }
 
     @Test
     fun `block ids follow content, not position`() {
-        val before = heatFiles(listOf(atom("a", 5..10))).single().blocks.first { it.name == "a" }
+        val before = heatFiles(listOf(deepTopicAtom("a", 5..10))).single().blocks.first { it.name == "a" }
         val shifted = "inserted\n$text"
-        val after = heatFiles(listOf(atom("a", 6..11, source = shifted))).single().blocks.first { it.name == "a" }
+        val after = heatFiles(listOf(deepTopicAtom("a", 6..11, source = shifted))).single().blocks.first { it.name == "a" }
         assertEquals(before.id, after.id)
         assertTrue(before.key != after.key)
     }
@@ -100,7 +81,10 @@ class CodeHeatmapTest {
     @Test
     fun `files sort by their best score and hits by score then document order`() {
         val files =
-            heatFiles(listOf(atom("a", 1..10, "A.kt"), atom("b", 1..10, "B.kt"), atom("c", 1..10, "C.kt")), minGapLines = Int.MAX_VALUE)
+            heatFiles(
+                listOf(deepTopicAtom("a", 1..10, "A.kt"), deepTopicAtom("b", 1..10, "B.kt"), deepTopicAtom("c", 1..10, "C.kt")),
+                minGapLines = Int.MAX_VALUE,
+            )
         val (a, b, c) = files.map { it.blocks.single() }
         val scores = mapOf(a.id to 0.2, b.id to 0.9, c.id to 0.9)
         assertEquals(listOf("B.kt", "C.kt", "A.kt"), heatFileOrder(files, scores).map { it.filePath })
@@ -116,7 +100,7 @@ class CodeHeatmapTest {
                     synchronized(requests) { requests += request }
                     DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.7) }, DecisionUsage(1, 1))
                 }, batchSize = 2)
-            val blocks = heatFiles(listOf(atom("a", 5..10), atom("b", 20..30))).single().blocks
+            val blocks = heatFiles(listOf(deepTopicAtom("a", 5..10), deepTopicAtom("b", 20..30))).single().blocks
             val results = mutableListOf<RankBatchResult>()
             ranker.rank("  where are   retries? ", blocks) { results += it }
 
@@ -143,7 +127,7 @@ class CodeHeatmapTest {
     @Test
     fun `failed requests are failures, not low scores`() =
         runBlocking {
-            val blocks = heatFiles(listOf(atom("a", 5..10))).single().blocks
+            val blocks = heatFiles(listOf(deepTopicAtom("a", 5..10))).single().blocks
             val results = mutableListOf<RankBatchResult>()
             CodeHeatmapRanker({ throw IOException("down") }).rank("q", blocks) { results += it }
             assertTrue(results.single().scores.isEmpty())
@@ -156,19 +140,7 @@ class CodeHeatmapTest {
         var diskText = sample
         var reads = 0
         val codeFile =
-            CodeFile.deferred(
-                path = "Lazy.kt",
-                absolutePath = "/root/Lazy.kt",
-                fingerprint = reviewFingerprint("code", "Lazy.kt", sample),
-                chunks = emptyList(),
-                stamp = 1L,
-                length = sample.length.toLong(),
-                fileTypeName = "Kotlin",
-                lineCount = 20,
-                textLength = sample.length,
-                utf8Size = sample.length,
-                store = null,
-            ) {
+            deferredCodeFile("Lazy.kt", sample, "/root/Lazy.kt") {
                 reads++
                 diskText
             }

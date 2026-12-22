@@ -16,7 +16,7 @@ class AtomRunPlanTest {
     private val unitsA = units(a)
     private val unitsB = units(b)
 
-    private fun units(file: CodeFile) = sourceAtoms(listOf(AtomSourceFile(file.path, file.text, null))).map { AtomUnit.of(listOf(it)) }
+    private fun units(file: CodeFile) = sourceUnits(file.path, file.text, null)
 
     private fun summarized(vararg units: AtomUnit) = units.associate { it.id to Summary.plain("Summary of ${it.path}.") }
 

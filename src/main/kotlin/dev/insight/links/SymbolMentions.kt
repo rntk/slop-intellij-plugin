@@ -84,27 +84,6 @@ fun matchSymbolMention(
     return SymbolMention(pos, end, name, qualifier, call)
 }
 
-/** Every [matchSymbolMention] in [text], left to right and without overlaps. */
-fun findSymbolMentions(
-    text: String,
-    names: SymbolNames,
-    code: Boolean,
-): List<SymbolMention> {
-    val found = mutableListOf<SymbolMention>()
-    var pos = 0
-    while (pos < text.length) {
-        val mention = matchSymbolMention(text, pos, names, code)
-        if (mention != null) {
-            found += mention
-            pos = mention.end
-        } else {
-            pos++
-            while (pos < text.length && isIdentifierPart(text[pos]) && isIdentifierPart(text[pos - 1])) pos++
-        }
-    }
-    return found
-}
-
 /** Whether [name] is written the way code is rather than as a word: camelCase, PascalCase with two words, or snake_case. */
 fun isCodeShaped(name: String): Boolean {
     if (name.length < MIN_PROSE_LENGTH) return false

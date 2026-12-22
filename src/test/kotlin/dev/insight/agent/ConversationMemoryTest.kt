@@ -1,6 +1,7 @@
 package dev.insight.agent
 
 import com.google.gson.JsonObject
+import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,6 +123,44 @@ class ConversationMemoryTest {
         assertNull(history.digest)
         assertTrue(history.turns[1].content.length < 2_000)
         assertTrue(history.turns[1].content.contains("[Truncated"))
+    }
+
+    @Test fun `notices, tool events and blank questions are left out of the replayed turns`() {
+        val messages =
+            listOf(
+                ChatMessage(ChatRole.NOTICE, "Welcome"),
+                user("old question"),
+                assistant("old answer"),
+                ChatMessage(ChatRole.TOOL, "read_file(path=a)"),
+                user("  "),
+                user("new question"),
+                assistant("new answer"),
+            )
+        assertEquals(
+            listOf(
+                LlmMessage.user("old question"),
+                LlmMessage.assistant("old answer"),
+                LlmMessage.user("new question"),
+                LlmMessage.assistant("new answer"),
+            ),
+            conversationHistory(messages, 24_000).turns,
+        )
+    }
+
+    @Test fun `history clips an oversized latest turn and keeps the start of each message`() {
+        val history =
+            listOf(
+                ChatMessage(ChatRole.USER, "old question"),
+                ChatMessage(ChatRole.ASSISTANT, "old answer"),
+                ChatMessage(ChatRole.USER, "x".repeat(1000)),
+                ChatMessage(ChatRole.ASSISTANT, "short answer"),
+            )
+        // The digest takes its minimum share and the latest turn is clipped to the rest instead of folding too.
+        val kept = conversationHistory(history, 1_300)
+        assertEquals(1, kept.foldedTurns)
+        assertEquals(2, kept.turns.size)
+        assertEquals("x".repeat(488) + "\n[Truncated 512 characters.]", kept.turns[0].content)
+        assertEquals("short answer", kept.turns[1].content)
     }
 
     @Test fun `a zero budget keeps nothing and blank questions are ignored`() {

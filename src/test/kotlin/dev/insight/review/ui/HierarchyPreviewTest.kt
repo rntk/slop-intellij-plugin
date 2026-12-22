@@ -1,6 +1,5 @@
 package dev.insight.review.ui
 
-import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CodeFile
@@ -10,8 +9,7 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.buildSummaryTree
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.descendants
 import java.awt.event.ActionEvent
 import java.awt.event.MouseEvent
 import javax.swing.JCheckBox
@@ -69,12 +67,9 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
                     canvas.showNotes(state)
                     assertTrue(checkbox().isSelected)
                     val preview = previews().single()
-                    val editor =
-                        descendants(preview).filterIsInstance<Disposable>().single {
-                            it is DiffFileEditor || it is DiffSourceEditor
-                        }
+                    val viewer = previewViewers(descendants(preview)).single()
                     checkbox().doClick()
-                    assertTrue(if (editor is DiffFileEditor) editor.isDisposed else (editor as DiffSourceEditor).editor.isDisposed)
+                    assertTrue(isViewerDisposed(viewer))
                     assertFalse(checkbox().isSelected)
                     assertTrue(previews().isEmpty())
                     canvas.showNotes(state)
@@ -146,17 +141,10 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         val preview =
             HierarchyPreviewPanel(chart, JPanel(), project, createViewer = { file ->
                 created++
-                object : JPanel(), Disposable {
-                    override fun dispose() {
-                        released += file.path
-                    }
-                }
+                ReleasingViewer { released += file.path }
             })
 
-        fun shown() =
-            descendants(preview)
-                .mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
-                .map { it.removePrefix("hierarchy-preview:") }
+        fun shown() = previewedPaths(descendants(preview))
         try {
             val root = chart.components.single { it.name == "node:root" }
             root.dispatchEvent(MouseEvent(root, MouseEvent.MOUSE_ENTERED, 0, 0, 2, 2, 0, false))
@@ -204,10 +192,7 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
                 JPanel()
             })
 
-        fun shown() =
-            descendants(preview)
-                .mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
-                .map { it.removePrefix("hierarchy-preview:") }
+        fun shown() = previewedPaths(descendants(preview))
         try {
             val root = chart.components.single { it.name == "node:root" }
             assertTrue("Expected root node to be laid out", root.width > 2 && root.height > 2)
@@ -314,11 +299,7 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         var remembered = emptyList<String>()
         val preview =
             HierarchyPreviewPanel(chart, JPanel(), project, remember = { remembered = it }, createViewer = {
-                object : JPanel(), Disposable {
-                    override fun dispose() {
-                        released++
-                    }
-                }
+                ReleasingViewer { released++ }
             })
 
         fun event(
@@ -330,10 +311,7 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
             preview.flushHover()
         }
 
-        fun shown() =
-            descendants(preview)
-                .mapNotNull { it.name?.takeIf { name -> name.startsWith("hierarchy-preview:") } }
-                .map { it.removePrefix("hierarchy-preview:") }
+        fun shown() = previewedPaths(descendants(preview))
         try {
             event(broad, MouseEvent.MOUSE_ENTERED)
             val expectedBroad =
@@ -355,9 +333,4 @@ class HierarchyPreviewTest : BasePlatformTestCase() {
         }
         assertTrue(released > 0)
     }
-
-    private fun descendants(component: Container): List<Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 }

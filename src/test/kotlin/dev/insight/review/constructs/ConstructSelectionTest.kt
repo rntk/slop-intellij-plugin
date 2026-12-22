@@ -8,32 +8,30 @@ class ConstructSelectionTest {
     private val all = ConstructKind.entries.toSet()
 
     @Test
-    fun `default selection is exactly the error-handling category`() {
-        assertEquals(ConstructCategory.ERROR_HANDLING.kinds.toSet(), ConstructKind.DEFAULT_SELECTION)
+    fun `default selection checks only the error-handling category`() {
         assertEquals(CategoryCheckState.CHECKED, categoryCheckState(ConstructCategory.ERROR_HANDLING, ConstructKind.DEFAULT_SELECTION))
         assertEquals(CategoryCheckState.UNCHECKED, categoryCheckState(ConstructCategory.CONTROL_FLOW, ConstructKind.DEFAULT_SELECTION))
         assertEquals("Error handling", constructSelectionSummary(ConstructKind.DEFAULT_SELECTION))
     }
 
     @Test
-    fun `toggling a category checks all its kinds or clears them`() {
-        val withControlFlow = toggleCategory(ConstructKind.DEFAULT_SELECTION, ConstructCategory.CONTROL_FLOW)
+    fun `setting a category checks all its kinds or clears them, and a subset is partial`() {
+        val withControlFlow = withCategory(ConstructKind.DEFAULT_SELECTION, ConstructCategory.CONTROL_FLOW, checked = true)
         assertEquals(ConstructKind.DEFAULT_SELECTION + ConstructCategory.CONTROL_FLOW.kinds, withControlFlow)
         assertEquals("Error handling, Control flow", constructSelectionSummary(withControlFlow))
 
-        val partial = toggleKind(withControlFlow, ConstructKind.LOOP)
+        val partial = withControlFlow - ConstructKind.LOOP
         assertEquals(CategoryCheckState.PARTIAL, categoryCheckState(ConstructCategory.CONTROL_FLOW, partial))
-        val refilled = toggleCategory(partial, ConstructCategory.CONTROL_FLOW)
+        val refilled = withCategory(partial, ConstructCategory.CONTROL_FLOW, checked = true)
         assertEquals(withControlFlow, refilled)
 
-        val cleared = toggleCategory(refilled, ConstructCategory.CONTROL_FLOW)
+        val cleared = withCategory(refilled, ConstructCategory.CONTROL_FLOW, checked = false)
         assertEquals(ConstructKind.DEFAULT_SELECTION, cleared)
     }
 
     @Test
-    fun `comments category is unchecked by default and toggles its kinds`() {
+    fun `comments category is unchecked by default and summarizes its kinds`() {
         assertEquals(CategoryCheckState.UNCHECKED, categoryCheckState(ConstructCategory.COMMENTS, ConstructKind.DEFAULT_SELECTION))
-        assertEquals(listOf(ConstructKind.COMMENT, ConstructKind.DOC_COMMENT), ConstructCategory.COMMENTS.kinds)
 
         val commentsOnly = withCategory(emptySet(), ConstructCategory.COMMENTS, checked = true)
         assertEquals(setOf(ConstructKind.COMMENT, ConstructKind.DOC_COMMENT), commentsOnly)

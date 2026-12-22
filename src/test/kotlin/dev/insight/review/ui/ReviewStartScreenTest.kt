@@ -8,12 +8,11 @@ import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.settings.PreferenceKeys
 import java.awt.Container
-import javax.swing.JPanel
 import javax.swing.SwingUtilities
 
 class ReviewStartScreenTest : BasePlatformTestCase() {
     fun testDiffStartButtonSitsBelowVisiblePipelineCheckboxes() {
-        val screen = createScreen(ReviewVocabulary.DIFF, ReviewPipeline.diff)
+        val screen = startScreen(project, ReviewVocabulary.DIFF, ReviewPipeline.diff)
         try {
             // The column shows on the shared Start page, beside the code column; lay out the whole page at about twice its width.
             val page = ReviewLauncher.getInstance(project).page
@@ -45,7 +44,7 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
             val preferences = PropertiesComponent.getInstance(project)
             val key = PreferenceKeys.startPipelines(vocabulary.canvasTitle)
             preferences.setValue(key, ReviewPipeline.SUMMARIES.name)
-            val screen = createScreen(vocabulary, pipelines)
+            val screen = startScreen(project, vocabulary, pipelines)
             try {
                 assertEquals("Check all", screen.toggleAllButton.text)
                 screen.toggleAllButton.doClick()
@@ -70,7 +69,7 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
         val key = PreferenceKeys.startPipelines(ReviewVocabulary.DIFF.canvasTitle)
         val preferences = PropertiesComponent.getInstance(project)
         preferences.setValue(key, "TOPIC_SUMMARIES,GROUPING,GROUPING_SUMMARIES")
-        val screen = createScreen(ReviewVocabulary.DIFF, ReviewPipeline.diff)
+        val screen = startScreen(project, ReviewVocabulary.DIFF, ReviewPipeline.diff)
         try {
             val topics = screen.pipelineBoxes.getValue(ReviewPipeline.TOPICS)
             val topicSummaries = screen.pipelineBoxes.getValue(ReviewPipeline.TOPIC_SUMMARIES)
@@ -103,16 +102,4 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
             preferences.unsetValue(key)
         }
     }
-
-    private fun createScreen(
-        vocabulary: ReviewVocabulary,
-        pipelines: List<ReviewPipeline>,
-    ) = ReviewStartScreen(
-        project,
-        vocabulary,
-        ReviewStartText("Review", "", "Source", "", "Files", ""),
-        JPanel(),
-        JPanel(),
-        pipelines,
-    ) {}
 }

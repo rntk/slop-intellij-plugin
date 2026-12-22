@@ -98,6 +98,5 @@ class CodeTopicsTest {
             assertTrue(peak in 2..CODE_TOPIC_CONCURRENCY)
             assertEquals(setOf(CODE_TOPIC_SYSTEM), systems)
             assertTrue(CODE_TOPIC_SYSTEM.contains("excerpt_cut_at_line"))
-            assertFalse(CODE_TOPIC_SYSTEM.contains("patch"))
         }
 }

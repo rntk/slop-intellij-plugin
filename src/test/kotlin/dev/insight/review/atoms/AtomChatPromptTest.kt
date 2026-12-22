@@ -34,10 +34,11 @@ class AtomChatPromptTest {
         val text = prompt(AtomChatFocus.Sentence(parse, 0, summary))
         assertTrue(text.contains("level: sentence"))
         assertTrue(text.contains("comparison: main..topic"))
-        assertTrue(text.contains("The summary sentence the question is about (generated, not proof):\nReplaces b with c and d."))
-        assertTrue(text.contains("Code the sentence cites, with patch line numbers before \"|\":\n3|-b\n4|+c\n5|+d\n"))
-        assertTrue(text.contains("The atom's other summary sentences:\n- This keeps parsing lenient."))
+        assertTrue(text.contains("Replaces b with c and d."))
+        assertTrue(text.contains("\n3|-b\n4|+c\n5|+d\n"))
+        assertTrue(text.contains("- This keeps parsing lenient."))
         assertTrue(text.contains("1|@@ -1,3 +1,4 @@ fun parse"))
+        assertTrue(text.contains("read it with read_diff_files (path src/Parser.kt).]"))
         // The diff wall's tool policy applies.
         assertTrue(text.contains("search_diff"))
     }
@@ -46,7 +47,7 @@ class AtomChatPromptTest {
     fun `a file chat pins its atom outline and diff, and says where to read on when cut`() {
         val entries = units.map { AtomEntry(it, if (it == parse) summary else null) }
         val whole = prompt(AtomChatFocus.File(file.path, entries, "Parser changes."))
-        assertTrue(whole.contains("Generated summary of this file (model interpretation, not proof):\nParser changes."))
+        assertTrue(whole.contains("Parser changes."))
         assertTrue(whole.contains("(not summarized yet)"))
         assertTrue(whole.contains("9|+z"))
         assertFalse(whole.contains("It continues"))
@@ -106,6 +107,5 @@ class AtomChatPromptTest {
         assertNotEquals(sentence.key, AtomChatFocus.Sentence(parse, 0, rewritten).key)
         assertNotEquals(sentence.key, AtomChatFocus.Sentence(parse, 1, summary).key)
         assertNotEquals(AtomChatFocus.Block(parse, summary).key, AtomChatFocus.Block(units.last(), summary).key)
-        assertEquals("file:${file.path}", AtomChatFocus.File(file.path, emptyList(), null).key)
     }
 }

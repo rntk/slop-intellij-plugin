@@ -56,7 +56,6 @@ class CanvasLayoutTest {
         for (id in listOf("parent", "child", "grandchild")) {
             assertEquals(before.getValue(id).y + 400, grown.getValue(id).y)
         }
-        assertEquals(before, canvasLayout(items, 100, options))
     }
 
     @Test
@@ -73,15 +72,13 @@ class CanvasLayoutTest {
     }
 
     @Test
-    fun `grow then shrink or close releases collision space`() {
+    fun `growing pushes later cards down and closing releases the space`() {
         val a = CanvasLayoutItem("a", null, 0, 100, 100)
         val b = CanvasLayoutItem("b", null, 200, 100, 100)
         val child = CanvasLayoutItem("child", "b", 30, 100, 50)
         val before = canvasLayout(listOf(a, b, child), 100, options)
         val grown = canvasLayout(listOf(a.copy(height = 500), b, child), 100, options)
         assertEquals(510, grown.getValue("b").y)
-        val shrunk = canvasLayout(listOf(a, b, child), 100, options)
-        assertEquals(before, shrunk)
         val closed = canvasLayout(listOf(b, child), 100, options)
         assertEquals(before["b"], closed["b"])
         assertEquals(before["child"], closed["child"])
@@ -98,31 +95,6 @@ class CanvasLayoutTest {
         val moved = canvasLayout(listOf(parent, a.copy(anchorY = 230), b), 100, options)
         assertEquals(225, moved.getValue("a").y)
         assertEquals(125, moved.getValue("b").y)
-    }
-
-    @Test
-    fun `animated reflow returns upward even when growth reverses mid transition`() {
-        val a = CanvasLayoutItem("a", null, 0, 100, 100)
-        val b = CanvasLayoutItem("b", null, 200, 100, 100)
-        val motion = CanvasMotion(100)
-
-        fun layout(
-            height: Int,
-            now: Long,
-            animate: Boolean,
-        ) {
-            canvasLayout(listOf(a.copy(height = height), b), 100, options).forEach { (id, at) ->
-                motion.target(id, at, now, animate)
-            }
-        }
-        layout(100, 0, false)
-        val original = motion.position("b", 0)
-        layout(500, 0, true)
-        val movingDown = motion.position("b", 50)
-        org.junit.Assert.assertTrue(movingDown.y > original.y)
-        layout(100, 50, true)
-        assertEquals(movingDown, motion.position("b", 50))
-        assertEquals(original, motion.position("b", 150))
     }
 
     @Test

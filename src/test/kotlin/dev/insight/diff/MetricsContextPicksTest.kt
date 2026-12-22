@@ -49,13 +49,6 @@ class MetricsContextPicksTest {
         assertEquals(scopes.filter { it.kind != ContextScopeKind.CHANGE }, pick.candidates.filter { it.kind != ContextScopeKind.CHANGE })
     }
 
-    @Test fun testLargestBlockCarriesTheMostLines() {
-        val small = MovedBlock("a", "b", 1..3, 1..3, 2)
-        val large = MovedBlock("a", "b", 10..30, 5..25, 15)
-        assertEquals(large, largestBlock(listOf(small, large)))
-        assertNull(largestBlock(emptyList()))
-    }
-
     @Test fun testPickerActionsActOnTheFileOfTheContext() {
         val a = file("A.kt", patch)
         val b = file("B.kt", patch)

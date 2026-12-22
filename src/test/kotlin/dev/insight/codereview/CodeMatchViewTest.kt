@@ -4,7 +4,6 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.ChatRole
 import dev.insight.decisions.DecisionAnswer
@@ -14,10 +13,9 @@ import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.ThresholdSliderPanel
+import dev.insight.testing.descendants
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
-import java.awt.Component
-import java.awt.Container
 import javax.swing.JLabel
 
 @Suppress("ktlint:standard:function-naming")
@@ -26,15 +24,6 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         path: String,
         text: String,
     ) = CodeFile(path, "/root/$path", text)
-
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (!condition() && System.currentTimeMillis() < deadline) PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertTrue(condition())
-    }
 
     fun `test picking a block whose file changed keeps the reference and says why`() {
         val view = CodeMatchView(null, decisions = { null })
@@ -53,21 +42,7 @@ class CodeMatchViewTest : BasePlatformTestCase() {
 
     fun `test matching scores blocks, sorts files, shows scoped notice, caches and exports`() {
         var asked = 0
-        val view =
-            CodeMatchView(null, decisions = {
-                { request ->
-                    asked += request.questions.size
-                    val answers =
-                        request.questions.mapValues { (_, question) ->
-                            val code =
-                                question.instructions.asJsonObject
-                                    .getAsJsonObject("block")["code"]
-                                    .asString
-                            DecisionAnswer.Noul(if ("retry" in code) 0.92 else 0.12)
-                        }
-                    DecisionResponse("jev", answers, DecisionUsage(1, 1))
-                }
-            })
+        val view = CodeMatchView(null, decisions = { retryDecisions { asked += it } })
         Disposer.register(testRootDisposable, view)
         view.updateFiles(
             listOf(
@@ -297,7 +272,11 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         view.updateFiles(listOf(codeFile("A.txt", "alpha\nbeta\ngamma\ndelta")), "Scope 1")
         waitFor { view.files.size == 1 }
 
-        val blockA = view.files.single().blocks.first()
+        val blockA =
+            view.files
+                .single()
+                .blocks
+                .first()
         view.openChat(blockA)
         assertEquals(blockA.key, view.dockTarget()?.block?.key)
         view.chatWindow()!!.send("Hi")
@@ -317,7 +296,11 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         assertNull("scope change removing docked block should clear dockTarget", view.dockTarget())
         assertTrue(view.chatTargetKeys().isEmpty())
 
-        val blockB = view.files.single().blocks.first()
+        val blockB =
+            view.files
+                .single()
+                .blocks
+                .first()
         view.openChat(blockB)
         assertEquals(setOf(blockB.key), view.chatTargetKeys())
         assertNotNull(view.dockTarget())

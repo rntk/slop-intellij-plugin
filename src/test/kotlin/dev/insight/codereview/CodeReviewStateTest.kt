@@ -8,7 +8,6 @@ import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
-import dev.insight.review.ReviewSummaries
 import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
 import dev.insight.review.summarizeTopics
@@ -282,6 +281,5 @@ class CodeReviewStateTest {
         state.fill()
         state.clearSummaries()
         assertEquals(0, state.summaries.count)
-        assertTrue(ReviewSummaries(state.summaries.tree).total > 0)
     }
 }

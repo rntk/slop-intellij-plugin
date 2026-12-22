@@ -569,7 +569,7 @@ class CanvasToolsTest {
         val sources = mutableMapOf<String, CanvasSource>()
         var loadedCount = 0
         val actions =
-            object : CanvasActions {
+            object : StubCanvasActions() {
                 override val session: CanvasSession get() = model.session
 
                 override fun source(cardId: String): CanvasSource? = sources[cardId]
@@ -583,35 +583,6 @@ class CanvasToolsTest {
                     }
                     return sources[cardId]
                 }
-
-                override fun target(id: Int): CanvasTarget? = null
-
-                override suspend fun declarations(
-                    path: String,
-                    name: String,
-                ): List<CanvasTarget> = emptyList()
-
-                override suspend fun openSymbol(
-                    parentId: String,
-                    start: Int,
-                    end: Int,
-                    target: Int,
-                ) = error("unused")
-
-                override suspend fun openSelection(
-                    parentId: String,
-                    start: Int,
-                    end: Int,
-                ) = error("unused")
-
-                override suspend fun openFile(
-                    parentId: String,
-                    start: Int,
-                    end: Int,
-                    path: String,
-                ) = error("unused")
-
-                override suspend fun show(cardId: String) = Unit
             }
         val read = canvasTools(actions, CANVAS_ROOT).call("read_card", """{"card":"c1","start_line":12,"end_line":13}""")
         assertEquals(1, loadedCount)

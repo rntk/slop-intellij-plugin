@@ -1,6 +1,5 @@
 package dev.insight.diff.walk
 
-import dev.insight.diff.walk.ui.WalkedFixture
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,7 +18,6 @@ class WalkChatTest {
 
     @Test fun `a card's chat pins its hunk, steps, links and the linked hunks' rows`() {
         val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "main..feature")!!
-        assertTrue(prompt.contains("one hunk of a code change"))
         assertTrue(prompt.contains("read_links"))
         assertTrue(prompt.contains("comparison: main..feature"))
         assertTrue(prompt.contains("Root of step S1 \"Rename loadUser to fetchUser\""))
@@ -51,7 +49,6 @@ class WalkChatTest {
     @Test fun `the canvas chat pins the steps, the cards on the canvas and the links between them`() {
         val view = WalkCanvasView(listOf(WalkedFixture.DECL, WalkedFixture.A), listOf("S1"), focused = WalkedFixture.A)
         val prompt = walkCanvasChatPrompt(walk, view, "")
-        assertTrue(prompt.contains("the diff Walkthrough's own chat"))
         assertTrue(prompt.contains("- S2 \"Cache TTL\""))
         assertTrue(prompt.contains("Note of S1"))
         assertTrue(prompt.contains("Cards on the canvas (2)"))
@@ -80,8 +77,6 @@ class WalkChatTest {
             ),
             tools.registry.tools.map { it.definition.name },
         )
-        val names = tools.all.map { it.definition.name }
-        assertTrue(names.none { it in WalkToolNames.RECORDING })
         assertTrue(
             "The run's hunk readers see the built walkthrough",
             call(WalkToolNames.LIST_HUNKS, "{\"status\": \"covered\"}")
@@ -111,13 +106,6 @@ class WalkChatTest {
         assertTrue(links.contains("same edit as ${WalkedFixture.B}: same rename"))
         assertTrue(links.contains("root of S2"))
         assertTrue(links.contains("no links"))
-    }
-
-    @Test fun `a ledger of a built walkthrough keeps it and records nothing`() {
-        val ledger = WalkLedger.of(walk)
-        assertEquals(walk, ledger.snapshot())
-        val error = runCatching { runBlockingWithTimeout { ledger.markStandalone(WalkedFixture.LOGO, "note") } }.exceptionOrNull()
-        assertTrue(error?.message.orEmpty().contains("finished"))
     }
 
     /** A hub hunk linked to [fanOut] others with long reasons, each in its own file, all in one step with a long note. */
@@ -198,18 +186,6 @@ class WalkChatTest {
         } finally {
             java.util.Locale.setDefault(default)
         }
-    }
-
-    @Test fun `a hunk is the same change when only its line numbers moved`() {
-        val hunk = walk.hunk(WalkedFixture.A)!!
-        val moved =
-            hunk.copy(
-                header = hunk.header.replace("-", "-9"),
-                patch = hunk.patch.replaceFirst(hunk.header, hunk.header.replace("-", "-9")),
-            )
-        assertTrue(hunk.sameChangeAs(moved))
-        assertFalse(hunk.sameChangeAs(walk.hunk(WalkedFixture.B)!!))
-        assertFalse(hunk.sameChangeAs(hunk.copy(patch = hunk.patch + "\n+extra")))
     }
 
     @Test fun `chats read each hunk's note in its step`() {

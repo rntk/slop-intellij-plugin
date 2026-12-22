@@ -1,25 +1,9 @@
 package dev.insight.review.constructs
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.codereview.codeFile
-import dev.insight.testing.runBlockingWithTimeout
 
 @Suppress("ktlint:standard:function-naming")
 class PythonJsConstructsTest : BasePlatformTestCase() {
-    private fun scan(
-        path: String,
-        text: String,
-    ): List<ConstructRange> =
-        runBlockingWithTimeout {
-            ConstructAnalyzer(project)
-                .analyze(listOf(codeFile(path, text)))
-                .files
-                .single()
-                .ranges
-        }
-
-    private fun List<ConstructRange>.of(kind: ConstructKind) = filter { it.kind == kind }.map { it.startLine to it.label }
-
     fun `test Python control flow`() {
         val code =
             """
@@ -45,15 +29,15 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
                 squares = [n for n in items]
             """.trimIndent() + "\n"
 
-        val ranges = scan("src/flow.py", code)
+        val ranges = scanConstructs(project, "src/flow.py", code).ranges
         assertEquals(
             listOf(2 to "if / else", 8 to "if", 10 to "ternary", 12 to "if"),
-            ranges.of(ConstructKind.CONDITION),
+            ranges.startsAndLabels(ConstructKind.CONDITION),
         )
-        assertEquals(listOf(17 to "match"), ranges.of(ConstructKind.SWITCH))
-        assertEquals(listOf(11 to "for", 15 to "while"), ranges.of(ConstructKind.LOOP))
-        assertEquals(listOf(16 to "return"), ranges.of(ConstructKind.RETURN))
-        assertEquals(listOf(13 to "continue", 14 to "break"), ranges.of(ConstructKind.JUMP))
+        assertEquals(listOf(17 to "match"), ranges.startsAndLabels(ConstructKind.SWITCH))
+        assertEquals(listOf(11 to "for", 15 to "while"), ranges.startsAndLabels(ConstructKind.LOOP))
+        assertEquals(listOf(16 to "return"), ranges.startsAndLabels(ConstructKind.RETURN))
+        assertEquals(listOf(13 to "continue", 14 to "break"), ranges.startsAndLabels(ConstructKind.JUMP))
         val ifElse = ranges.single { it.label == "if / else" }
         assertEquals(2, ifElse.startLine)
         assertEquals(7, ifElse.endLine)
@@ -76,16 +60,16 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
                 pass
             """.trimIndent() + "\n"
 
-        val ranges = scan("src/io.py", code)
+        val ranges = scanConstructs(project, "src/io.py", code).ranges
         assertEquals(
             listOf(2 to "with", 4 to "async with"),
-            ranges.of(ConstructKind.RESOURCE_SCOPE),
+            ranges.startsAndLabels(ConstructKind.RESOURCE_SCOPE),
         )
         assertEquals(
             listOf(1 to "async def", 5 to "await", 8 to "await"),
-            ranges.of(ConstructKind.ASYNC_AWAIT),
+            ranges.startsAndLabels(ConstructKind.ASYNC_AWAIT),
         )
-        assertEquals(listOf(6 to "async for"), ranges.of(ConstructKind.LOOP))
+        assertEquals(listOf(6 to "async for"), ranges.startsAndLabels(ConstructKind.LOOP))
         val signature = ranges.single { it.label == "async def" }
         assertEquals(1, signature.endLine)
         assertTrue(ranges.none { it.kind == ConstructKind.SPAWN_LOCK })
@@ -120,12 +104,12 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val ranges = scan("src/flow.js", code)
+        val ranges = scanConstructs(project, "src/flow.js", code).ranges
         assertEquals(
             listOf(2 to "if / else", 9 to "if", 10 to "ternary"),
-            ranges.of(ConstructKind.CONDITION),
+            ranges.startsAndLabels(ConstructKind.CONDITION),
         )
-        assertEquals(listOf(11 to "switch"), ranges.of(ConstructKind.SWITCH))
+        assertEquals(listOf(11 to "switch"), ranges.startsAndLabels(ConstructKind.SWITCH))
         assertEquals(
             listOf(
                 17 to "for",
@@ -135,15 +119,15 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
                 21 to "do-while",
                 22 to "for",
             ),
-            ranges.of(ConstructKind.LOOP),
+            ranges.startsAndLabels(ConstructKind.LOOP),
         )
         assertEquals(
             listOf(3, 5, 7, 9).map { it to "return" },
-            ranges.of(ConstructKind.RETURN),
+            ranges.startsAndLabels(ConstructKind.RETURN),
         )
         assertEquals(
             listOf(13 to "break", 15 to "break", 17 to "continue", 20 to "break", 22 to "break"),
-            ranges.of(ConstructKind.JUMP),
+            ranges.startsAndLabels(ConstructKind.JUMP),
         )
         val ifElse = ranges.single { it.label == "if / else" }
         assertEquals(8, ifElse.endLine)
@@ -170,7 +154,7 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
             const plain = (id: string) => id;
             """.trimIndent() + "\n"
 
-        val ranges = scan("src/api.ts", code)
+        val ranges = scanConstructs(project, "src/api.ts", code).ranges
         assertEquals(
             listOf(
                 1 to "async function",
@@ -181,7 +165,7 @@ class PythonJsConstructsTest : BasePlatformTestCase() {
                 13 to "await",
                 15 to "async function",
             ),
-            ranges.of(ConstructKind.ASYNC_AWAIT),
+            ranges.startsAndLabels(ConstructKind.ASYNC_AWAIT),
         )
         val signatures = ranges.filter { it.label == "async function" }
         assertEquals(listOf(1, 7, 12, 15), signatures.map { it.endLine })

@@ -477,13 +477,6 @@ internal fun wrapSummaryText(
     return lines
 }
 
-/** Wraps [text] into display lines bounded by [maxWidth] using [measureWidth]. */
-internal fun wrapSummaryLines(
-    text: String,
-    maxWidth: Int,
-    measureWidth: (String) -> Int,
-): List<String> = wrapSummaryText(text, maxWidth, measureWidth).map { it.text }
-
 /** Maps [matches] against source offsets of [line] into non-overlapping column spans. */
 internal fun lineLinkSpans(
     line: WrappedSummaryLine,

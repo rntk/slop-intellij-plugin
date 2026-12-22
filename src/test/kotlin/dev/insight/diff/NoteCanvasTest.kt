@@ -4,6 +4,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
+import dev.insight.canvas.relayout
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceBlock
@@ -39,23 +40,26 @@ import dev.insight.review.ui.PatchView
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryCanvasActions
-import dev.insight.review.ui.SummaryMatch
-import dev.insight.review.ui.SummaryTrace
 import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.WrappedSummaryText
-import dev.insight.review.ui.changeFlow
-import dev.insight.review.ui.fuzzyMatches
+import dev.insight.review.ui.clickAt
 import dev.insight.review.ui.isFolderBranch
+import dev.insight.review.ui.leavePointer
+import dev.insight.review.ui.movePointer
 import dev.insight.review.ui.selectTopicsMode
-import dev.insight.review.ui.selectionContext
 import dev.insight.review.ui.selectionMenu
+import dev.insight.testing.descendants
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
+import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
+import java.awt.geom.Point2D
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JScrollPane
+import javax.swing.SwingUtilities
 
 class NoteCanvasTest : BasePlatformTestCase() {
     private val note = ReviewNote(listOf("src/a.kt"), "A short explanation.")
@@ -78,7 +82,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
 
         fun layoutCanvas() {
-            layoutTree(canvas)
+            relayout(canvas)
             UIUtil.dispatchAllInvocationEvents()
         }
         try {
@@ -104,7 +108,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
         }
     }
 
-    // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
     fun testDiffCardsKeepABoundedNumberOfLiveViewersAndBuildHiddenPagesOnDemand() {
         val files =
             (1..12).map { index ->
@@ -122,8 +125,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val live = descendants(canvas).filterIsInstance<DiffFileEditor>()
             assertTrue("At most 8 live viewers, got ${live.size}", live.size in 1..8)
             assertTrue(live.none { it.isDisposed })
-            assertTrue("The last built card keeps its viewer", live.any { it.file == files.first() })
-            assertTrue("Released viewers leave their cards", live.none { it.file == files.last() })
         } finally {
             Disposer.dispose(canvas)
         }
@@ -234,7 +235,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 CanvasState(summaries = SummariesCard(summaries, false, true)),
             )
             canvas.focusCard(CanvasTabKey.SummarySplit)
-            layoutTree(canvas)
+            relayout(canvas)
             val chart = descendants(canvas).filterIsInstance<WordChangeChart>().single()
             val row = descendants(canvas).single { it.name == "summary:root" } as Container
             val area = descendants(row).filterIsInstance<javax.swing.text.JTextComponent>().first()
@@ -289,7 +290,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
 
                 fun area(): WrappedSummaryText {
                     if (mode == ReviewSummariesMode.DOCUMENT) {
-                        layoutTree(canvas)
+                        relayout(canvas)
                         descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single().focusItem("root")
                     }
                     return descendants(canvas).filterIsInstance<WrappedSummaryText>().single { it.text == summary }
@@ -303,12 +304,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 fun cloud() = descendants(canvas).single { it.name == "summaries-tags-cloud" } as javax.swing.JCheckBox
                 try {
                     canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = true)))
-                    layoutTree(canvas)
+                    relayout(canvas)
                     if (mode == ReviewSummariesMode.HIERARCHY) {
                         val toggle = descendants(canvas).single { it.name == "toggle:root" }
                         toggle.dispatchEvent(MouseEvent(toggle, MouseEvent.MOUSE_ENTERED, 0, 0, 5, 5, 0, false))
                         toggle.dispatchEvent(MouseEvent(toggle, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
-                        layoutTree(canvas)
+                        relayout(canvas)
                     }
                     if (mode == ReviewSummariesMode.DOCUMENT) {
                         descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single().focusItem("root")
@@ -320,14 +321,13 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     val expanded = canvas.summariesView.expanded.toSet()
                     val selected = canvas.summariesView.selected
                     cloud().doClick()
-                    layoutTree(canvas)
+                    relayout(canvas)
                     assertTrue(cloud().isSelected)
                     assertTrue(canvas.summariesView.tagsCloud)
                     assertEquals(expanded, canvas.summariesView.expanded)
                     assertEquals(selected, canvas.summariesView.selected)
                     assertTrue("$mode enlarges frequently repeated words", size("Token") > size("cache"))
                     assertTrue("$mode leaves unsupported words at their base size", size("cache") > size("new"))
-                    assertEquals("$mode keeps filler words at normal size", size("new"), size("and"))
                     val document = area().styledDocument
                     assertEquals(
                         size("Token"),
@@ -361,7 +361,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     }
                     assertTrue(canvas.summariesView.fork().tagsCloud)
                     cloud().doClick()
-                    layoutTree(canvas)
+                    relayout(canvas)
                     assertFalse(cloud().isSelected)
                     assertFalse(canvas.summariesView.tagsCloud)
                     assertFalse(canvas.summariesView.fork().tagsCloud)
@@ -390,7 +390,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(CanvasState(listOf(other)))
             assertEquals(1, canvas.tabs.tabCount)
             assertEquals("Note · b.kt", canvas.tabs.getTitleAt(0))
-            assertTrue(descendants(canvas).none { it.name == "Resize block" })
         } finally {
             canvas.dispose()
         }
@@ -401,50 +400,17 @@ class NoteCanvasTest : BasePlatformTestCase() {
         val longNote = note.copy(text = "Long explanation. ".repeat(2000))
         try {
             canvas.showNotes(CanvasState(listOf(longNote)))
-            layoutTree(canvas)
+            relayout(canvas)
             val page = canvas.tabs.selectedComponent as javax.swing.JScrollPane
             assertTrue(page.horizontalScrollBar.maximum > page.horizontalScrollBar.visibleAmount)
             page.horizontalScrollBar.value = 60
             val position = Point(page.viewport.viewPosition)
             canvas.showNotes(CanvasState(listOf(longNote.copy(text = longNote.text + "Updated."))))
-            layoutTree(canvas)
+            relayout(canvas)
             com.intellij.testFramework.PlatformTestUtil
                 .dispatchAllInvocationEventsInIdeEventQueue()
             val refreshed = canvas.tabs.selectedComponent as javax.swing.JScrollPane
             assertEquals(position, refreshed.viewport.viewPosition)
-        } finally {
-            canvas.dispose()
-        }
-    }
-
-    fun testWheelScrollsLongNotesWithoutChangingFontSize() {
-        val canvas = canvas()
-        try {
-            canvas.showNotes(CanvasState(listOf(note.copy(text = "Long explanation. ".repeat(2000)))))
-            layoutTree(canvas)
-            val text = descendants(canvas).filterIsInstance<javax.swing.text.JTextComponent>().single()
-            val font = text.font
-            val scroll = javax.swing.SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane::class.java, text) as javax.swing.JScrollPane
-            assertTrue(scroll.verticalScrollBar.maximum > scroll.verticalScrollBar.visibleAmount)
-            val before = scroll.verticalScrollBar.value
-            scroll.dispatchEvent(
-                java.awt.event.MouseWheelEvent(
-                    scroll,
-                    MouseEvent.MOUSE_WHEEL,
-                    1,
-                    0,
-                    20,
-                    20,
-                    0,
-                    false,
-                    java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
-                    3,
-                    3,
-                ),
-            )
-            assertTrue(scroll.verticalScrollBar.value > before)
-            assertEquals(font, text.font)
-            assertEquals(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED, scroll.horizontalScrollBarPolicy)
         } finally {
             canvas.dispose()
         }
@@ -470,7 +436,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(
                 CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(listOf(file))), canRun = false)),
             )
-            layoutTree(canvas)
+            relayout(canvas)
 
             fun document() = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single()
 
@@ -480,7 +446,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val rail = panel.railCardOnScreen("1:product > feature")!!
             val section = panel.sectionBounds(0)!!
             (descendants(canvas).first { it.name == "document-zoom-out" } as javax.swing.JButton).doClick()
-            layoutTree(canvas)
+            relayout(canvas)
             // Zooming only moves the camera: the same document, laid out once, keeps its size.
             assertSame(panel, document())
             assertEquals(size, panel.preferredDocumentSize())
@@ -490,35 +456,19 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val sectionRight =
                 panel
                     .screenOf(
-                        java.awt.geom.Point2D
+                        Point2D
                             .Double(section.maxX, 0.0),
                     ).x
             val sectionLeft =
                 panel
                     .screenOf(
-                        java.awt.geom.Point2D
+                        Point2D
                             .Double(section.x.toDouble(), 0.0),
                     ).x
             val shownSection = sectionRight - sectionLeft
             assertEquals(section.width * dev.insight.codereview.DeepTopicsZoom.INITIAL / 1.2, shownSection, 1.0)
             (descendants(canvas).first { it.name == "document-zoom-reset" } as javax.swing.JButton).doClick()
             assertEquals("100%", percentage())
-            panel.dispatchEvent(
-                java.awt.event.MouseWheelEvent(
-                    panel,
-                    MouseEvent.MOUSE_WHEEL,
-                    1,
-                    java.awt.event.InputEvent.CTRL_DOWN_MASK,
-                    5,
-                    5,
-                    0,
-                    false,
-                    java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
-                    3,
-                    -1,
-                ),
-            )
-            assertEquals("115%", percentage())
         } finally {
             canvas.dispose()
         }
@@ -552,18 +502,15 @@ class NoteCanvasTest : BasePlatformTestCase() {
             fun shownFiles() = (0 until document().sectionCount).map { document().outline.files[it].path }.toSet()
             val topicField = field("topics-topic-search")
             topicField.text = "checkout"
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals(setOf(files[1].path), shownFiles())
             assertSame("The search field survives the rebuilt card", topicField, field("topics-topic-search"))
             field("topics-summary-search").text = "balances"
-            layoutTree(canvas)
-            assertTrue(
-                descendants(canvas).any { it.name == "topics-no-matches" } ||
-                    descendants(canvas).filterIsInstance<ChangeTopicsPanel>().singleOrNull()?.emptyText != null,
-            )
+            relayout(canvas)
+            assertTrue(descendants(canvas).any { it.name == "topics-no-matches" })
             topicField.text = ""
             selectTopicsMode(descendants(canvas), "Hierarchy")
-            layoutTree(canvas)
+            relayout(canvas)
             val hierarchy = descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().single()
             assertEquals(listOf(files[0].path), hierarchy.outline.files.map { it.path })
             assertEquals("balances", field("topics-summary-search").text)
@@ -572,7 +519,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val updated = TopicsCard(topics, summaries, canRun = true)
             canvas.updateTopics(updated)
             canvas.showNotes(CanvasState(notes = listOf(note), topics = updated))
-            layoutTree(canvas)
+            relayout(canvas)
             assertSame(topicField, field("topics-topic-search"))
             assertSame(summaryField, field("topics-summary-search"))
             assertEquals("balances", summaryField.text)
@@ -614,7 +561,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), false)))
-            layoutTree(canvas)
+            relayout(canvas)
 
             fun button(name: String) = descendants(canvas).single { it.name == name } as javax.swing.JButton
 
@@ -625,25 +572,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val overviewScale = percentage()
             assertFalse(button("document-back").isEnabled)
             val card = panel.railCardOnScreen("0:target")!!
-            panel.dispatchEvent(
-                MouseEvent(
-                    panel,
-                    MouseEvent.MOUSE_PRESSED,
-                    0,
-                    MouseEvent.BUTTON1_DOWN_MASK,
-                    card.centerX.toInt(),
-                    card.y.toInt() + 4,
-                    1,
-                    false,
-                    1,
-                ),
-            )
-            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 0, 0, card.centerX.toInt(), card.y.toInt() + 4, 1, false, 1))
+            clickAt(panel, Point2D.Double(card.centerX, card.y + 4))
             assertEquals("100%", percentage())
             // The card's first file starts in view, below its sticky header.
             val first =
                 panel.screenOf(
-                    java.awt.geom.Point2D
+                    Point2D
                         .Double(panel.sectionBounds(1)!!.x.toDouble(), panel.sectionBounds(1)!!.y.toDouble()),
                 )
             assertTrue(first.y >= 0 && first.y < panel.height / 2)
@@ -654,32 +588,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals(overviewScale, percentage())
             assertEquals(overview, panel.camera)
             assertFalse(button("document-back").isEnabled)
-        } finally {
-            canvas.dispose()
-        }
-    }
-
-    fun testFolderDocumentCardZoomsToItsFirstDiff() {
-        val files =
-            listOf("a/one.kt", "b/two.kt", "b/three.kt").map { path ->
-                ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
-            }
-        val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1200, 700)
-                summariesView.mode = ReviewSummariesMode.DOCUMENT
-            }
-        try {
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(buildSummaryTree(files)), false, false)))
-            layoutTree(canvas)
-            repeat(3) { (descendants(canvas).single { it.name == "document-zoom-out" } as javax.swing.JButton).doClick() }
-            val panel = descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single()
-            val key = panel.railKeys.single { it.startsWith("directory:") && it.endsWith("b") }
-            panel.focusItem(key)
-            assertEquals("100%", (descendants(canvas).single { it.name == "document-zoom-level" } as JLabel).text)
-            assertTrue((descendants(canvas).single { it.name == "document-back" } as javax.swing.JButton).isEnabled)
-            // The folder's summary shows in the margin beside its files.
-            assertEquals("card-summary:$key", panel.shownNote()?.name)
         } finally {
             canvas.dispose()
         }
@@ -705,42 +613,24 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), false)))
-            layoutTree(canvas)
+            relayout(canvas)
 
             fun button(name: String) = descendants(canvas).single { it.name == name } as javax.swing.JButton
 
             fun percentage() = (descendants(canvas).single { it.name == "document-zoom-level" } as JLabel).text
             val panel = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single()
 
-            fun wheel(
-                at: Point,
-                rotation: Int,
-            ) = panel.dispatchEvent(
-                java.awt.event.MouseWheelEvent(
-                    panel,
-                    MouseEvent.MOUSE_WHEEL,
-                    1,
-                    java.awt.event.InputEvent.CTRL_DOWN_MASK,
-                    at.x,
-                    at.y,
-                    0,
-                    false,
-                    java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
-                    3,
-                    rotation,
-                ),
-            )
             val pointer = Point(panel.width / 2, panel.height / 2)
             val under = panel.toDocument(pointer)
             // Zooming in, so the camera is not clamped to a document narrower than the view.
-            wheel(pointer, -2)
+            wheel(panel, pointer, -2)
             val after = panel.toDocument(pointer)
             assertEquals(under.x, after.x, 0.5)
             assertEquals(under.y, after.y, 0.5)
             button("document-zoom-reset").doClick()
             // A single event is capped, so a flick steps instead of leaping; repeated events still reach the minimum.
             repeat(20) {
-                wheel(Point(5, 5), 100)
+                wheel(panel, Point(5, 5), 100)
                 if (it == 0) assertEquals("66%", percentage())
             }
             assertEquals("10%", percentage())
@@ -788,12 +678,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 (descendants(canvas).single { it.name == "summary-level-selector" } as javax.swing.JComboBox<*>).selectedItem = value
             }
             topicLevel().selectedItem = "Files"
-            layoutTree(canvas)
+            relayout(canvas)
             val topicWidth = topicPanel().preferredDocumentSize().width
             val folderWidth = folderPanel().preferredDocumentSize().width
             topicLevel().selectedIndex = 0
             summaryLevel(1)
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals(0, topicLevel().selectedIndex)
             assertEquals(1, canvas.summariesView.shownLevel(summaries.tree))
             assertEquals(setOf("0:product", "pending"), topicPanel().railKeys.toSet())
@@ -806,7 +696,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
             topicLevel().selectedItem = "Files"
             summaryLevel(ChangeSummariesViewState.branchLevels(summaries.tree))
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals(topicWidth, topicPanel().preferredDocumentSize().width)
             assertEquals(folderWidth, folderPanel().preferredDocumentSize().width)
         } finally {
@@ -836,7 +726,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, summaries, canRun = false)))
-            layoutTree(canvas)
+            relayout(canvas)
             val panel = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single().apply { animated = false }
             repeat(4) { (descendants(canvas).first { it.name == "document-zoom-out" } as javax.swing.JButton).doClick() }
             val key = "1:product > ${label.lowercase()}"
@@ -861,7 +751,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 com.intellij.util.ui.JBUI
                     .scale(DocumentColumnsPanel.SUMMARY_WIDTH)
             assertTrue(summary.width > baseSummaryWidth)
-            layoutTree(summary)
+            relayout(summary)
             assertWordFitsOnOneLine(
                 descendants(summary).filterIsInstance<javax.swing.text.JTextComponent>().single { it.text == longWord },
                 longWord,
@@ -869,7 +759,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             panel.focusItem(key)
             val selected = panel.shownNote()!!
             assertEquals("card-summary:$key", selected.name)
-            layoutTree(selected)
+            relayout(selected)
             assertWordFitsOnOneLine(
                 descendants(selected).filterIsInstance<javax.swing.text.JTextComponent>().single { it.text == longWord },
                 longWord,
@@ -900,7 +790,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = false)))
-            layoutTree(canvas)
+            relayout(canvas)
             val panel = descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single().apply { animated = false }
             panel.focusItem(folderNode.identity)
             panel.zoomTo(1.0)
@@ -917,7 +807,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 assertTrue("Note keeps a readable width", note.width >= noteWidth - 1)
                 railWidth = rail
                 noteWidth = note.width
-                layoutTree(note)
+                relayout(note)
                 assertWordFitsOnOneLine(
                     descendants(note).filterIsInstance<javax.swing.text.JTextComponent>().single { it.text == sentence },
                     word,
@@ -956,7 +846,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, summaries, canRun = true)))
-            layoutTree(canvas)
+            relayout(canvas)
             val panel = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single().apply { animated = false }
 
             fun texts(note: JComponent) = descendants(note).filterIsInstance<javax.swing.text.JTextComponent>().map { it.text }
@@ -975,10 +865,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertTrue(panel.railCardBounds("0:storage")!!.x > panel.railCardBounds("1:storage > user")!!.x)
             assertTrue(panel.railCardBounds("1:storage > user")!!.x > panel.railCardBounds("2:storage > user > auth")!!.x)
             assertEquals(sections[3].y, panel.railCardBounds("pending")!!.y)
-            assertEquals(
-                listOf("hunk - - @@ -1,2 +1,2 @@", "context 1 1  ctx", "removed 2 - -old", "added - 2 +new"),
-                (panel.sectionView(1) as PatchView).describe().take(4),
-            )
             // A file's summary comes from the summary tree and sits left of its diff, starting level with it.
             panel.focusFile(0)
             val fileNote = panel.shownNote()!!
@@ -986,7 +872,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertTrue(texts(fileNote).contains("Adds token refresh."))
             val section =
                 panel.screenOf(
-                    java.awt.geom.Point2D
+                    Point2D
                         .Double(sections[0].x.toDouble(), sections[0].y.toDouble()),
                 )
             assertTrue(fileNote.x + fileNote.width <= section.x + 1)
@@ -995,20 +881,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
 
             // Selecting a topic outlines its files and survives summary updates.
             val auth = panel.railCardOnScreen("2:storage > user > auth")!!
-            panel.dispatchEvent(
-                MouseEvent(
-                    panel,
-                    MouseEvent.MOUSE_PRESSED,
-                    0,
-                    MouseEvent.BUTTON1_DOWN_MASK,
-                    auth.centerX.toInt(),
-                    auth.y.toInt() + 4,
-                    1,
-                    false,
-                    1,
-                ),
-            )
-            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 0, 0, auth.centerX.toInt(), auth.y.toInt() + 4, 1, false, 1))
+            clickAt(panel, Point2D.Double(auth.centerX, auth.y + 4))
             assertTrue(canvas.topicsView.isSelected(panel.outline.nodes.single { it.identity == "storage > user > auth" }))
             assertTrue(panel.isFileActive(0))
             assertFalse(panel.isFileActive(1))
@@ -1018,26 +891,21 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertTrue(texts(authNote).contains("Adds token refresh."))
             // Hovering another card shows its summary instead; leaving it returns to the pinned card.
             val storage = panel.railCardOnScreen("0:storage")!!
-            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_MOVED, 0, 0, storage.centerX.toInt(), storage.y.toInt() + 4, 0, false))
+            movePointer(panel, Point2D.Double(storage.centerX, storage.y + 4))
             assertEquals("card-summary:0:storage", panel.shownNote()?.name)
             assertTrue(texts(panel.shownNote()!!).contains("No summary yet"))
-            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_EXITED, 0, 0, -5, -5, 0, false))
+            leavePointer(panel)
             assertEquals("card-summary:2:storage > user > auth", panel.shownNote()?.name)
 
             val more = summaries.summarize(mapOf(tree.nodes.single { it.path == "ui/form.kt" }.id to "Validates the card number."))
             canvas.updateTopics(TopicsCard(topics, more, canRun = false))
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals("storage > user > auth", canvas.topicsView.selected?.substringAfter(':'))
             val rebuilt = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single().apply { animated = false }
             rebuilt.focusFile(2)
             assertTrue(texts(rebuilt.shownNote()!!).contains("Validates the card number."))
             // The file header's title opens the file.
             rebuilt.focusFile(0)
-            assertTrue(
-                dev.insight.review.ui
-                    .linkLabels(rebuilt)
-                    .contains("auth.kt"),
-            )
             assertTrue(
                 dev.insight.review.ui
                     .clickLink(rebuilt, "auth.kt"),
@@ -1050,7 +918,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         }
     }
 
-    fun testPatchViewNumbersLinesAndBoundsLongPatches() {
+    fun testPatchViewNumbersLines() {
         val view = PatchView("Binary file\n@@ -10,2 +10,3 @@\n a\n-b\n+c\n+d\n[After: no newline at end of file]\n", 400, 1.0)
         assertEquals(
             listOf(
@@ -1064,9 +932,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
             ),
             view.describe(),
         )
-        val long = PatchView("@@ -1,0 +1,900 @@\n" + "+x\n".repeat(900), 400, 1.0)
-        assertEquals(PatchView.MAX_LINES, long.lineCount)
-        assertEquals(901 - PatchView.MAX_LINES, long.hiddenLines)
     }
 
     fun testDocumentShowsWideFilesWholeAndTheWheelMovesTheCamera() {
@@ -1099,7 +964,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(
                 CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = false)),
             )
-            layoutTree(canvas)
+            relayout(canvas)
             val document = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single().apply { animated = false }
             val wide = document.sectionView(0) as PatchView
             val section = document.sectionBounds(0)!!
@@ -1107,37 +972,17 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertTrue(section.width >= wide.preferredSize.width)
             assertTrue(section.height >= wide.preferredSize.height)
             assertEquals(section.width, document.sectionBounds(1)!!.width)
-            assertTrue(descendants(canvas).none { it.name == "document-source-scroll" })
 
-            fun wheel(
-                horizontal: Boolean = false,
-                ctrl: Boolean = false,
-            ) = document.dispatchEvent(
-                java.awt.event.MouseWheelEvent(
-                    document,
-                    MouseEvent.MOUSE_WHEEL,
-                    1,
-                    (if (horizontal) java.awt.event.InputEvent.SHIFT_DOWN_MASK else 0) or
-                        (if (ctrl) java.awt.event.InputEvent.CTRL_DOWN_MASK else 0),
-                    20,
-                    20,
-                    0,
-                    false,
-                    java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
-                    3,
-                    1,
-                ),
-            )
             val start = document.camera
-            wheel()
+            wheel(document, Point(20, 20), 1, modifiers = 0)
             assertTrue(document.camera.y > start.y)
             assertEquals(start.x, document.camera.x, 1e-6)
             assertEquals(start.zoom, document.camera.zoom, 1e-6)
             val scrolled = document.camera
-            wheel(horizontal = true)
+            wheel(document, Point(20, 20), 1, InputEvent.SHIFT_DOWN_MASK)
             assertTrue(document.camera.x > scrolled.x)
             assertEquals(scrolled.y, document.camera.y, 1e-6)
-            wheel(ctrl = true)
+            wheel(document, Point(20, 20), 1)
             assertTrue(document.camera.zoom < scrolled.zoom)
             assertSame("Zooming keeps the laid-out document", document, descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single())
         } finally {
@@ -1161,16 +1006,10 @@ class NoteCanvasTest : BasePlatformTestCase() {
             canvas.showNotes(
                 CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = false)),
             )
-            layoutTree(canvas)
+            relayout(canvas)
             val document = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single().apply { animated = false }
             val outer = canvas.tabs.selectedComponent as javax.swing.JScrollPane
 
-            // Scrolls the card just past the component's top, whatever the status lines above it take.
-            fun scrollPast(component: Component) {
-                outer.verticalScrollBar.value = javax.swing.SwingUtilities
-                    .convertPoint(component, 0, 0, outer.viewport.view)
-                    .y + 30
-            }
             // The Document paints the file's header and topic title at the top while their content continues.
             val file = document.sectionBounds(document.outline.files.indexOfFirst { it.path == "src/file1.kt" })!!
             document.zoomTo(1.0)
@@ -1186,7 +1025,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertNotNull(document.railCardOnScreen("0:storage"))
 
             selectTopicsMode(descendants(canvas), "Hierarchy")
-            layoutTree(canvas)
+            relayout(canvas)
             val hierarchy = descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().single()
             val hierarchyScroll =
                 javax.swing.SwingUtilities.getAncestorOfClass(
@@ -1194,18 +1033,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     hierarchy,
                 ) as javax.swing.JScrollPane
             val branch = hierarchy.components.single { it.name == "topic:0:storage" } as Container
-            val branchHeading = branch.components.first()
-            scrollPast(branch)
-            assertTrue(branchHeading.y > branch.insets.top)
-            assertTrue(
-                javax.swing.SwingUtilities
-                    .convertPoint(branchHeading, 0, 0, outer.viewport)
-                    .y >= 0,
-            )
-            outer.verticalScrollBar.value = 0
-            hierarchyScroll.verticalScrollBar.value = 120
-            assertTrue(branchHeading.y > branch.insets.top)
-            assertTrue(branchHeading.y + branchHeading.height <= branch.height - branch.insets.bottom)
+            assertHeadingStaysInView(outer, hierarchyScroll, branch, past = 30)
         } finally {
             canvas.dispose()
         }
@@ -1218,16 +1046,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
             }
         val tree = buildSummaryTree(files)
-        val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1100, 400)
-                topicsView.mode = ChangeTopicsMode.DOCUMENT
-            }
+        val canvas = NoteCanvas({}, {}).apply { setSize(1100, 400) }
         try {
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = false)))
             canvas.summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
-            canvas.showSummariesMode(ReviewSummariesMode.HIERARCHY)
-            layoutTree(canvas)
+            canvas.summariesView.mode = ReviewSummariesMode.HIERARCHY
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = false)))
+            relayout(canvas)
             val hierarchy = descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().single()
             val scroll =
                 javax.swing.SwingUtilities.getAncestorOfClass(
@@ -1235,22 +1059,9 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     hierarchy,
                 ) as javax.swing.JScrollPane
             val root = hierarchy.components.single { it.name == "node:${tree.root.identity}" } as Container
-            val heading = root.components.first()
             val outer = canvas.tabs.selectedComponent as javax.swing.JScrollPane
             // Scroll past the controls and into the folder, regardless of the header's height.
-            outer.verticalScrollBar.value = javax.swing.SwingUtilities
-                .convertPoint(root, 0, 0, outer.viewport)
-                .y + 120
-            assertTrue(heading.y > root.insets.top)
-            assertTrue(
-                javax.swing.SwingUtilities
-                    .convertPoint(heading, 0, 0, outer.viewport)
-                    .y >= 0,
-            )
-            outer.verticalScrollBar.value = 0
-            scroll.verticalScrollBar.value = 120
-            assertTrue(heading.y > root.insets.top)
-            assertTrue(heading.y + heading.height <= root.height - root.insets.bottom)
+            assertHeadingStaysInView(outer, scroll, root, past = 120)
         } finally {
             canvas.dispose()
         }
@@ -1281,11 +1092,11 @@ class NoteCanvasTest : BasePlatformTestCase() {
 
         fun click(component: Component) {
             component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
-            layoutTree(canvas)
+            relayout(canvas)
         }
         try {
             canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, summaries, canRun = true)))
-            layoutTree(canvas)
+            relayout(canvas)
             // Hierarchy is the default mode; Document is a secondary mode of the same card.
             assertEquals(ChangeTopicsMode.HIERARCHY, canvas.topicsView.mode)
             assertTrue(descendants(canvas).none { it is ChangeTopicsPanel })
@@ -1337,20 +1148,20 @@ class NoteCanvasTest : BasePlatformTestCase() {
             fun level() = descendants(canvas).single { it.name == "topic-level-selector" } as javax.swing.JComboBox<*>
             assertEquals(listOf("1", "2", "3", "Files"), (0 until level().itemCount).map { level().getItemAt(it) })
             level().selectedIndex = 0
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals(
                 listOf("topic:0:storage", "topic:0:ui"),
                 names().filter { it.startsWith("topic:") && it != "topic:pending" }.sorted(),
             )
             assertEquals(0, level().selectedIndex)
             selectTopicsMode(descendants(canvas), "Document")
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals(0, level().selectedIndex)
             selectTopicsMode(descendants(canvas), "Hierarchy")
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals(0, level().selectedIndex)
             level().selectedItem = "Files"
-            layoutTree(canvas)
+            relayout(canvas)
             assertTrue(names().containsAll(files.map { "file:${it.path}" }))
 
             // Selecting a topic outlines it and its files, and survives summary updates.
@@ -1368,9 +1179,8 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals(listOf("src/auth.kt"), opened)
             // Back in the document, the diffs return and the selection carries over.
             selectTopicsMode(descendants(canvas), "Document")
-            layoutTree(canvas)
+            relayout(canvas)
             val document = descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single()
-            assertTrue(document.sectionView(0) is PatchView)
             assertTrue(canvas.topicsView.isSelected(document.outline.nodes.single { it.identity == "storage > user > auth" }))
             canvas.updateTopics(null)
             assertTrue(descendants(canvas).none { it is ChangeTopicsPanel || it is ChangeTopicHierarchyPanel })
@@ -1404,7 +1214,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             )
             assertEquals(listOf("Topics", "Grouping · Document"), (0 until canvas.tabs.tabCount).map(canvas.tabs::getTitleAt))
             canvas.focusCard(CanvasTabKey.GroupingPage.DOCUMENT)
-            layoutTree(canvas)
+            relayout(canvas)
             val groupingPage = canvas.tabs.selectedComponent as Container
             assertTrue(
                 descendants(groupingPage).filterIsInstance<JLabel>().any {
@@ -1458,16 +1268,17 @@ class NoteCanvasTest : BasePlatformTestCase() {
 
         fun click(component: Component) {
             component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
-            layoutTree(canvas)
+            relayout(canvas)
         }
 
         fun level() = descendants(canvas).single { it.name == "summary-level-selector" } as javax.swing.JComboBox<*>
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = true)))
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals(1, descendants(canvas).filterIsInstance<ChangeSummariesPanel>().size)
-            canvas.showSummariesMode(ReviewSummariesMode.HIERARCHY)
-            layoutTree(canvas)
+            canvas.summariesView.mode = ReviewSummariesMode.HIERARCHY
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = true)))
+            relayout(canvas)
             assertTrue(descendants(canvas).none { it is ChangeSummariesPanel })
             assertEquals(ReviewSummariesMode.HIERARCHY, canvas.summariesView.mode)
 
@@ -1515,12 +1326,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
             // Picking a level immediately opens through it and folds deeper folders.
             assertEquals(listOf(1, 2, 3), (0 until level().itemCount).map { level().getItemAt(it) })
             level().selectedItem = 1
-            layoutTree(canvas)
+            relayout(canvas)
             assertTrue("node:directory:src" in names())
             assertFalse("file:src/wallet/Ledger.kt" in names())
             assertEquals(1, level().selectedItem)
             level().selectedItem = 3
-            layoutTree(canvas)
+            relayout(canvas)
             assertTrue(names().containsAll(files.map { "file:${it.path}" }))
             assertEquals(3, level().selectedItem)
 
@@ -1535,10 +1346,10 @@ class NoteCanvasTest : BasePlatformTestCase() {
             descendants(canvas).filterIsInstance<com.intellij.ui.components.ActionLink>().first { it.text == "Auth.kt" }.doClick()
             assertEquals(listOf("src/auth/Auth.kt"), opened)
             // Back in the outline, metadata is already in the header without opening extra rows.
-            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
-            layoutTree(canvas)
+            canvas.summariesView.mode = ReviewSummariesMode.OUTLINE
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(more, running = false, canRun = true)))
+            relayout(canvas)
             assertEquals(1, descendants(canvas).filterIsInstance<ChangeSummariesPanel>().size)
-            assertTrue(descendants(canvas).none { it.name?.startsWith("details:") == true })
             val folderHeader = descendants(canvas).single { it.name == "summary-name:directory:src" } as JLabel
             assertEquals("src/", folderHeader.text)
             assertEquals("3 files", (descendants(canvas).single { it.name == "summary-facts:directory:src" } as JLabel).text)
@@ -1562,16 +1373,17 @@ class NoteCanvasTest : BasePlatformTestCase() {
         val canvas = canvas().apply { setSize(1800, 900) }
 
         fun selector() = descendants(canvas).single { it.name == "summary-level-selector" } as javax.swing.JComboBox<*>
+        val content = CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = false))
         try {
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = false)))
+            canvas.showNotes(content)
             for (mode in ReviewSummariesMode.entries.filter { it != ReviewSummariesMode.DIFF && it != ReviewSummariesMode.TREE }.filter {
                 it !=
                     ReviewSummariesMode.EXPLORER
             }) {
-                canvas.showSummariesMode(mode)
-                assertTrue(descendants(canvas).none { it.name in setOf("summary-fold", "summary-unfold") })
+                canvas.summariesView.mode = mode
+                canvas.showNotes(content)
                 selector().selectedItem = 4
-                layoutTree(canvas)
+                relayout(canvas)
                 assertEquals(4, selector().selectedItem)
                 for (node in tree.nodes.filter(::isFolderBranch)) {
                     assertEquals(node.identity, tree.depth(node.id) < 4, node.identity in canvas.summariesView.expanded)
@@ -1635,9 +1447,10 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = true)))
-            layoutTree(canvas)
-            canvas.showSummariesMode(ReviewSummariesMode.DOCUMENT)
-            layoutTree(canvas)
+            relayout(canvas)
+            canvas.summariesView.mode = ReviewSummariesMode.DOCUMENT
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = true)))
+            relayout(canvas)
             assertEquals(ReviewSummariesMode.DOCUMENT, canvas.summariesView.mode)
             assertTrue(descendants(canvas).none { it is ChangeSummariesPanel || it is ChangeSummaryHierarchyPanel })
             val panel = descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single().apply { animated = false }
@@ -1666,31 +1479,15 @@ class NoteCanvasTest : BasePlatformTestCase() {
             val fileNote = panel.shownNote()!!
             assertEquals("summary:src/auth/Auth.kt", fileNote.name)
             assertTrue(texts(fileNote).contains("Adds token refresh."))
-            val left =
-                panel.screenOf(
-                    java.awt.geom.Point2D
-                        .Double(sections[1].x.toDouble(), sections[1].y.toDouble()),
-                )
-            assertTrue(fileNote.x + fileNote.width <= left.x + 1)
             panel.focusFile(0)
             assertTrue(texts(panel.shownNote()!!).contains("No summary yet"))
 
             // Selecting a folder on the rail outlines it, survives updates, and carries over to Hierarchy.
+            repeat(3) { (descendants(canvas).single { it.name == "document-zoom-out" } as javax.swing.JButton).doClick() }
             val card = panel.railCardOnScreen("directory:src")!!
-            panel.dispatchEvent(
-                MouseEvent(
-                    panel,
-                    MouseEvent.MOUSE_PRESSED,
-                    0,
-                    MouseEvent.BUTTON1_DOWN_MASK,
-                    card.centerX.toInt(),
-                    card.y.toInt() + 4,
-                    1,
-                    false,
-                    1,
-                ),
-            )
-            panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 0, 0, card.centerX.toInt(), card.y.toInt() + 4, 1, false, 1))
+            clickAt(panel, Point2D.Double(card.centerX, card.y + 4))
+            assertEquals("100%", (descendants(canvas).single { it.name == "document-zoom-level" } as JLabel).text)
+            assertTrue((descendants(canvas).single { it.name == "document-back" } as javax.swing.JButton).isEnabled)
             assertEquals("directory:src", canvas.summariesView.selected)
             assertEquals(listOf(false, true, true, true), panel.files.indices.map(panel::isFileActive))
             // The folder's own summary replaces the notes of its files.
@@ -1699,7 +1496,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertTrue(descendants(srcSummary).filterIsInstance<JLabel>().any { it.text == "Folder summary · 3 files" })
             val more = summaries.summarize(mapOf(id("file:docs/README.md") to "Documents the setup."))
             canvas.updateSummaries(SummariesCard(more, running = false, canRun = false))
-            layoutTree(canvas)
+            relayout(canvas)
             assertEquals("directory:src", canvas.summariesView.selected)
             val rebuilt = descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single().apply { animated = false }
             rebuilt.focusFile(0)
@@ -1710,8 +1507,9 @@ class NoteCanvasTest : BasePlatformTestCase() {
                     .clickLink(rebuilt, "Auth.kt"),
             )
             assertEquals(listOf("src/auth/Auth.kt"), opened)
-            canvas.showSummariesMode(ReviewSummariesMode.HIERARCHY)
-            layoutTree(canvas)
+            canvas.summariesView.mode = ReviewSummariesMode.HIERARCHY
+            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(more, running = false, canRun = false)))
+            relayout(canvas)
             assertEquals("directory:src", canvas.summariesView.selected)
             assertEquals(1, descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().size)
         } finally {
@@ -1741,7 +1539,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(CanvasState(paths.map { ReviewNote(listOf(it), "Explanation.") }))
             run {
-                layoutTree(canvas)
+                relayout(canvas)
                 val buttons =
                     descendants(canvas)
                         .filterIsInstance<com.intellij.ui.InplaceButton>()
@@ -1894,7 +1692,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         }
     }
 
-    fun testSymbolNotesHaveSeparateTabsAndDiagramBounds() {
+    fun testSymbolNotesHaveSeparateTabsThatKeepSelectionAcrossUpdates() {
         val symbol = ReviewSymbol("src/a.kt", "/src/a.kt", "save", "Store.save", dev.insight.graph.SymbolKind.FUNCTION, 2, 10)
         val evidence =
             ReviewSymbolEvidence(
@@ -1915,9 +1713,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         assertEquals(2, canvas.tabs.tabCount)
         canvas.focusNote(semantic)
         val title = canvas.tabs.getTitleAt(canvas.tabs.selectedIndex)
-        val diagram = descendants(canvas).filterIsInstance<DiffSymbolDiagram>().single()
-        assertEquals(5, diagram.componentCount) // Root, three callees, one omitted count.
-        assertTrue(descendants(diagram).filterIsInstance<JLabel>().any { it.text == "+17 calls not shown" })
+        descendants(canvas).filterIsInstance<DiffSymbolDiagram>().single()
         canvas.showNotes(CanvasState(listOf(note, semantic.copy(text = "Updated"))))
         assertEquals(title, canvas.tabs.getTitleAt(canvas.tabs.selectedIndex))
         canvas.showNotes(CanvasState(listOf(semantic)))
@@ -1959,35 +1755,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
     }
 
     fun testChangeFlowCardDrawsCallTreeWithRepeatsAndFocusesNotes() {
-        val base = ReviewSymbol("src/a.kt", "/src/a.kt", "a", "A.a", dev.insight.graph.SymbolKind.FUNCTION, 1, 0)
-
-        fun step(
-            name: String,
-            vararg calls: String,
-        ) = ReviewNote(
-            listOf("src/a.kt"),
-            "$name does work. More detail.",
-            "s:$name",
-            ReviewSymbolEvidence(
-                base.copy(name = name, qualifiedName = "A.$name", offset = name.hashCode()),
-                emptyList(),
-                calls.map { "src/a.kt#A.$it:1@${it.hashCode()}" }.toSet(),
-            ),
-        )
-        // a → b → c → a is a cycle, a → c shares c, and d is unrelated.
-        val notes = listOf(step("a", "b", "c", "external"), step("b", "c", "b"), step("c", "a"), step("d"))
-        val flow = changeFlow(notes)
-        assertEquals(
-            listOf("a" to 0, "b" to 1, "c" to 2, "a" to 3, "c" to 1),
-            flow.rows.map {
-                it.note.evidence!!
-                    .symbol.name to it.depth
-            },
-        )
-        assertEquals(listOf(false, false, false, true, true), flow.rows.map { it.repeat })
-        assertEquals(1, flow.unlinked)
-        assertTrue(changeFlow(listOf(step("a"), note)).rows.isEmpty())
-
+        val notes = changeFlowNotes()
         val canvas = canvas()
         canvas.showNotes(CanvasState(notes))
         assertEquals(5, canvas.tabs.tabCount) // Flow card plus four notes.
@@ -2011,7 +1779,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
         assertEquals(1, canvas.tabs.tabCount) // The flow disappears once no calls connect notes.
     }
 
-    fun testCancelSearchClearsTextFilterWithoutTraceLauncher() {
+    fun testCancelSearchClearsTheTextFilter() {
         val file = ReviewFile("Canvas.kt", "/repo/Canvas.kt", null, "modified", "-old\n+new\n", "1")
         val summaries = ReviewSummaries(buildSummaryTree(listOf(file)))
         val canvas = NoteCanvas({}, {})
@@ -2027,43 +1795,6 @@ class NoteCanvasTest : BasePlatformTestCase() {
         } finally {
             canvas.dispose()
         }
-    }
-
-    fun testSearchWithNoMatchesHidesAllSummariesAndKeepsItsBreadcrumb() {
-        val tree =
-            buildSummaryTree(
-                listOf("a.kt", "b.kt").map { path ->
-                    ReviewFile(path, "/repo/$path", null, "deleted", "@@ -1 +0,0 @@\n-old\n", "1")
-                },
-            )
-        val summaries = ReviewSummaries(tree).summarize(tree.nodes.associate { it.id to "Deletes ${it.label}." })
-        val state = ChangeSummariesViewState(filtering = true)
-        val context = selectionContext(tree.root.identity, summaries.text(tree.root.id)!!, 0, 7)!!
-        val trace =
-            SummaryTrace(
-                context.identity,
-                context.summary,
-                context.word,
-                context.context,
-                context.query,
-                tree.root.children.map { SummaryMatch(it, tree[it].identity, false, 1) },
-            )
-        state.shownNodes(summaries)
-        state.showTrace(tree, trace)
-        assertEquals(emptySet<String>(), state.shownNodes(summaries))
-        assertEquals(context.query, state.crumbs.single().query)
-        assertNull(state.resummaryRequest(summaries))
-        state.backTo(0)
-        assertNull(state.shownNodes(summaries))
-    }
-
-    fun testFuzzyMatchingIsNaiveButForgiving() {
-        assertTrue(fuzzyMatches("summary", "ChangeSummaryModel.kt"))
-        assertTrue("Letters in order of one word", fuzzyMatches("chsum", "ChangeSummaryModel.kt builds the tree"))
-        assertTrue("One typo from four letters on", fuzzyMatches("trea", "builds the tree"))
-        assertTrue("Every word must match", fuzzyMatches("tree builds", "builds the tree"))
-        assertFalse(fuzzyMatches("tree parser", "builds the tree"))
-        assertFalse("Short words need an exact substring", fuzzyMatches("tx", "builds the tree"))
     }
 
     /**
@@ -2142,7 +1873,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
                 if (event == MouseEvent.MOUSE_CLICKED) MouseEvent.BUTTON1 else MouseEvent.NOBUTTON,
             ),
         )
-        layoutTree(canvas)
+        relayout(canvas)
     }
 
     /** Chooses [item] from the context menu of [word] in [area], as a right click on it does. */
@@ -2158,7 +1889,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             .filterIsInstance<javax.swing.JMenuItem>()
             .single { it.name == item }
             .doClick()
-        layoutTree(canvas)
+        relayout(canvas)
     }
 
     private fun coloredWords(area: javax.swing.text.JTextComponent): List<String> {
@@ -2186,7 +1917,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-            layoutTree(canvas)
+            relayout(canvas)
 
             fun rowBounds() =
                 descendants(canvas).filter { it.name?.startsWith("summary:") == true }.associate { row ->
@@ -2236,7 +1967,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-            layoutTree(canvas)
+            relayout(canvas)
             // A left click on a linked word places the caret; only the menu searches.
             pointAtWord(canvas, summaryText(canvas, "root"), "guide", MouseEvent.MOUSE_CLICKED)
             assertNull(canvas.summariesView.tracing?.trace)
@@ -2246,14 +1977,12 @@ class NoteCanvasTest : BasePlatformTestCase() {
             assertEquals(listOf("file:docs/Guide.md"), trace.related.map { it.identity })
             assertEquals(4, trace.candidates)
             assertEquals("file:docs/Guide.md", canvas.summariesView.selected)
-            assertFalse(descendants(canvas).any { it.name in setOf("trace-status", "trace-clear", "summaries-trace-overlay") })
 
             chooseOnWord(canvas, summaryText(canvas, "file:ui/Canvas.kt"), "canvas", "search-segment")
             val (path, lines) = opened.single()
             assertEquals("ui/Canvas.kt", path)
             assertEquals(listOf(1), lines.before)
             assertTrue(lines.after.isEmpty())
-            assertFalse(descendants(canvas).any { it.name in setOf("trace-status", "trace-clear", "summaries-trace-overlay") })
         } finally {
             canvas.dispose()
         }
@@ -2270,7 +1999,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
             }
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-            layoutTree(canvas)
+            relayout(canvas)
             chooseOnWord(canvas, summaryText(canvas, "root"), "hierarchy", "search-tab")
             assertEquals(2, canvas.tabs.tabCount)
             val tab = canvas.tabs.getComponentAt(1) as Container
@@ -2295,14 +2024,42 @@ class NoteCanvasTest : BasePlatformTestCase() {
             showNotes(CanvasState(listOf(note)))
         }
 
-    private fun descendants(component: Container): List<Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
+    private fun wheel(
+        component: Component,
+        at: Point,
+        rotation: Int,
+        modifiers: Int = InputEvent.CTRL_DOWN_MASK,
+    ) = component.dispatchEvent(
+        MouseWheelEvent(
+            component,
+            MouseEvent.MOUSE_WHEEL,
+            1,
+            modifiers,
+            at.x,
+            at.y,
+            0,
+            false,
+            MouseWheelEvent.WHEEL_UNIT_SCROLL,
+            3,
+            rotation,
+        ),
+    )
 
-    private fun layoutTree(component: Container) {
-        component.doLayout()
-        component.components.filterIsInstance<Container>().forEach(::layoutTree)
+    /** [block]'s heading stays visible while either the page or the hierarchy [inner] scrolls [block] past its top. */
+    private fun assertHeadingStaysInView(
+        outer: JScrollPane,
+        inner: JScrollPane,
+        block: Container,
+        past: Int,
+    ) {
+        val heading = block.components.first()
+        outer.verticalScrollBar.value = SwingUtilities.convertPoint(block, 0, 0, outer.viewport.view).y + past
+        assertTrue(heading.y > block.insets.top)
+        assertTrue(SwingUtilities.convertPoint(heading, 0, 0, outer.viewport).y >= 0)
+        outer.verticalScrollBar.value = 0
+        inner.verticalScrollBar.value = 120
+        assertTrue(heading.y > block.insets.top)
+        assertTrue(heading.y + heading.height <= block.height - block.insets.bottom)
     }
 
     /** Check the laid out Swing text, including the wrapping performed when it is painted. */

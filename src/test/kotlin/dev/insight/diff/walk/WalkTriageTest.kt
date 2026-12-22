@@ -3,7 +3,6 @@ package dev.insight.diff.walk
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -30,13 +29,7 @@ class WalkTriageTest {
         runBlockingWithTimeout<Unit> {
             val decisions =
                 FakeDecisions { id, question, request ->
-                    val ref = id.substringBefore('.')
-                    val path =
-                        request.state.asJsonObject
-                            .getAsJsonArray("hunks")
-                            .map { it.asJsonObject }
-                            .first { it["ref"].asString == ref }["path"]
-                            .asString
+                    val path = request.hunkPath(id)
                     when (question) {
                         is DecisionQuestion.Choice -> choice(if (path == "src/B.kt") "api_or_signature_change" else "rename_or_mechanical")
                         is DecisionQuestion.Noul -> noul(if (path == "src/B.kt") 0.95 else 0.1)
@@ -107,6 +100,5 @@ class WalkTriageTest {
             val failed = WalkLinkVerifier({ throw IOException("down") }).verify(links, hunks.associateBy { it.id })
             assertTrue(failed.confidence.isEmpty())
             assertTrue(failed.warnings.single().contains("down"))
-            assertNull(WalkLink("a", "b", WalkRelation.CAUSES, "r").confidence)
         }
 }

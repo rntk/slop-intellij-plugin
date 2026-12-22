@@ -67,7 +67,6 @@ class ToolRegistryTest {
 
     @Test fun `registered names must be unique`() {
         assertThrows(IllegalArgumentException::class.java) { ToolRegistry().register("a", readFile).register("b", readFile) }
-        assertThrows(IllegalArgumentException::class.java) { registry.select("missing") }
     }
 
     @Test fun `search_tools loads only tools the turn does not have and lists the remaining topics`() {

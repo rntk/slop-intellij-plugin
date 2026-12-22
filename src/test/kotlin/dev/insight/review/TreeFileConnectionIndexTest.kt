@@ -86,7 +86,14 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
                 document.setText("class A { void call() {} }")
                 PsiDocumentManager.getInstance(project).commitDocument(document)
             }
-            val oldSnippets = scope.async { before.getValue("A.java").outgoing.getValue("B.java").withSnippets() }
+            val oldSnippets =
+                scope.async {
+                    before
+                        .getValue("A.java")
+                        .outgoing
+                        .getValue("B.java")
+                        .withSnippets()
+                }
             PlatformTestUtil.waitWithEventsDispatching("Old link snippets should resolve", { oldSnippets.isCompleted }, 20)
             val oldOccurrence = runBlockingWithTimeout { oldSnippets.await() }.single()
             assertNull("An edited source cannot supply a snippet for an old line", oldOccurrence.fromSnippet)

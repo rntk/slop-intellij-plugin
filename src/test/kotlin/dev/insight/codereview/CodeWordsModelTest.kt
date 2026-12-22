@@ -48,7 +48,9 @@ class CodeWordsModelTest {
         model.fail(oldScope, "stale failure")
         assertTrue(model.count(CodeWordView.WORDS) is CodeWordCountState.Counting)
         model.complete(currentScope, constructs)
+        model.complete(oldScope, words)
         assertEquals(constructs, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
+        assertNull("The stale result is not cached for all files", model.countedWords(files, all))
 
         val equalSnapshot = files.toList()
         assertEquals(files, equalSnapshot)
@@ -98,18 +100,6 @@ class CodeWordsModelTest {
         model.updateFiles(listOf(all3[0]))
         assertEquals("", model.scope.path)
         assertEquals(1, model.scope.files)
-    }
-
-    @Test
-    fun `a completion delivered after a newer request is ignored and its selection is counted again`() {
-        val model = CodeWordsModel()
-        val first = requireNotNull(model.begin(files, all, CodeWordView.WORDS))
-        val second = requireNotNull(model.begin(files, src, CodeWordView.WORDS))
-        model.complete(second, constructs)
-        model.complete(first, words)
-        assertEquals(constructs, (model.count(CodeWordView.WORDS) as CodeWordCountState.Ready).words)
-        assertNull("the stale result was not cached for all files", model.countedWords(files, all))
-        assertNotNull(model.begin(files, all, CodeWordView.WORDS))
     }
 
     @Test

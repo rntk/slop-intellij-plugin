@@ -11,7 +11,6 @@ import java.awt.event.ActionEvent
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import javax.swing.JComponent
-import javax.swing.JPanel
 import javax.swing.KeyStroke
 
 class ReviewShellNavigationTest : FileEditorManagerTestCase() {
@@ -89,14 +88,7 @@ class ReviewShellNavigationTest : FileEditorManagerTestCase() {
 
     fun testLauncherPreferredFocusIsContinueButton() {
         val launcher = ReviewLauncher.getInstance(project)
-        val start =
-            ReviewStartScreen(
-                project,
-                ReviewVocabulary.DIFF,
-                ReviewStartText("Review", "", "Source", "", "Files", ""),
-                JPanel(),
-                JPanel(),
-            ) {}
+        val start = startScreen(project, ReviewVocabulary.DIFF)
         val manager = FileEditorManager.getInstance(project)
         try {
             launcher.open(focus = false)

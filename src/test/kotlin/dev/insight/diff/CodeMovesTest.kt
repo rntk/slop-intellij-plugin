@@ -1,9 +1,10 @@
 package dev.insight.diff
 
-import com.intellij.util.ui.JBFont
 import dev.insight.callgraph.LineChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.image.BufferedImage
@@ -248,7 +249,6 @@ class CodeMovesTest {
         val selected = mutableListOf<MoveSelection>()
         val focused = mutableListOf<String>()
         val all = CodeMoveChart(moves, null, 900, { selected += it }, { focused += it }).apply { setSize(preferredSize) }
-        assertEquals(JBFont.small().size2D * 1.2f, all.chartFont.size2D, 0.01f)
         assertEquals(1, all.nodes.count { it.left })
         assertEquals(2, all.links.size)
         val mapper = MoveSelection("src/OrderService.kt", "src/OrderMapper.kt")
@@ -393,6 +393,22 @@ class CodeMovesTest {
         val rightTargets = fan.nodes.filterNot { it.left }.map { it.label.substringAfter("  ") }
         assertTrue("shipping/OrderService.kt" in rightTargets)
         assertTrue(rightTargets.none { it.contains("packages/") })
+    }
+
+    @Test fun testSetMovesAcceptsOnlyCurrentSnapshot() {
+        val state = DiffReviewState()
+        val firstFiles = listOf(deleted("Old.kt", validate), added("New.kt", validate))
+        state.update(ReviewSnapshot(firstFiles, emptyList()))
+        assertNull(state.foundMoves)
+
+        val firstMoves = codeMoves(firstFiles)
+        assertTrue(state.setMoves(firstFiles, firstMoves))
+        assertSame(firstMoves, state.foundMoves)
+
+        state.update(ReviewSnapshot(firstFiles.take(1), emptyList()))
+        assertNull(state.foundMoves)
+        assertFalse(state.setMoves(firstFiles, firstMoves))
+        assertNull(state.foundMoves)
     }
 
     private fun click(

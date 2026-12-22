@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,7 +10,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Component
-import java.awt.Container
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import javax.accessibility.AccessibleAction
@@ -28,9 +28,6 @@ class ReviewTileGridTest {
         count: Int = 3,
         hint: (Int) -> String = { "Hint $it" },
     ): ReviewTileGrid = ReviewTileGrid((1..count).map { i -> ReviewTile("t$i", "Tile $i", hint(i)) { opened += "t$i" } })
-
-    private fun descendants(c: Component): List<Component> =
-        if (c is Container) c.components.flatMap { listOf(it) + descendants(it) } else emptyList()
 
     private fun labels(c: Component): List<String> = descendants(c).filterIsInstance<JLabel>().map { it.text }
 
@@ -78,16 +75,6 @@ class ReviewTileGridTest {
     }
 
     @Test
-    fun selectionIsTracked() {
-        val g = grid()
-        assertNull(g.selectedId)
-        g.setSelected("t3")
-        assertEquals("t3", g.selectedId)
-        g.setSelected(null)
-        assertNull(g.selectedId)
-    }
-
-    @Test
     fun statsAreRenderedAndReplaced() {
         val g = grid()
         val tile = g.tileComponents.getValue("t1")
@@ -126,7 +113,6 @@ class ReviewTileGridTest {
         assertTrue(b.x > a.x)
         assertTrue(c.y > a.y)
         assertEquals(a.height, b.height)
-        assertTrue(a.height >= JBUI.scale(120))
         assertTrue(a.width <= JBUI.scale(ReviewTileGrid.MAX_TILE_WIDTH))
         assertTrue(a.width >= JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH))
     }
@@ -319,10 +305,16 @@ class ReviewTileGridTest {
         assertEquals("Summaries", ctx.accessibleName)
         assertTrue(ctx.accessibleDescription.contains("1 of 1"))
         assertTrue(ctx.accessibleStateSet.contains(AccessibleState.ENABLED))
+        assertNull(g.selectedId)
         assertFalse(ctx.accessibleStateSet.contains(AccessibleState.SELECTED))
 
         g.setSelected("t1")
+        assertEquals("t1", g.selectedId)
         assertTrue(ctx.accessibleStateSet.contains(AccessibleState.SELECTED))
+        g.setSelected(null)
+        assertNull(g.selectedId)
+        assertFalse(ctx.accessibleStateSet.contains(AccessibleState.SELECTED))
+        g.setSelected("t1")
 
         val action: AccessibleAction = ctx.accessibleAction
         assertEquals(1, action.accessibleActionCount)

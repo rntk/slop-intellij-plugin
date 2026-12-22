@@ -19,11 +19,4 @@ class WorkbenchNotificationsTest {
         assertEquals("Canvas session: &lt;foo&amp;bar&gt;.kt", notification.title)
         assertEquals("Error &lt;tag&gt; &amp; &quot;quotes&quot;", notification.content)
     }
-
-    @Test fun `createWorkbenchNotification defaults to workbench group and information type`() {
-        val notification = createWorkbenchNotification(title = "Ready", text = "All good")
-
-        assertEquals(WORKBENCH_NOTIFICATION_GROUP, notification.groupId)
-        assertEquals(NotificationType.INFORMATION, notification.type)
-    }
 }

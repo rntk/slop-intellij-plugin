@@ -1,11 +1,9 @@
 package dev.insight.codereview
 
-import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WallLine
-import dev.insight.review.wall.WallScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -36,12 +34,6 @@ class CodeWallTest {
         val empty = codeWallBlock(CodeFile("empty.kt", "/empty.kt", ""))
         assertEquals("", empty.stats)
         assertTrue(empty.lines.isEmpty())
-
-        val files = listOf(file("a.kt", 2), file("b.kt", 1))
-        val wall = CodeWallContent(WallScope(null, "All"), files, FileSummaries(mapOf("a.kt" to "Does a."), setOf("b.kt"))).toWall()
-        assertEquals(listOf("a.kt", "b.kt"), wall.blocks.map { it.path })
-        assertEquals(mapOf("a.kt" to "Does a."), wall.summaries.texts)
-        assertEquals(setOf("b.kt"), wall.summaries.pending)
     }
 
     @Test fun `a file chat pins the file and its summary, cutting a long one at a line`() {

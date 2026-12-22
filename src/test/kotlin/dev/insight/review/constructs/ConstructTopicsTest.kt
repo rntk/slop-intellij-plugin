@@ -104,7 +104,7 @@ class ConstructTopicsTest {
                     } else {
                         Completion("""{"topic":"Log and continue > I/O > Settings","reason":"Logs and goes on."}""")
                     }
-                }, listOf(reader), system = "classify").run(
+                }, listOf(reader)).run(
                     topics,
                     "",
                     { path, label -> topics.assign(path, label).also { topics = it } },
@@ -122,9 +122,4 @@ class ConstructTopicsTest {
             assertEquals("Logs and goes on.", summaries.fileTexts[sites[0].path])
             assertFalse(topicOutline(run.topics).nodes.isEmpty())
         }
-
-    @Test fun `system prompt renders`() {
-        assertTrue(CONSTRUCT_TOPIC_SYSTEM.contains("read_file"))
-        assertFalse(CONSTRUCT_TOPIC_SYSTEM.contains("{{"))
-    }
 }

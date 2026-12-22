@@ -24,6 +24,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.ScopedReviewDestination
+import dev.insight.context.StubContextAction
 import dev.insight.context.captureEditorPick
 import dev.insight.context.directoryScope
 import dev.insight.context.location
@@ -31,6 +32,7 @@ import dev.insight.context.reviewDiffPick
 import dev.insight.context.toMarkdown
 import dev.insight.diff.ReviewFile
 import dev.insight.review.SummaryKind
+import dev.insight.testing.selfAndDescendants
 import java.awt.datatransfer.DataFlavor
 
 /** The built-in context actions registered through the extension point, run through [ContextAction.perform]. */
@@ -111,16 +113,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val request = request(pick(), ContextScopeKind.LINE)
         val extension = action("copy.markdown")
         assertSame(extension, registry.actions(request).single { it.id == "copy.markdown" })
-        val unavailable =
-            object : ContextAction {
-                override val id = "copy.markdown"
-                override val title = "Override"
-                override val group = "Copy"
-
-                override fun isAvailable(request: ContextRequest) = false
-
-                override fun perform(request: ContextRequest) {}
-            }
+        val unavailable = StubContextAction("copy.markdown") { false }
         val scope = Disposer.newDisposable()
         try {
             registry.register(unavailable, scope)
@@ -132,6 +125,21 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         }
         assertSame(extension, registry.all().single { it.id == "copy.markdown" })
         assertSame(extension, registry.actions(request).single { it.id == "copy.markdown" })
+    }
+
+    fun testRegistrySkipsFailingActionsAndForgetsDisposedOnes() {
+        val request = request(pick(), ContextScopeKind.FILE)
+        val registry = ContextActionRegistry.getInstance()
+        val scope = Disposer.newDisposable()
+        try {
+            registry.register(StubContextAction("test.ok"), scope)
+            registry.register(StubContextAction("test.failing") { throw IllegalStateException("broken") }, scope)
+            val ids = registry.actions(request).map { it.id }
+            assertTrue(ids.toString(), "test.ok" in ids && "test.failing" !in ids)
+        } finally {
+            Disposer.dispose(scope)
+        }
+        assertTrue(registry.all().none { it.id.startsWith("test.") })
     }
 
     fun testRegistryOffersTheActionsOfAFunctionSymbol() {
@@ -250,17 +258,23 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         scoped.perform(request(directory))
         action("review.atoms").perform(request(elsewhere))
         assertEquals(listOf(directory, null), opened)
+        // A covered scope offers the review's atoms in place of a new exploration.
+        val ids = ContextActionRegistry.getInstance().actions(request(directory)).map { it.id }
+        assertTrue(ids.toString(), "review.atoms.scope" in ids && "explore.atoms" !in ids)
+        assertTrue(ids.toString(), "explore.topics" in ids && "explore.constructs" in ids)
         // A plain destination opens only the whole review.
         val plain = ContextData().put(ContextKeys.REVIEW_DESTINATIONS, mapOf(ReviewDestination.ATOMS to {}))
         assertFalse(scoped.isAvailable(ContextRequest(project, directory, listOf(directory), ContextOrigin.OTHER, plain, null)))
     }
 
-    fun testCopyPutsTheMarkdownOnTheClipboard() {
+    fun testCopyPutsTheMarkdownOrReferencesOnTheClipboard() {
         val request = request(pick(), ContextScopeKind.SYMBOL, "render")
         action("copy.markdown").perform(request)
         val copied = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor)
         assertEquals(request.context.toMarkdown(), copied)
         assertTrue(copied!!.contains("void render(int x)"))
+        action("copy.references").perform(request)
+        assertEquals(request.context.location(), clipboard())
     }
 
     private fun clipboard() = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor)
@@ -276,12 +290,6 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         com.intellij.testFramework.PlatformTestUtil
             .dispatchAllEventsInIdeEventQueue()
         return clipboard()
-    }
-
-    fun testCopyReferencesNamesThePathAndLines() {
-        val request = request(pick(), ContextScopeKind.SYMBOL, "render")
-        action("copy.references").perform(request)
-        assertEquals(request.context.location(), clipboard())
     }
 
     fun testCopyOfADirectoryReadsItsFiles() {
@@ -450,31 +458,8 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
     }
 
     fun testScopedViewsAreOfferedForFileDirectoryAndNonPatchChangeScopes() {
-        val fileReq = request(pick(), ContextScopeKind.FILE)
-        val fileIds =
-            ContextActionRegistry
-                .getInstance()
-                .actions(fileReq)
-                .map { it.id }
-                .toSet()
-        assertTrue("explore.topics" in fileIds)
-        assertTrue("explore.deepTopics" in fileIds)
-        assertTrue("explore.atoms" in fileIds)
-        assertTrue("explore.constructs" in fileIds)
-
-        val dir = directoryScope("src", listOf(CodeFile("src/A.java", "/repo/src/A.java", "text")))
-        val dirIds =
-            ContextActionRegistry
-                .getInstance()
-                .actions(ContextRequest(project, dir, listOf(dir), ContextOrigin.OTHER, ContextData(), null))
-                .map { it.id }
-                .toSet()
-        assertTrue("explore.topics" in dirIds)
-        assertTrue("explore.deepTopics" in dirIds)
-        assertTrue("explore.atoms" in dirIds)
-        assertTrue("explore.constructs" in dirIds)
-
-        val nonPatchChange =
+        val directory = directoryScope("src", listOf(CodeFile("src/A.java", "/repo/src/A.java", "text")))
+        val change =
             CodeContext(
                 ContextScopeKind.CHANGE,
                 "Canvas walk: A",
@@ -486,56 +471,22 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
                 isPatch = false,
                 files = listOf("src/A.java", "src/B.java"),
             )
-        val changeIds =
-            ContextActionRegistry
-                .getInstance()
-                .actions(ContextRequest(project, nonPatchChange, listOf(nonPatchChange), ContextOrigin.OTHER, ContextData(), null))
-                .map { it.id }
-                .toSet()
-        assertTrue("explore.topics" in changeIds)
-        assertTrue("explore.deepTopics" in changeIds)
-        assertTrue("explore.atoms" in changeIds)
-        assertTrue("explore.constructs" in changeIds)
-        assertFalse("explore.codeHeatmap" in changeIds)
 
-        val patchChange = nonPatchChange.copy(isPatch = true)
-        val patchIds =
-            ContextActionRegistry
-                .getInstance()
-                .actions(ContextRequest(project, patchChange, listOf(patchChange), ContextOrigin.OTHER, ContextData(), null))
-                .map { it.id }
-                .toSet()
-        assertFalse("explore.topics" in patchIds)
-        assertFalse("explore.deepTopics" in patchIds)
-        assertFalse("explore.atoms" in patchIds)
-        assertFalse("explore.constructs" in patchIds)
-
-        val lineIds =
-            ContextActionRegistry
-                .getInstance()
-                .actions(request(pick(), ContextScopeKind.LINE))
-                .map { it.id }
-                .toSet()
-        assertFalse("explore.topics" in lineIds)
-        assertFalse("explore.deepTopics" in lineIds)
-        assertFalse("explore.atoms" in lineIds)
-        assertFalse("explore.constructs" in lineIds)
-
-        val coveredData =
-            ContextData().put(
-                ContextKeys.REVIEW_DESTINATIONS,
-                mapOf(ReviewDestination.ATOMS to ScopedReviewDestination({ ctx -> "src/A.java" in ctx.files }) {}),
+        fun bare(context: CodeContext) = ContextRequest(project, context, listOf(context), ContextOrigin.OTHER, ContextData(), null)
+        val views = setOf("explore.topics", "explore.deepTopics", "explore.atoms", "explore.constructs")
+        val cases =
+            listOf(
+                Triple("file", request(pick(), ContextScopeKind.FILE), views),
+                Triple("directory", bare(directory), views),
+                Triple("change", bare(change), views),
+                Triple("patch change", bare(change.copy(isPatch = true)), emptySet()),
+                Triple("line", request(pick(), ContextScopeKind.LINE), emptySet()),
             )
-        val coveredIds =
-            ContextActionRegistry
-                .getInstance()
-                .actions(ContextRequest(project, dir, listOf(dir), ContextOrigin.OTHER, coveredData, null))
-                .map { it.id }
-                .toSet()
-        assertTrue("review.atoms.scope" in coveredIds)
-        assertFalse("explore.atoms" in coveredIds)
-        assertTrue("explore.topics" in coveredIds)
-        assertTrue("explore.constructs" in coveredIds)
+        for ((name, request, expected) in cases) {
+            val ids = ContextActionRegistry.getInstance().actions(request).map { it.id }
+            assertEquals(name, expected, ids.filter { it in views }.toSet())
+            if (name == "change") assertFalse("explore.codeHeatmap" in ids)
+        }
     }
 
     fun testDeepTopicsOpensDiffFileItselfFromFileDiffScope() {
@@ -595,7 +546,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
             assertEquals("", target.path)
             // The light test editor manager opens a text editor, so build the Code match editor the provider would.
             val editor = CodeMatchEditor(project, opened).also { Disposer.register(testRootDisposable, it) }
-            val areas = descendants(editor.component).filterIsInstance<JBTextArea>()
+            val areas = selfAndDescendants(editor.component).filterIsInstance<JBTextArea>()
             val area = areas.singleOrNull { it.name == "code-match-reference-code" }
             assertNotNull("${editor.javaClass.name}: ${areas.map { it.name }}", area)
             assertEquals(symbol.context.text, area!!.text)
@@ -603,7 +554,4 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
             manager.openFiles.filterIsInstance<CodeMatchFile>().forEach(manager::closeFile)
         }
     }
-
-    private fun descendants(component: java.awt.Component): List<java.awt.Component> =
-        listOf(component) + if (component is java.awt.Container) component.components.flatMap(::descendants) else emptyList()
 }

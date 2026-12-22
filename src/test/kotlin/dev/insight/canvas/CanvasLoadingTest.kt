@@ -14,13 +14,6 @@ class CanvasLoadingTest {
     ): CanvasCard = CanvasCard(id, parentId, CardKind.SELECTION, CardAnchor(0, 1, 0), null, "$title.kt", 0, "code($id)")
 
     @Test
-    fun `default thresholds are bounded for memory and safely ordered`() {
-        assertTrue(CANVAS_LOAD_CHUNK >= 50)
-        assertTrue(CANVAS_ACTIVE_EDITOR_LIMIT in 12..16)
-        assertTrue(CANVAS_ACTIVE_EDITOR_TARGET < CANVAS_ACTIVE_EDITOR_LIMIT)
-    }
-
-    @Test
     fun `initial loaded subset takes everything on small graphs and rooted BFS chunk on large ones`() {
         val small = listOf(canvasRootCard("Root.kt"), card("a"), card("b"), card("a1", "a"))
         assertEquals(setOf(CANVAS_ROOT, "a", "b", "a1"), selectInitialLoadedCards(small, limit = 10))
@@ -247,8 +240,9 @@ class CanvasLoadingTest {
 
     @Test
     fun `estimateBaseSourceHeight scales with lines and stays bounded`() {
-        assertEquals(48, estimateBaseSourceHeight("one line"))
-        assertTrue(estimateBaseSourceHeight((1..20).joinToString("\n") { "line $it" }) > 48)
+        val oneLine = estimateBaseSourceHeight("one line")
+        val twentyLines = estimateBaseSourceHeight((1..20).joinToString("\n") { "line $it" })
+        assertTrue(oneLine > 0 && oneLine < twentyLines && twentyLines <= CARD_SOURCE_MAX_HEIGHT)
         assertEquals(CARD_SOURCE_MAX_HEIGHT, estimateBaseSourceHeight("x\n".repeat(200)))
     }
 

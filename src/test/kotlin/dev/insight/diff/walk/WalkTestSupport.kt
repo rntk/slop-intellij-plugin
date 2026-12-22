@@ -94,3 +94,55 @@ internal class RoutedModel(
     /** The first user message of each main turn: the turn's seed message. */
     val turnMessages: List<String> get() = mainRequests.map { it.messages.first { m -> m.role == LlmRole.USER }.content }.distinct()
 }
+
+/** The rename fixture walked: the declaration leads to two call sites (one edit) and is weakly tested; one standalone. */
+internal object WalkedFixture {
+    const val DECL = "src/User.kt#1"
+    const val TTL = "src/User.kt#2"
+    const val A = "src/A.kt#1"
+    const val B = "src/B.kt#1"
+    const val TEST = "src/test/UserTest.kt#1"
+    const val LOGO = "images/logo.png#1"
+    const val MOVED = "src/New.kt#1"
+    val hunks = walkHunks(RenameFixture.files)
+    val links =
+        listOf(
+            WalkLink(DECL, A, WalkRelation.CAUSES, "calls the renamed function"),
+            WalkLink(DECL, B, WalkRelation.CAUSES, "calls the renamed function"),
+            WalkLink(A, B, WalkRelation.SAME_EDIT, "same rename"),
+            WalkLink(DECL, TEST, WalkRelation.TESTS, "covers the rename", confidence = 0.3),
+        )
+    val steps =
+        listOf(
+            WalkStep(
+                "S1",
+                "Rename loadUser to fetchUser",
+                "`loadUser` became **fetchUser**; see src/A.kt:6.",
+                DECL,
+                listOf(DECL, A, B, TEST),
+            ),
+            WalkStep("S2", "Cache TTL", "A new TTL constant.", TTL, listOf(TTL), WalkStepKind.STANDALONE),
+        )
+    val status =
+        mapOf(
+            DECL to HunkStatus.LINKED,
+            A to HunkStatus.COVERED,
+            B to HunkStatus.COVERED,
+            TEST to HunkStatus.LINKED,
+            TTL to HunkStatus.STANDALONE,
+            LOGO to HunkStatus.PENDING,
+            MOVED to HunkStatus.PENDING,
+        )
+    val running = Walkthrough(hunks, steps, links, status)
+    val finished = running.ensureEveryHunkShown().copy(complete = true, warnings = listOf("Stopped at the budget of 1 requests."))
+}
+
+/** The path of the hunk a triage question such as `h1.kind` asks about. */
+internal fun DecisionRequest.hunkPath(questionId: String): String {
+    val ref = questionId.substringBefore('.')
+    return state.asJsonObject
+        .getAsJsonArray("hunks")
+        .map { it.asJsonObject }
+        .first { it["ref"].asString == ref }["path"]
+        .asString
+}

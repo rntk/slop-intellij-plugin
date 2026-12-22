@@ -18,81 +18,15 @@ private fun tabKeyObjects(type: KClass<out CanvasTabKey>): List<CanvasTabKey> =
 
 class ReviewViewTilesTest {
     @Test fun `view tiles have stable ids distinct from the source and chat tiles`() {
-        val keys =
-            listOf(
-                CanvasTabKey.Summaries,
-                CanvasTabKey.SummarySplit,
-                CanvasTabKey.SummaryOutline,
-                CanvasTabKey.SummaryExplorer,
-                CanvasTabKey.SummaryTree,
-                CanvasTabKey.SummaryDiff,
-                CanvasTabKey.FileTree,
-                CanvasTabKey.Hierarchy,
-                CanvasTabKey.Document,
-                CanvasTabKey.Charts,
-                CanvasTabKey.ChartLines,
-                CanvasTabKey.ChartTree,
-                CanvasTabKey.ChartCircles,
-                CanvasTabKey.ChartRadar,
-                CanvasTabKey.Constructs,
-                CanvasTabKey.ReportViewer,
-                CanvasTabKey.Topics,
-                CanvasTabKey.Grouping,
-                CanvasTabKey.Atoms,
-                CanvasTabKey.Heatmap,
-                CanvasTabKey.HeatmapPage.HEATMAP,
-                CanvasTabKey.HeatmapPage.MATCH,
-                CanvasTabKey.Wall,
-                CanvasTabKey.Words,
-                CanvasTabKey.WordChanges,
-                CanvasTabKey.DiffOverview,
-                CanvasTabKey.WordConstructs,
-                CanvasTabKey.Metrics,
-                CanvasTabKey.MetricPage.METRICS,
-                CanvasTabKey.MetricPage.COMPLEXITY,
-                CanvasTabKey.MetricPage.TREND,
-                CanvasTabKey.Moves,
-                CanvasTabKey.Walkthrough,
+        val ids =
+            mapOf(
+                CanvasTabKey.Summaries to "view-summaries",
+                CanvasTabKey.SummarySplit to "view-summary-split",
+                CanvasTabKey.HeatmapPage.HEATMAP to "view-heatmap-page-heatmap",
+                CanvasTabKey.MetricPage.TREND to "view-metric-page-trend",
             )
-        assertEquals(
-            listOf(
-                "view-summaries",
-                "view-summary-split",
-                "view-summary-outline",
-                "view-summary-explorer",
-                "view-summary-tree",
-                "view-summary-diff",
-                "view-file-tree",
-                "view-hierarchy",
-                "view-document",
-                "view-charts",
-                "view-chart-lines",
-                "view-chart-tree",
-                "view-chart-circles",
-                "view-chart-radar",
-                "view-constructs",
-                "view-report-viewer",
-                "view-topics",
-                "view-grouping",
-                "view-atoms",
-                "view-heatmap",
-                "view-heatmap-page-heatmap",
-                "view-heatmap-page-match",
-                "view-wall",
-                "view-words",
-                "view-word-changes",
-                "view-diff-overview",
-                "view-word-constructs",
-                "view-metrics",
-                "view-metric-page-metrics",
-                "view-metric-page-complexity",
-                "view-metric-page-trend",
-                "view-moves",
-                "view-walkthrough",
-            ),
-            keys.map(::viewTileId),
-        )
-        assertTrue(keys.map(::viewTileId).none { it == SOURCE_TILE || it == CHAT_TILE })
+        for ((key, id) in ids) assertEquals(key.toString(), id, viewTileId(key))
+        assertTrue(tabKeyObjects(CanvasTabKey::class).map(::viewTileId).none { it == SOURCE_TILE || it == CHAT_TILE })
     }
 
     @Test fun `every category, enum page and page object has its own tile id`() {

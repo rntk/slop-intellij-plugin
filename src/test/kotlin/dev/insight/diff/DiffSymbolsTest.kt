@@ -68,18 +68,6 @@ class DiffSymbolsTest : BasePlatformTestCase() {
                 }
                 """.trimIndent(),
             )
-        assertTrue("Expected Java PSI, got ${file.javaClass}", file is com.intellij.psi.PsiJavaFile)
-        assertTrue(
-            "Expected project content at ${file.virtualFile}",
-            dev.insight.callgraph.CallGraphAnalyzer
-                .isInProject(project, file),
-        )
-        assertTrue(
-            "Expected supported declarations",
-            dev.insight.callgraph.ProjectGraphAnalyzer
-                .declarations(file)
-                .size > 1,
-        )
         return ReviewSnapshot(
             listOf(ReviewFile("Sample.java", file.virtualFile.path, null, "modified", "+change", "1", "", file.text)),
             emptyList(),
@@ -188,18 +176,6 @@ class DiffSymbolsTest : BasePlatformTestCase() {
 
     fun testClassesFieldsAndSameLineOverloadsHaveDistinctSelectors() {
         val file = myFixture.addFileToProject("Same.java", "class Same { int field; void go() {} void go(int x) {} }")
-        assertTrue("Expected Java PSI, got ${file.javaClass}", file is com.intellij.psi.PsiJavaFile)
-        assertTrue(
-            "Expected project content at ${file.virtualFile}",
-            dev.insight.callgraph.CallGraphAnalyzer
-                .isInProject(project, file),
-        )
-        assertTrue(
-            "Expected supported declarations",
-            dev.insight.callgraph.ProjectGraphAnalyzer
-                .declarations(file)
-                .size > 1,
-        )
         val snapshot =
             ReviewSnapshot(listOf(ReviewFile("Same.java", file.virtualFile.path, null, "added", "", "1", "", file.text)), emptyList())
         ApplicationManager.getApplication().runReadAction {

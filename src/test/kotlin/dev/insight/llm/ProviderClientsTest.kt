@@ -158,8 +158,7 @@ class ProviderClientsTest {
             assertSame(plain, OpenAiClient.namedSchema(plain))
         }
 
-    @Test fun `OpenAI defaults to the public API and validates its configuration`() {
-        assertEquals(URI("https://api.openai.com/v1/chat/completions"), OpenAiClient("sk", "gpt-5").endpoint)
+    @Test fun `OpenAI validates its configuration`() {
         assertThrows(IllegalArgumentException::class.java) { OpenAiClient("sk", " ") }
         assertThrows(IllegalArgumentException::class.java) { OpenAiClient("", "gpt-5") }
         assertThrows(IllegalArgumentException::class.java) { OpenAiClient("sk", "gpt-5", "http://example.com/v1") }
@@ -212,10 +211,6 @@ class ProviderClientsTest {
             client.complete(CompletionRequest(listOf(LlmMessage.user("JSON please")), responseFormat = json("""{"type":"json_object"}""")))
             requests.forEach { assertEquals(json("""{"type":"json_object"}"""), it.second["response_format"]) }
         }
-
-    @Test fun `DeepSeek defaults to the public API`() {
-        assertEquals(URI("https://api.deepseek.com/chat/completions"), DeepSeekClient("sk", "deepseek-chat").endpoint)
-    }
 
     // --- Anthropic ---
 
@@ -447,6 +442,17 @@ class ProviderClientsTest {
                     .complete(CompletionRequest(listOf(LlmMessage.user("Hello"))))
             assertEquals("Hi", result.content)
             assertEquals(listOf(529, 200), traffic.entries().map { it.status })
+            assertEquals(listOf(0, 1), traffic.entries().map { it.attempt })
+            val (overloaded, ok) = traffic.entries()
+            assertTrue(overloaded.responseBody!!.contains("overloaded_error"))
+            assertTrue(ok.responseBody!!.contains("\"Hi\""))
+            assertEquals(
+                "Hello",
+                json(ok.requestBody)
+                    .getAsJsonArray("messages")[0]
+                    .asJsonObject["content"]
+                    .asString,
+            )
             assertEquals(
                 "<redacted>",
                 traffic
@@ -480,7 +486,6 @@ class ProviderClientsTest {
         }
 
     @Test fun `Anthropic builds its endpoint and validates configuration`() {
-        assertEquals(URI("https://api.anthropic.com/v1/messages"), AnthropicClient("sk", "claude-sonnet-4-5").endpoint)
         assertEquals(URI("https://proxy.example/v1/messages"), AnthropicClient("sk", "m", "https://proxy.example/v1").endpoint)
         assertThrows(IllegalArgumentException::class.java) { AnthropicClient("sk", "") }
         assertThrows(IllegalArgumentException::class.java) { AnthropicClient("sk", "m", defaultMaxTokens = 0) }
@@ -493,6 +498,7 @@ class ProviderClientsTest {
             respond("/v1/messages", 200 to """{"content":[{"type":"text","text":"Hi"}]}""")
             val clients: List<LlmClient> =
                 listOf(
+                    LlamaCppClient(baseUrl),
                     OpenAiClient("sk", "gpt-5", baseUrl),
                     DeepSeekClient("sk", "deepseek-chat", baseUrl),
                     AnthropicClient("sk", "claude-sonnet-4-5", baseUrl),
@@ -501,6 +507,8 @@ class ProviderClientsTest {
                 listOf(
                     CompletionRequest(emptyList()),
                     CompletionRequest(listOf(LlmMessage.user("Hi")), tools = listOf(weatherTool.copy(name = "bad name"))),
+                    CompletionRequest(listOf(LlmMessage.user("Hi")), tools = listOf(weatherTool, weatherTool)),
+                    CompletionRequest(listOf(LlmMessage.user("Hi")), temperature = Double.NaN),
                     CompletionRequest(listOf(LlmMessage.user("Hi")), maxTokens = 0),
                     CompletionRequest(listOf(LlmMessage(LlmRole.TOOL, "result"))),
                 )

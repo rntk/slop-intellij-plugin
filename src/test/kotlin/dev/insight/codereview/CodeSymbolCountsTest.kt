@@ -86,44 +86,35 @@ class CodeSymbolCountsTest : BasePlatformTestCase() {
         assertEquals(1, result[COMMENT])
     }
 
-    fun testJavaScriptFunctionBindingsAreCountedOnce() {
-        val result = counts("example.js", "// comment\nconst LIMIT = 3; let value = 1; const work = (input) => input + LIMIT;")
-        assertEquals(1, result[FUNCTION])
-        assertEquals(1, result[CONSTANT])
-        assertEquals(1, result[VARIABLE])
-        assertEquals(1, result[PARAMETER])
-        assertEquals(1, result[COMMENT])
-    }
-
-    fun testGoConstants() {
-        val result =
-            counts("example.go", "package example\n// comment\nconst Limit = 3\nvar value = 1\nfunc work(input int) int { return input }\n")
-        assertEquals(1, result[FUNCTION])
-        assertEquals(1, result[CONSTANT])
-        assertEquals(1, result[VARIABLE])
-        assertEquals(1, result[PARAMETER])
-        assertEquals(1, result[COMMENT])
-    }
-
-    fun testRustConstantsAndStatics() {
-        val result =
-            counts(
-                "example.rs",
-                "// comment\nconst LIMIT: i32 = 3;\nstatic VALUE: i32 = 1;\nfn work(input: i32) -> i32 { let local = input; local }\n",
+    fun testJavaScriptGoRustAndPythonCountFunctionsBindingsParametersAndComments() {
+        // Sources and their expected function, constant, variable, parameter and comment counts.
+        val cases =
+            listOf(
+                Triple(
+                    "example.js",
+                    "// comment\nconst LIMIT = 3; let value = 1; const work = (input) => input + LIMIT;",
+                    listOf(1, 1, 1, 1, 1),
+                ),
+                Triple(
+                    "example.go",
+                    "package example\n// comment\nconst Limit = 3\nvar value = 1\nfunc work(input int) int { return input }\n",
+                    listOf(1, 1, 1, 1, 1),
+                ),
+                Triple(
+                    "example.rs",
+                    "// comment\nconst LIMIT: i32 = 3;\nstatic VALUE: i32 = 1;\nfn work(input: i32) -> i32 { let local = input; local }\n",
+                    listOf(1, 1, 2, 1, 1),
+                ),
+                Triple(
+                    "example.py",
+                    "# comment\nvalue = 1\nvalue = 2\ndef work(input):\n    local = input\n    return local\n",
+                    listOf(1, 0, 2, 1, 1),
+                ),
             )
-        assertEquals(1, result[FUNCTION])
-        assertEquals(1, result[CONSTANT])
-        assertEquals(2, result[VARIABLE])
-        assertEquals(1, result[PARAMETER])
-        assertEquals(1, result[COMMENT])
-    }
-
-    fun testPythonAssignmentsAndComments() {
-        val result = counts("example.py", "# comment\nvalue = 1\nvalue = 2\ndef work(input):\n    local = input\n    return local\n")
-        assertEquals(1, result[FUNCTION])
-        assertEquals(2, result[VARIABLE])
-        assertEquals(1, result[PARAMETER])
-        assertEquals(1, result[COMMENT])
+        for ((name, text, expected) in cases) {
+            val result = counts(name, text)
+            assertEquals(name, expected, listOf(FUNCTION, CONSTANT, VARIABLE, PARAMETER, COMMENT).map { result[it] })
+        }
     }
 
     fun testCapturedTextIsUsedInsteadOfCurrentProjectContents() {

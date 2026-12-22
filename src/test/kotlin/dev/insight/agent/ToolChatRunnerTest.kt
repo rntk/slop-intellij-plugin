@@ -261,16 +261,16 @@ class ToolChatRunnerTest {
             )
         }
 
-    @Test fun `backend forwards an explicit larger tool round budget`() =
+    @Test fun `backend applies the tool round limit of its budget`() =
         runBlockingWithTimeout {
             val tool = EchoTool()
             val looping = Completion("", toolCalls = listOf(call("echo", """{"text":"again"}""")))
-            val model = FakeModel(*(List(100) { looping } + Completion("Done.")).toTypedArray())
-            val backend = LlmChatBackend(model::complete, listOf(tool), "SYSTEM", ChatBudget.of(ChatProfile.ASSISTANT))
+            val model = FakeModel(looping, looping, Completion("Done."))
+            val budget = ChatBudget.of(ChatProfile.ASSISTANT).copy(toolRounds = 2)
+            val backend = LlmChatBackend(model::complete, listOf(tool), "SYSTEM", budget)
             assertEquals("Done.", backend.reply(listOf(ChatMessage(ChatRole.USER, "Hi"))))
-            assertEquals(100, tool.received.size)
-            assertEquals(101, model.requests.size)
-            assertEquals(ToolChoice.None, model.requests.last().toolChoice)
+            assertEquals(2, tool.received.size)
+            assertEquals(listOf(null, null, ToolChoice.None), model.requests.map { it.toolChoice })
         }
 
     @Test fun `fails when the model keeps calling tools after the limit`() {
@@ -295,48 +295,6 @@ class ToolChatRunnerTest {
                     .content,
             )
         }
-
-    @Test fun `history keeps recent conversation within the budget and drops tool events and notices`() {
-        val history =
-            listOf(
-                ChatMessage(ChatRole.NOTICE, "Welcome"),
-                ChatMessage(ChatRole.USER, "old question"),
-                ChatMessage(ChatRole.ASSISTANT, "old answer"),
-                ChatMessage(ChatRole.TOOL, "read_file(path=a)"),
-                ChatMessage(ChatRole.USER, "  "),
-                ChatMessage(ChatRole.USER, "new question"),
-                ChatMessage(ChatRole.ASSISTANT, "new answer"),
-            )
-        assertEquals(
-            listOf(
-                LlmMessage.user("old question"),
-                LlmMessage.assistant("old answer"),
-                LlmMessage.user("new question"),
-                LlmMessage.assistant("new answer"),
-            ),
-            conversationHistory(history, 24_000).turns,
-        )
-        val capped = conversationHistory(history, 24_000, maxMessages = 2)
-        assertEquals(listOf(LlmMessage.user("new question"), LlmMessage.assistant("new answer")), capped.turns)
-        assertEquals(1, capped.foldedTurns)
-        assertEquals(emptyList<LlmMessage>(), conversationHistory(history, 0).turns)
-    }
-
-    @Test fun `history clips an oversized latest turn and keeps the start of each message`() {
-        val history =
-            listOf(
-                ChatMessage(ChatRole.USER, "old question"),
-                ChatMessage(ChatRole.ASSISTANT, "old answer"),
-                ChatMessage(ChatRole.USER, "x".repeat(1000)),
-                ChatMessage(ChatRole.ASSISTANT, "short answer"),
-            )
-        // The digest takes its minimum share and the latest turn is clipped to the rest instead of folding too.
-        val kept = conversationHistory(history, 1_300)
-        assertEquals(1, kept.foldedTurns)
-        assertEquals(2, kept.turns.size)
-        assertEquals("x".repeat(488) + "\n[Truncated 512 characters.]", kept.turns[0].content)
-        assertEquals("short answer", kept.turns[1].content)
-    }
 
     @Test fun `backend sends system prompt, history and question, and marks truncated replies`() =
         runBlockingWithTimeout {

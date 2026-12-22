@@ -144,6 +144,7 @@ class SummaryTextLinksPlatformTest : BasePlatformTestCase() {
         installSummaryEntryMenu(area) { JPopupMenu().apply { add(JMenuItem("Open diff").apply { name = "entry" }) } }
         // The link's menu includes the entry's items, so the entry menu is not shown on its own.
         assertNull(area.componentPopupMenu)
+        assertEquals(listOf("entry"), summaryEntryMenuItems(area)!!.components.map { it.name })
 
         area.caretPosition = text.indexOf("src/B.kt") + 2
         val menu = JPopupMenu()

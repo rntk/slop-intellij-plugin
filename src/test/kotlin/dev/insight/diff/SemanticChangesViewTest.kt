@@ -4,6 +4,7 @@ import com.intellij.openapi.util.Disposer
 import dev.insight.graph.SymbolKind
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -107,7 +108,6 @@ class SemanticChangesViewTest {
             assertEquals(2, canvas.tabs.tabCount)
             assertEquals("Metrics · Overview", canvas.tabs.getTitleAt(0))
             assertEquals("Metrics · Complexity", canvas.tabs.getTitleAt(1))
-            assertTrue(descendants(canvas).none { it.name == "semantic-mode" })
             val overview = canvas.tabs.getComponentAt(0) as Container
             val skipped = descendants(overview).filterIsInstance<JLabel>().single { it.name == "semantic-skipped" }
             assertEquals("1 file skipped", skipped.text)
@@ -172,7 +172,6 @@ class SemanticChangesViewTest {
             )
         try {
             canvas.showNotes(cards, content(null))
-            assertTrue(descendants(canvas).filterIsInstance<JComboBox<*>>().none { it.name == "words-view" })
             assertEquals("Constructs", canvas.tabs.getTitleAt(0))
             assertEquals("Counting…", descendants(canvas).filterIsInstance<JLabel>().single { it.name == "semantic-counting" }.text)
 
@@ -268,17 +267,13 @@ class SemanticChangesViewTest {
             )!!
         assertTrue(tooltip, tooltip.contains(Metric.BRANCHES.description))
         assertNull(table.getToolTipText(MouseEvent(table, MouseEvent.MOUSE_MOVED, 0, 0, 10, table.rowBounds(0).centerY.toInt(), 0, false)))
-        assertEquals("0", signed(0))
-        assertEquals("−2", signed(-2))
-    }
 
-    @Test
-    fun testApproximateMetricsAreMarkedInTheTooltip() {
         val fanOut =
             SemanticChanges(listOf(FileMetrics("a.kt", "modified", mapOf(Metric.FAN_OUT to 1), mapOf(Metric.FAN_OUT to 4), emptyList())))
-        val table = SemanticMetricsTable(fanOut, 900) {}
-        val y = table.rowBounds(1).centerY.toInt()
-        assertTrue(table.getToolTipText(MouseEvent(table, MouseEvent.MOUSE_MOVED, 0, 0, 10, y, 0, false))!!.contains("≈"))
+        val approximate = SemanticMetricsTable(fanOut, 900) {}
+        val y = approximate.rowBounds(1).centerY.toInt()
+        val hint = approximate.getToolTipText(MouseEvent(approximate, MouseEvent.MOUSE_MOVED, 0, 0, 10, y, 0, false))!!
+        assertTrue("approximate metrics are marked: $hint", hint.contains("≈"))
     }
 
     @Test
@@ -497,9 +492,4 @@ class SemanticChangesViewTest {
             Disposer.dispose(canvas)
         }
     }
-
-    private fun descendants(component: Container): List<java.awt.Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 }

@@ -54,15 +54,6 @@ internal enum class ChartType {
                     "Compare folders and files across code structure metrics on a radar"
                 }
         }
-
-    companion object {
-        fun labels(diff: Boolean): List<String> = entries.map { it.label(diff) }
-
-        fun fromLabel(
-            label: String,
-            diff: Boolean,
-        ): ChartType = entries.firstOrNull { it.label(diff) == label } ?: LINES
-    }
 }
 
 internal fun ChartType.toTabKey(): CanvasTabKey.ChartPage =

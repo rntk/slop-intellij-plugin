@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,13 +28,10 @@ class DiffReviewWorkspaceLogicTest {
 
     @Test
     fun `scope label names the changed files, comparison and focus`() {
-        assertEquals("Scope: All changes · 4 files · HEAD", diffScopeLabel(4, "HEAD", null))
-        assertEquals("Scope: All changes · 4 files · HEAD · Focus: Auth", diffScopeLabel(4, "HEAD", "Auth"))
-    }
-
-    @Test
-    fun `scope tooltip names the comparison and repository`() {
-        assertEquals("HEAD\n/repo", diffScopeTooltip("HEAD", "/repo"))
-        assertEquals("HEAD\n", diffScopeTooltip("HEAD", null))
+        val focused = diffScopeLabel(4, "HEAD", "Auth")
+        for (part in listOf("4 files", "HEAD", "Focus: Auth")) assertTrue("$part in $focused", part in focused)
+        assertFalse("Focus" in diffScopeLabel(4, "HEAD", null))
+        assertTrue("· 1 file ·" in diffScopeLabel(1, "HEAD", null))
+        assertTrue("· 3 files ·" in diffScopeLabel(3, "HEAD", null))
     }
 }

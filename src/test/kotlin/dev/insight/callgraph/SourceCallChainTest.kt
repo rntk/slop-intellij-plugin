@@ -75,9 +75,8 @@ class SourceCallChainTest {
 
     @Test fun `limit caps callers and callees separately`() {
         val result = chain.hierarchy().sourceCallChain(1, limit = 1)
-        assertEquals(setOf(1, 2) + result.nodes.filter { (result.depths[it] ?: 0) < 0 }, result.nodes.toSet())
-        assertEquals(1, result.nodes.count { (result.depths[it] ?: 0) < 0 })
-        assertEquals(1, result.nodes.count { (result.depths[it] ?: 0) > 0 })
+        assertEquals(listOf(0, 1, 2), result.nodes)
+        assertEquals(mapOf(0 to -1, 1 to 0, 2 to 1), result.depths)
     }
 
     @Test fun `direction leaves out one side`() {

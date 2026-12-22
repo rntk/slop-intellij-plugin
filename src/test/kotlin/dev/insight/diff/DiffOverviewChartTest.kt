@@ -2,15 +2,16 @@ package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.awt.Container
+import java.awt.Color
+import java.awt.Rectangle
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
-import javax.swing.JComboBox
 
 class DiffOverviewChartTest {
     private fun file(
@@ -137,7 +138,6 @@ class DiffOverviewChartTest {
         canvas = NoteCanvas({}, {}, extension = cards)
         try {
             canvas.showNotes(cards, content())
-            assertTrue(descendants(canvas).filterIsInstance<JComboBox<*>>().none { it.name == "words-view" })
             assertEquals(2, canvas.tabs.tabCount)
             assertEquals("Word changes", canvas.tabs.getTitleAt(0))
             assertEquals("Diff overview", canvas.tabs.getTitleAt(1))
@@ -217,8 +217,28 @@ class DiffOverviewChartTest {
         }
     }
 
-    private fun descendants(component: Container): List<java.awt.Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
+    @Test fun testHalfCircleAreasAreProportionalToTheCounts() {
+        val (deleted, added) = halfCircleRadii(ChangedLineCounts(deleted = 40, added = 10), 100.0)
+        assertEquals(100.0, deleted, 1e-9)
+        assertEquals(50.0, added, 1e-9)
+        assertEquals(4.0, deleted * deleted / (added * added), 1e-9)
+    }
+
+    @Test fun testMissingSideHasNoHalfCircle() {
+        assertEquals(0.0 to 80.0, halfCircleRadii(ChangedLineCounts(deleted = 0, added = 3), 80.0))
+        assertEquals(0.0 to 0.0, halfCircleRadii(ChangedLineCounts(), 80.0))
+    }
+
+    @Test fun testPaintsInSmallAndEmptyBounds() {
+        listOf(ChangedLineCounts(40, 10), ChangedLineCounts(), ChangedLineCounts(0, 7)).forEach { counts ->
+            listOf(Rectangle(0, 0, 280, 180), Rectangle(10, 10, 40, 30)).forEach { bounds ->
+                val graphics = BufferedImage(300, 200, BufferedImage.TYPE_INT_ARGB).createGraphics()
+                try {
+                    DiffLineChart(counts).paint(graphics, bounds, Color.RED, Color.GREEN)
+                } finally {
+                    graphics.dispose()
+                }
+            }
         }
+    }
 }

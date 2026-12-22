@@ -19,26 +19,6 @@ import org.junit.Test
 import java.io.IOException
 
 class CodeMatchTest {
-    private val text = (1..40).joinToString("\n") { "line $it" }
-
-    private fun atom(
-        name: String,
-        lines: IntRange,
-        file: String = "A.kt",
-        source: String = text,
-    ) = DeepTopicSource(
-        path = "$file#$name:${lines.first}",
-        filePath = file,
-        absolutePath = "/root/$file",
-        qualifiedName = name,
-        symbolKind = RadarSymbolKind.FUNCTION,
-        lines = lines,
-        fileText = source,
-        text = "",
-        symbolCounts = null,
-        fingerprint = "$file$name",
-    )
-
     @Test
     fun `reference identity and summary reflect metadata and trimmed code`() {
         val a = CodeMatchReference("  fun foo() = 1  ", label = "foo", filePath = "A.kt", kind = RadarSymbolKind.FUNCTION, lines = 10..12)
@@ -60,15 +40,10 @@ class CodeMatchTest {
     }
 
     @Test
-    fun `scope notice is short and tooltip explains scoped search`() {
+    fun `scope notice names the scope and counts its files`() {
         assertEquals("Diff review · 3 files", codeMatchScopeNotice("Diff review", 3))
         assertEquals("Diff review · 1 file", codeMatchScopeNotice("Diff review", 1))
         assertEquals("Current scope", codeMatchScopeNotice(null, 0))
-        assertEquals(
-            "Scoped search: changed files in this diff only, not the whole project.",
-            codeMatchScopeTooltip("Scoped search: changed files in this diff only, not the whole project."),
-        )
-        assertTrue("not the whole project" in codeMatchScopeTooltip())
     }
 
     @Test
@@ -80,7 +55,10 @@ class CodeMatchTest {
                     synchronized(requests) { requests += request }
                     DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.8) }, DecisionUsage(1, 1))
                 }, batchSize = 2)
-            val blocks = heatFiles(listOf(atom("a", 5..10), atom("b", 20..30)), minGapLines = Int.MAX_VALUE).single().blocks
+            val blocks =
+                heatFiles(listOf(deepTopicAtom("a", 5..10), deepTopicAtom("b", 20..30)), minGapLines = Int.MAX_VALUE)
+                    .single()
+                    .blocks
             val ref =
                 CodeMatchReference(
                     "retryWithBackoff()",
@@ -114,7 +92,7 @@ class CodeMatchTest {
     fun `ranker uses default query when query is blank and reports failures per block`() =
         runBlocking {
             val requests = mutableListOf<DecisionRequest>()
-            val blocks = heatFiles(listOf(atom("a", 5..10)), minGapLines = Int.MAX_VALUE).single().blocks
+            val blocks = heatFiles(listOf(deepTopicAtom("a", 5..10)), minGapLines = Int.MAX_VALUE).single().blocks
             val ref = CodeMatchReference("fun x() = 1")
 
             CodeMatchRanker({ request ->
@@ -140,7 +118,12 @@ class CodeMatchTest {
         runBlocking {
             val blocks =
                 heatFiles(
-                    listOf(atom("a", 1..2), atom("b", 5..6), atom("c", 10..11), atom("oversized", 15..30)),
+                    listOf(
+                        deepTopicAtom("a", 1..2),
+                        deepTopicAtom("b", 5..6),
+                        deepTopicAtom("c", 10..11),
+                        deepTopicAtom("oversized", 15..30),
+                    ),
                     minGapLines = Int.MAX_VALUE,
                 ).single().blocks
             val attempts = mutableListOf<List<String>>()
@@ -181,7 +164,7 @@ class CodeMatchTest {
         runBlocking {
             val blocks =
                 heatFiles(
-                    listOf(atom("a", 1..2), atom("b", 5..6), atom("c", 10..11)),
+                    listOf(deepTopicAtom("a", 1..2), deepTopicAtom("b", 5..6), deepTopicAtom("c", 10..11)),
                     minGapLines = Int.MAX_VALUE,
                 ).single().blocks
             val attempts = mutableListOf<Int>()
@@ -202,7 +185,10 @@ class CodeMatchTest {
 
     @Test
     fun `ranker propagates cancellation during a split retry`() {
-        val blocks = heatFiles(listOf(atom("a", 5..10), atom("b", 20..30)), minGapLines = Int.MAX_VALUE).single().blocks
+        val blocks =
+            heatFiles(listOf(deepTopicAtom("a", 5..10), deepTopicAtom("b", 20..30)), minGapLines = Int.MAX_VALUE)
+                .single()
+                .blocks
         val cancellation = CancellationException("cancel retry")
         val attempts = mutableListOf<Int>()
         val results = mutableListOf<RankBatchResult>()

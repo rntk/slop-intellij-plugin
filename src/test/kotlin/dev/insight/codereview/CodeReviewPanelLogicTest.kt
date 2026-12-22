@@ -2,6 +2,7 @@ package dev.insight.codereview
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import javax.swing.tree.DefaultMutableTreeNode
@@ -90,5 +91,36 @@ class CodeReviewPanelLogicTest {
         assertEquals(listOf("a.bin — binary", "… 4 more"), skippedListing(skipped, 5, 1))
         assertTrue(skippedListing(emptyList(), 0, 5).isEmpty())
         assertEquals("Skipped · 1,234", skippedToggleText(1234))
+    }
+
+    private val skippedRows =
+        listOf(
+            SkippedFile("big.txt", SkipReason.TOO_LARGE),
+            SkippedFile("logo.png", SkipReason.BINARY),
+            SkippedFile("app.min.js", SkipReason.MINIFIED),
+        )
+
+    @Test
+    fun `a text file row maps to its skipped file`() {
+        val rows = skippedListing(skippedRows, 5, 3)
+        assertEquals(skippedRows[0], skippedFileAtRow(skippedRows, rows, 0))
+        assertEquals(skippedRows[2], skippedFileAtRow(skippedRows, rows, 2))
+    }
+
+    @Test
+    fun `binary files the more row and rows outside the list have no context`() {
+        val rows = skippedListing(skippedRows, 5, 3)
+        for (row in listOf(1, 3, -1, 9)) assertNull("row $row", skippedFileAtRow(skippedRows, rows, row))
+    }
+
+    @Test
+    fun `status line counts files skipped files and parts`() {
+        val big = codeFile("src/lib/Big.kt", largeSource(300))
+        val small = (1..31).map { codeFile("src/app/F$it.kt", "fun f$it() = $it\n") }
+        val loaded =
+            codeSnapshot(*(small + big).toTypedArray()).copy(
+                skipped = listOf(SkippedFile("src/a.png", SkipReason.BINARY), SkippedFile("src/z.kt", SkipReason.MINIFIED)),
+            )
+        assertEquals("32 files · 2 skipped · 1 large file split into ${big.chunks.size} parts", codeStatusText(loaded))
     }
 }

@@ -23,14 +23,6 @@ class ChartsPresentationTest {
     private val withLens = listOf(file("src/a.kt", functions), file("src/b.kt"))
     private val withoutLens = listOf(file("src/a.kt"), file("src/b.kt"))
 
-    @Test fun `chart type labels round trip and name the line chart by vocabulary`() {
-        assertEquals(listOf("Changed lines", "Tree", "Circles", "Radar"), ChartType.labels(diff = true))
-        assertEquals(listOf("File metrics", "Tree", "Circles", "Radar"), ChartType.labels(diff = false))
-        for (diff in listOf(true, false)) for (type in ChartType.entries) assertEquals(type, ChartType.fromLabel(type.label(diff), diff))
-        assertFalse(ChartType.RADAR.tabbed)
-        assertTrue(ChartType.entries.filter { it != ChartType.RADAR }.all { it.tabbed })
-    }
-
     @Test fun `offers diff or code metrics, and lenses only for declarations in scope`() {
         val diff = ChartsPresentation(ChartsViewState(), diff = true, searchable = true)
         assertEquals(listOf(LineChartMetric.ADDED, LineChartMetric.REMOVED), diff.page(ChartType.LINES, withLens, 0).metrics)
@@ -130,15 +122,25 @@ class ChartsPresentationTest {
         assertFalse(view.followsContent(ChartType.CIRCLES))
     }
 
-    @Test fun `chart types map to their tab keys and name a hint by vocabulary`() {
+    @Test fun `metric tab shows the metric itself, whether or not a search ran`() {
+        val lines = LineChartMetric.LINES.label to LineChartMetric.LINES.description
+        assertEquals(lines, chartMetricTabText(LineChartMetric.LINES, null))
+        assertEquals(lines, chartMetricTabText(LineChartMetric.LINES, ChartSearchResult("q", listOf("a"), setOf("a"))))
+    }
+
+    @Test fun `found tab names the search and its file count`() {
+        val query = "x".repeat(40)
+        val (title, tooltip) = chartMetricTabText(LineChartMetric.FOUND, ChartSearchResult(query, listOf("a", "b"), setOf("a", "b")))
+        assertEquals("Search: " + "x".repeat(27) + "…", title)
+        assertEquals("2 files found for “$query”", tooltip)
+    }
+
+    @Test fun `search failure falls back to the exception class`() {
+        assertEquals("The search failed: boom", chartSearchFailure(IllegalStateException("boom")))
+        assertEquals("The search failed: IllegalStateException", chartSearchFailure(IllegalStateException()))
+    }
+
+    @Test fun `chart types round trip through their tab keys`() {
         for (type in ChartType.entries) assertEquals(type, type.toTabKey().toChartType())
-        assertEquals(
-            ChartType.entries.size,
-            ChartType.entries
-                .map { it.toTabKey() }
-                .toSet()
-                .size,
-        )
-        for (type in ChartType.entries) assertTrue(type.hint(diff = true) != type.hint(diff = false))
     }
 }

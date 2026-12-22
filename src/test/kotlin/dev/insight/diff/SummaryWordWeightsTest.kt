@@ -176,9 +176,11 @@ class SummaryWordWeightsTest {
     @Test fun `cloud html sizes weighted words only and escapes the rest`() {
         val html = cloudHtml("Cache <b>token</b> & the end", mapOf("cache" to 1.0, "token" to 0.5), 10f)!!
         assertEquals(
-            "<span style='font-size:18pt'>Cache</span> &lt;b&gt;<span style='font-size:14pt'>token</span>&lt;/b&gt; &amp; the end",
-            html,
+            "<span style='font-size:N'>Cache</span> &lt;b&gt;<span style='font-size:N'>token</span>&lt;/b&gt; &amp; the end",
+            html.replace(Regex("\\d+pt"), "N"),
         )
+        val (cache, token) = Regex("(\\d+)pt").findAll(html).map { it.groupValues[1].toInt() }.toList()
+        assertTrue("heavier words are larger: $html", cache > token && token > 10)
     }
 
     @Test fun `cloud html is absent when no word has a weight`() {

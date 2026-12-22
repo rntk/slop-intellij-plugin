@@ -27,6 +27,7 @@ import dev.insight.review.ui.WrappedSummaryText
 import dev.insight.review.ui.pathKeys
 import dev.insight.review.ui.summaryLinkTree
 import dev.insight.review.ui.updateReviewPresentation
+import dev.insight.testing.descendants
 import dev.insight.ui.UiMotion
 import java.awt.Component
 import java.awt.Container
@@ -38,11 +39,6 @@ import javax.swing.JScrollPane
 import javax.swing.JTextField
 
 class SummaryTreeViewTest : BasePlatformTestCase() {
-    private fun descendants(root: Container): List<Component> =
-        root.components.flatMap {
-            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
-        }
-
     private fun deepSummaries(paths: List<String> = listOf("a/b/c.kt", "other/d/e.kt")): ReviewSummaries {
         val files =
             paths.map {
@@ -74,6 +70,13 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             .filterIsInstance<JButton>()
             .filter { it.name?.startsWith("summary-tree:") == true }
 
+    private fun treePanel(
+        summaries: ReviewSummaries,
+        state: ChangeSummariesViewState = ChangeSummariesViewState(),
+        actions: ChangeSummaryActions = ChangeSummaryActions({}, {}, {}, {}),
+        vocabulary: ReviewVocabulary = ReviewVocabulary.DIFF,
+    ) = ChangeSummaryTreePanel(SummariesCard(summaries, false, false), state, 1.0, actions, project, vocabulary)
+
     fun testWrappedSummariesGetBoxesTallEnoughForTheirText() {
         val files =
             listOf("a/b/c.kt", "other/d/e.kt").map {
@@ -100,14 +103,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
                         )
                 },
             )
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                ChangeSummariesViewState().apply { treeLevel = 100 },
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, ChangeSummariesViewState().apply { treeLevel = 100 })
         try {
             val buttons = treeButtons(panel)
             assertTrue(buttons.isNotEmpty())
@@ -127,14 +123,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val summaries = deepSummaries((0 until 10).flatMap { listOf("d$it/f1.kt", "d$it/f2.kt") })
         val root = summaryLinkTree(summaries)
         val state = ChangeSummariesViewState().apply { treeLevel = 100 }
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         val scroll =
             JScrollPane(panel).apply {
                 setSize(180, 200)
@@ -186,13 +175,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val summaries = deepSummaries()
         val branch = summaryLinkTree(summaries).children.first()
         val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                ChangeSummariesViewState().apply { treeLevel = 100 },
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            ).apply { animated = true }
+            treePanel(summaries, ChangeSummariesViewState().apply { treeLevel = 100 }).apply { animated = true }
         val previous = UiMotion.reducedMotionOverride
         try {
             UiMotion.reducedMotionOverride = true
@@ -214,41 +197,30 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState()
 
-        fun panel(view: ChangeSummariesViewState) =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                view,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        fun panel(view: ChangeSummariesViewState) = treePanel(summaries, view)
 
-        fun buttons(panel: Container) =
-            descendants(panel)
-                .filterIsInstance<JButton>()
-                .filter { it.name?.startsWith("summary-tree:") == true }
         val panel = panel(state)
         val selector = descendants(panel.navigationControls(JTextField())).filterIsInstance<JComboBox<*>>().single()
         try {
             assertEquals(2, selector.selectedItem)
             assertEquals(3, selector.itemCount)
             selector.selectedItem = 3
-            assertEquals(7, buttons(panel).size)
+            assertEquals(7, treeButtons(panel).size)
             assertTrue(descendants(panel).none { it is DiffFileEditor })
             val root = summaryLinkTree(summaries)
-            buttons(panel).single { it.name == "summary-tree:${root.children[0].key}" }.doClick()
-            assertEquals(5, buttons(panel).size)
+            treeButtons(panel).single { it.name == "summary-tree:${root.children[0].key}" }.doClick()
+            assertEquals(5, treeButtons(panel).size)
             selector.selectedItem = 1
-            assertEquals(3, buttons(panel).size)
+            assertEquals(3, treeButtons(panel).size)
             selector.selectedItem = 3
-            assertEquals(7, buttons(panel).size)
+            assertEquals(7, treeButtons(panel).size)
             assertTrue(state.treeFolded.isEmpty())
             selector.selectedItem = 1
             panel.zoomTo(1.2)
-            assertEquals(3, buttons(panel).size)
+            assertEquals(3, treeButtons(panel).size)
             val restored = panel(state.fork())
             try {
-                assertEquals(3, buttons(restored).size)
+                assertEquals(3, treeButtons(restored).size)
                 val restoredSelector =
                     descendants(restored.navigationControls(JTextField()))
                         .filterIsInstance<JComboBox<*>>()
@@ -314,14 +286,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
     fun testUnfoldAllSourceKeepsAtMostTenLiveViewersAndPlaceholdersForTheRest() {
         val summaries = deepSummaries((1..13).map { "pkg/F$it.kt" })
         val state = ChangeSummariesViewState()
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         try {
             // The root is the leftmost part.
             treeButtons(panel)
@@ -341,14 +306,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
     fun testLiveEditorSyncDefersUntilMotionEndsAndKeepsTheEditorBeingResized() {
         val summaries = deepSummaries((1..13).map { "pkg/F%02d.kt".format(it) })
         val state = ChangeSummariesViewState()
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         val scroll =
             JScrollPane(panel).apply {
                 setSize(400, 300)
@@ -417,14 +375,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
     fun testContextMenuUnfoldsOnlyItsSubtreeAndOptionallyAllDiffs() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState()
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
 
         fun button(path: String): JButton {
             val id =
@@ -498,14 +449,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState()
 
-        fun panel(view: ChangeSummariesViewState) =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                view,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        fun panel(view: ChangeSummariesViewState) = treePanel(summaries, view)
         val panel = panel(state)
 
         fun button(path: String): JButton {
@@ -604,14 +548,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
     fun testSourceAndDiffEditorsMoveAwayFromTheirLeafAndDockBack() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState()
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         try {
             assertTrue(panel.navigate("a/b/c.kt", true))
             val editor = descendants(panel).filterIsInstance<DiffFileEditor>().single()
@@ -652,14 +589,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val unrelated = root.children[1].key
         state.treeFolded.add(root.key)
         state.treeFolded.add(unrelated)
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         val field = JTextField("a/b/c.kt")
         val controls = panel.navigationControls(field)
 
@@ -702,14 +632,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
     fun testNavigationKeepsEarlierBranchesAndEditorsOpen() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState().apply { treeLevel = 1 }
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         val field = JTextField("a/b/c.kt")
         val controls = panel.navigationControls(field)
 
@@ -729,14 +652,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             go()
             assertEquals(2, descendants(panel).filterIsInstance<DiffFileEditor>().size)
             assertTrue(descendants(panel).contains(first))
-            val restored =
-                ChangeSummaryTreePanel(
-                    SummariesCard(summaries, false, false),
-                    state.fork(),
-                    1.0,
-                    ChangeSummaryActions({}, {}, {}, {}),
-                    project,
-                )
+            val restored = treePanel(summaries, state.fork())
             try {
                 assertEquals(2, descendants(restored).filterIsInstance<DiffFileEditor>().size)
             } finally {
@@ -755,14 +671,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
                 treeLevel = 100
                 treeFolded.add(root.key)
             }
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         val route = root.pathKeys("a/b/c.kt")
 
         fun expected(node: SummaryLinkNode): Set<String> =
@@ -815,15 +724,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
                         }
                 },
             )
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                ChangeSummariesViewState(),
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-                ReviewVocabulary.CODE,
-            )
+        val panel = treePanel(summaries, vocabulary = ReviewVocabulary.CODE)
         try {
             assertTrue(panel.navigate(file.path, false))
             assertTrue(descendants(panel).filterIsInstance<DiffSourceEditor>().isEmpty())
@@ -882,32 +783,23 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             )
         val state = ChangeSummariesViewState()
 
-        fun panel(state: ChangeSummariesViewState) =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        fun panel(state: ChangeSummariesViewState) = treePanel(summaries, state)
 
-        fun buttons(panel: Container) =
-            descendants(panel).filterIsInstance<JButton>().filter { it.name?.startsWith("summary-tree:") == true }
         val panel = panel(state)
         try {
-            assertEquals(3, buttons(panel).size)
-            buttons(panel).single { it.text.contains("Level 2") }.doClick()
-            assertEquals(4, buttons(panel).size)
+            assertEquals(3, treeButtons(panel).size)
+            treeButtons(panel).single { it.text.contains("Level 2") }.doClick()
+            assertEquals(4, treeButtons(panel).size)
             panel.zoomTo(1.2)
-            assertEquals(4, buttons(panel).size)
+            assertEquals(4, treeButtons(panel).size)
             val restored = panel(state.fork())
             try {
-                assertEquals(4, buttons(restored).size)
+                assertEquals(4, treeButtons(restored).size)
             } finally {
                 restored.dispose()
             }
-            buttons(panel).single { it.text.contains("Level 2") }.doClick()
-            assertEquals(3, buttons(panel).size)
+            treeButtons(panel).single { it.text.contains("Level 2") }.doClick()
+            assertEquals(3, treeButtons(panel).size)
         } finally {
             panel.dispose()
         }
@@ -927,14 +819,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val summaries = ReviewSummaries(buildSummaryTree(files))
         var separateOpens = 0
         val state = ChangeSummariesViewState()
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}, showNode = { separateOpens++ }),
-                project,
-            )
+        val panel = treePanel(summaries, state, actions = ChangeSummaryActions({}, {}, {}, {}, showNode = { separateOpens++ }))
 
         fun button(path: String) = descendants(panel).filterIsInstance<JButton>().single { it.text.contains(path) }
         try {
@@ -986,14 +871,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
             )
         val marks = ReviewedFiles().apply { restore(files) }
         val review = SummaryReviewPresentation(summaries, marks, emptyMap()) { _, _ -> }
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                ChangeSummariesViewState(),
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}, review = review),
-                project,
-            )
+        val panel = treePanel(summaries, actions = ChangeSummaryActions({}, {}, {}, {}, review = review))
 
         fun button(text: String) = descendants(panel).filterIsInstance<JButton>().single { it.text.contains(text) }
 
@@ -1028,14 +906,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
                 ),
             )
         val state = ChangeSummariesViewState()
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
 
         fun button(text: String) = descendants(panel).filterIsInstance<JButton>().single { it.text.contains(text) }
         try {
@@ -1077,14 +948,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
     fun testFileToggleRevealsTheStartOfItsDiffAndReturnsToTheFile() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState().apply { treeLevel = 100 }
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         val scroll =
             JScrollPane(panel).apply {
                 setSize(300, 200)
@@ -1111,14 +975,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         val file = ReviewFile("a.kt", "/repo/a.kt", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1", "old\n", "new\n")
         val summaries = ReviewSummaries(buildSummaryTree(listOf(file)))
         val state = ChangeSummariesViewState()
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         try {
             descendants(panel).filterIsInstance<JButton>().single { it.text.contains("a.kt") }.doClick()
             val editor = descendants(panel).filterIsInstance<DiffFileEditor>().single()
@@ -1201,15 +1058,12 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
 
         fun widths(cloud: Boolean): List<Int> {
             val panel =
-                ChangeSummaryTreePanel(
-                    SummariesCard(summaries, false, false),
+                treePanel(
+                    summaries,
                     ChangeSummariesViewState().apply {
                         treeLevel = 100
                         tagsCloud = cloud
                     },
-                    1.0,
-                    ChangeSummaryActions({}, {}, {}, {}),
-                    project,
                 )
             try {
                 return treeButtons(panel).map { it.preferredSize.width }
@@ -1220,15 +1074,12 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
 
         fun texts(cloud: Boolean): List<String> {
             val panel =
-                ChangeSummaryTreePanel(
-                    SummariesCard(summaries, false, false),
+                treePanel(
+                    summaries,
                     ChangeSummariesViewState().apply {
                         treeLevel = 100
                         tagsCloud = cloud
                     },
-                    1.0,
-                    ChangeSummaryActions({}, {}, {}, {}),
-                    project,
                 )
             try {
                 return treeButtons(panel).map { it.text }
@@ -1258,15 +1109,12 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
                 ),
             )
         val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(leafSummaries, false, false),
+            treePanel(
+                leafSummaries,
                 ChangeSummariesViewState().apply {
                     treeLevel = 100
                     tagsCloud = true
                 },
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
             )
         try {
             val leafTexts = treeButtons(panel).map { it.text }
@@ -1280,14 +1128,7 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
     fun testKeyboardMovesTheActiveFrameAndFoldsLikeAClick() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState().apply { treeLevel = 100 }
-        val panel =
-            ChangeSummaryTreePanel(
-                SummariesCard(summaries, false, false),
-                state,
-                1.0,
-                ChangeSummaryActions({}, {}, {}, {}),
-                project,
-            )
+        val panel = treePanel(summaries, state)
         val root = summaryLinkTree(summaries)
         val first = root.children[0]
         val second = root.children[1]

@@ -3,13 +3,12 @@ package dev.insight.review
 import com.intellij.ui.components.ActionLink
 import dev.insight.graph.RelationKind
 import dev.insight.review.ui.TreeConnectionPreviewPanel
+import dev.insight.testing.selfAndDescendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.awt.Component
-import java.awt.Container
 import javax.swing.JLabel
 
 class TreeFileConnectionsSnippetTest {
@@ -101,7 +100,7 @@ class TreeFileConnectionsSnippetTest {
                 onClose = { closedCount++ },
             )
 
-        val all = descendants(panel)
+        val all = selfAndDescendants(panel)
         val cards = all.filter { it.name == "charts-tree-connection-occurrence" }
         assertEquals(2, cards.size)
 
@@ -123,8 +122,4 @@ class TreeFileConnectionsSnippetTest {
         assertTrue(openedContext)
         assertEquals(2, closedCount)
     }
-
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

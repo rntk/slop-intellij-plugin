@@ -2,7 +2,6 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeFile
 import dev.insight.context.ContextKeys
@@ -27,8 +26,7 @@ import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.atoms.sourceAtoms
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.buildTopicSummaryTree
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.selfAndDescendants
 import java.awt.Point
 import java.awt.geom.Point2D
 import javax.swing.JComponent
@@ -36,18 +34,6 @@ import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 
 class AtomsContextPickerTest : BasePlatformTestCase() {
-    private val patchA =
-        listOf(
-            "@@ -1,3 +1,4 @@ fun parse",
-            " a",
-            "-b",
-            "+c",
-            "+d",
-            " e",
-            "@@ -20,2 +21,2 @@ fun close",
-            "-y",
-            "+z",
-        ).joinToString("\n", postfix = "\n")
     private val beforeA =
         (1..25).joinToString("\n", postfix = "\n") {
             if (it == 2) {
@@ -68,9 +54,8 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
                 "line$it"
             }
         }
-    private val patchB = "@@ -5,1 +5,1 @@ fun write\n-old\n+new\n"
-    private val fileA = ReviewFile("src/Parser.kt", "/repo/src/Parser.kt", null, "modified", patchA, "a1", beforeA, afterA)
-    private val fileB = ReviewFile("src/Writer.kt", "/repo/src/Writer.kt", null, "modified", patchB, "b1", "old\n", "new\n")
+    private val fileA = ReviewFile("src/Parser.kt", "/repo/src/Parser.kt", null, "modified", PARSER_PATCH, "a1", beforeA, afterA)
+    private val fileB = ReviewFile("src/Writer.kt", "/repo/src/Writer.kt", null, "modified", WRITER_PATCH, "b1", "old\n", "new\n")
     private val diffFiles = listOf(fileA, fileB)
     private val diffUnits = diffAtoms(diffFiles).map { AtomUnit.of(listOf(it)) }
     private val parseUnit = diffUnits.first { it.path == fileA.path && it.rows.first == 1 }
@@ -89,6 +74,10 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
                 ),
             ),
         )
+
+    private var wallOpened: Pair<List<String>, String>? = null
+    private var fileOpened: String? = null
+    private var diffCardShown: String? = null
 
     private fun diffSummaries(): AtomSummaries =
         AtomSummaries(
@@ -219,17 +208,13 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
         assertEquals(listOf(codeFile.path), wallOpened)
     }
 
-    fun testAtomsPanelMenusCoverTopicCardsBlocksSentencesSummaryAndPreviewCards() {
-        var wallOpened: Pair<List<String>, String>? = null
-        var fileOpened: String? = null
-        var diffCardShown: String? = null
+    private fun menuContent(): AtomsContent {
         val summaryTree = buildSummaryTree(diffFiles)
         val summaryTexts =
             summaryTree.nodes
                 .mapNotNull { node ->
                     if (node.kind == SummaryKind.FILE && node.path == fileA.path) node.id to Summary.plain("Parser summary") else null
                 }.toMap()
-        val revSummaries = ReviewSummaries(summaryTree, summaryTexts)
         val topics = ReviewTopics(diffFiles, mapOf(fileA.path to "Core > Parsing", fileB.path to "Core > Output"))
         val topicTree = buildTopicSummaryTree(topics)
         val topicTexts =
@@ -237,36 +222,45 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
                 .mapNotNull { node ->
                     if (node.identity == "core") node.id to Summary.plain("Core summary") else null
                 }.toMap()
-        val topicSummaries = ReviewSummaries(topicTree, topicTexts)
-        val content = AtomsContent(diffFiles, diffSummaries(), topics, reviewSummaries = revSummaries, topicSummaries = topicSummaries)
-        val view = AtomsReadingState()
+        return AtomsContent(
+            diffFiles,
+            diffSummaries(),
+            topics,
+            reviewSummaries = ReviewSummaries(summaryTree, summaryTexts),
+            topicSummaries = ReviewSummaries(topicTree, topicTexts),
+        )
+    }
+
+    private fun menuPanel(view: AtomsReadingState = AtomsReadingState()): AtomsPanel {
         val host =
             AtomsContextHost(
                 openOnWall = { files, title -> wallOpened = files.map { it.path } to title },
                 reviewDestinations = { mapOf(ReviewDestination.ATOMS to {}) },
             )
-        val panel =
-            AtomsPanel(
-                content,
-                view,
-                AtomsPanelActions(
-                    openFile = { fileOpened = it },
-                    showDiffCard = { diffCardShown = it },
-                    contextHost = host,
-                ),
-                ReviewVocabulary.DIFF,
-                project,
-                CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
-                nativeViewers = { source -> SourcePreviewViewers.create(source, project) },
-            ).apply {
-                animated = false
-                setSize(2600, 1400)
-                paintOnce(this)
-            }
+        return AtomsPanel(
+            menuContent(),
+            view,
+            AtomsPanelActions(openFile = { fileOpened = it }, showDiffCard = { diffCardShown = it }, contextHost = host),
+            ReviewVocabulary.DIFF,
+            project,
+            CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
+            nativeViewers = { source -> SourcePreviewViewers.create(source, project) },
+        ).apply {
+            animated = false
+            setSize(2600, 1400)
+            paintOnce(this)
+        }
+    }
+
+    private fun coreTopicKey(panel: AtomsPanel) =
+        panel.outline.nodes
+            .first { it.name == "Core" }
+            .let { "${it.level}:${it.identity}" }
+
+    fun testAtomsPanelEntryMenusForTopicsFilesBlocksAndSentences() {
+        val panel = menuPanel()
         try {
-            val coreItem = panel.outline.nodes.first { it.name == "Core" }
-            val topicKey = "${coreItem.level}:${coreItem.identity}"
-            val topicMenu = panel.entryMenu(topicKey)!!
+            val topicMenu = panel.entryMenu(coreTopicKey(panel))!!
             assertEquals(listOf("Context…", "Open on diffs wall"), menuLabels(topicMenu))
             menuItem(topicMenu, "Open on diffs wall").doClick()
             assertEquals(panel.outline.files.map { it.path } to "Core", wallOpened)
@@ -282,7 +276,14 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
             assertEquals(listOf("Context…", "Open diff", "Open on diffs wall"), menuLabels(blockMenu))
             val sentenceMenu = panel.partEntryMenu(AtomsPanel.partKey(parseUnit, 0))!!
             assertEquals(listOf("Context…", "Open diff", "Open on diffs wall"), menuLabels(sentenceMenu))
+        } finally {
+            panel.dispose()
+        }
+    }
 
+    fun testAtomsPreviewCardsCarryTheirEntryMenusAndLeaveDiffEditorsTheirOwn() {
+        val panel = menuPanel()
+        try {
             // Snippet preview card keeps its part menu on header/chrome.
             val sentencePoint = sentencePoint(panel, parseUnit, 0)
             clickAt(panel, Point2D.Double(sentencePoint.x.toDouble(), sentencePoint.y.toDouble()))
@@ -302,56 +303,44 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
                 listOf("Context…", "Open diff", "Show diff in tab", "Open on diffs wall"),
                 menuLabels(fileCard.componentPopupMenu!!),
             )
-            val diffEditor = descendants(fileCard).filterIsInstance<DiffFileEditor>().single()
+            val diffEditor = selfAndDescendants(fileCard).filterIsInstance<DiffFileEditor>().single()
             assertNull(diffEditor.componentPopupMenu)
             assertTrue(
-                descendants(diffEditor).filterIsInstance<EditorEx>().all {
+                selfAndDescendants(diffEditor).filterIsInstance<EditorEx>().all {
                     it.component.componentPopupMenu == null &&
                         it.contentComponent.componentPopupMenu == null
                 },
             )
 
             // Topic preview card keeps topic menu on card header/summary while per-file blocks keep file-level menus.
+            val topicKey = coreTopicKey(panel)
             val topicScreen = panel.railCardOnScreen(topicKey)!!
             clickAt(panel, Point2D.Double(topicScreen.centerX, topicScreen.centerY))
             val topicCard = findNote(panel) as AtomSourceCard
             assertEquals("card-summary:$topicKey", topicCard.name)
             assertEquals(listOf("Context…", "Open on diffs wall"), menuLabels(topicCard.componentPopupMenu!!))
-            val perFileBlock = descendants(topicCard).first { it.name == "atom-file-block:${fileA.path}" } as JComponent
+            val perFileBlock = selfAndDescendants(topicCard).first { it.name == "atom-file-block:${fileA.path}" } as JComponent
             assertEquals(
                 listOf("Context…", "Open diff", "Show diff in tab", "Open on diffs wall"),
                 menuLabels(perFileBlock.componentPopupMenu!!),
             )
-            assertTrue(descendants(topicCard).filterIsInstance<DiffFileEditor>().all { it.componentPopupMenu == null })
+            assertTrue(selfAndDescendants(topicCard).filterIsInstance<DiffFileEditor>().all { it.componentPopupMenu == null })
         } finally {
             panel.dispose()
         }
+    }
 
-        // File Summary mode exposes file menu on the summary body.
-        view.setFileTab(fileA.path, AtomFileTab.SUMMARY)
-        val summaryPanel =
-            AtomsPanel(
-                content,
-                view,
-                AtomsPanelActions(openFile = { fileOpened = it }, showDiffCard = { diffCardShown = it }, contextHost = host),
-                ReviewVocabulary.DIFF,
-                project,
-                CameraMemory().apply { camera = DocumentCamera(1.0, 0.0, 0.0) },
-            ).apply {
-                animated = false
-                setSize(2600, 1400)
-                paintOnce(this)
-            }
+    fun testAtomsFileSummaryBodyOffersTheFileMenu() {
+        val panel = menuPanel(AtomsReadingState().apply { setFileTab(fileA.path, AtomFileTab.SUMMARY) })
         try {
-            val fileSummaryMenu = summaryPanel.partEntryMenu(AtomsPanel.fileSummaryKey(fileA.path))!!
-            assertEquals(listOf("Context…", "Open diff", "Show diff in tab", "Open on diffs wall"), menuLabels(fileSummaryMenu))
+            val summaryMenu = panel.partEntryMenu(AtomsPanel.fileSummaryKey(fileA.path))!!
+            assertEquals(listOf("Context…", "Open diff", "Show diff in tab", "Open on diffs wall"), menuLabels(summaryMenu))
         } finally {
-            summaryPanel.dispose()
+            panel.dispose()
         }
     }
 
     fun testCodeReviewAtomsCardPreservesDiffSourceEditorAndProvidesCodeWallMenu() {
-        var wallOpened: Pair<List<String>, String>? = null
         val content = AtomsContent(listOf(codeFile), codeSummaries(), ReviewTopics(listOf(codeFile)))
         val panel =
             AtomsPanel(
@@ -380,7 +369,7 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
             val fileScreen = panel.screenOf(Point2D.Double(fileHeaderX.toDouble(), fileHeaderY.toDouble()))
             clickAt(panel, fileScreen)
             val fileCard = findNote(panel) as AtomSourceCard
-            val sourceEditor = descendants(fileCard).filterIsInstance<DiffSourceEditor>().single()
+            val sourceEditor = selfAndDescendants(fileCard).filterIsInstance<DiffSourceEditor>().single()
             assertNull(sourceEditor.componentPopupMenu)
             assertNull(sourceEditor.editor.contentComponent.componentPopupMenu)
         } finally {
@@ -408,26 +397,8 @@ class AtomsContextPickerTest : BasePlatformTestCase() {
         return Point(screen.x.toInt(), screen.y.toInt())
     }
 
-    private fun paintOnce(component: JComponent) {
-        val image = UIUtil.createImage(component, component.width, component.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-        val g = image.createGraphics()
-        try {
-            component.paint(g)
-        } finally {
-            g.dispose()
-        }
-    }
-
     private fun findNote(panel: AtomsPanel): JComponent? =
         panel.components.filterIsInstance<JComponent>().firstOrNull { it is AtomSourceCard }
-
-    private fun descendants(root: Component): List<Component> =
-        buildList {
-            add(root)
-            if (root is Container) {
-                root.components.forEach { addAll(descendants(it)) }
-            }
-        }
 
     private fun menuLabels(menu: JPopupMenu): List<String> = menu.components.filterIsInstance<JMenuItem>().map { it.text }
 

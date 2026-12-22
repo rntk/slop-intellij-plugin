@@ -565,16 +565,13 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testMethodUsageSearchIncludesChildOverridesInKotlin() {
-        val parentFile =
-            myFixture.configureByText(
-                "Parent.kt",
-                """
-                open class Parent {
-                    open fun work() {}
-                }
-                """.trimIndent(),
-            )
-        myFixture.addFileToProject(
+        assertOverrideUsageFound(
+            "Parent.kt",
+            """
+            open class Parent {
+                open fun work() {}
+            }
+            """.trimIndent(),
             "Child.kt",
             """
             class Child : Parent() {
@@ -585,25 +582,16 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
             }
             """.trimIndent(),
         )
-        val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
-        val parentWork = exploration.result.symbol("work").id
-        val found = background { exploration.findUsages(parentWork) }
-        assertEquals(1, found.usages.size)
-        assertEquals(RelationKind.CALL, found.usages.single().kind)
-        assertEquals("run", (found.result.pointers[found.usages.single().owner]!!.element as PsiNamedElement).name)
     }
 
     fun testMethodUsageSearchIncludesChildOverridesInPython() {
-        val parentFile =
-            myFixture.configureByText(
-                "parent.py",
-                """
-                class Parent:
-                    def work(self):
-                        pass
-                """.trimIndent(),
-            )
-        myFixture.addFileToProject(
+        assertOverrideUsageFound(
+            "parent.py",
+            """
+            class Parent:
+                def work(self):
+                    pass
+            """.trimIndent(),
             "child.py",
             """
             from parent import Parent
@@ -616,25 +604,16 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
                 Child().work()
             """.trimIndent(),
         )
-        val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
-        val parentWork = exploration.result.symbol("work").id
-        val found = background { exploration.findUsages(parentWork) }
-        assertEquals(1, found.usages.size)
-        assertEquals(RelationKind.CALL, found.usages.single().kind)
-        assertEquals("run", (found.result.pointers[found.usages.single().owner]!!.element as PsiNamedElement).name)
     }
 
     fun testMethodUsageSearchIncludesChildOverridesInTypeScript() {
-        val parentFile =
-            myFixture.configureByText(
-                "parent.ts",
-                """
-                export class Parent {
-                    work() {}
-                }
-                """.trimIndent(),
-            )
-        myFixture.addFileToProject(
+        assertOverrideUsageFound(
+            "parent.ts",
+            """
+            export class Parent {
+                work() {}
+            }
+            """.trimIndent(),
             "child.ts",
             """
             import { Parent } from "./parent";
@@ -648,6 +627,17 @@ class ProgressiveSchematicTest : LightJavaCodeInsightFixtureTestCase() {
             }
             """.trimIndent(),
         )
+    }
+
+    /** A call to the child's `work` in `run` counts as a usage of the parent's method. */
+    private fun assertOverrideUsageFound(
+        parentName: String,
+        parentText: String,
+        childName: String,
+        childText: String,
+    ) {
+        val parentFile = myFixture.configureByText(parentName, parentText)
+        myFixture.addFileToProject(childName, childText)
         val exploration = background { ProgressiveSchematic.open(project, parentFile.virtualFile) }!!
         val parentWork = exploration.result.symbol("work").id
         val found = background { exploration.findUsages(parentWork) }

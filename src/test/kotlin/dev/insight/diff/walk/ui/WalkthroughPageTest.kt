@@ -4,8 +4,6 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ToolCallEvent
@@ -19,6 +17,7 @@ import dev.insight.diff.walk.LinkDirection
 import dev.insight.diff.walk.RenameFixture
 import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkRelation
+import dev.insight.diff.walk.WalkedFixture
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.reviewFile
 import dev.insight.diff.walk.scopedTo
@@ -32,13 +31,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import java.awt.AWTKeyStroke
 import java.awt.Container
+import java.awt.KeyboardFocusManager
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.KeyStroke
-import kotlin.math.roundToInt
 
 class WalkthroughPageTest : BasePlatformTestCase() {
     private val files = RenameFixture.files
@@ -56,6 +58,28 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         } finally {
             g.dispose()
         }
+    }
+
+    /** Paints until hovering somewhere over card [cardId] names the `src/A.kt` line 6 link. */
+    private fun awaitLinkTooltip(
+        canvas: WalkCanvas,
+        cardId: String,
+        message: String,
+    ) {
+        val rect = canvas.board.card(cardId)!!.rect
+        val left = ((rect.x - canvas.cameraX) * canvas.zoom).toInt()
+        val top = ((rect.y - canvas.cameraY) * canvas.zoom).toInt()
+        val xs = left until left + (rect.width * canvas.zoom).toInt() step 4
+        val ys = top until top + (rect.height * canvas.zoom).toInt() step 4
+        PlatformTestUtil.waitWithEventsDispatching(message, {
+            paint(canvas)
+            ys.any { y ->
+                xs.any { x ->
+                    val move = MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false)
+                    canvas.getToolTipText(move)?.contains("src/A.kt:L6") == true
+                }
+            }
+        }, 10)
     }
 
     fun testAScopedWalkthroughOpensOnItsPickAndTheSelectorSwitchesBack() {
@@ -195,8 +219,9 @@ class WalkthroughPageTest : BasePlatformTestCase() {
                     .map { it.id }
                     .toSet(),
             )
-            canvas.openStepHunks("S1")
             canvas.openStep("unlinked")
+            canvas.openStepHunks("unlinked")
+            assertTrue(WalkedFixture.LOGO in canvas.board && WalkedFixture.MOVED in canvas.board)
             canvas.reveal(WalkedFixture.DECL, glide = false)
             paint(canvas)
             canvas.dispatchEvent(
@@ -285,15 +310,7 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             canvas.openStep(step.id)
             val noteId = walkNoteId(step.id)
             canvas.reveal(noteId, glide = false)
-            val note = canvas.board.card(noteId)!!.rect
-            val lineHeight = canvas.getFontMetrics(UIUtil.getLabelFont()).height
-            val x = (note.x - canvas.cameraX).roundToInt() + JBUI.scale(12)
-            val y = (note.y - canvas.cameraY).roundToInt() + JBUI.scale(12) + lineHeight * 3 / 2
-            val move = MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false)
-            PlatformTestUtil.waitWithEventsDispatching("The painted note exposes the file and line target", {
-                paint(canvas)
-                canvas.getToolTipText(move)?.contains("src/A.kt:L6") == true
-            }, 10)
+            awaitLinkTooltip(canvas, noteId, "The painted note exposes the file and line target")
         } finally {
             Disposer.dispose(canvas)
         }
@@ -548,21 +565,7 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             canvas.openStep("S1")
             canvas.toggleSummary(WalkedFixture.DECL)
             canvas.reveal(WalkedFixture.DECL, glide = false)
-            val card = canvas.board.card(WalkedFixture.DECL)!!.rect
-            val uiFont = UIUtil.getLabelFont()
-            val uiMetrics = canvas.getFontMetrics(uiFont)
-            val smallMetrics = canvas.getFontMetrics(uiFont.deriveFont(uiFont.size2D * 0.9f))
-            val pad = JBUI.scale(8)
-            val titleHeight = uiMetrics.height + JBUI.scale(4)
-            val placeHeight = smallMetrics.height + JBUI.scale(4)
-            val summaryTop = card.y + pad + titleHeight + placeHeight + JBUI.scale(6)
-            val x = (card.x - canvas.cameraX).roundToInt() + pad + JBUI.scale(16)
-            val y = (summaryTop - canvas.cameraY).roundToInt() + uiMetrics.height / 2
-            val move = MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false)
-            PlatformTestUtil.waitWithEventsDispatching("The painted card summary exposes the file and line target", {
-                paint(canvas)
-                canvas.getToolTipText(move)?.contains("src/A.kt:L6") == true
-            }, 10)
+            awaitLinkTooltip(canvas, WalkedFixture.DECL, "The painted card summary exposes the file and line target")
         } finally {
             Disposer.dispose(canvas)
         }
@@ -592,8 +595,14 @@ class WalkthroughPageTest : BasePlatformTestCase() {
                 page.canvas.board.cards
                     .isNotEmpty(),
             )
-            assertTrue(
-                page.canvas.getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS).isNotEmpty(),
+            // Plain Tab steps through cards, so only Ctrl+Tab may move focus away.
+            assertEquals(
+                setOf(AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK)),
+                page.canvas.getFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS),
+            )
+            assertEquals(
+                setOf(AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_TAB, InputEvent.CTRL_DOWN_MASK or InputEvent.SHIFT_DOWN_MASK)),
+                page.canvas.getFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS),
             )
             assertNotNull(page.canvas.getActionForKeyStroke(KeyStroke.getKeyStroke("typed F")))
             assertNotNull(page.canvas.getActionForKeyStroke(KeyStroke.getKeyStroke("typed S")))

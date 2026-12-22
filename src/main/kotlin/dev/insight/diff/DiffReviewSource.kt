@@ -96,13 +96,6 @@ data class ReviewRepository(
     override fun toString() = path
 }
 
-/** Prefer the active file's innermost root, then the project root, then a deterministic fallback. */
-internal fun preferredReviewRepository(
-    repositories: List<ReviewRepository>,
-    activeFile: String?,
-    projectPath: String?,
-): String? = preferredReviewRepository(repositories, activeFile, listOfNotNull(projectPath))
-
 /** Prefer the active file's innermost root, then any root in [projectRoots], then a deterministic fallback. */
 internal fun preferredReviewRepository(
     repositories: List<ReviewRepository>,

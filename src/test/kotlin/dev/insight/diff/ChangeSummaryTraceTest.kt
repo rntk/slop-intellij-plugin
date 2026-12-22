@@ -27,6 +27,7 @@ import dev.insight.review.ui.selectionContext
 import dev.insight.review.ui.selectionMenu
 import dev.insight.review.ui.traceMarks
 import dev.insight.review.ui.tracePath
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -94,6 +95,14 @@ class ChangeSummaryTraceTest {
         id: Int,
         text: String,
     ) = SummaryWord.split(summaries.text(id)!!).first { it.text == text }.index
+
+    private fun silentState() =
+        object : SummaryTraceState() {
+            override fun showTrace(
+                tree: ReviewSummaryTree,
+                trace: SummaryTrace,
+            ) {}
+        }
 
     @Test fun `split keeps identifiers whole excludes punctuation and records offsets`() {
         val text = "Adds `ChangeSummaryModel.kt` and read_diff_files to /summaries, the user's view."
@@ -183,13 +192,7 @@ class ChangeSummaryTraceTest {
     }
 
     @Test fun `searching a single word after a multi-segment selection replaces the selection context`() {
-        val state =
-            object : SummaryTraceState() {
-                override fun showTrace(
-                    tree: ReviewSummaryTree,
-                    trace: SummaryTrace,
-                ) {}
-            }
+        val state = silentState()
         val session = SummaryTraceSession(state, { summaries }) {}
         val rootText = summaries.text(root.id)!!
         session.searchSelection(root.identity, 0, rootText.length)
@@ -214,13 +217,7 @@ class ChangeSummaryTraceTest {
 
     @Test fun `hovering a word inside a searched selection switches to its segment context`() {
         javax.swing.SwingUtilities.invokeAndWait {
-            val state =
-                object : SummaryTraceState() {
-                    override fun showTrace(
-                        tree: ReviewSummaryTree,
-                        trace: SummaryTrace,
-                    ) {}
-                }
+            val state = silentState()
             val session = SummaryTraceSession(state, { summaries }) {}
             val rootText = summaries.text(root.id)!!
             val area = javax.swing.JTextArea(rootText).apply { setSize(800, 100) }
@@ -262,13 +259,7 @@ class ChangeSummaryTraceTest {
 
     @Test fun `hover colors its context and related words then restores their original styles`() {
         javax.swing.SwingUtilities.invokeAndWait {
-            val state =
-                object : SummaryTraceState() {
-                    override fun showTrace(
-                        tree: ReviewSummaryTree,
-                        trace: SummaryTrace,
-                    ) {}
-                }
+            val state = silentState()
             val areas =
                 listOf(root, a, one, three).associate { node ->
                     node.identity to javax.swing.JTextPane().apply { text = summaries.text(node.id)!! }
@@ -451,13 +442,7 @@ class ChangeSummaryTraceTest {
     }
 
     @Test fun `hover echoes the linked segments below and above, but not the unrelated ones`() {
-        val state =
-            object : SummaryTraceState() {
-                override fun showTrace(
-                    tree: ReviewSummaryTree,
-                    trace: SummaryTrace,
-                ) {}
-            }
+        val state = silentState()
         state.links = { links }
         val retries = SummaryWord.split(summaries.text(one.id)!!).first { it.text == "retries" }
         state.echo(one.identity, listOf(retries))

@@ -8,17 +8,24 @@ import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.agent.ChatRole
 import dev.insight.review.ReviewPipeline
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 @Suppress("ktlint:standard:function-naming")
 class ScheduledPipelinesPlatformTest : FileEditorManagerTestCase() {
     fun `test opening views generates nothing`() {
-        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = { error("no model") })
+        val calls = AtomicInteger()
+        val tab =
+            CodeReviewWorkspace(project, { emptyList() }, { _, _ -> }, complete = {
+                calls.incrementAndGet()
+                error("no model")
+            })
         try {
             tab.update(codeSnapshot(codeFile("open/a.kt", "fun a() = 1\n")))
             tab.openSummaries()
             tab.openTopics()
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertFalse(tab.workBusy)
+            assertEquals("Opening views must not call the model", 0, calls.get())
             assertTrue(tab.session.messages.none { it.role == ChatRole.USER })
         } finally {
             Disposer.dispose(tab)

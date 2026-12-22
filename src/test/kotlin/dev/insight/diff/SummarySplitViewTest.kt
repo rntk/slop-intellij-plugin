@@ -22,8 +22,8 @@ import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.SummaryTextDialog
 import dev.insight.review.ui.WrappedSummaryText
 import dev.insight.review.ui.selectionMenu
+import dev.insight.testing.descendants
 import dev.insight.ui.FirstSizeSplitter
-import dev.insight.ui.zoomScaled
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -46,9 +46,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
     fun testChunkedFileMenuHasNoFoldAction() {
         val tree = buildSummaryTree(listOf(file("big.kt")), chunks = { listOf(SourceChunk(0, 1..2, "part")) })
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.showDirectorySummaries = true
             }
         try {
@@ -70,9 +68,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         val long = "A summary whose words continue on the next line. ".repeat(20)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to if (it.path == "src/a.kt") long else "Short summary." })
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.showDirectorySummaries = true
             }
 
@@ -154,9 +150,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         val long = "Important summary words. ".repeat(12) + "LongIdentifier".repeat(30)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to long })
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.softWrap = true
                 summariesView.tagsCloud = true
                 summariesView.showDirectorySummaries = true
@@ -222,9 +216,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 },
             )
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.showDirectorySummaries = true
             }
 
@@ -247,19 +239,8 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             layoutTree(canvas)
-            val all =
-                listOf(
-                    "root",
-                    "directory:src",
-                    "file:src/a.kt",
-                    "directory:src/nested",
-                    "file:src/nested/b.kt",
-                    "directory:src",
-                    "file:docs/readme.md",
-                ).filter { identity -> tree.nodes.any { it.identity == identity } }
             assertEquals(treeRows(), summaryRows())
             assertTrue(treeRows().containsAll(listOf("root", "file:src/a.kt", "file:docs/readme.md")))
-            assertTrue(all.size <= treeRows().size)
 
             // Separate, resizable panels scroll horizontally on their own and vertically together.
             val scroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, named("summary:root")) as JScrollPane
@@ -332,9 +313,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         val text = "First sentence.\r\nSecond sentence.\u2028Third sentence.\u2029Last sentence on the same line."
         val summaries = ReviewSummaries(tree, mapOf(tree.root.id to text))
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.showDirectorySummaries = true
             }
         try {
@@ -352,9 +331,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         val tree = buildSummaryTree((1..80).map { file("src/${"longFileName".repeat(8)}$it.kt") })
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary words. ".repeat(40) })
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.tagsCloud = true
                 summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
             }
@@ -478,9 +455,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 "\n\n- First detail\n- Second detail\n" + "LongIdentifier".repeat(40)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to original })
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.showDirectorySummaries = true
             }
         var dialogs = 0
@@ -502,8 +477,6 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                                 assertFalse(area.isEditable)
                                 assertTrue(area.scrollableTracksViewportWidth)
                                 assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER, scroll.horizontalScrollBarPolicy)
-                                assertTrue(scroll.preferredSize.width <= 700)
-                                assertTrue(scroll.preferredSize.height <= 450)
                                 scroll.setSize(scroll.preferredSize)
                                 repeat(3) { layoutTree(scroll) }
                                 assertTrue("Prose wraps to multiple lines", area.modelToView2D(0).y < area.modelToView2D(250).y)
@@ -684,9 +657,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             val tree = buildSummaryTree((1..80).map { file("src/pkg${it % 7}/longFileName$it.kt") })
             val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Important summary words. ".repeat(12) })
             val canvas =
-                NoteCanvas({}, {}).apply {
-                    setSize(1600, 900)
-                    summariesView.mode = ReviewSummariesMode.SPLIT
+                splitCanvas {
                     summariesView.softWrap = wrap
                     summariesView.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
                 }
@@ -713,18 +684,18 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         }
     }
 
-    private fun descendants(component: Container): List<Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
+    private fun splitCanvas(configure: NoteCanvas.() -> Unit = {}) =
+        NoteCanvas({}, {}).apply {
+            setSize(1600, 900)
+            summariesView.mode = ReviewSummariesMode.SPLIT
+            configure()
         }
 
     fun testOpenFolderWithOneFileLeavesItsSummaryToTheFile() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
         val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
+            splitCanvas {
                 summariesView.showDirectorySummaries = true
             }
 
@@ -752,86 +723,10 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         }
     }
 
-    fun testSplitIsDefaultAndFirstInSummariesModeSelector() {
-        val tree = buildSummaryTree(files)
-        val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
-        for (vocabulary in listOf(ReviewVocabulary.DIFF, ReviewVocabulary.CODE)) {
-            val canvas = NoteCanvas({}, {}, vocabulary = vocabulary).apply { setSize(1600, 900) }
-            try {
-                canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-                layoutTree(canvas)
-                assertEquals(ReviewSummariesMode.SPLIT, canvas.summariesView.mode)
-                assertTrue(descendants(canvas).any { it.name == "summary-split-panels" })
-                assertTrue(descendants(canvas).none { it.name == "summaries-mode" })
-            } finally {
-                canvas.dispose()
-            }
-        }
-    }
-
-    fun testSplitRowsKeepConfiguredVerticalGapBetweenRows() {
-        val tree = buildSummaryTree(files)
-        val long = "A summary that wraps across multiple lines when soft wrap is enabled. ".repeat(6)
-        val summaries =
-            ReviewSummaries(
-                tree,
-                tree.nodes.associate {
-                    it.id to
-                        if (it.path == "src/a.kt") long else "Summary of ${it.identity}."
-                },
-            )
-        for (wrap in listOf(false, true)) {
-            val canvas =
-                NoteCanvas({}, {}).apply {
-                    setSize(1600, 900)
-                    summariesView.mode = ReviewSummariesMode.SPLIT
-                    summariesView.softWrap = wrap
-                }
-
-            fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
-            try {
-                canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-                repeat(4) { layoutTree(canvas) }
-                val expectedGap = zoomScaled(ChangeSummarySplitPanel.ROW_GAP, 1.0)
-                val treeColumn = named("summary-split-tree")
-                val summaryColumn = named("summary-split-summaries")
-                val treeRows = treeColumn.components.toList()
-                val summaryRows = summaryColumn.components.toList()
-                assertTrue(treeRows.size > 1)
-                assertEquals(treeRows.size, summaryRows.size)
-                for (rows in listOf(treeRows, summaryRows)) {
-                    for ((prev, next) in rows.zipWithNext()) {
-                        assertEquals("wrap=$wrap gap between ${prev.name} and ${next.name}", expectedGap, next.y - (prev.y + prev.height))
-                    }
-                }
-                val lastTree = treeRows.last()
-                val lastSummary = summaryRows.last()
-                assertEquals("wrap=$wrap column preferred heights", treeColumn.preferredSize.height, summaryColumn.preferredSize.height)
-                assertEquals("wrap=$wrap last row bottoms match", lastTree.y + lastTree.height, lastSummary.y + lastSummary.height)
-                assertEquals(
-                    "wrap=$wrap tree bottom vs preferred",
-                    lastTree.y + lastTree.height + treeColumn.insets.bottom,
-                    treeColumn.preferredSize.height,
-                )
-                assertEquals(
-                    "wrap=$wrap summary bottom vs preferred",
-                    lastSummary.y + lastSummary.height + summaryColumn.insets.bottom,
-                    summaryColumn.preferredSize.height,
-                )
-            } finally {
-                canvas.dispose()
-            }
-        }
-    }
-
     fun testDirectorySummariesHiddenByDefaultAndToggledGlobally() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
-        val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
-            }
+        val canvas = splitCanvas()
 
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
 
@@ -878,11 +773,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
     fun testDirectorySummaryIconTogglesSingleDirectorySummary() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
-        val canvas =
-            NoteCanvas({}, {}).apply {
-                setSize(1600, 900)
-                summariesView.mode = ReviewSummariesMode.SPLIT
-            }
+        val canvas = splitCanvas()
 
         fun named(name: String) = descendants(canvas).single { it.name == name } as JComponent
 

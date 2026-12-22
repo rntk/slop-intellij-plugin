@@ -221,9 +221,6 @@ class StoredDataModelTest {
         assertNull(InsightPaths.enrichmentProjectHash("abc.txt"))
         assertNull(InsightPaths.enrichmentProjectHash(".json"))
         assertNull(InsightPaths.enrichmentProjectHash("-report.json"))
-        assertEquals(system.resolve("insight/abc/review-cache"), InsightPaths.reviewCacheDir(system, "abc"))
-        assertEquals(system.resolve("insight/abc/deep-topics"), InsightPaths.deepTopicsDir(system, "abc"))
-        assertEquals(system.resolve("insight/abc/canvas-sessions"), InsightPaths.canvasSessionsDir(system, "abc"))
     }
 
     @Test

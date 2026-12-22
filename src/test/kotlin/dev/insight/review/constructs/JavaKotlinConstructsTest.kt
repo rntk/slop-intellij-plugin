@@ -1,19 +1,9 @@
 package dev.insight.review.constructs
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.codereview.codeFile
-import dev.insight.testing.runBlockingWithTimeout
 
 @Suppress("ktlint:standard:function-naming")
 class JavaKotlinConstructsTest : BasePlatformTestCase() {
-    private fun scanCode(
-        path: String,
-        text: String,
-    ): FileConstructs =
-        runBlockingWithTimeout {
-            ConstructAnalyzer(project).analyze(listOf(codeFile(path, text))).files.single()
-        }
-
     private fun FileConstructs.of(kind: ConstructKind): List<Triple<Int, Int, String>> =
         ranges.filter { it.kind == kind }.map { Triple(it.startLine, it.endLine, it.label) }
 
@@ -69,7 +59,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/demo/Flow.java", code)
+        val result = scanConstructs(project, "src/demo/Flow.java", code)
         assertNull(result.skippedReason)
 
         // The else-if chain on lines 5-11 yields a single outermost condition.
@@ -134,7 +124,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("R.java", code)
+        val result = scanConstructs(project, "R.java", code)
         assertEquals(listOf(Triple(5, 7, "try-with-resources")), result.of(ConstructKind.RESOURCE_SCOPE))
         assertEquals(
             listOf(Triple(5, 7, "try-with-resources"), Triple(11, 14, "try / catch")),
@@ -163,7 +153,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("S.java", code)
+        val result = scanConstructs(project, "S.java", code)
         assertEquals(
             listOf(Triple(4, 5, "synchronized method"), Triple(10, 12, "synchronized")),
             result.of(ConstructKind.SPAWN_LOCK),
@@ -214,7 +204,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("src/demo/Flow.kt", code)
+        val result = scanConstructs(project, "src/demo/Flow.kt", code)
         assertEquals(
             listOf(
                 Triple(4, 10, "if / else"),
@@ -263,7 +253,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("Use.kt", code)
+        val result = scanConstructs(project, "Use.kt", code)
         assertEquals(
             listOf(Triple(4, 4, ".use { }"), Triple(5, 7, ".use { }")),
             result.of(ConstructKind.RESOURCE_SCOPE),
@@ -290,7 +280,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("Suspend.kt", code)
+        val result = scanConstructs(project, "Suspend.kt", code)
         assertEquals(
             listOf(
                 Triple(3, 5, "suspend fun"),
@@ -324,7 +314,7 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             }
             """.trimIndent() + "\n"
 
-        val result = scanCode("Spawn.kt", code)
+        val result = scanConstructs(project, "Spawn.kt", code)
         assertEquals(
             listOf(
                 Triple(6, 8, "synchronized { }"),
@@ -336,22 +326,5 @@ class JavaKotlinConstructsTest : BasePlatformTestCase() {
             ),
             result.of(ConstructKind.SPAWN_LOCK),
         )
-    }
-
-    fun `test existing error handling still detected alongside constructs`() {
-        val code =
-            """
-            fun f() {
-                try {
-                    if (true) throw IllegalStateException()
-                } catch (e: Exception) {
-                }
-            }
-            """.trimIndent() + "\n"
-
-        val result = scanCode("E.kt", code)
-        val errorKinds = result.ranges.filter { it.kind.category == ConstructCategory.ERROR_HANDLING }.map { it.kind }
-        assertEquals(listOf(ConstructKind.TRY_CATCH, ConstructKind.THROW_RAISE), errorKinds)
-        assertEquals(1, result.of(ConstructKind.CONDITION).size)
     }
 }

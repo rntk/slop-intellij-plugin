@@ -224,6 +224,7 @@ class ConstructBatchChatTest {
         val focus = fileA.ranges.first()
         val neighbor = fileA.ranges.last()
         val initial = buildBatchChatCase(fileA, focus, source, isDiff = true)
+        assertNotEquals(initial.id, buildBatchChatCase(fileA, neighbor, source, isDiff = true).id)
         val changed = focus.copy(inDiff = true)
         val variants =
             listOf(
@@ -316,6 +317,5 @@ class ConstructBatchChatTest {
         assertTrue(batchChatMatchesFilter(c, ans, null, "Foo.kt"))
         assertFalse(batchChatMatchesFilter(c, ans, null, "unrelated"))
         assertTrue(batchChatMatchesFilter(c, null, "network down", "network"))
-        assertNotEquals(cases()[0].id, cases()[1].id)
     }
 }

@@ -26,7 +26,6 @@ import java.net.CookieHandler
 import java.net.ProxySelector
 import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -35,7 +34,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLParameters
-import javax.net.ssl.SSLSession
 
 class ApiRequestLimitsTest {
     @get:Rule val timeout = Timeout.seconds(10)
@@ -182,25 +180,7 @@ class ApiRequestLimitsTest {
                     request.uri().path.endsWith("/messages") -> """{"stop_reason":"end_turn","content":[{"type":"text","text":"Hi"}]}"""
                     else -> """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Hi"}}]}"""
                 }
-            future.complete(
-                object : HttpResponse<String> {
-                    override fun statusCode() = status
-
-                    override fun request() = request
-
-                    override fun previousResponse() = Optional.empty<HttpResponse<String>>()
-
-                    override fun headers() = HttpHeaders.of(emptyMap()) { _, _ -> true }
-
-                    override fun body() = body
-
-                    override fun sslSession() = Optional.empty<SSLSession>()
-
-                    override fun uri() = request.uri()
-
-                    override fun version() = HttpClient.Version.HTTP_1_1
-                },
-            )
+            future.complete(fakeResponse(request, status, body))
         }
     }
 

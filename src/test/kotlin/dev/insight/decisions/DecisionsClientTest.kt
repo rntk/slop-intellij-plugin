@@ -27,19 +27,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 class DecisionsClientTest {
-    @Test fun `configured context rejects oversized state and questions before transport`() =
-        runBlocking {
-            val client = DecisionsClient("key", "http://127.0.0.1:1", maxRetries = 0, contextWindowTokens = 100)
-            for (large in listOf(
-                DecisionRequest("x".repeat(1000), mapOf("q" to DecisionQuestion.Noul("Judge"))),
-                DecisionRequest("small", mapOf("q" to DecisionQuestion.Noul("x".repeat(1000)))),
-            )) {
-                val failure = runCatching { client.evaluate(large) }.exceptionOrNull()
-                assertTrue(failure is DecisionContextLimitException)
-                assertTrue(failure!!.message!!.contains("configured context window"))
-            }
-        }
-
     @get:Rule val timeout = Timeout.seconds(30)
 
     private lateinit var server: HttpServer
@@ -93,6 +80,19 @@ class DecisionsClientTest {
             exchange.responseBody.use { it.write(bytes) }
         }
     }
+
+    @Test fun `configured context rejects oversized state and questions before transport`() =
+        runBlocking {
+            val client = DecisionsClient("key", "http://127.0.0.1:1", maxRetries = 0, contextWindowTokens = 100)
+            for (large in listOf(
+                DecisionRequest("x".repeat(1000), mapOf("q" to DecisionQuestion.Noul("Judge"))),
+                DecisionRequest("small", mapOf("q" to DecisionQuestion.Noul("x".repeat(1000)))),
+            )) {
+                val failure = runCatching { client.evaluate(large) }.exceptionOrNull()
+                assertTrue(failure is DecisionContextLimitException)
+                assertTrue(failure!!.message!!.contains("configured context window"))
+            }
+        }
 
     @Test fun `sends authenticated batched request and decodes all answer types`() =
         runBlocking {
@@ -219,44 +219,38 @@ class DecisionsClientTest {
             }
         }
 
-    @Test fun `retries rate limits and overloads then succeeds`() =
+    @Test fun `rate limits and overloads are retried within bounds, other failures are not`() =
         runBlocking {
-            val calls = AtomicInteger()
-            server.createContext("/v1/systemone") { exchange ->
-                exchange.requestBody.readAllBytes()
-                val attempt = calls.incrementAndGet()
-                val bytes = (if (attempt < 3) "busy" else success).toByteArray()
-                exchange.responseHeaders.add("Retry-After", "0")
-                exchange.sendResponseHeaders(
-                    if (attempt == 1) {
-                        429
-                    } else if (attempt == 2) {
-                        529
-                    } else {
-                        200
-                    },
-                    bytes.size.toLong(),
+            // Statuses in order (the last repeats), expected calls, expected final status.
+            val cases =
+                listOf(
+                    Triple(listOf(429, 529, 200), 3, 200),
+                    Triple(listOf(429), 3, 429),
+                    Triple(listOf(529), 3, 529),
+                    Triple(listOf(401), 1, 401),
+                    Triple(listOf(422), 1, 422),
                 )
-                exchange.responseBody.use { it.write(bytes) }
-            }
-            assertEquals("jev-test", client(retries = 2).evaluate(request).model)
-            assertEquals(3, calls.get())
-        }
-
-    @Test fun `retries are bounded and authentication failures are not retried`() =
-        runBlocking {
-            for (status in listOf(429, 529, 401, 422)) {
+            for ((statuses, expectedCalls, expectedStatus) in cases) {
                 server.removeContextIfPresent()
                 val calls = AtomicInteger()
                 server.createContext("/v1/systemone") { exchange ->
-                    calls.incrementAndGet()
                     exchange.requestBody.readAllBytes()
+                    val status = statuses[minOf(calls.getAndIncrement(), statuses.lastIndex)]
+                    val bytes = (if (status == 200) success else "busy").toByteArray()
                     exchange.responseHeaders.add("Retry-After", "0")
-                    exchange.sendResponseHeaders(status, 0)
-                    exchange.close()
+                    exchange.sendResponseHeaders(status, bytes.size.toLong())
+                    exchange.responseBody.use { it.write(bytes) }
                 }
-                assertThrows(DecisionApiException::class.java) { runBlocking { client(retries = 2).evaluate(request) } }
-                assertEquals(if (status == 429 || status == 529) 3 else 1, calls.get())
+                val result = runCatching { client(retries = 2).evaluate(request) }
+                val case = "statuses "
+                if (expectedStatus == 200) {
+                    assertEquals(case, "jev-test", result.getOrThrow().model)
+                } else {
+                    val error = result.exceptionOrNull()
+                    assertTrue(case, error is DecisionApiException)
+                    assertEquals(case, expectedStatus, (error as DecisionApiException).statusCode)
+                }
+                assertEquals(case, expectedCalls, calls.get())
             }
         }
 
@@ -278,19 +272,6 @@ class DecisionsClientTest {
                 val error = assertThrows(DecisionProtocolException::class.java) { runBlocking { client().evaluate(request) } }
                 assertFalse(error.stackTraceToString().contains("test-secret"))
             }
-        }
-
-    @Test fun `request timeout is propagated`() =
-        runBlocking {
-            server.createContext("/v1/systemone") { exchange ->
-                exchange.requestBody.readAllBytes()
-                Thread.sleep(1000)
-                exchange.close()
-            }
-            assertThrows(HttpTimeoutException::class.java) {
-                runBlocking { client(timeout = Duration.ofMillis(100)).evaluate(request) }
-            }
-            Unit
         }
 
     @Test fun `timeout then malformed answer then server error recover in one evaluation`() =

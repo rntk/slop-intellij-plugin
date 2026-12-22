@@ -7,8 +7,7 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.SnapshotCanvasCards
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.addTestPeer
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.descendants
 import javax.swing.JPanel
 
 class DiffCanvasViewerBudgetTest : BasePlatformTestCase() {
@@ -64,7 +63,4 @@ class DiffCanvasViewerBudgetTest : BasePlatformTestCase() {
         val patch = reviewPatch(before, after, listOf(LineChange(0, 1, 0, 1)))
         return ReviewFile(name, "/$name", null, "modified", patch, name, before, after)
     }
-
-    private fun descendants(component: Container): List<Component> =
-        component.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
 }

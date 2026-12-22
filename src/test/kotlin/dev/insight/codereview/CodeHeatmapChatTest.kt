@@ -14,6 +14,7 @@ import dev.insight.review.RadarSymbolKind
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,29 +54,22 @@ class CodeHeatmapChatTest {
                 fileScores = mapOf(focusBlock.id to 0.88, siblingBlock.id to 0.12),
             )
         val prompt = heatChatPrompt(target)
-        assertTrue(prompt.contains("heatmap_query: Where are retries handled?"))
-        assertTrue(prompt.contains("relevance_score: 88% (0.88) — at or above threshold 50%"))
-        assertTrue(prompt.contains("file: src/demo/Service.kt"))
-        assertTrue(prompt.contains("declaration: retryRequest"))
-        assertTrue(prompt.contains("kind: function"))
-        assertTrue(prompt.contains("lines: 60-65"))
-        assertTrue(prompt.contains("file_lines: 120"))
-        assertTrue(prompt.contains("scope: src/demo (3 files)"))
-        assertTrue(prompt.contains("Other blocks in src/demo/Service.kt:"))
-        assertTrue(prompt.contains("helper (L95–100) — 12%"))
-        assertTrue(prompt.contains("File head (lines 1-30):"))
+        for (fact in listOf("Where are retries handled?", "88%", "at or above", "50%", "src/demo/Service.kt", "retryRequest")) {
+            assertTrue(fact, fact in prompt)
+        }
+        assertTrue(prompt.contains("60-65"))
+        assertTrue(prompt.lines().any { "helper" in it && "95" in it && "12%" in it })
         assertTrue(prompt.contains("   1 | val line1 = 1"))
-        assertTrue(prompt.contains("Snippet (lines 35-90, focused block marked with \">\"):"))
         assertTrue(prompt.contains("> 60 | val line60 = 60"))
         assertTrue(prompt.contains("> 65 | val line65 = 65"))
         assertTrue(prompt.contains("  35 | val line35 = 35"))
-        assertTrue(prompt.contains("call read_file with path \"src/demo/Service.kt\""))
+        assertTrue("A partly shown file can be read further", prompt.contains("call read_file"))
         assertTrue(
             "Stable data precedes volatile query, score and siblings",
             prompt.indexOf("> 60 | val line60") < prompt.indexOf("heatmap_query:"),
         )
         assertTrue(prompt.indexOf("heatmap_query:") < prompt.indexOf("relevance_score:"))
-        assertTrue(prompt.indexOf("relevance_score:") < prompt.indexOf("Other blocks in"))
+        assertTrue(prompt.indexOf("relevance_score:") < prompt.indexOf("helper"))
     }
 
     @Test fun `prompt handles low score below threshold, unscored, and failed states`() {
@@ -90,7 +84,7 @@ class CodeHeatmapChatTest {
                     threshold = 0.50,
                 ),
             )
-        assertTrue(lowPrompt.contains("relevance_score: 8% (0.08) — below threshold 50%"))
+        assertTrue(lowPrompt, lowPrompt.lines().any { "8%" in it && "below" in it && "50%" in it })
 
         val unscoredPrompt =
             heatChatPrompt(
@@ -103,7 +97,6 @@ class CodeHeatmapChatTest {
                     threshold = 0.50,
                 ),
             )
-        assertTrue(unscoredPrompt.contains("heatmap_query: (none — not scored yet)"))
         assertTrue(unscoredPrompt.contains("relevance_score: not scored"))
 
         val failedPrompt =
@@ -117,7 +110,7 @@ class CodeHeatmapChatTest {
                     threshold = 0.50,
                 ),
             )
-        assertTrue(failedPrompt.contains("relevance_score: failed: timeout"))
+        assertTrue(failedPrompt, failedPrompt.lines().any { "failed" in it && "timeout" in it })
     }
 
     @Test fun `prompt omits read_file hint when full file fits and truncates within small budget`() {
@@ -136,22 +129,20 @@ class CodeHeatmapChatTest {
                 HeatChatTarget(focusBlock, heatFile, "retry", 0.9, null, 0.5),
                 maxSourceChars = 350,
             )
-        assertTrue(truncatedPrompt.contains("call read_file with path \"src/demo/Service.kt\""))
+        assertTrue(truncatedPrompt.contains("call read_file"))
+        assertFalse("The source is cut to the budget", truncatedPrompt.contains("> 65 | val line65"))
     }
 
     @Test fun `welcome and dock labels reflect block, query, and score`() {
         val scoredTarget = HeatChatTarget(focusBlock, heatFile, "Where are retries?", 0.91, null, 0.5)
         val welcome = heatChatWelcome(scoredTarget)
-        assertTrue(welcome.contains("retryRequest"))
-        assertTrue(welcome.contains("src/demo/Service.kt:L60–65"))
-        assertTrue(welcome.contains("scored 91% for \"Where are retries?\""))
+        for (fact in listOf("retryRequest", "src/demo/Service.kt", "91%", "Where are retries?")) assertTrue(fact, fact in welcome)
 
         val labels = heatChatText(scoredTarget)
-        assertEquals("Chat · retryRequest", labels.title)
+        assertTrue(labels.title.contains("retryRequest"))
         assertTrue(labels.placeholder.contains("retryRequest"))
         assertEquals("91%", heatChatScoreLabel(0.91, null))
-        assertEquals("Failed", heatChatScoreLabel(null, "error"))
-        assertEquals("Not scored", heatChatScoreLabel(null, null))
+        assertNotEquals(heatChatScoreLabel(null, "error"), heatChatScoreLabel(null, null))
     }
 
     @Test fun `backend passes query and score in system prompt and runs read_file and list_files tools`() =

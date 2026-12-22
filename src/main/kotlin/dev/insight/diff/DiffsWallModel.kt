@@ -6,7 +6,6 @@ import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallBlock
-import dev.insight.review.wall.WallContent
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.WallScope
 
@@ -17,9 +16,7 @@ internal data class DiffsWallContent(
     val scope: WallScope,
     val files: List<ReviewFile>,
     val summaries: FileSummaries = FileSummaries(),
-) {
-    fun toWall(): WallContent = WallContent(scope, files.map { wallBlock(it) }, summaries)
-}
+)
 
 private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@""")
 

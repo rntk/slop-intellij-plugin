@@ -36,6 +36,7 @@ class CanvasDiffTest {
             ),
             canvasDiffRows(patch),
         )
+        assertEquals("Diff · +1 −2", canvasDiffTitle(canvasDiffRows(patch)))
     }
 
     @Test fun `keeps only hunks that change the given lines, ignoring their context`() {
@@ -48,7 +49,6 @@ class CanvasDiffTest {
 
     @Test fun `text without hunks has no rows`() {
         assertEquals(emptyList<CanvasDiffRow>(), canvasDiffRows("[Diff content unavailable: binary.]"))
-        assertEquals("Diff · +1 −2", canvasDiffTitle(canvasDiffRows(patch)))
     }
 
     @Test fun `a row's context line is its new-side line, else the next one, else the previous`() {

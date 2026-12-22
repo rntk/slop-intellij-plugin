@@ -30,11 +30,6 @@ internal data class WalkRect(
         margin: Int = 0,
     ): Boolean = x - margin < other.right && other.x - margin < right && y - margin < other.bottom && other.y - margin < bottom
 
-    fun contains(
-        px: Int,
-        py: Int,
-    ): Boolean = px >= x && px < right && py >= y && py < bottom
-
     fun union(other: WalkRect): WalkRect {
         val left = minOf(x, other.x)
         val top = minOf(y, other.y)
@@ -174,12 +169,6 @@ internal class WalkBoard(
 
     /** The space every card covers, or null when the canvas is empty. */
     fun bounds(): WalkRect? = byId.values.map { it.rect }.reduceOrNull(WalkRect::union)
-
-    /** The topmost card under ([x], [y]): the last placed paints on top. */
-    fun cardAt(
-        x: Int,
-        y: Int,
-    ): WalkCard? = byId.values.lastOrNull { it.rect.contains(x, y) }
 
     /** The cards from the root of [cardId]'s chain to it, following the cards each was opened from. */
     fun trail(cardId: String): List<WalkCard> {

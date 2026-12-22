@@ -81,12 +81,23 @@ class CapturedTextTest {
                 }
             try {
                 assertTrue(reading.await(10, TimeUnit.SECONDS))
-                assertTrue(CompletableFuture.supplyAsync { trace.snapshot() }.get(5, TimeUnit.SECONDS).requests.isEmpty())
+                assertTrue(
+                    CompletableFuture
+                        .supplyAsync { trace.snapshot() }
+                        .get(5, TimeUnit.SECONDS)
+                        .requests
+                        .isEmpty(),
+                )
             } finally {
                 release.countDown()
             }
             request.await()
-            val evidence = trace.snapshot().requests.single().evidence
+            val evidence =
+                trace
+                    .snapshot()
+                    .requests
+                    .single()
+                    .evidence
             assertEquals(listOf(0..8), evidence.getValue(TraceKey("a.kt", "Project")))
         }
 

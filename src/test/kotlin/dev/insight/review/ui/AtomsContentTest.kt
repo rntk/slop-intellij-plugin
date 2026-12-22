@@ -17,13 +17,13 @@ class AtomsContentTest {
     private val fileB = ReviewFile("b.kt", "/repo/b.kt", null, "modified", "", "two")
     private val files = listOf(fileA, fileB)
     private val topics = ReviewTopics(files, mapOf(fileA.path to "Core > Input"))
-    private val card = AtomsContent(files, null, topics)
+    private val content = AtomsContent(files, null, topics)
 
     @Test
     fun `run status and equivalent file and topic snapshots leave the document current`() {
         val equivalentFiles = listOf(fileA.copy(), fileB.copy())
         val next =
-            card.copy(
+            content.copy(
                 files = equivalentFiles,
                 topics = ReviewTopics(equivalentFiles, mapOf(fileA.path to "Core > Input")),
                 running = true,
@@ -33,33 +33,34 @@ class AtomsContentTest {
                 allFilesCovered = false,
             )
 
-        assertFalse(card.changesDocument(next))
+        assertFalse(content.changesDocument(next))
     }
 
     @Test
-    fun `file revisions, topic labels, grouping and scope change the document`() {
-        assertTrue(card.changesDocument(card.copy(files = listOf(fileA, fileB.copy(fingerprint = "changed")))))
-        assertTrue(card.changesDocument(card.copy(files = listOf(fileB, fileA))))
-        assertTrue(card.changesDocument(card.copy(topics = topics.copy(labels = mapOf(fileA.path to "Core > Output")))))
-        assertTrue(card.changesDocument(card.copy(grouping = AtomGrouping.GROUPING)))
-        assertTrue(card.changesDocument(card.copy(groupingChoice = true)))
-        assertTrue(card.changesDocument(card.copy(scope = AtomScope(fileA.path, setOf(fileA.path)))))
+    fun `file revisions, topic labels, atom topics, grouping and scope change the document`() {
+        assertTrue(content.changesDocument(content.copy(files = listOf(fileA, fileB.copy(fingerprint = "changed")))))
+        assertTrue(content.changesDocument(content.copy(files = listOf(fileB, fileA))))
+        assertTrue(content.changesDocument(content.copy(topics = topics.copy(labels = mapOf(fileA.path to "Core > Output")))))
+        assertTrue(content.changesDocument(content.copy(grouping = AtomGrouping.GROUPING)))
+        assertTrue(content.changesDocument(content.copy(groupingChoice = true)))
+        assertTrue(content.changesDocument(content.copy(scope = AtomScope(fileA.path, setOf(fileA.path)))))
+        assertTrue(content.changesDocument(content.copy(grouping = AtomGrouping.ATOM_TOPICS)))
+        assertTrue(content.changesDocument(content.copy(atomTopics = mapOf("unit" to "Core > Input"))))
     }
 
     @Test
     fun `new summary snapshots change the document`() {
         val summaries = ReviewSummaries(ReviewSummaryTree(emptyList()))
 
-        assertTrue(card.changesDocument(card.copy(summaries = AtomSummaries(emptyList()))))
-        assertTrue(card.changesDocument(card.copy(reviewSummaries = summaries)))
-        assertTrue(card.changesDocument(card.copy(topicSummaries = summaries)))
-        assertFalse(card.copy(reviewSummaries = summaries).changesDocument(card.copy(reviewSummaries = summaries)))
+        assertTrue(content.changesDocument(content.copy(summaries = AtomSummaries(emptyList()))))
+        assertTrue(content.changesDocument(content.copy(reviewSummaries = summaries)))
+        assertTrue(content.changesDocument(content.copy(topicSummaries = summaries)))
+        assertFalse(content.copy(reviewSummaries = summaries).changesDocument(content.copy(reviewSummaries = summaries)))
     }
 
     @Test
     fun `atom topics are offered beside topics, and grouping only where chosen`() {
-        assertEquals(listOf(AtomGrouping.TOPICS, AtomGrouping.ATOM_TOPICS), card.groupings)
-        assertEquals(AtomGrouping.entries, card.copy(groupingChoice = true).groupings)
-        assertTrue(card.changesDocument(card.copy(grouping = AtomGrouping.ATOM_TOPICS)))
+        assertEquals(listOf(AtomGrouping.TOPICS, AtomGrouping.ATOM_TOPICS), content.groupings)
+        assertEquals(AtomGrouping.entries, content.copy(groupingChoice = true).groupings)
     }
 }

@@ -90,76 +90,78 @@ class SummaryTextLayoutTest {
         }
 
     @Test
-    fun testSummaryMeasurementUpdatesAfterContentAndAppearanceChanges() {
-        val summary = WrappedSummaryText("Short summary.", 240, Font(Font.DIALOG, Font.PLAIN, 14), emptyMap())
-        val short = summary.preferredSize
-        summary.text = "Long summary words that need more space. ".repeat(20)
-        val long = summary.preferredSize
-        assertTrue(long.height > short.height)
-        summary.font = summary.font.deriveFont(22f)
-        val large = summary.preferredSize
-        assertTrue(large.height > long.height)
-        summary.border = EmptyBorder(10, 0, 10, 0)
-        assertEquals(large.height + 20, summary.preferredSize.height)
-        val beforeStyle = summary.preferredSize
-        val attributes = SimpleAttributeSet().apply { StyleConstants.setFontSize(this, 32) }
-        summary.styledDocument.setCharacterAttributes(0, summary.document.length, attributes, false)
-        assertTrue(summary.preferredSize.height > beforeStyle.height)
-        summary.document = DefaultStyledDocument().apply { insertString(0, "Short again.", null) }
-        assertTrue(summary.preferredSize.height < long.height)
-    }
+    fun testSummaryMeasurementUpdatesAfterContentAndAppearanceChanges() =
+        runInEdtAndWait {
+            val summary = WrappedSummaryText("Short summary.", 240, Font(Font.DIALOG, Font.PLAIN, 14), emptyMap())
+            val short = summary.preferredSize
+            summary.text = "Long summary words that need more space. ".repeat(20)
+            val long = summary.preferredSize
+            assertTrue(long.height > short.height)
+            summary.font = summary.font.deriveFont(22f)
+            val large = summary.preferredSize
+            assertTrue(large.height > long.height)
+            summary.border = EmptyBorder(10, 0, 10, 0)
+            assertEquals(large.height + 20, summary.preferredSize.height)
+            val beforeStyle = summary.preferredSize
+            val attributes = SimpleAttributeSet().apply { StyleConstants.setFontSize(this, 32) }
+            summary.styledDocument.setCharacterAttributes(0, summary.document.length, attributes, false)
+            assertTrue(summary.preferredSize.height > beforeStyle.height)
+            summary.document = DefaultStyledDocument().apply { insertString(0, "Short again.", null) }
+            assertTrue(summary.preferredSize.height < long.height)
+        }
 
     @Test
-    fun testMeasuringAndPaintingSummaryTextSettlesAtTheAllocatedWidth() {
-        val previous = RepaintManager.currentManager(null)
-        val manager = SummaryRepaints()
-        RepaintManager.setCurrentManager(manager)
-        try {
-            for (weights in listOf(emptyMap(), mapOf("summary" to 1.0, "words" to 0.5))) {
-                for (allocatedWidth in listOf(420, 421, 680)) {
-                    val summary =
-                        WrappedSummaryText(
-                            "Summary words that wrap onto several lines. ".repeat(20),
-                            420,
-                            Font(Font.DIALOG, Font.PLAIN, 14),
-                            weights,
-                        )
-                    summary.border = EmptyBorder(8, 6, 8, 6)
-                    val parent = JPanel(BorderLayout()).apply { add(summary) }
-                    val preferred = summary.preferredSize
-                    parent.setSize(allocatedWidth, preferred.height)
-                    parent.doLayout()
-                    val image = BufferedImage(allocatedWidth, preferred.height, BufferedImage.TYPE_INT_ARGB)
-                    val graphics = image.createGraphics()
+    fun testMeasuringAndPaintingSummaryTextSettlesAtTheAllocatedWidth() =
+        runInEdtAndWait {
+            val previous = RepaintManager.currentManager(null)
+            val manager = SummaryRepaints()
+            RepaintManager.setCurrentManager(manager)
+            try {
+                for (weights in listOf(emptyMap(), mapOf("summary" to 1.0, "words" to 0.5))) {
+                    for (allocatedWidth in listOf(420, 421, 680)) {
+                        val summary =
+                            WrappedSummaryText(
+                                "Summary words that wrap onto several lines. ".repeat(20),
+                                420,
+                                Font(Font.DIALOG, Font.PLAIN, 14),
+                                weights,
+                            )
+                        summary.border = EmptyBorder(8, 6, 8, 6)
+                        val parent = JPanel(BorderLayout()).apply { add(summary) }
+                        val preferred = summary.preferredSize
+                        parent.setSize(allocatedWidth, preferred.height)
+                        parent.doLayout()
+                        val image = BufferedImage(allocatedWidth, preferred.height, BufferedImage.TYPE_INT_ARGB)
+                        val graphics = image.createGraphics()
 
-                    fun measureAndPaint() {
-                        assertEquals(preferred, summary.preferredSize)
-                        summary.paint(graphics)
-                        summary.modelToView2D(summary.text.length / 2)
-                    }
-                    try {
-                        repeat(3) { measureAndPaint() }
-                        manager.reset()
-                        repeat(10) { measureAndPaint() }
-                        assertEquals(
-                            "An idle summary must stop requesting layout at width $allocatedWidth (cloud=${weights.isNotEmpty()})",
-                            0,
-                            manager.invalidations,
-                        )
-                        assertEquals(
-                            "An idle summary must stop scheduling repaints at width $allocatedWidth (cloud=${weights.isNotEmpty()})",
-                            0,
-                            manager.repaints,
-                        )
-                    } finally {
-                        graphics.dispose()
+                        fun measureAndPaint() {
+                            assertEquals(preferred, summary.preferredSize)
+                            summary.paint(graphics)
+                            summary.modelToView2D(summary.text.length / 2)
+                        }
+                        try {
+                            repeat(3) { measureAndPaint() }
+                            manager.reset()
+                            repeat(10) { measureAndPaint() }
+                            assertEquals(
+                                "An idle summary must stop requesting layout at width $allocatedWidth (cloud=${weights.isNotEmpty()})",
+                                0,
+                                manager.invalidations,
+                            )
+                            assertEquals(
+                                "An idle summary must stop scheduling repaints at width $allocatedWidth (cloud=${weights.isNotEmpty()})",
+                                0,
+                                manager.repaints,
+                            )
+                        } finally {
+                            graphics.dispose()
+                        }
                     }
                 }
+            } finally {
+                RepaintManager.setCurrentManager(previous)
             }
-        } finally {
-            RepaintManager.setCurrentManager(previous)
         }
-    }
 
     private class SummaryRepaints : RepaintManager() {
         var invalidations = 0

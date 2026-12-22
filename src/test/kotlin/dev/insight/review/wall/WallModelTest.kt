@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.Dimension
+import java.awt.Point
 
 class WallModelTest {
     private val metrics = WallMetrics(charWidth = 8, lineHeight = 16, headerHeight = 24, padding = 4, gap = 20)
@@ -96,7 +98,7 @@ class WallModelTest {
     }
 
     @Test
-    fun sourceLinesAreNumberedWithTabsExpanded() {
+    fun sourceLinesAreNumberedWithTabsExpandedCountedAndCapped() {
         val lines = wallSourceLines("fun a() {\n\treturn 1\n}\n", firstLine = 9)
         assertEquals(
             listOf(
@@ -108,6 +110,20 @@ class WallModelTest {
         )
         assertEquals(2, wallSourceLines("a\r\nb\r\nc", maxLines = 2).size)
         assertTrue(wallSourceLines("").isEmpty())
+
+        assertEquals(0, countWallSourceLines(""))
+        assertEquals(0, countWallSourceLines("\n"))
+        assertEquals(0, countWallSourceLines("\r\n"))
+        assertEquals(2, countWallSourceLines("a\r\nb\r\n"))
+        assertEquals(2, countWallSourceLines("a\n\n"))
+
+        val big = (1..1000).joinToString("\r\n") { "line $it" } + "\r\n"
+        assertEquals(1000, countWallSourceLines(big))
+        val capped = wallSourceLines(big, firstLine = 1, maxLines = 15)
+        assertEquals(15, capped.size)
+        assertEquals("line 1", capped.first().text)
+        assertEquals("line 15", capped.last().text)
+        assertEquals(15, capped.last().new)
     }
 
     @Test
@@ -239,9 +255,9 @@ class WallModelTest {
     @Test
     fun focusPositionCentresTheBlockOrShowsItsTop() {
         val rect = WallRect(100, 200, 400, 300)
-        assertEquals(java.awt.Point(0, 80), wallFocusPosition(rect, 1.0, 0, 30, 800, 600, margin = 20))
-        assertEquals(java.awt.Point(1000, 410), wallFocusPosition(WallRect(500, 200, 400, 300), 2.0, 0, 30, 800, 600, margin = 20))
-        assertEquals(java.awt.Point(0, 210), wallFocusPosition(WallRect(100, 200, 400, 1000), 1.0, 0, 30, 800, 600, margin = 20))
+        assertEquals(Point(0, 80), wallFocusPosition(rect, 1.0, 0, 30, 800, 600, margin = 20))
+        assertEquals(Point(1000, 410), wallFocusPosition(WallRect(500, 200, 400, 300), 2.0, 0, 30, 800, 600, margin = 20))
+        assertEquals(Point(0, 210), wallFocusPosition(WallRect(100, 200, 400, 1000), 1.0, 0, 30, 800, 600, margin = 20))
     }
 
     @Test
@@ -263,14 +279,6 @@ class WallModelTest {
             assertEquals(expectedZoom, compactZoom, 1e-9)
             assertTrue(cap * compactZoom <= vh - 2 * metrics.gap + 1e-6)
         }
-    }
-
-    @Test
-    fun blocksTallerThanTheVisibleAreaOpenCompact() {
-        assertTrue(wallDefaultCompact(961, 1000, 1.0, metrics))
-        assertFalse(wallDefaultCompact(960, 1000, 1.0, metrics))
-        assertTrue(wallDefaultCompact(500, 1000, 2.0, metrics))
-        assertFalse(wallDefaultCompact(1600, 0, 1.0, metrics))
     }
 
     @Test
@@ -296,12 +304,12 @@ class WallModelTest {
     fun summaryTextWrapsAtWordsAndKeepsLineBreaks() {
         assertEquals(listOf("one two", "three", "", "four"), wallWrap("one two three\n\nfour", 8))
         assertEquals(listOf("abcd", "efgh", "ij"), wallWrap("abcdefghij", 4))
-        assertEquals(listOf("ab", "cdef", "gh"), wallWrap("ab cdefgh", 4).let { listOf(it[0], it[1], it[2]) })
+        assertEquals(listOf("ab", "cdef", "gh"), wallWrap("ab cdefgh", 4))
         assertEquals(listOf(""), wallWrap("  ", 10))
     }
 
     @Test
-    fun chunkSelectionAndContinuationTextAreGenerousAndOrdered() {
+    fun chunkSelectionKeepsPinnedPathsInOrderAndTheMoreCardCountsFiles() {
         val all = (0 until 10).map { "src/File$it.kt" }
         val initial = selectInitialWallPaths(all, limit = 4, pinned = setOf("src/File8.kt"))
         assertEquals(listOf("src/File0.kt", "src/File1.kt", "src/File2.kt", "src/File3.kt", "src/File8.kt"), initial.toList())
@@ -314,10 +322,6 @@ class WallModelTest {
         assertEquals(listOf("src/File7.kt", "src/File9.kt"), batch2)
         assertTrue(selectNextWallPaths(all, loaded + batch2, limit = 3).isEmpty())
 
-        assertEquals("Load next 60", wallLoadMoreAction(100, 60))
-        assertEquals("Load all 40", wallLoadMoreAction(40, 60))
-        assertEquals("Load next 60 (60 / 150)", wallLoadMoreHeaderText(60, 150, 60))
-        assertEquals("Load all 40 (60 / 100)", wallLoadMoreHeaderText(60, 100, 60))
         assertEquals("+1 more file · 9 of 10 shown", wallMoreCardTitle(9, 10))
         assertEquals("+40 more files · 60 of 100 shown", wallMoreCardTitle(60, 100))
     }
@@ -341,19 +345,26 @@ class WallModelTest {
     }
 
     @Test
-    fun sourceLineCountingAndCappedParsingMatchAcrossLineEndings() {
-        assertEquals(0, countWallSourceLines(""))
-        assertEquals(0, countWallSourceLines("\n"))
-        assertEquals(0, countWallSourceLines("\r\n"))
-        assertEquals(2, countWallSourceLines("a\r\nb\r\n"))
-        assertEquals(2, countWallSourceLines("a\n\n"))
+    fun `all viewed needs paths and every one viewed`() {
+        assertFalse(wallAllViewed(emptyList()) { true })
+        assertTrue(wallAllViewed(listOf("a", "b")) { true })
+        assertFalse(wallAllViewed(listOf("a", "b")) { it == "a" })
+    }
 
-        val big = (1..1000).joinToString("\r\n") { "line $it" } + "\r\n"
-        assertEquals(1000, countWallSourceLines(big))
-        val capped = wallSourceLines(big, firstLine = 1, maxLines = 15)
-        assertEquals(15, capped.size)
-        assertEquals("line 1", capped.first().text)
-        assertEquals("line 15", capped.last().text)
-        assertEquals(15, capped.last().new)
+    @Test
+    fun `scroll clamps into the scrollable range`() {
+        assertEquals(Point(0, 0), wallClampScroll(-5, -5, 1000, 800, 400, 300))
+        assertEquals(Point(600, 500), wallClampScroll(900, 900, 1000, 800, 400, 300))
+        assertEquals(Point(10, 20), wallClampScroll(10, 20, 1000, 800, 400, 300))
+        assertEquals(Point(0, 0), wallClampScroll(50, 50, 100, 100, 400, 300))
+    }
+
+    @Test
+    fun `compact size prefers available room and the wider width`() {
+        assertNull(wallCompactViewportSize(null, null))
+        assertEquals(Dimension(500, 200), wallCompactViewportSize(Dimension(300, 200), Dimension(500, 400)))
+        assertEquals(Dimension(500, 400), wallCompactViewportSize(null, Dimension(500, 400)))
+        assertEquals(Dimension(300, 200), wallCompactViewportSize(Dimension(300, 200), null))
+        assertNull(wallCompactViewportSize(null, Dimension(500, 0)))
     }
 }

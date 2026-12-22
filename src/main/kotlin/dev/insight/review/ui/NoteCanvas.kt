@@ -265,9 +265,6 @@ internal class NoteCanvas(
 
     /** Opens a file at a 1-based line from the Constructs page. */
     internal var onOpenConstructFile: (String, Int) -> Unit = { _, _ -> }
-
-    /** Called when a report finishes rendering or clears, so tile stats can refresh. */
-    internal var onReportViewerChanged: () -> Unit = {}
     private val constructsView =
         lazy {
             ConstructsPage(
@@ -291,13 +288,9 @@ internal class NoteCanvas(
             openOnWall = summaryActions.openOnWall,
             reviewDestinations = { reviewDestinations() },
             summaryActions = summaryActions.contextSummaryActions,
-        ).apply {
-            onStatsChanged = { onReportViewerChanged() }
-        }
+        )
     internal val reportViewerView get() = reportViewerCardBuilder.view
     internal val reportViewerBuilder get() = reportViewerCardBuilder
-
-    internal fun reportViewerStats(): List<ReviewTileStat> = reportViewerCardBuilder.stats
 
     private val fileView: FileViewCard? get() = state.fileView
     private val fileViewCardBuilder =
@@ -550,11 +543,6 @@ internal class NoteCanvas(
     internal fun showSummariesInTree(path: String) {
         summariesCardBuilder.showInTree(path)
         focusCard(CanvasTabKey.SummaryTree)
-    }
-
-    internal fun showSummariesMode(mode: dev.insight.review.ReviewSummariesMode) {
-        summariesCardBuilder.showMode(mode)
-        focusCard(CanvasTabKey.SummarySplit)
     }
 
     /** Selects the tab for [key] and highlights it. */

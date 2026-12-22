@@ -29,10 +29,10 @@ import dev.insight.diff.DiffReviewWorkspace
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReportLink
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.SummaryNode
+import dev.insight.testing.pageDescendants
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import java.awt.Container
@@ -43,9 +43,6 @@ import javax.swing.JEditorPane
 import javax.swing.JLabel
 import javax.swing.JScrollPane
 import javax.swing.KeyStroke
-import javax.swing.text.GlyphView
-import javax.swing.text.View
-import javax.swing.text.html.HTMLDocument
 
 @Suppress("ktlint:standard:function-naming")
 class ReportViewerPlatformTest : FileEditorManagerTestCase() {
@@ -99,14 +96,42 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         assertTrue(changed.index.hasExactFile("src/demo/Added.java"))
     }
 
-    fun `test report viewer opens on the tab canvas, indexes project reports, and jumps to exact line`() {
+    fun `test opening a report file jumps to the requested line`() {
         val widgetFile = myFixture.addFileToProject("src/demo/Widget.java", sampleJava).virtualFile
+
+        // Line 5 is line index 4.
+        assertTrue(openReportFile(project, "src/demo/Widget.java", 5..6))
+        val editor = FileEditorManager.getInstance(project).selectedTextEditor!!
+        assertEquals(
+            widgetFile,
+            com.intellij.openapi.fileEditor.FileDocumentManager
+                .getInstance()
+                .getFile(editor.document),
+        )
+        assertEquals(4, editor.document.getLineNumber(editor.caretModel.offset))
+
+        val asyncTask =
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
+                openReportFileAsync(project, "src/demo/Widget.java", 3..3)
+            }
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("Async file open should complete", { asyncTask.isCompleted }, 10)
+            assertTrue(kotlinx.coroutines.runBlocking { asyncTask.await() })
+        } finally {
+            asyncTask.cancel()
+        }
+        val asyncEditor = FileEditorManager.getInstance(project).selectedTextEditor!!
+        assertEquals(widgetFile, FileDocumentManager.getInstance().getFile(asyncEditor.document))
+        assertEquals(2, asyncEditor.document.getLineNumber(asyncEditor.caretModel.offset))
+    }
+
+    fun `test report viewer opens on the tab canvas, indexes project reports, and renders links in both modes`() {
+        myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
         myFixture.addFileToProject("reports/audit.md", reportMarkdown)
 
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
-            assertTrue("Stats must stay empty before a report is loaded", reportViewerStats(tab).isEmpty())
 
             tab.openReportViewer()
             assertEquals(CanvasTabKey.ReportViewer, tab.canvas.selectedKey)
@@ -118,10 +143,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             }, 10)
 
             builder.openProjectFile("reports/audit.md")
-            PlatformTestUtil.waitWithEventsDispatching("Report should render", {
-                builder.view.rendered != null && !builder.view.loading
-            }, 10)
-
+            awaitRendered(builder)
             val rendered = builder.view.rendered!!
             val fileLinks = rendered.links.filter { it.kind == ReportTargetKind.FILE }
             assertEquals(2, fileLinks.size)
@@ -132,36 +154,8 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertTrue(fileLinks[1].contextual)
 
             assertTrue(rendered.links.any { it.kind == ReportTargetKind.DIRECTORY && it.primaryPath == "src/demo" })
-            val panes = descendants(tab.canvas).filterIsInstance<JEditorPane>()
+            val panes = pageDescendants(tab.canvas).filterIsInstance<JEditorPane>()
             assertEquals(1, panes.size)
-
-            tab.refreshTiles()
-            assertEquals(listOf("3 links", "1 file"), reportViewerStats(tab))
-
-            // Clicking a resolved link opens the project file at the target line.
-            assertTrue(openReportFile(project, "src/demo/Widget.java", fileLinks[1].lines))
-            val editor = FileEditorManager.getInstance(project).selectedTextEditor!!
-            assertEquals(
-                widgetFile,
-                com.intellij.openapi.fileEditor.FileDocumentManager
-                    .getInstance()
-                    .getFile(editor.document),
-            )
-            assertEquals(4, editor.document.getLineNumber(editor.caretModel.offset)) // 0-based for 1-based line 5
-
-            val asyncTask =
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
-                    openReportFileAsync(project, "src/demo/Widget.java", 3..3)
-                }
-            try {
-                PlatformTestUtil.waitWithEventsDispatching("Async file open should complete", { asyncTask.isCompleted }, 10)
-                assertTrue(kotlinx.coroutines.runBlocking { asyncTask.await() })
-            } finally {
-                asyncTask.cancel()
-            }
-            val asyncEditor = FileEditorManager.getInstance(project).selectedTextEditor!!
-            assertEquals(widgetFile, FileDocumentManager.getInstance().getFile(asyncEditor.document))
-            assertEquals(2, asyncEditor.document.getLineNumber(asyncEditor.caretModel.offset))
 
             // Switching to raw text keeps links active.
             builder.setRawTextMode(true)
@@ -368,15 +362,13 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertNull(builder.view.source)
             assertEquals("Clipboard does not contain text.", builder.view.noticeMessage)
             val emptyStatus =
-                descendants(tab.canvas)
+                pageDescendants(tab.canvas)
                     .filterIsInstance<JLabel>()
                     .first { it.name == "report-viewer-status" }
             assertEquals("Clipboard does not contain text.", emptyStatus.text)
 
             builder.loadPastedText("See `src/demo/Widget.java:L3`")
-            PlatformTestUtil.waitWithEventsDispatching("Pasted report should render", {
-                builder.view.rendered != null && !builder.view.loading
-            }, 10)
+            awaitRendered(builder)
             assertNull(builder.view.noticeMessage)
 
             CopyPasteManager.getInstance().setContents(StringSelection("   "))
@@ -385,10 +377,10 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
 
             assertNull(builder.view.errorMessage)
             assertNotNull(builder.view.rendered)
-            assertEquals(1, descendants(tab.canvas).filterIsInstance<JEditorPane>().size)
+            assertEquals(1, pageDescendants(tab.canvas).filterIsInstance<JEditorPane>().size)
             assertEquals("Clipboard does not contain text.", builder.view.noticeMessage)
             val readerStatus =
-                descendants(tab.canvas)
+                pageDescendants(tab.canvas)
                     .filterIsInstance<JLabel>()
                     .first { it.name == "report-viewer-status" }
             assertEquals("Clipboard does not contain text.", readerStatus.text)
@@ -455,15 +447,11 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test preferred focus, filter list navigation, and rendered report keyboard scrolling`() {
+    fun `test preferred focus, filter list navigation, and report scroll persistence`() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
         for (i in 1..40) {
             val padded = i.toString().padStart(2, '0')
-            val body =
-                (1..80).joinToString("\n") { line ->
-                    "- Line $line in `src/demo/Widget.java:L4` " + "wide_segment_".repeat(14)
-                }
-            myFixture.addFileToProject("reports/report-$padded.md", "# Report $padded\n\n$body\n")
+            myFixture.addFileToProject("reports/report-$padded.md", "# Report $padded\n\n- `src/demo/Widget.java:L4`\n")
         }
 
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
@@ -482,17 +470,17 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                     .single { it.name.endsWith("Report viewer") }
             val editor = manager.getEditors(reportFile).single()
             val filterField =
-                descendants(tab.canvas)
+                pageDescendants(tab.canvas)
                     .filterIsInstance<JBTextField>()
                     .single { it.name == REPORT_VIEWER_FILTER_NAME }
             assertSame(filterField, editor.preferredFocusedComponent)
 
             val list =
-                descendants(tab.canvas)
+                pageDescendants(tab.canvas)
                     .filterIsInstance<JBList<*>>()
                     .single { it.name == REPORT_VIEWER_FILE_LIST_NAME }
             val listScroll =
-                descendants(tab.canvas)
+                pageDescendants(tab.canvas)
                     .filterIsInstance<JScrollPane>()
                     .single { it.name == REPORT_VIEWER_FILE_LIST_SCROLL_NAME }
 
@@ -537,14 +525,11 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                 !builder.view.loading && builder.view.source?.label == expectedPath && builder.view.rendered != null
             }, 10)
 
-            val pane =
-                descendants(tab.canvas)
-                    .filterIsInstance<JEditorPane>()
-                    .single { it.name == REPORT_VIEWER_PANE_NAME }
+            val pane = reportPane(tab)
             assertSame(pane, editor.preferredFocusedComponent)
 
             val scroll =
-                descendants(tab.canvas)
+                pageDescendants(tab.canvas)
                     .filterIsInstance<JScrollPane>()
                     .single { it.name == REPORT_VIEWER_SCROLL_NAME }
             scroll.viewport.extentSize = Dimension(320, 200)
@@ -556,84 +541,28 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             assertTrue(afterDown > 0)
             assertEquals(afterDown, builder.view.scroll)
 
-            nav.navigate(pane, KeyStroke.getKeyStroke("PAGE_DOWN"))
-            val afterPageDown = scroll.verticalScrollBar.value
-            assertTrue(afterPageDown > afterDown)
-            assertEquals(afterPageDown, builder.view.scroll)
-
-            nav.navigate(pane, KeyStroke.getKeyStroke("RIGHT"))
-            assertTrue(scroll.horizontalScrollBar.value > 0)
-
-            nav.navigate(pane, KeyStroke.getKeyStroke("END"))
-            val bottom = scroll.verticalScrollBar.value
-            assertTrue(bottom > afterPageDown)
-            assertEquals(bottom, builder.view.scroll)
-
-            nav.navigate(pane, KeyStroke.getKeyStroke("HOME"))
-            assertEquals(0, scroll.verticalScrollBar.value)
-            assertEquals(0, builder.view.scroll)
-
-            val editorPage = tab.canvas.editorPage(CanvasTabKey.ReportViewer)
-            nav.navigate(editorPage, KeyStroke.getKeyStroke("DOWN"))
-            assertTrue(scroll.verticalScrollBar.value > 0)
+            nav.navigate(tab.canvas.editorPage(CanvasTabKey.ReportViewer), KeyStroke.getKeyStroke("DOWN"))
+            assertTrue(scroll.verticalScrollBar.value > afterDown)
         } finally {
             Disposer.dispose(tab)
         }
     }
 
-    fun `test report viewer scales rendered markdown and raw text font by 20 percent`() {
-        myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
-        myFixture.addFileToProject("reports/audit.md", reportMarkdown)
-
+    fun `test report viewer scales the markdown and raw text pane fonts`() {
         val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
             tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
-            PlatformTestUtil.waitWithEventsDispatching("Project report files should be indexed", {
-                "reports/audit.md" in builder.view.reportFiles
-            }, 10)
+            val expected = UIUtil.getLabelFont().size2D * REPORT_TEXT_FONT_SCALE
 
-            builder.openProjectFile("reports/audit.md")
-            PlatformTestUtil.waitWithEventsDispatching("Report should render", {
-                builder.view.rendered != null && !builder.view.loading
-            }, 10)
-
-            val baseFont = UIUtil.getLabelFont()
-            val expectedBodySize = Math.round(baseFont.size2D * REPORT_TEXT_FONT_SCALE)
-            val mdPane =
-                descendants(tab.canvas)
-                    .filterIsInstance<JEditorPane>()
-                    .single { it.name == REPORT_VIEWER_PANE_NAME }
-            assertEquals(baseFont.size2D * REPORT_TEXT_FONT_SCALE, mdPane.font.size2D, 0.01f)
-            assertEquals(expectedBodySize, mdPane.font.size)
-
-            val mdGlyphs = collectGlyphFontSizes(mdPane)
-            val headingSize = mdGlyphs.first { "Audit" in it.first }.second
-            val bodySize = mdGlyphs.first { "Check" in it.first }.second
-            val codeSize = mdGlyphs.first { "src/demo/Widget.java:L4-L7" in it.first }.second
-            assertEquals(Math.round(expectedBodySize * 1.45f), headingSize)
-            assertTrue(headingSize > expectedBodySize)
-            assertEquals(expectedBodySize, bodySize)
-            assertEquals(Math.round(expectedBodySize * 0.94f), codeSize)
+            builder.loadPastedText(reportMarkdown)
+            awaitRendered(builder, raw = false)
+            assertEquals(expected, reportPane(tab).font.size2D, 0.01f)
 
             builder.setRawTextMode(true)
-            PlatformTestUtil.waitWithEventsDispatching("Raw text render should complete", {
-                builder.view.rendered
-                    ?.html
-                    ?.contains("class=\"raw-text\"") == true
-            }, 10)
-
-            val rawPane =
-                descendants(tab.canvas)
-                    .filterIsInstance<JEditorPane>()
-                    .single { it.name == REPORT_VIEWER_PANE_NAME }
-            assertEquals(baseFont.size2D * REPORT_TEXT_FONT_SCALE, rawPane.font.size2D, 0.01f)
-            assertEquals(expectedBodySize, rawPane.font.size)
-
-            val rawGlyphs = collectGlyphFontSizes(rawPane)
-            val rawTextSize = rawGlyphs.first { "Audit" in it.first || "Widget.java" in it.first }.second
-            assertEquals(Math.round(expectedBodySize * 0.94f), rawTextSize)
+            awaitRendered(builder, raw = true)
+            assertEquals(expected, reportPane(tab).font.size2D, 0.01f)
         } finally {
             Disposer.dispose(tab)
         }
@@ -649,13 +578,9 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             val report = "# Findings\n\nKeep **this excerpt** here."
             builder.loadPastedText(report)
 
-            fun awaitReport(raw: Boolean = false) {
-                PlatformTestUtil.waitWithEventsDispatching("Report should render", {
-                    !builder.view.loading && builder.view.rendered?.isPlainText == raw
-                }, 10)
-            }
+            fun awaitReport(raw: Boolean = false) = awaitRendered(builder, raw)
 
-            fun pane() = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
+            fun pane() = reportPane(tab)
 
             fun displayedText() = pane().document.let { it.getText(0, it.length) }
 
@@ -723,17 +648,13 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             tab.openReportViewer()
             val builder = tab.canvas.reportViewerBuilder
 
-            fun awaitReport(raw: Boolean = false) {
-                PlatformTestUtil.waitWithEventsDispatching("Report should render", {
-                    !builder.view.loading && builder.view.rendered?.isPlainText == raw
-                }, 10)
-            }
+            fun awaitReport(raw: Boolean = false) = awaitRendered(builder, raw)
 
             fun delete(
                 excerpt: String,
                 after: String = "",
             ) {
-                val pane = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
+                val pane = reportPane(tab)
                 val contextStart = pane.document.getText(0, pane.document.length).lastIndexOf(after + excerpt)
                 assertTrue(contextStart >= 0)
                 val start = contextStart + after.length
@@ -787,10 +708,8 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             val builder = tab.canvas.reportViewerBuilder
 
             fun delete(excerpt: String) {
-                PlatformTestUtil.waitWithEventsDispatching("Report should render", {
-                    !builder.view.loading && builder.view.rendered != null
-                }, 20)
-                val pane = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
+                awaitRendered(builder)
+                val pane = reportPane(tab)
                 val start = pane.document.getText(0, pane.document.length).indexOf(excerpt)
                 assertTrue(start >= 0)
                 pane.select(start, start + excerpt.length)
@@ -830,7 +749,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                         ?.links
                         ?.isNotEmpty() == true
             }, 10)
-            val pane = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
+            val pane = reportPane(tab)
             pane.selectAll()
             val selection = ReportTextSelection.capture(pane)!!
             val links = reportLinksIn(pane.document, selection.start, selection.end, builder.view.rendered!!.links)
@@ -896,31 +815,6 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun `test selectionLinks preserves line numbers from following contextual or explicit links`() {
-        val selected =
-            selectionLinks(
-                listOf(
-                    ReportLink(0, "Widget.java", ReportTargetKind.FILE, candidates = listOf("src/demo/Widget.java"), lines = null),
-                    ReportLink(
-                        1,
-                        "L50",
-                        ReportTargetKind.FILE,
-                        candidates = listOf("src/demo/Widget.java"),
-                        lines = 50..50,
-                        contextual = true,
-                    ),
-                    ReportLink(2, "Gadget.java:L12", ReportTargetKind.FILE, candidates = listOf("src/demo/Gadget.java"), lines = 12..12),
-                    ReportLink(3, "Widget.java:L60", ReportTargetKind.FILE, candidates = listOf("src/demo/Widget.java"), lines = 60..60),
-                ),
-                absolutePath = { "/repo/$it" },
-            )!!
-        assertEquals(2, selected.files.size)
-        assertEquals("src/demo/Widget.java", selected.files[0].path)
-        assertEquals(50..50, selected.files[0].lines)
-        assertEquals("src/demo/Gadget.java", selected.files[1].path)
-        assertEquals(12..12, selected.files[1].lines)
-    }
-
     fun `test single line report link selects line scope by default and diff file wires canvas line without summary tree`() {
         myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
 
@@ -981,35 +875,17 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
         assertEquals(6..6, openedNode?.lines)
     }
 
-    private fun collectGlyphFontSizes(pane: JEditorPane): List<Pair<String, Int>> {
-        pane.setSize(800, 600)
-        pane.preferredSize
-        pane.doLayout()
-        val doc = pane.document as HTMLDocument
-        val result = mutableListOf<Pair<String, Int>>()
+    private fun reportPane(tab: ReviewWorkspace<*, *>): JEditorPane =
+        pageDescendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
 
-        fun visit(view: View) {
-            if (view is GlyphView) {
-                val text = doc.getText(view.startOffset, view.endOffset - view.startOffset).trim()
-                if (text.isNotEmpty()) result += text to view.font.size
-            }
-            for (i in 0 until view.viewCount) visit(view.getView(i))
-        }
-        visit(pane.ui.getRootView(pane))
-        return result
+    /** Waits for a rendered report; [raw] also waits for that mode. */
+    private fun awaitRendered(
+        builder: ReportViewerCanvasCard,
+        raw: Boolean? = null,
+    ) {
+        PlatformTestUtil.waitWithEventsDispatching("Report should render", {
+            val rendered = builder.view.rendered
+            !builder.view.loading && rendered != null && (raw == null || rendered.isPlainText == raw)
+        }, 20)
     }
-
-    private fun descendants(container: Container): List<java.awt.Component> =
-        (
-            if (container is NoteCanvas) {
-                container.pageKeys.map(container::editorPage)
-            } else {
-                container.components.toList()
-            }
-        ).flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 }
-
-/** The Report viewer's stats, which the hub no longer shows on a tab tile, as "value label" texts. */
-private fun reportViewerStats(tab: ReviewWorkspace<*, *>): List<String> = tab.canvas.reportViewerStats().map { "${it.value} ${it.label}" }

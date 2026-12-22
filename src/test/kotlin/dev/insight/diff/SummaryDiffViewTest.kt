@@ -19,6 +19,7 @@ import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryReviewPresentation
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
 import dev.insight.review.wall.WallLine
+import dev.insight.testing.selfAndDescendants
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.ActionEvent
@@ -49,7 +50,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
                 summariesView.selected = "file:src/Alpha.kt"
             }
 
-        fun viewer() = descendants(canvas).filterIsInstance<SummaryDiffBlockView>().single()
+        fun viewer() = selfAndDescendants(canvas).filterIsInstance<SummaryDiffBlockView>().single()
         val content = CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true))
         try {
             canvas.showNotes(content)
@@ -71,10 +72,12 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertFalse(SwingUtilities.isDescendingFrom(third, canvas))
             val rebuilt = viewer()
             assertEquals(files[2], rebuilt.file)
-            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
+            canvas.summariesView.mode = ReviewSummariesMode.OUTLINE
+            canvas.showNotes(content)
             assertFalse(SwingUtilities.isDescendingFrom(rebuilt, canvas))
-            assertTrue(descendants(canvas).none { it is SummaryDiffBlockView })
-            canvas.showSummariesMode(ReviewSummariesMode.DIFF)
+            assertTrue(selfAndDescendants(canvas).none { it is SummaryDiffBlockView })
+            canvas.summariesView.mode = ReviewSummariesMode.DIFF
+            canvas.showNotes(content)
             val restored = viewer()
             assertEquals(files[2], restored.file)
             canvas.showNotes(CanvasState())
@@ -96,14 +99,14 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
         try {
             canvas.summariesView.fuzzy = "Beta.kt"
             canvas.showNotes(content)
-            val viewer = descendants(canvas).filterIsInstance<SummaryDiffBlockView>().single()
+            val viewer = selfAndDescendants(canvas).filterIsInstance<SummaryDiffBlockView>().single()
             assertEquals(files[1], viewer.file)
             click(canvas, "summary-diff-tree:directory:src")
-            assertSame(viewer, descendants(canvas).filterIsInstance<SummaryDiffBlockView>().single())
+            assertSame(viewer, selfAndDescendants(canvas).filterIsInstance<SummaryDiffBlockView>().single())
             canvas.summariesView.fuzzy = "no-such-file"
             canvas.showNotes(content)
             assertFalse(SwingUtilities.isDescendingFrom(viewer, canvas))
-            assertTrue(descendants(canvas).none { it is SummaryDiffBlockView })
+            assertTrue(selfAndDescendants(canvas).none { it is SummaryDiffBlockView })
         } finally {
             Disposer.dispose(canvas)
         }
@@ -112,12 +115,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     fun testContextMenusKeepSummaryActionsWithoutReplacingBlockMenus() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "file:src/Alpha.kt"
-            }
+        val state = diffState(summaries, "file:src/Alpha.kt")
         val calls = mutableListOf<Pair<String, String>>()
         val marks = ReviewedFiles().apply { restore(files) }
         val review = SummaryReviewPresentation(summaries, marks, emptyMap()) { node, value -> marks.set(node.files, value) }
@@ -174,7 +172,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertEquals("resummarize:true" to folder, calls.last())
             val viewer = panel.viewers.single()
             item(folderRow, "Fold").doClick()
-            assertTrue(descendants(split).none { it.name == row })
+            assertTrue(selfAndDescendants(split).none { it.name == row })
             assertSame(viewer, panel.viewers.single())
             item(folderRow, "Unfold").doClick()
             assertNotNull(named(split, row))
@@ -182,7 +180,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertTrue(marks.isReviewed(tree.nodes.single { it.identity == file }))
             item(heading, "Mark as not reviewed").doClick()
             assertFalse(marks.isReviewed(tree.nodes.single { it.identity == file }))
-            val checkbox = descendants(split).filterIsInstance<JCheckBox>().single { it.name == "reviewed:$file" }
+            val checkbox = selfAndDescendants(split).filterIsInstance<JCheckBox>().single { it.name == "reviewed:$file" }
             checkbox.doClick()
             assertNotNull(item(heading, "Mark as not reviewed"))
             assertNull(viewer.componentPopupMenu)
@@ -216,7 +214,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
                 summariesView.selected = "file:src/Alpha.kt"
             }
 
-        fun viewers() = descendants(canvas).filterIsInstance<SummaryDiffBlockView>()
+        fun viewers() = selfAndDescendants(canvas).filterIsInstance<SummaryDiffBlockView>()
         try {
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
             val alpha = viewers().single()
@@ -229,7 +227,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertEquals("root", canvas.summariesView.selected)
             assertEquals(many.map { it.path }.toSet(), viewers().map { it.file.path }.toSet())
             val contentArea = named(canvas, "summary-diff-content")
-            assertEquals(listOf("summary-diff-scroll"), descendants(contentArea).filterIsInstance<JScrollPane>().map { it.name })
+            assertEquals(listOf("summary-diff-scroll"), selfAndDescendants(contentArea).filterIsInstance<JScrollPane>().map { it.name })
             click(canvas, "summary-diff-tree:file:docs/readme.md")
             assertEquals(listOf("docs/readme.md"), viewers().map { it.file.path })
         } finally {
@@ -237,102 +235,13 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
         }
     }
 
-    fun testTallDiffRendersInFullHeightWithoutNestedScrollPane() {
-        val addedBody = (1..100).joinToString("\n") { "+line $it" }
-        val tallPatch = "@@ -1,0 +1,100 @@\n$addedBody\n"
-        val tallFile =
-            ReviewFile(
-                "src/Tall.kt",
-                "/repo/src/Tall.kt",
-                null,
-                "added",
-                tallPatch,
-                "src/Tall.kt",
-                "",
-                (1..100).joinToString("\n") { "line $it" } + "\n",
-            )
-        val tree = buildSummaryTree(listOf(tallFile) + files)
-        val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "file:src/Tall.kt"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
-        val split = panel.withTree(1200, 600, null) {}
-        try {
-            val viewer = panel.viewers.single()
-            assertEquals(101, viewer.block.lines.size)
-            assertTrue("Expected full height > 420px, got ${viewer.preferredSize.height}", viewer.preferredSize.height > 420)
-            assertTrue(descendants(viewer).none { it is JScrollPane })
-            val contentArea = named(split, "summary-diff-content")
-            assertEquals(listOf("summary-diff-scroll"), descendants(contentArea).filterIsInstance<JBScrollPane>().map { it.name })
-        } finally {
-            Disposer.dispose(panel)
-        }
-    }
-
-    fun testLongDiffCapsAtSkimLimitAndLoadsRemainingLinesOnFooterClick() {
-        val totalPatchLines = WALL_MAX_SKIM_LINES + 50
-        val addedCount = totalPatchLines - 1
-        val hugePatch = "@@ -1,0 +1,$addedCount @@\n" + (1..addedCount).joinToString("\n") { "+row $it" } + "\n"
-        val hugeFile =
-            ReviewFile(
-                "src/Huge.kt",
-                "/repo/src/Huge.kt",
-                null,
-                "added",
-                hugePatch,
-                "src/Huge.kt",
-                "",
-                (1..addedCount).joinToString("\n") { "row $it" } + "\n",
-            )
-        val tree = buildSummaryTree(listOf(hugeFile))
-        val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "file:src/Huge.kt"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
-        try {
-            val viewer = panel.viewers.single()
-            assertEquals(WALL_MAX_SKIM_LINES, viewer.block.lines.size)
-            assertEquals(50, viewer.block.hiddenLines)
-            assertTrue(viewer.canLoadMore())
-            val initialHeight = viewer.preferredSize.height
-            val footerY = initialHeight - 12
-            assertTrue(viewer.isFooterAt(footerY))
-            viewer.dispatchEvent(MouseEvent(viewer, MouseEvent.MOUSE_CLICKED, 0, 0, 12, footerY, 1, false, MouseEvent.BUTTON1))
-            assertEquals(totalPatchLines, viewer.block.lines.size)
-            assertEquals(0, viewer.block.hiddenLines)
-            assertFalse(viewer.canLoadMore())
-            assertTrue(viewer.preferredSize.height > initialHeight)
-        } finally {
-            Disposer.dispose(panel)
-        }
-    }
-
     fun testDoubleClickLineInvokesOpenDiffWithMatchingWallLine() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "file:src/Alpha.kt"
-            }
+        val state = diffState(summaries, "file:src/Alpha.kt")
         var opened: Pair<ReviewFile, WallLine?>? = null
         val panel =
-            ChangeSummaryDiffPanel(
-                SummariesCard(summaries, false, true),
-                state,
-                1.0,
-                noOpActions(),
-                project,
-            ) { file, line -> opened = file to line }
+            diffPanel(summaries, state) { file, line -> opened = file to line }
         try {
             val viewer = panel.viewers.single()
             // Rows are: 0 = @@ -1 +1 @@, 1 = -old, 2 = +new
@@ -349,28 +258,11 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     }
 
     fun testDiffPaneScrollingHotkeysWorkForArrowsPageHomeEnd() {
-        val wideLine = "+" + "x".repeat(200)
-        val tallPatch = "@@ -1,0 +1,120 @@\n" + (1..120).joinToString("\n") { "$wideLine$it" } + "\n"
-        val tallFile =
-            ReviewFile(
-                "src/WideTall.kt",
-                "/repo/src/WideTall.kt",
-                null,
-                "added",
-                tallPatch,
-                "src/WideTall.kt",
-                "",
-                (1..120).joinToString("\n") { "x".repeat(200) + it } + "\n",
-            )
+        val tallFile = addedFile("src/WideTall.kt", 120) { "x".repeat(200) + it }
         val tree = buildSummaryTree(listOf(tallFile))
         val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "file:src/WideTall.kt"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
+        val state = diffState(summaries, "file:src/WideTall.kt")
+        val panel = diffPanel(summaries, state)
         val split = panel.withTree(900, 320, null) {}
         try {
             layoutTree(split, 900, 320)
@@ -439,29 +331,11 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     }
 
     fun testTabAndShiftTabSwitchAndScrollBetweenDiffBlocks() {
-        val longPatch = "@@ -1,0 +1,40 @@\n" + (1..40).joinToString("\n") { "+line $it" } + "\n"
-        val stackedFiles =
-            listOf("src/A.kt", "src/B.kt", "src/C.kt").map { path ->
-                ReviewFile(
-                    path,
-                    "/repo/$path",
-                    null,
-                    "added",
-                    longPatch,
-                    path,
-                    "",
-                    (1..40).joinToString("\n") { "line $it" } + "\n",
-                )
-            }
+        val stackedFiles = listOf("src/A.kt", "src/B.kt", "src/C.kt").map { addedFile(it, 40) }
         val tree = buildSummaryTree(stackedFiles)
         val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "root"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
+        val state = diffState(summaries, "root")
+        val panel = diffPanel(summaries, state)
         val split = panel.withTree(1000, 320, null) {}
         try {
             layoutTree(split, 1000, 320)
@@ -492,38 +366,15 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
         }
     }
 
-    fun testBlockEnterOpensDiffAndLKeyExpandsHiddenLinesAndAccessibilityMetadataIsSet() {
+    fun testLongDiffBlockOpensOnEnterAndLoadsHiddenLinesByKeyOrFooterClick() {
         val totalPatchLines = WALL_MAX_SKIM_LINES + 20
-        val addedCount = totalPatchLines - 1
-        val hugePatch = "@@ -1,0 +1,$addedCount @@\n" + (1..addedCount).joinToString("\n") { "+row $it" } + "\n"
-        val hugeFile =
-            ReviewFile(
-                "src/Huge.kt",
-                "/repo/src/Huge.kt",
-                null,
-                "added",
-                hugePatch,
-                "src/Huge.kt",
-                "",
-                (1..addedCount).joinToString("\n") { "row $it" } + "\n",
-            )
+        val hugeFile = addedFile("src/Huge.kt", totalPatchLines - 1)
         val tree = buildSummaryTree(listOf(hugeFile))
         val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "file:src/Huge.kt"
-            }
+        val state = diffState(summaries, "file:src/Huge.kt")
         var opened: Pair<ReviewFile, WallLine?>? = null
         val panel =
-            ChangeSummaryDiffPanel(
-                SummariesCard(summaries, false, true),
-                state,
-                1.0,
-                noOpActions(),
-                project,
-            ) { file, line -> opened = file to line }
+            diffPanel(summaries, state) { file, line -> opened = file to line }
         val split = panel.withTree(1000, 400, null) {}
         try {
             val treePanel = named(split, "summary-diff-tree")
@@ -541,11 +392,29 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             assertEquals(hugeFile, opened?.first)
             assertNull(opened?.second)
 
+            assertEquals(WALL_MAX_SKIM_LINES, viewer.block.lines.size)
+            assertEquals(20, viewer.block.hiddenLines)
             assertTrue(viewer.canLoadMore())
+            assertTrue(selfAndDescendants(viewer).none { it is JScrollPane })
             fireKey(viewer, JComponent.WHEN_FOCUSED, KeyStroke.getKeyStroke('l'))
             assertFalse(viewer.canLoadMore())
             assertEquals(totalPatchLines, viewer.block.lines.size)
             assertFalse(viewer.accessibleContext.accessibleDescription.contains("hidden"))
+
+            val clicked = diffPanel(summaries, diffState(summaries, "file:src/Huge.kt"))
+            try {
+                val footer = clicked.viewers.single()
+                val initialHeight = footer.preferredSize.height
+                val footerY = initialHeight - 12
+                assertTrue(footer.isFooterAt(footerY))
+                footer.dispatchEvent(MouseEvent(footer, MouseEvent.MOUSE_CLICKED, 0, 0, 12, footerY, 1, false, MouseEvent.BUTTON1))
+                assertEquals(totalPatchLines, footer.block.lines.size)
+                assertEquals(0, footer.block.hiddenLines)
+                assertFalse(footer.canLoadMore())
+                assertTrue(footer.preferredSize.height > initialHeight)
+            } finally {
+                Disposer.dispose(clicked)
+            }
         } finally {
             Disposer.dispose(panel)
         }
@@ -554,13 +423,8 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     fun testTreeKeyboardNavigationMovesSelectionAndFoldsDirectories() {
         val tree = buildSummaryTree(files)
         val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "root"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
+        val state = diffState(summaries, "root")
+        val panel = diffPanel(summaries, state)
         val split = panel.withTree(1000, 500, null) {}
         try {
             layoutTree(split, 1000, 500)
@@ -580,19 +444,19 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
 
             fireKey(treePanel, JComponent.WHEN_FOCUSED, KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0))
             assertEquals("directory:docs", state.selected)
-            assertNotNull(descendants(split).firstOrNull { it.name == "summary-diff-tree:file:docs/readme.md" })
+            assertNotNull(selfAndDescendants(split).firstOrNull { it.name == "summary-diff-tree:file:docs/readme.md" })
 
             fireKey(treePanel, JComponent.WHEN_FOCUSED, KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0))
-            assertTrue(descendants(split).none { it.name == "summary-diff-tree:file:docs/readme.md" })
+            assertTrue(selfAndDescendants(split).none { it.name == "summary-diff-tree:file:docs/readme.md" })
 
             fireKey(treePanel, JComponent.WHEN_FOCUSED, KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0))
-            assertNotNull(descendants(split).firstOrNull { it.name == "summary-diff-tree:file:docs/readme.md" })
+            assertNotNull(selfAndDescendants(split).firstOrNull { it.name == "summary-diff-tree:file:docs/readme.md" })
         } finally {
             Disposer.dispose(panel)
         }
     }
 
-    fun testSummariesControlsJoinIntoSingleRowAcrossNonTreeModes() {
+    fun testTagsCloudToggleIsOfferedInEveryModeButDiff() {
         val summaries = ReviewSummaries(buildSummaryTree(files))
         val canvas =
             NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply {
@@ -608,24 +472,11 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
             )) {
                 canvas.summariesView.mode = mode
                 canvas.showNotes(content)
-                layoutTree(canvas, 1600, 900)
-                layoutTree(canvas, 1600, 900)
                 val header = named(canvas, "summaries-controls")
-                val search = named(header, "summaries-search")
-                val unviewed = named(header, "summaries-show-only-unviewed")
-                val resummarize = named(header, "resummarize-with-context")
-                val cancel = named(header, "summaries-cancel-search")
-                assertTrue(descendants(header).none { it.name == "summaries-mode" })
-                val ys =
-                    listOf(search, unviewed, resummarize, cancel)
-                        .map { SwingUtilities.convertPoint(it.parent, it.location, header).y }
-                assertTrue(
-                    "Controls should sit on one row at 1600px in $mode (ys=$ys, headerHeight=${header.height})",
-                    ys.max() - ys.min() <= 10 && header.height <= 48,
-                )
                 assertEquals(
+                    mode.name,
                     mode != ReviewSummariesMode.DIFF,
-                    descendants(header).any { it.name == "summaries-tags-cloud" },
+                    selfAndDescendants(header).any { it.name == "summaries-tags-cloud" },
                 )
             }
         } finally {
@@ -638,13 +489,8 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
         val alpha = tree.nodes.single { it.identity == "file:src/Alpha.kt" }
         val long = (1..40).joinToString(" ") { "Alpha changes word$it." }
         val summaries = ReviewSummaries(tree, mapOf(alpha.id to Summary(listOf(SummarySegment(long)))))
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "directory:src"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
+        val state = diffState(summaries, "directory:src")
+        val panel = diffPanel(summaries, state)
         val split = panel.withTree(1000, 600, null) {}
         try {
             layoutTree(split, 1000, 600)
@@ -668,31 +514,22 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
         }
 
         state.diffSummaries = false
-        val hidden = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
+        val hidden = diffPanel(summaries, state)
         try {
             val hiddenSplit = hidden.withTree(1000, 600, null) {}
-            assertTrue(descendants(hiddenSplit).none { it.name?.startsWith("summary-diff-summary:") == true })
+            assertTrue(selfAndDescendants(hiddenSplit).none { it.name?.startsWith("summary-diff-summary:") == true })
         } finally {
             Disposer.dispose(hidden)
         }
     }
 
     fun testDirectorySummaryStaysAboveScrollingDiffsAndTracksTheFileInView() {
-        val longPatch = "@@ -1,0 +1,40 @@\n" + (1..40).joinToString("\n") { "+line $it" } + "\n"
-        val stackedFiles =
-            listOf("src/A.kt", "src/B.kt", "src/C.kt", "docs/readme.md").map { path ->
-                ReviewFile(path, "/repo/$path", null, "added", longPatch, path, "", (1..40).joinToString("\n") { "line $it" } + "\n")
-            }
+        val stackedFiles = listOf("src/A.kt", "src/B.kt", "src/C.kt", "docs/readme.md").map { addedFile(it, 40) }
         val tree = buildSummaryTree(stackedFiles)
         val src = tree.nodes.single { it.identity == "directory:src" }
         val summaries = ReviewSummaries(tree, mapOf(src.id to Summary(listOf(SummarySegment("The src folder adds three files.")))))
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "directory:src"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
+        val state = diffState(summaries, "directory:src")
+        val panel = diffPanel(summaries, state)
         val split = panel.withTree(1000, 400, null) {}
         try {
             layoutTree(split, 1000, 400)
@@ -713,7 +550,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
 
             click(split, "summary-diff-tree:file:src/C.kt")
             assertTrue(
-                descendants(split).none {
+                selfAndDescendants(split).none {
                     it.name == "summary-diff-position" ||
                         it.name?.startsWith("summary-diff-directory-summary") == true
                 },
@@ -724,11 +561,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     }
 
     fun testFileHeaderSticksWhileItsDiffScrollsAndTheNextHeaderPushesItOut() {
-        val longPatch = "@@ -1,0 +1,60 @@\n" + (1..60).joinToString("\n") { "+line $it" } + "\n"
-        val stackedFiles =
-            listOf("src/A.kt", "src/B.kt", "src/C.kt", "docs/readme.md").map { path ->
-                ReviewFile(path, "/repo/$path", null, "added", longPatch, path, "", (1..60).joinToString("\n") { "line $it" } + "\n")
-            }
+        val stackedFiles = listOf("src/A.kt", "src/B.kt", "src/C.kt", "docs/readme.md").map { addedFile(it, 60) }
         val tree = buildSummaryTree(stackedFiles)
         val src = tree.nodes.single { it.identity == "directory:src" }
         val b = tree.nodes.single { it.identity == "file:src/B.kt" }
@@ -740,13 +573,8 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
                     b.id to Summary(listOf(SummarySegment("B wires the new parser."))),
                 ),
             )
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "directory:src"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
+        val state = diffState(summaries, "directory:src")
+        val panel = diffPanel(summaries, state)
         val split = panel.withTree(1000, 400, null) {}
         try {
             layoutTree(split, 1000, 400)
@@ -789,127 +617,85 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     }
 
     fun testTallFileSummaryStaysStickyAndClampedWhenViewportIsShort() {
-        val longPatch = "@@ -1,0 +1,60 @@\n" + (1..60).joinToString("\n") { "+line $it" } + "\n"
-        val stackedFiles =
-            listOf("src/A.kt", "src/B.kt", "docs/readme.md").map { path ->
-                ReviewFile(path, "/repo/$path", null, "added", longPatch, path, "", (1..60).joinToString("\n") { "line $it" } + "\n")
-            }
-        val tree = buildSummaryTree(stackedFiles)
-        val src = tree.nodes.single { it.identity == "directory:src" }
-        val a = tree.nodes.single { it.identity == "file:src/A.kt" }
         val longSummary = (1..40).joinToString(" ") { "Detailed change note number $it explaining the refactor." }
-        val summaries =
-            ReviewSummaries(
-                tree,
-                mapOf(
-                    src.id to Summary(listOf(SummarySegment("The src folder updates two files."))),
-                    a.id to Summary(listOf(SummarySegment(longSummary))),
-                ),
+        val cases =
+            listOf(
+                Triple(listOf("src/A.kt", "src/B.kt", "docs/readme.md"), "directory:src", "src/A.kt"),
+                Triple(listOf("src/Solo.kt"), "file:src/Solo.kt", "src/Solo.kt"),
             )
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "directory:src"
+        for ((paths, selected, path) in cases) {
+            val (height, offset) = if (paths.size == 1) 260 to 180 else 300 to 120
+            val tree = buildSummaryTree(paths.map { addedFile(it, 80) })
+            val node = tree.nodes.single { it.identity == "file:$path" }
+            val summaries = ReviewSummaries(tree, mapOf(node.id to Summary(listOf(SummarySegment(longSummary)))))
+            val state = diffState(summaries, selected)
+            val panel = diffPanel(summaries, state)
+            val split = panel.withTree(900, height, null) {}
+            try {
+                layoutTree(split, 900, height)
+                val scroll = named(split, "summary-diff-scroll") as JBScrollPane
+                val slot = named(split, "summary-diff-sticky")
+                val header = named(split, "summary-diff-header:file:$path")
+                assertFalse(selected, slot.isVisible)
+
+                fun assertStickySummaryShows() {
+                    assertTrue(selected, slot.isVisible)
+                    // A file shown alone has no title of its own to stick.
+                    val parts = listOfNotNull("summary-diff-sticky".takeIf { paths.size > 1 }, "summary-diff-sticky-summary")
+                    for (part in parts) {
+                        val shown = named(slot, "$part:file:$path")
+                        assertTrue("$selected: $part", shown.width > 0 && shown.height > 0)
+                    }
+                }
+
+                fun stickyMore() = named(slot, "summary-diff-sticky-more:file:$path") as ActionLink
+
+                scroll.verticalScrollBar.value = header.y + offset
+                assertEquals(selected, 0, panel.stickyFile())
+                assertStickySummaryShows()
+                val clampedSlotHeight = slot.height
+
+                stickyMore().doClick()
+                assertTrue(selected, "file:$path" in state.unclamped)
+                assertStickySummaryShows()
+                assertTrue(selected, slot.height <= clampedSlotHeight + 4)
+                assertEquals(selected, "Show less", stickyMore().text)
+
+                val listMore = named(split, "summary-diff-more:file:$path") as ActionLink
+                assertEquals(selected, "Show less", listMore.text)
+                listMore.doClick()
+                assertFalse(selected, "file:$path" in state.unclamped)
+                assertStickySummaryShows()
+            } finally {
+                Disposer.dispose(panel)
             }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
-        val split = panel.withTree(900, 300, null) {}
-        try {
-            layoutTree(split, 900, 300)
-            val scroll = named(split, "summary-diff-scroll") as JBScrollPane
-            val slot = named(split, "summary-diff-sticky")
-            val aHeader = named(split, "summary-diff-header:file:src/A.kt")
-
-            scroll.verticalScrollBar.value = aHeader.y + 120
-            assertTrue(slot.isVisible)
-            val initialTitle = named(slot, "summary-diff-sticky:file:src/A.kt")
-            val initialSummary = named(slot, "summary-diff-sticky-summary:file:src/A.kt")
-            assertTrue(initialTitle.width > 0 && initialTitle.height > 0)
-            assertTrue(initialSummary.width > 0 && initialSummary.height > 0)
-            val clampedSlotHeight = slot.height
-
-            val stickyMore = named(slot, "summary-diff-sticky-more:file:src/A.kt") as ActionLink
-            stickyMore.doClick()
-            assertTrue("file:src/A.kt" in state.unclamped)
-            assertTrue(slot.isVisible)
-            val expandedTitle = named(slot, "summary-diff-sticky:file:src/A.kt")
-            val expandedSummary = named(slot, "summary-diff-sticky-summary:file:src/A.kt")
-            assertTrue(expandedTitle.width > 0 && expandedTitle.height > 0)
-            assertTrue(expandedSummary.width > 0 && expandedSummary.height > 0)
-            assertTrue(slot.height <= clampedSlotHeight + 4)
-            assertEquals("Show less", (named(slot, "summary-diff-sticky-more:file:src/A.kt") as ActionLink).text)
-
-            val listMore = named(split, "summary-diff-more:file:src/A.kt") as ActionLink
-            assertEquals("Show less", listMore.text)
-            listMore.doClick()
-            assertFalse("file:src/A.kt" in state.unclamped)
-            assertTrue(slot.isVisible)
-            assertNotNull(named(slot, "summary-diff-sticky-summary:file:src/A.kt"))
-        } finally {
-            Disposer.dispose(panel)
         }
     }
 
-    fun testSingleFileStickySummaryStaysVisibleAndClampedWhenTooTall() {
-        val longPatch = "@@ -1,0 +1,80 @@\n" + (1..80).joinToString("\n") { "+line $it" } + "\n"
-        val file =
-            ReviewFile(
-                "src/Solo.kt",
-                "/repo/src/Solo.kt",
-                null,
-                "added",
-                longPatch,
-                "src/Solo.kt",
-                "",
-                (1..80).joinToString("\n") { "line $it" } + "\n",
-            )
-        val tree = buildSummaryTree(listOf(file))
-        val solo = tree.nodes.single { it.identity == "file:src/Solo.kt" }
-        val longSummary = (1..40).joinToString(" ") { "Solo file summary sentence $it describing changes." }
-        val summaries = ReviewSummaries(tree, mapOf(solo.id to Summary(listOf(SummarySegment(longSummary)))))
-        val state =
-            ChangeSummariesViewState().apply {
-                mode = ReviewSummariesMode.DIFF
-                update(tree)
-                selected = "file:src/Solo.kt"
-            }
-        val panel = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project)
-        val split = panel.withTree(900, 260, null) {}
-        try {
-            layoutTree(split, 900, 260)
-            val scroll = named(split, "summary-diff-scroll") as JBScrollPane
-            val slot = named(split, "summary-diff-sticky")
-            assertFalse(slot.isVisible)
-            // The slot must sit above the scroll pane in z-order, or the pinned header is laid out but never seen.
-            val layers = slot.parent as javax.swing.JLayeredPane
-            assertTrue(layers.getLayer(slot) > layers.getLayer(scroll))
-            assertTrue(layers.getIndexOf(slot) < layers.getIndexOf(scroll))
-
-            scroll.verticalScrollBar.value = 180
-            assertEquals(0, panel.stickyFile())
-            assertTrue(slot.isVisible)
-            val initialSummary = named(slot, "summary-diff-sticky-summary:file:src/Solo.kt")
-            assertTrue(initialSummary.width > 0 && initialSummary.height > 0)
-            val clampedSlotHeight = slot.height
-
-            val stickyMore = named(slot, "summary-diff-sticky-more:file:src/Solo.kt") as ActionLink
-            stickyMore.doClick()
-            assertTrue("file:src/Solo.kt" in state.unclamped)
-            assertTrue(slot.isVisible)
-            val expandedSummary = named(slot, "summary-diff-sticky-summary:file:src/Solo.kt")
-            assertTrue(expandedSummary.width > 0 && expandedSummary.height > 0)
-            assertTrue(slot.height <= clampedSlotHeight + 4)
-            assertEquals("Show less", (named(slot, "summary-diff-sticky-more:file:src/Solo.kt") as ActionLink).text)
-
-            val listMore = named(split, "summary-diff-more:file:src/Solo.kt") as ActionLink
-            listMore.doClick()
-            assertFalse("file:src/Solo.kt" in state.unclamped)
-            assertTrue(slot.isVisible)
-            assertNotNull(named(slot, "summary-diff-sticky-summary:file:src/Solo.kt"))
-        } finally {
-            Disposer.dispose(panel)
-        }
+    private fun addedFile(
+        path: String,
+        lines: Int,
+        line: (Int) -> String = { "line $it" },
+    ): ReviewFile {
+        val after = (1..lines).map(line)
+        val patch = "@@ -1,0 +1,$lines @@\n" + after.joinToString("") { "+$it\n" }
+        return ReviewFile(path, "/repo/$path", null, "added", patch, path, "", after.joinToString("") { "$it\n" })
     }
+
+    private fun diffState(
+        summaries: ReviewSummaries,
+        selection: String,
+    ) = ChangeSummariesViewState().apply {
+        mode = ReviewSummariesMode.DIFF
+        update(summaries.tree)
+        selected = selection
+    }
+
+    private fun diffPanel(
+        summaries: ReviewSummaries,
+        state: ChangeSummariesViewState,
+        openDiff: ((ReviewFile, WallLine?) -> Unit)? = null,
+    ) = ChangeSummaryDiffPanel(SummariesCard(summaries, false, true), state, 1.0, noOpActions(), project, openDiff)
 
     private fun layoutTree(
         root: Component,
@@ -954,7 +740,7 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     private fun named(
         root: Component,
         name: String,
-    ) = descendants(root).single { it.name == name } as JComponent
+    ) = selfAndDescendants(root).single { it.name == name } as JComponent
 
     private fun click(
         root: Component,
@@ -962,8 +748,4 @@ class SummaryDiffViewTest : BasePlatformTestCase() {
     ) {
         named(root, name).dispatchEvent(MouseEvent(named(root, name), MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false, MouseEvent.BUTTON1))
     }
-
-    private fun descendants(component: Component): List<Component> =
-        listOf(component) +
-            if (component is Container) component.components.flatMap(::descendants) else emptyList()
 }

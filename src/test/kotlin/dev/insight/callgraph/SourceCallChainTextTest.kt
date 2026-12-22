@@ -1,35 +1,15 @@
 package dev.insight.callgraph
 
-import dev.insight.graph.CallDirection
-import dev.insight.graph.CallGraphEdge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SourceCallChainTextTest {
-    @Test fun `column roles follow the depth`() {
-        assertEquals("caller depth 2", columnRole(-2))
-        assertEquals("selected", columnRole(0))
-        assertEquals("call depth 3", columnRole(3))
-        assertEquals("4. run · selected", columnTitle(4, "run", 0))
-    }
-
-    @Test fun `summary counts callers, columns and calls`() {
-        val chain = SourceCallChain(listOf(1, 2, 3), mapOf(1 to -1, 2 to 0, 3 to 1), setOf(CallGraphEdge(1, 2), CallGraphEdge(2, 3)))
-        assertEquals("Root · 1 callers · 3 source columns · 2 calls", chainSummary("Root", chain))
-    }
-
     @Test fun `show more says how many of the hidden ones appear`() {
         assertEquals("+ Show 2 more callers", showMoreLabel(2, "callers"))
         assertEquals("+ Show 3 of 7 more called functions", showMoreLabel(7, "called functions"))
         assertEquals("+ Show 1 of 5 more callers", showMoreLabel(5, "callers", limit = 1))
-    }
-
-    @Test fun `tab titles name the direction`() {
-        assertEquals("f", chainTabTitle("f", CallDirection.BOTH))
-        assertEquals("callers of f", chainTabTitle("f", CallDirection.CALLERS))
-        assertEquals("calls from f", chainTabTitle("f", CallDirection.CALLEES))
     }
 
     @Test fun `column selection moves within bounds`() {

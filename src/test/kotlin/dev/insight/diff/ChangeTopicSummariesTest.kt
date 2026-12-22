@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonParser
 import dev.insight.llm.Completion
 import dev.insight.review.ContextSummaryRequest
@@ -33,6 +34,19 @@ class ChangeTopicSummariesTest {
         path: String,
         version: String = "1",
     ) = ReviewFile(path, "/repo/$path", null, "modified", "-old\n+new", version)
+
+    /** Answers each of the requested [nodes] with one claim citing its first evidence line. */
+    private fun reply(
+        nodes: JsonArray,
+        text: (Int) -> String,
+    ): Completion {
+        val summaries =
+            nodes.joinToString {
+                val id = it.asJsonObject["id"].asInt
+                """{"id":$id,"segments":[{"text":"${text(id)}","from":["1"]}]}"""
+            }
+        return Completion("""{"summaries":[$summaries]}""")
+    }
 
     @Test fun `every topic prefix survives grouping and tree remains bounded and preorder`() {
         val files = (1..70).map { file("F$it.kt") }
@@ -80,7 +94,6 @@ class ChangeTopicSummariesTest {
                         assertTrue(nodes.all { !it.asJsonObject.has("topic_path") })
                     } else {
                         topicRequests++
-                        assertTrue(system.contains("Topic labels provide context, not additional evidence."))
                         nodes.map { it.asJsonObject }.filter { it["kind"].asString == "topic" }.forEach {
                             assertEquals("Storage > Wallet", it["topic_path"].asString)
                             assertFalse(it.has("location"))
@@ -93,11 +106,7 @@ class ChangeTopicSummariesTest {
                             )
                         }
                     }
-                    val answers =
-                        nodes.map { node ->
-                            "{\"id\":${node.asJsonObject.get("id")},\"segments\":[{\"text\":\"Generated summary\",\"from\":[\"1\"]}]}"
-                        }
-                    Completion("{\"summaries\":[${answers.joinToString()}]}")
+                    reply(nodes) { "Generated summary" }
                 }, null)
             val run = summarizer.run(state.startTopicSummaries(state.revision), "", { state.summarizeTopics(state.revision, it) })
             assertTrue(run.summaries.complete)
@@ -137,11 +146,7 @@ class ChangeTopicSummariesTest {
                 diffSummarizer({ request ->
                     systems += request.messages.first().content
                     val nodes = JsonParser.parseString(request.messages.last().content).asJsonObject.getAsJsonArray("nodes")
-                    Completion(
-                        "{\"summaries\":[${nodes.joinToString {
-                            "{\"id\":${it.asJsonObject["id"]},\"segments\":[{\"text\":\"Generated ${systems.size}\",\"from\":[\"1\"]}]}"
-                        }}]}",
-                    )
+                    reply(nodes) { "Generated ${systems.size}" }
                 }, null)
 
             suspend fun run(
@@ -239,12 +244,7 @@ class ChangeTopicSummariesTest {
                             }
                         }
                     }
-                    Completion(
-                        "{\"summaries\":[" +
-                            nodes.joinToString {
-                                "{\"id\":${it.asJsonObject["id"]},\"segments\":[{\"text\":\"Generated summary\",\"from\":[\"1\"]}]}"
-                            } + "]}",
-                    )
+                    reply(nodes) { "Generated summary" }
                 }, null, ReviewSummaryOptions(concurrency = 1))
             // Exercise every branch's request metadata even when the fake returns identical summaries for all files.
             val run =
@@ -349,11 +349,7 @@ class ChangeTopicSummariesTest {
             val summarizer =
                 diffSummarizer({ request ->
                     val nodes = JsonParser.parseString(request.messages.last().content).asJsonObject.getAsJsonArray("nodes")
-                    Completion(
-                        "{\"summaries\":[${nodes.joinToString {
-                            "{\"id\":${it.asJsonObject["id"]},\"segments\":[{\"text\":\"Grouped summary\",\"from\":[\"1\"]}]}"
-                        }}]}",
-                    )
+                    reply(nodes) { "Grouped summary" }
                 }, null)
             val run = summarizer.run(state.startGroupingSummaries(state.revision), "", { state.summarizeGrouping(state.revision, it) })
             assertTrue(run.summaries.complete)
@@ -395,12 +391,7 @@ class ChangeTopicSummariesTest {
             val summarizer =
                 diffSummarizer({ request ->
                     val nodes = JsonParser.parseString(request.messages.last().content).asJsonObject.getAsJsonArray("nodes")
-                    Completion(
-                        "{\"summaries\":[${nodes.joinToString {
-                            val id = it.asJsonObject["id"].asInt
-                            "{\"id\":$id,\"segments\":[{\"text\":\"Custom prose ${++counter} for $id.\",\"from\":[\"1\"]}]}"
-                        }}]}",
-                    )
+                    reply(nodes) { "Custom prose ${++counter} for $it." }
                 }, null, ReviewSummaryOptions(foldersPerRequest = 1, concurrency = 1))
 
             suspend fun verifyHierarchy(

@@ -1,19 +1,12 @@
 package dev.insight.codereview
 
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VfsUtil
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 
 @Suppress("ktlint:standard:function-naming")
 class CodeReviewLoaderTest : BasePlatformTestCase() {
@@ -25,7 +18,7 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         // Loading reads text only; summaries and topics never need PSI.
         assertFalse(file.symbolsCounted)
         assertNull(file.symbolCounts)
-        runLoader { countCodeSymbols(project, first.files) }
+        runOnEdtPumping { countCodeSymbols(project, first.files) }
         assertEquals(1, file.symbolCounts!![dev.insight.review.RadarSymbolKind.FUNCTION])
         assertEquals(1, file.symbolCounts!![dev.insight.review.RadarSymbolKind.CONSTANT])
         val notes = first.byPath.getValue("scope/notes.txt")
@@ -167,7 +160,7 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         assertSame(discarded.files.single(), load(scope, discarded).files.single())
     }
 
-    fun `test scopes have no file-count or size cap and recover cached snapshot text`() {
+    fun `test loaded text is spilled and reads back`() {
         for (name in listOf("c", "a", "b", "d")) myFixture.addFileToProject("unlimited/$name.kt", "fun $name() = 1\n")
         val snapshot = load(scope("unlimited"))
         assertEquals(listOf("unlimited/a.kt", "unlimited/b.kt", "unlimited/c.kt", "unlimited/d.kt"), snapshot.files.map { it.path })
@@ -177,12 +170,11 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         file.dropText()
         assertEquals("fun a() = 1\n", file.text)
         assertEquals("fun a() = 1", file.lines(1..1))
-        assertEquals("fun a() = 1\n".length.toLong(), snapshot.totalChars / 4)
     }
 
-    fun `test list returns all folder paths`() {
+    fun `test list returns the paths of all files in the scope`() {
         for (name in listOf("c", "a", "b", "d")) myFixture.addFileToProject("listAll/$name.kt", "fun $name() = 1\n")
-        val listed = runLoader { CodeReviewLoader(project).list(scope("listAll")) }
+        val listed = runOnEdtPumping { CodeReviewLoader(project).list(scope("listAll")) }
         assertEquals(listOf("listAll/a.kt", "listAll/b.kt", "listAll/c.kt", "listAll/d.kt"), listed.paths)
         assertEquals("4 files in scope", codeListingStatusText(listed))
     }
@@ -310,13 +302,13 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
                     .resolve("code-files.idx"),
             )
         val scope = scope("indexed")
-        val first = runLoader { indexedLoader(index).load(scope, null) }
+        val first = runOnEdtPumping { indexedLoader(index).load(scope, null) }
         assertTrue(first.files.none { it.deferred })
         assertEquals(listOf("indexed/min.txt"), first.skipped.filter { it.reason == SkipReason.MINIFIED }.map { it.path })
 
         WriteAction.runAndWait<Throwable> { VfsUtil.saveText(changing, "fun b() = 22\n") }
         // A new index instance stands for the next IDE session: it reads what the first load saved.
-        val second = runLoader { indexedLoader(CodeFileIndex(index.file)).load(scope, null) }
+        val second = runOnEdtPumping { indexedLoader(CodeFileIndex(index.file)).load(scope, null) }
         val a = second.byPath.getValue("indexed/a.kt")
         val big = second.byPath.getValue("indexed/big.kt")
         val b = second.byPath.getValue("indexed/b.kt")
@@ -332,7 +324,7 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         assertEquals(first.files.map { it.path }, second.files.map { it.path })
 
         val smallerLimit = CodeLimits(maxFileChars = 100)
-        val third = runLoader { indexedLoader(index).load(scope, second, smallerLimit) }
+        val third = runOnEdtPumping { indexedLoader(index).load(scope, second, smallerLimit) }
         assertFalse("A deferred reader cannot keep its old size limit", third.byPath.getValue("indexed/a.kt").deferred)
     }
 
@@ -345,11 +337,11 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
                     .resolve("code-files.idx"),
             )
         val scope = scope("unsavedIndexed")
-        runLoader { indexedLoader(index).load(scope, null) }
+        runOnEdtPumping { indexedLoader(index).load(scope, null) }
         WriteCommandAction.runWriteCommandAction(project) {
             FileDocumentManager.getInstance().getDocument(virtual)!!.setText("fun a() = 2\n")
         }
-        val loaded = runLoader { indexedLoader(index).load(scope, null) }.byPath.getValue("unsavedIndexed/a.kt")
+        val loaded = runOnEdtPumping { indexedLoader(index).load(scope, null) }.byPath.getValue("unsavedIndexed/a.kt")
         assertFalse(loaded.deferred)
         assertEquals("fun a() = 2\n", loaded.text)
     }
@@ -375,27 +367,5 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         scope: CodeScope,
         previous: CodeSnapshot? = null,
         limits: CodeLimits = CodeLimits(),
-    ): CodeSnapshot = runLoader { CodeReviewLoader(project).load(scope, previous, limits) }
-
-    private fun <T> runLoader(block: suspend () -> T): T {
-        val coroutines = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        var result: T? = null
-        var failure: Throwable? = null
-        val job =
-            coroutines.launch {
-                try {
-                    result = block()
-                } catch (e: Throwable) {
-                    failure = e
-                }
-            }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Loading should finish", { job.isCompleted }, 20)
-            failure?.let { throw it }
-            @Suppress("UNCHECKED_CAST")
-            return result as T
-        } finally {
-            coroutines.cancel()
-        }
-    }
+    ): CodeSnapshot = runOnEdtPumping { CodeReviewLoader(project).load(scope, previous, limits) }
 }

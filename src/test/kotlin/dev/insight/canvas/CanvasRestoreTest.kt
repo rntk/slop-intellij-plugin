@@ -52,12 +52,16 @@ class CanvasRestoreTest {
     }
 
     @Test
+    fun `link targets are listed once each in link order`() {
+        assertEquals(listOf(1, 2, 3), linkTargets(links))
+    }
+
+    @Test
     fun `changes are judged on the bounded text that was saved`() {
         val long = "x\n".repeat(CANVAS_CARD_TEXT_LIMIT)
         val saved = card(CardKind.SYMBOL, 0, 1, boundCardText(long).first)
         assertFalse(sourceChanged(saved, long))
         assertTrue(sourceChanged(saved, "y$long"))
-        assertEquals(listOf(1, 2, 3), linkTargets(links))
     }
 
     @Test

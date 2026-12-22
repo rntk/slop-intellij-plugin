@@ -201,4 +201,11 @@ class WalkLedgerTest {
             assertEquals("Checks fetchUser.", notesOnly.step.noteOf(test))
             assertEquals("Checks fetchUser.", ledger.snapshot().step("S1")!!.noteOf(test))
         }
+
+    @Test fun `a ledger of a built walkthrough keeps it and records nothing`() {
+        val ledger = WalkLedger.of(WalkedFixture.finished)
+        assertEquals(WalkedFixture.finished, ledger.snapshot())
+        val error = runCatching { runBlockingWithTimeout { ledger.markStandalone(WalkedFixture.LOGO, "note") } }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("finished"))
+    }
 }

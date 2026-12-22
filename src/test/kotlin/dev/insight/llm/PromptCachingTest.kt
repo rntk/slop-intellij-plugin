@@ -78,15 +78,9 @@ class PromptCachingTest {
         val disabled = anthropic(CompletionRequest(messages, cacheConversation = true), cachePrompt = false)
         assertEquals(0, breakpoints(disabled))
         assertEquals("Question", disabled.getAsJsonArray("messages")[0].asJsonObject["content"].asString)
-    }
-
-    @Test fun `Anthropic sends each system message as its own block with the policy cached`() {
-        val messages = listOf(LlmMessage.system("Policy"), LlmMessage.system("Digest"), LlmMessage.user("Question"))
-        val system = anthropic(CompletionRequest(messages)).getAsJsonArray("system").map { it.asJsonObject }
-        assertEquals(listOf("Policy", "Digest"), system.map { it["text"].asString })
-        assertEquals(listOf(ephemeral, ephemeral), system.map { it["cache_control"] })
-        // Without caching the system prompt stays one string, joined as before.
-        assertEquals("Policy\n\nDigest", anthropic(CompletionRequest(messages), cachePrompt = false)["system"].asString)
+        // Without caching the system prompt stays one string.
+        val split = listOf(LlmMessage.system("Policy"), LlmMessage.system("Digest"), LlmMessage.user("Question"))
+        assertEquals("Policy\n\nDigest", anthropic(CompletionRequest(split), cachePrompt = false)["system"].asString)
     }
 
     @Test fun `OpenAI-compatible encoding joins consecutive system messages into the same text as one message`() {

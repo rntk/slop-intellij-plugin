@@ -6,13 +6,17 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Dimension
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
+import javax.swing.SwingUtilities
 
 class CanvasImagePreviewTest {
     private fun pngBytes(
@@ -113,14 +117,26 @@ class CanvasImagePreviewTest {
         assertNull(inFlight.image())
     }
 
-    @Test fun `the default executors decode off the calling thread`() {
-        val preview = CanvasImagePreview(png(8, 8)) { 1.0 }
-        javax.swing.SwingUtilities.invokeAndWait { preview.requestImage() }
-        val deadline = System.currentTimeMillis() + 10_000
-        while (preview.image() == null && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
-            javax.swing.SwingUtilities.invokeAndWait {}
+    @Test fun `the default decode executor decodes off the calling thread`() {
+        val published = CountDownLatch(1)
+        var decodeThread: Thread? = null
+        var caller: Thread? = null
+        // A finished decode hands its result to the UI executor from the thread that decoded.
+        val ui =
+            Executor { command ->
+                decodeThread = Thread.currentThread()
+                SwingUtilities.invokeLater {
+                    command.run()
+                    published.countDown()
+                }
+            }
+        val preview = CanvasImagePreview(png(8, 8), uiExecutor = ui) { 1.0 }
+        SwingUtilities.invokeAndWait {
+            caller = Thread.currentThread()
+            preview.requestImage()
         }
-        assertNotNull(preview.image())
+        assertTrue("The decode should finish", published.await(10, TimeUnit.SECONDS))
+        assertNotSame(caller, decodeThread)
+        SwingUtilities.invokeAndWait { assertNotNull(preview.image()) }
     }
 }

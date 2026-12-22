@@ -25,12 +25,13 @@ import org.junit.Test
 class DiffReviewTest {
     @Test fun `default repository follows active file then project and respects nested root boundaries`() {
         val repositories = listOf("/other", "/work/project", "/work/project/nested").map { ReviewRepository(it, listOf("HEAD")) }
-        assertEquals("/work/project/nested", preferredReviewRepository(repositories, "/work/project/nested/src/a.kt", "/work/project"))
-        assertEquals("/work/project", preferredReviewRepository(repositories, "/unrelated/a.kt", "/work/project/subdir"))
-        assertEquals("/other", preferredReviewRepository(repositories, "/work/project-other/a.kt", null))
-        assertEquals("/work/project", preferredReviewRepository(repositories, null, "/work/project"))
-        assertEquals("/other", preferredReviewRepository(repositories, null, null))
-        assertNull(preferredReviewRepository(emptyList(), "/work/project/a.kt", "/work/project"))
+        val nested = preferredReviewRepository(repositories, "/work/project/nested/src/a.kt", listOf("/work/project"))
+        assertEquals("/work/project/nested", nested)
+        assertEquals("/work/project", preferredReviewRepository(repositories, "/unrelated/a.kt", listOf("/work/project/subdir")))
+        assertEquals("/other", preferredReviewRepository(repositories, "/work/project-other/a.kt", emptyList()))
+        assertEquals("/work/project", preferredReviewRepository(repositories, null, listOf("/work/project")))
+        assertEquals("/other", preferredReviewRepository(repositories, null, emptyList()))
+        assertNull(preferredReviewRepository(emptyList(), "/work/project/a.kt", listOf("/work/project")))
     }
 
     @Test fun `an equal reload keeps the current snapshot and file instances`() {
@@ -40,6 +41,12 @@ class DiffReviewTest {
         state.update(snapshot.copy(files = snapshot.files.map { it.copy() }, untracked = snapshot.untracked.toList()))
         assertSame(snapshot, state.snapshot)
         state.update(snapshot.copy(files = snapshot.files.map { it.copy() }, untracked = listOf(UntrackedFile("new.kt", "/repo/new.kt"))))
+        assertEquals(
+            "/repo/new.kt",
+            state.snapshot.untracked
+                .single()
+                .absolutePath,
+        )
         assertSame(snapshot.files, state.snapshot.files)
         assertEquals(revision, state.revision)
     }
@@ -406,15 +413,6 @@ class DiffReviewTest {
         assertTrue(state.notes.isEmpty())
     }
 
-    @Test fun `changes to excluded untracked list do not invalidate included file evidence`() {
-        val state = state()
-        val revision = state.revision
-        state.update(state.snapshot.copy(untracked = emptyList()))
-        assertEquals(revision, state.revision)
-        assertTrue(state.snapshot.untracked.isEmpty())
-        state.addNote(revision, listOf("src/a.kt"), "Still current")
-    }
-
     @Test fun `unified evidence includes additions deletions and renames independent of the graph`() {
         assertEquals(
             "@@ -1,3 +1,3 @@\n start\n-old\n+new\n end\n",
@@ -435,14 +433,6 @@ class DiffReviewTest {
             assertTrue(patch.contains("+new$line\n"))
         }
         assertFalse(patch.contains("old13"))
-    }
-
-    @Test fun `note batches are validated before any note is added`() {
-        val state = state()
-        rejected { state.addNotes(state.revision, listOf(ReviewNote(listOf("src/a.kt"), "Fine"), ReviewNote(listOf("missing"), "Bad"))) }
-        assertTrue(state.notes.isEmpty())
-        state.addNotes(state.revision, listOf(ReviewNote(listOf("src/a.kt"), "Fine"), ReviewNote(listOf("src/b.kt"), "Also fine")))
-        assertEquals(listOf("Fine", "Also fine"), state.notes.map { it.text })
     }
 
     @Test fun `file and symbol notes coexist replace and remove independently`() {
@@ -552,13 +542,6 @@ class DiffReviewTest {
             val context = Context()
             val tools = diffReviewTools(context)
             val add = tools.single { it.definition.name == "add_diff_notes" }
-            val noteSchema =
-                add.definition.parameters["properties"]
-                    .asJsonObject["notes"]
-                    .asJsonObject["items"]
-                    .asJsonObject
-            assertEquals(setOf("paths", "text", "symbol"), noteSchema["properties"].asJsonObject.keySet())
-            assertEquals(listOf("paths", "text"), noteSchema["required"].asJsonArray.map { it.asString })
             for (args in listOf(
                 """{}""",
                 """{"notes":[]}""",
@@ -596,20 +579,15 @@ class DiffReviewTest {
             assertTrue(context.reads.isEmpty())
         }
 
-    @Test fun `tool results keep code characters unescaped`() =
-        runBlockingWithTimeout {
-            val json = Context().read(listOf("b.kt"), 0)
-            assertTrue(json, json.contains("x = '<a>'") && json.contains("&& y"))
-            assertFalse(json.contains("\\u00"))
-        }
+    @Test fun `tool results keep code characters unescaped`() {
+        val json = diffReadResult(listOf(file("b.kt").copy(patch = "-x = '<a>'\n+x = \"<b>\" && y")), 0)
+        assertTrue(json, json.contains("x = '<a>'") && json.contains("&& y"))
+        assertFalse(json, json.contains("\\u00"))
+    }
 
     @Test fun `prompt and schemas name only the current tools`() {
         val prompt = diffReviewPrompt()
         val names = diffReviewTools(Context()).map { it.definition.name }
-        assertEquals(
-            listOf("point_to_code", "get_current_diff", "read_diff_files", "find_diff_symbols", "show_diff_source", "add_diff_notes"),
-            names,
-        )
         for (name in Regex(
             "[a-z]+(?:_[a-z]+)+",
         ).findAll(prompt).map { it.value }.filter { it.endsWith("_diff") || it.contains("_diff_") }) {

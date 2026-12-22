@@ -36,28 +36,29 @@ class WalkthroughWorkflowTest {
         assertTrue(walk.missingHunks().isEmpty())
     }
 
+    /** A model that records the rename and marks the cache TTL standalone, never touching the logo or the moved file. */
+    private fun renameModel() =
+        RoutedModel(
+            main =
+                listOf(
+                    toolCall("search_diff", """{"pattern":"loadUser","side":"removed"}"""),
+                    renameStep,
+                    Completion("Recorded the rename."),
+                    toolCall("mark_standalone", """{"id":"src/User.kt#2","note":"Adds a cache TTL constant."}"""),
+                    Completion("Standalone."),
+                ),
+        )
+
     @Test fun `a rename is linked across files and leftovers are shown as not linked`() =
         runBlockingWithTimeout<Unit> {
-            val model =
-                RoutedModel(
-                    main =
-                        listOf(
-                            toolCall("search_diff", """{"pattern":"loadUser","side":"removed"}"""),
-                            renameStep,
-                            Completion("Recorded the rename."),
-                            toolCall("mark_standalone", """{"id":"src/User.kt#2","note":"Adds a cache TTL constant."}"""),
-                            Completion("Standalone."),
-                        ),
-                )
             val updates = mutableListOf<Walkthrough>()
             val progress = mutableListOf<WalkProgress>()
             val calls = mutableListOf<ToolCallEvent>()
             val result =
-                WalkthroughWorkflow(model::complete, null, options = WalkOptions(maxFollowUps = 1))
+                WalkthroughWorkflow(renameModel()::complete, null, options = WalkOptions(maxFollowUps = 1))
                     .run(
                         files,
                         "HEAD → Working tree",
-                        focus = "API changes",
                         onUpdate = { updates += it },
                         onProgress = { progress += it },
                         onToolCall = { calls += it },
@@ -79,6 +80,17 @@ class WalkthroughWorkflowTest {
             assertEquals(WalkStepKind.UNLINKED, unlinked.kind)
             assertEquals(listOf("images/logo.png#1", "src/New.kt#1"), unlinked.hunks)
             assertEquals(2, result.coverage()[HunkStatus.UNLINKED])
+            assertEquals(listOf("search_diff", "record_step", "mark_standalone"), calls.map { it.name })
+            assertEquals(WalkPhase.DONE, progress.last().phase)
+            assertEquals(5, progress.last().handled)
+            assertTrue(progress.any { it.phase == WalkPhase.WALKING && it.seed == listOf("src/User.kt#1", "src/User.kt#2") })
+        }
+
+    @Test fun `each turn starts fresh from its seed with the focus, and pending hunks are nudged`() =
+        runBlockingWithTimeout<Unit> {
+            val model = renameModel()
+            WalkthroughWorkflow(model::complete, null, options = WalkOptions(maxFollowUps = 1))
+                .run(files, "HEAD → Working tree", focus = "API changes")
 
             // The first seed is the declaration, batched with the small hunk of its file; covered sites are never seeds.
             val turns = model.turnMessages
@@ -119,10 +131,6 @@ class WalkthroughWorkflowTest {
                         .tools
                         .map { it.name },
             )
-            assertEquals(listOf("search_diff", "record_step", "mark_standalone"), calls.map { it.name })
-            assertEquals(WalkPhase.DONE, progress.last().phase)
-            assertEquals(5, progress.last().handled)
-            assertTrue(progress.any { it.phase == WalkPhase.WALKING && it.seed == listOf("src/User.kt#1", "src/User.kt#2") })
         }
 
     @Test fun `triage decisions order seeds and verification marks weak links`() =
@@ -130,14 +138,7 @@ class WalkthroughWorkflowTest {
             val decisions =
                 FakeDecisions { id, question, request ->
                     if (request.state.asJsonObject.has("links")) return@FakeDecisions noul(if (id == "l3") 0.2 else 0.9)
-                    val ref = id.substringBefore('.')
-                    val path =
-                        request.state.asJsonObject
-                            .getAsJsonArray(
-                                "hunks",
-                            ).map { it.asJsonObject }
-                            .first { it["ref"].asString == ref }["path"]
-                            .asString
+                    val path = request.hunkPath(id)
                     when (question) {
                         is DecisionQuestion.Choice -> choice(if (path == "src/B.kt") "logic" else "formatting_or_imports")
                         is DecisionQuestion.Noul -> noul(if (path == "src/B.kt") 0.99 else 0.0)

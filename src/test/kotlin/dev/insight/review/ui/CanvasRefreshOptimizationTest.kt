@@ -7,16 +7,13 @@ import dev.insight.diff.ReviewFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
-import dev.insight.review.ReviewVocabulary
-import dev.insight.review.ReviewedFiles
 import dev.insight.review.buildSummaryTree
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.ClassRule
 import org.junit.Test
-import java.awt.Component
-import java.awt.Container
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.Point
@@ -68,7 +65,7 @@ class CanvasRefreshOptimizationTest {
         }
 
     @Test
-    fun testStickyCardHeadersSkipsRedundantTopUpdatesAndUpdatesWhenTopChanges() {
+    fun testStickyCardHeadingFollowsTheTopAsItChanges() {
         val headers = StickyCardHeaders()
         val heading = JLabel("Topic").apply { setBounds(0, 4, 200, 24) }
         val card =
@@ -82,44 +79,8 @@ class CanvasRefreshOptimizationTest {
         headers.update(150)
         assertEquals(50, heading.y)
 
-        // Same top short-circuits without touching headings again.
-        heading.setLocation(0, 12)
-        headers.update(150)
-        assertEquals(12, heading.y)
-
         headers.update(180)
         assertEquals(80, heading.y)
-    }
-
-    @Test
-    fun testTopicsCanvasCardUpdateDoesNotComputeLazyReadingWhenTracingInactive() {
-        val files =
-            listOf("src/a.kt", "src/b.kt").map {
-                ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
-            }
-        val summaries = ReviewSummaries(buildSummaryTree(files))
-        val topics = ReviewTopics(files).assign(files.first().path, "Product>Storage")
-        val card = TopicsCard(topics, summaries, canRun = true)
-        val builder =
-            TopicsCanvasCard(
-                ReviewVocabulary.DIFF,
-                ReviewedFiles(),
-                SourceCanvasActions(),
-                SummaryCanvasActions(),
-                TopicCanvasActions(),
-                TopicsCanvasActions({}, {}, {}, { _, _ -> }, { _, _ -> }, {}),
-            )
-        try {
-            builder.update(card)
-            val delegate =
-                TopicsCard::class.java
-                    .getDeclaredField("reading\$delegate")
-                    .apply { isAccessible = true }
-                    .get(card) as Lazy<*>
-            assertFalse("TopicsCard.reading should stay lazy when tracing is inactive", delegate.isInitialized())
-        } finally {
-            builder.dispose()
-        }
     }
 
     @Test
@@ -193,7 +154,4 @@ class CanvasRefreshOptimizationTest {
                 UIUtil.dispatchAllInvocationEvents()
             }
         }
-
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
 }

@@ -12,9 +12,31 @@ class SymbolMentionsTest {
             listOf("scanSegment", "ReportLinkCollector", "render", "MAX_LINE", "run", "Foo", "id", "parse_line", "\$store"),
         )
 
-    private fun prose(text: String) = findSymbolMentions(text, names, code = false)
+    private fun prose(text: String) = mentions(text, code = false)
 
-    private fun code(text: String) = findSymbolMentions(text, names, code = true)
+    private fun code(text: String) = mentions(text, code = true)
+
+    /** Every [matchSymbolMention] in [text], left to right and without overlaps. */
+    private fun mentions(
+        text: String,
+        code: Boolean,
+    ): List<SymbolMention> {
+        val found = mutableListOf<SymbolMention>()
+        var pos = 0
+        while (pos < text.length) {
+            val mention = matchSymbolMention(text, pos, names, code)
+            if (mention != null) {
+                found += mention
+                pos = mention.end
+            } else {
+                pos++
+                while (pos < text.length && isIdentifierPart(text[pos]) && isIdentifierPart(text[pos - 1])) pos++
+            }
+        }
+        return found
+    }
+
+    private fun isIdentifierPart(c: Char) = c.isLetterOrDigit() || c == '_' || c == '$'
 
     @Test
     fun `prose links code-shaped names only`() {

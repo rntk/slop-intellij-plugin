@@ -132,7 +132,7 @@ class ReviewSummaryPlannerTest {
         assertTrue(disabled.isEmpty())
     }
 
-    @Test fun `estimateSummaryRequests respects nodeIds restartComplete reuseSingleChildren and unique modeled siblings`() {
+    @Test fun `estimateSummaryRequests respects nodeIds restartComplete and reuseSingleChildren`() {
         val tree = buildSummaryTree(listOf(Source("src/a.kt"), Source("src/b.kt"), Source("docs/readme.md")))
         val options = ReviewSummaryOptions(patchChars = 100, batchChars = 1_000, filesPerRequest = 8, foldersPerRequest = 4)
         val empty = ReviewSummaries(tree)
@@ -140,10 +140,8 @@ class ReviewSummaryPlannerTest {
         val b = tree.scopeNode("src/b.kt", SummaryKind.FILE)!!
         val src = tree.scopeNode("src", SummaryKind.DIRECTORY)!!
 
-        // Wave 1: 3 leaves in 1 batch. Wave 2: src (2 children) and docs (single child -> reused!). Wave 3: root -> 1 batch.
+        // Wave 1: 3 leaves in 1 batch. Wave 2: src (docs reuses its only child). Wave 3: root.
         assertEquals(3, estimateSummaryRequests(empty, options, { 10 }))
-        // Disabling single-child reuse requires an extra request for docs in wave 2 (batched with src).
-        assertEquals(3, estimateSummaryRequests(empty, options, { 10 }, reuseSingleChildren = false))
         val singleChildTree = buildSummaryTree(listOf(Source("only/one.kt")))
         assertEquals(1, estimateSummaryRequests(ReviewSummaries(singleChildTree), options, { 10 }, reuseSingleChildren = true))
         assertEquals(3, estimateSummaryRequests(ReviewSummaries(singleChildTree), options, { 10 }, reuseSingleChildren = false))

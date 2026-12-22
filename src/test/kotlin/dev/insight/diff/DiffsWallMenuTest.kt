@@ -1,20 +1,22 @@
 package dev.insight.diff
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.canvas.relayout
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.ui.CanvasState
+import dev.insight.review.ui.ChangeSummaryActions
 import dev.insight.review.ui.ChangeTopicsMode
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.TopicsCard
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.descendants
 import javax.swing.JComponent
+import javax.swing.JLabel
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 
@@ -27,16 +29,6 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
         }
     private val tree = buildSummaryTree(files)
     private val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
-
-    private fun descendants(root: Container): List<Component> =
-        root.components.flatMap {
-            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
-        }
-
-    private fun layoutTree(component: Container) {
-        component.doLayout()
-        component.components.filterIsInstance<Container>().forEach(::layoutTree)
-    }
 
     private fun wallItems(canvas: NoteCanvas): List<JMenuItem> =
         descendants(canvas)
@@ -57,7 +49,7 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
         setSize(1600, 900)
         summariesView.mode = mode
         showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-        layoutTree(this)
+        relayout(this)
     }
 
     fun testEverySummariesViewOffersTheWallForFolders() {
@@ -84,23 +76,6 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
         }
     }
 
-    fun testWallIsAbsentWithoutTheCallback() {
-        for (mode in listOf(
-            ReviewSummariesMode.OUTLINE,
-            ReviewSummariesMode.HIERARCHY,
-            ReviewSummariesMode.DOCUMENT,
-            ReviewSummariesMode.SPLIT,
-            ReviewSummariesMode.TREE,
-        )) {
-            val canvas = summariesCanvas(mode, null)
-            try {
-                assertTrue(mode.toString(), wallItems(canvas).isEmpty())
-            } finally {
-                canvas.dispose()
-            }
-        }
-    }
-
     private fun topicsCanvas(
         mode: ChangeTopicsMode,
         wall: ((List<ReviewSource>, String) -> Unit)?,
@@ -109,7 +84,7 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
         setSize(1600, 900)
         topicsView.mode = mode
         showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, summaries, canRun = false)))
-        layoutTree(this)
+        relayout(this)
     }
 
     fun testTopicsOfBothModesOpenOnTheWall() {
@@ -160,15 +135,58 @@ class DiffsWallMenuTest : BasePlatformTestCase() {
         }
     }
 
-    fun testTopicsHaveNoWallWithoutTheCallback() {
-        val topics = ReviewTopics(files, files.associate { it.path to "Storage" })
-        for (mode in ChangeTopicsMode.entries) {
-            val canvas = topicsCanvas(mode, null, topics)
+    fun testNoViewOffersTheWallWithoutTheCallback() {
+        for (mode in listOf(
+            ReviewSummariesMode.OUTLINE,
+            ReviewSummariesMode.HIERARCHY,
+            ReviewSummariesMode.DOCUMENT,
+            ReviewSummariesMode.SPLIT,
+            ReviewSummariesMode.TREE,
+        )) {
+            val canvas = summariesCanvas(mode, null)
             try {
-                assertTrue(mode.toString(), wallItems(canvas).isEmpty())
+                assertTrue("Summaries $mode", wallItems(canvas).isEmpty())
             } finally {
                 canvas.dispose()
             }
         }
+        val topics = ReviewTopics(files, files.associate { it.path to "Storage" })
+        for (mode in ChangeTopicsMode.entries) {
+            val canvas = topicsCanvas(mode, null, topics)
+            try {
+                assertTrue("Topics $mode", wallItems(canvas).isEmpty())
+            } finally {
+                canvas.dispose()
+            }
+        }
+    }
+
+    fun testEntryMenuCarriesTheWallAloneAndBeforeOtherActions() {
+        val opened = mutableListOf<Pair<String, String>>()
+        val actions = ChangeSummaryActions({}, {}, {}, {}, toChat = {}, openOnWall = { opened += it.identity to it.path })
+        val directory = tree.nodes.single { it.identity == "directory:src" }
+
+        for (node in tree.nodes) {
+            val popup = JPopupMenu()
+            actions.addEntryItems(popup, node)
+            val entries = popup.components.filterIsInstance<JMenuItem>()
+            val wall = entries.filter { it.text == label }
+            assertEquals(node.identity, if (node.file == null) 1 else 0, wall.size)
+            wall.forEach { assertEquals("summary-action:$label", it.name) }
+
+            if (node == directory) {
+                assertEquals(listOf(label, "To Chat"), entries.map { it.text })
+                wall.single().doClick(0)
+            }
+        }
+        assertEquals(listOf("directory:src" to "src"), opened)
+
+        val wallOnly = JLabel()
+        ChangeSummaryActions({}, {}, {}, {}, openOnWall = {}).installEntryMenu(wallOnly, directory)
+        assertEquals(label, (wallOnly.componentPopupMenu.components.single() as JMenuItem).text)
+
+        val noActions = JLabel()
+        ChangeSummaryActions({}, {}, {}, {}).installEntryMenu(noActions, tree.root)
+        assertNull(noActions.componentPopupMenu)
     }
 }

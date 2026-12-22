@@ -5,8 +5,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 import dev.insight.review.ReportTargetKind
-import java.awt.Component
-import java.awt.Container
+import dev.insight.testing.descendants
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
@@ -27,23 +26,9 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
             null,
         )
 
-    private class FakeAction(
-        override val id: String,
-        override val title: String,
-        override val group: String,
-        private val available: (ContextRequest) -> Boolean = { true },
-    ) : ContextAction {
-        val performed = mutableListOf<ContextRequest>()
-
-        override fun isAvailable(request: ContextRequest) = available(request)
-
-        override fun perform(request: ContextRequest) {
-            performed += request
-        }
-    }
-
-    private val explore = FakeAction("test.explore", "Explore symbol", "Explore") { it.context.kind == ContextScopeKind.SYMBOL }
-    private val copy = FakeAction("test.copy", "Copy it", "Copy")
+    private val explore =
+        StubContextAction("test.explore", "Explore", "Explore symbol") { it.context.kind == ContextScopeKind.SYMBOL }
+    private val copy = StubContextAction("test.copy", "Copy", "Copy it")
 
     private val ran = mutableListOf<Pair<ContextAction, ContextRequest>>()
 
@@ -73,11 +58,6 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
         component: JComponent,
         stroke: String,
     ) = component.getActionForKeyStroke(KeyStroke.getKeyStroke(stroke))!!.actionPerformed(ActionEvent(component, 0, null))
-
-    private fun descendants(root: Container): List<Component> =
-        root.components.flatMap {
-            listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList())
-        }
 
     fun testPanelListsScopesWithTheDefaultSelectedAndItsPreview() {
         val picker = picker()
@@ -143,27 +123,7 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
         assertEquals("The chosen action stays chosen when it is still listed", "test.copy", picker.selectedAction!!.id)
     }
 
-    fun testActionsAreGroupedUnderHeadersThatCannotBeSelected() {
-        val picker = picker()
-        val rows = (0 until picker.actions.model.size).map { picker.actions.model.getElementAt(it) }
-        val fakeRows =
-            rows.filter {
-                it is PickerRow.Header &&
-                    it.group in setOf("Explore", "Copy") ||
-                    it is PickerRow.Item &&
-                    it.action.id.startsWith("test.")
-            }
-        assertEquals(
-            listOf("Explore", "test.explore", "Copy", "test.copy"),
-            fakeRows.map {
-                if (it is PickerRow.Header) it.group else (it as PickerRow.Item).action.id
-            },
-        )
-        picker.actions.selectedIndex = rows.indexOfFirst { it is PickerRow.Header }
-        assertTrue("A header stays unselected", picker.actions.selectedValue is PickerRow.Item)
-    }
-
-    fun testArrowKeysInTheActionListSkipHeaders() {
+    fun testActionHeadersCannotBeSelectedAndArrowKeysSkipThem() {
         val picker = picker()
         val first = picker.selectedAction!!
         press(picker.actions, "DOWN")
@@ -171,6 +131,9 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
         assertTrue(picker.actions.selectedValue is PickerRow.Item)
         press(picker.actions, "UP")
         assertSame(first, picker.selectedAction)
+        picker.actions.selectedIndex =
+            (0 until picker.actions.model.size).first { picker.actions.model.getElementAt(it) is PickerRow.Header }
+        assertTrue("A header stays unselected", picker.actions.selectedValue is PickerRow.Item)
     }
 
     fun testEnterRunsTheSelectedActionWithTheSelectedContext() {
@@ -263,13 +226,12 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
         assertEquals("", picker.preview.document.text)
     }
 
-    fun testPatchPreviewUsesTheDiffFileType() {
+    fun testPatchPreviewShowsNoLineNumbers() {
         val patch =
             CodeContext(ContextScopeKind.HUNK, "Hunk", "a.kt", null, 1..2, SourceSide.AFTER, "@@ -1 +1 @@\n-a\n+b\n", isPatch = true)
         val picker =
             buildContextPicker(project, listOf(patch), 0, ContextOrigin.IDE_DIFF, ContextData(), null, testRootDisposable) { _, _ -> }
         assertEquals(patch.text, picker.preview.document.text)
-        assertEquals("context.diff", previewFileName(patch))
         assertFalse("Patch rows are not numbered source lines", picker.preview.settings.isLineNumbersShown)
     }
 

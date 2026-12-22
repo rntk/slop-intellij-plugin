@@ -7,17 +7,6 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class ContextPickerModelTest {
-    private class Stub(
-        override val id: String,
-        override val group: String,
-    ) : ContextAction {
-        override val title get() = id
-
-        override fun isAvailable(request: ContextRequest) = true
-
-        override fun perform(request: ContextRequest) {}
-    }
-
     private fun context(
         kind: ContextScopeKind,
         lines: IntRange?,
@@ -58,10 +47,28 @@ class ContextPickerModelTest {
     }
 
     @Test
+    fun knownGroupsComeFirstThenOthersAlphabetically() {
+        val actions =
+            listOf(
+                StubContextAction("copy", "Copy"),
+                StubContextAction("zeta", "Zeta"),
+                StubContextAction("chat", "Ask"),
+                StubContextAction("beta", "Beta"),
+                StubContextAction("graph", "Explore"),
+                StubContextAction("diff", "Open", order = 2),
+                StubContextAction("editor", "Open", order = 1),
+                StubContextAction("canvas", "Open", title = "Canvas", order = 2),
+            )
+        val arranged = arrangeActions(actions)
+        assertEquals(listOf("Open", "Explore", "Ask", "Copy", "Beta", "Zeta"), arranged.map { it.first })
+        assertEquals(listOf("editor", "canvas", "diff"), arranged.first().second.map { it.id })
+    }
+
+    @Test
     fun rowsListEachHeaderBeforeItsActions() {
-        val a = Stub("a", "Open")
-        val b = Stub("b", "Open")
-        val c = Stub("c", "Copy")
+        val a = StubContextAction("a", "Open")
+        val b = StubContextAction("b", "Open")
+        val c = StubContextAction("c", "Copy")
         assertEquals(
             listOf(PickerRow.Header("Open"), PickerRow.Item(a), PickerRow.Item(b), PickerRow.Header("Copy"), PickerRow.Item(c)),
             actionRows(arrangeActions(listOf(c, b, a))),
@@ -70,7 +77,7 @@ class ContextPickerModelTest {
 
     @Test
     fun blankFilterKeepsEveryActionAndSelectsNothing() {
-        val a = Stub("Open in editor", "Open")
+        val a = StubContextAction("Open in editor", "Open")
         val matches = filterActions(listOf(a), "  ")
         assertEquals(actionRows(arrangeActions(listOf(a))), matches.rows)
         assertNull(matches.best)
@@ -78,10 +85,10 @@ class ContextPickerModelTest {
 
     @Test
     fun filterMatchesWordStartsAndCaseAndKeepsTheSections() {
-        val editor = Stub("Open in editor", "Open")
-        val diff = Stub("Open IDE diff", "Open")
-        val graph = Stub("Call graph", "Explore")
-        val path = Stub("Copy path", "Copy")
+        val editor = StubContextAction("Open in editor", "Open")
+        val diff = StubContextAction("Open IDE diff", "Open")
+        val graph = StubContextAction("Call graph", "Explore")
+        val path = StubContextAction("Copy path", "Copy")
         val matches = filterActions(listOf(editor, diff, graph, path), "op dif")
         assertEquals(listOf(PickerRow.Header("Open"), PickerRow.Item(diff)), matches.rows)
         assertSame(diff, matches.best)
@@ -90,8 +97,8 @@ class ContextPickerModelTest {
 
     @Test
     fun aTitleMatchBeatsAGroupMatch() {
-        val copyOpen = Stub("Copy open files", "Copy")
-        val editor = Stub("Editor", "Open")
+        val copyOpen = StubContextAction("Copy open files", "Copy")
+        val editor = StubContextAction("Editor", "Open")
         val matches = filterActions(listOf(editor, copyOpen), "open")
         assertEquals(
             listOf(PickerRow.Header("Open"), PickerRow.Item(editor), PickerRow.Header("Copy"), PickerRow.Item(copyOpen)),
@@ -102,7 +109,7 @@ class ContextPickerModelTest {
 
     @Test
     fun aFilterWithoutMatchesLeavesItsOwnNote() {
-        assertEquals(listOf(PickerRow.NoMatch), filterActions(listOf(Stub("Copy path", "Copy")), "zzz").rows)
+        assertEquals(listOf(PickerRow.NoMatch), filterActions(listOf(StubContextAction("Copy path", "Copy")), "zzz").rows)
         assertEquals(listOf(PickerRow.Empty), filterActions(emptyList(), "zzz").rows)
     }
 

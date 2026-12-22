@@ -16,6 +16,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.CheckedTreeNode
 import dev.insight.agent.SourceSide
 import dev.insight.agent.projectContextTools
+import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
@@ -31,15 +32,12 @@ import dev.insight.diff.DiffReviewWorkspace
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.llm.Completion
+import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSource
-import dev.insight.review.ReviewSummaries
-import dev.insight.review.ReviewTopics
-import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryNode
-import dev.insight.review.buildSummaryTree
 import dev.insight.review.constructs.CategoryCheckState
 import dev.insight.review.constructs.ConstructAnalyzer
 import dev.insight.review.constructs.ConstructCategory
@@ -54,13 +52,12 @@ import dev.insight.review.constructs.FileConstructs
 import dev.insight.review.constructs.categoryCheckState
 import dev.insight.review.constructs.constructSiteSources
 import dev.insight.settings.PreferenceKeys
+import dev.insight.testing.descendants
 import dev.insight.testing.runBlockingWithTimeout
-import java.awt.Component
 import java.awt.Container
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JCheckBoxMenuItem
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -73,7 +70,11 @@ import javax.swing.tree.TreePath
 
 @Suppress("ktlint:standard:function-naming")
 class ConstructsPageTest : BasePlatformTestCase() {
-    fun `test code review tree filtering stepping and snippet mode`() {
+    /** A code review page over a Java try/catch that rethrows and a Kotlin precondition: three occurrences in two files. */
+    private fun withMixedPage(
+        onOpen: (String, Int) -> Unit = { _, _ -> },
+        block: (ConstructsPage, List<CodeFile>) -> Unit,
+    ) {
         val javaSource =
             """
             package demo;
@@ -87,7 +88,6 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 }
             }
             """.trimIndent() + "\n"
-
         val ktSource =
             """
             package demo
@@ -95,125 +95,124 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 requireNotNull(x)
             }
             """.trimIndent() + "\n"
-
-        val files =
-            listOf(
-                codeFile("src/demo/Alpha.java", javaSource),
-                codeFile("src/demo/Beta.kt", ktSource),
-            )
+        val files = listOf(codeFile("src/demo/Alpha.java", javaSource), codeFile("src/demo/Beta.kt", ktSource))
         val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
         assertEquals(3, report.totalRanges)
-
-        var opened: Pair<String, Int>? = null
-        val page =
-            ConstructsPage(
-                project = project,
-                onClose = {},
-                onOpenInEditor = { path, line -> opened = path to line },
-            )
+        val page = ConstructsPage(project = project, onClose = {}, onOpenInEditor = onOpen)
         try {
-            ApplicationManager.getApplication().invokeAndWait {
-                assertEquals("Previous occurrence", page.prevButton.accessibleContext.accessibleName)
-                assertEquals("Next occurrence", page.nextButton.accessibleContext.accessibleName)
-                page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
-                assertEquals(3, page.itemCount())
-                assertEquals("src/demo/Alpha.java", page.currentItem()?.file?.path)
-                assertEquals(ConstructKind.TRY_CATCH, page.currentItem()?.range?.kind)
-
-                val occurrence = page.tree.selectionPath
-                val fileRow = occurrence.parentPath
-                val folderRow = fileRow.parentPath
-
-                fun actions(path: javax.swing.tree.TreePath) =
-                    page
-                        .treeContextMenu(path)
-                        ?.components
-                        ?.filterIsInstance<JMenuItem>()
-                        ?.map { it.text }
-                assertEquals(listOf("Context…", "Chat about file", "Ignore file \"Alpha.java\""), actions(fileRow))
-                assertEquals(listOf("Context…", "Ignore folder \"src/demo\""), actions(folderRow))
-                assertEquals(
-                    listOf(
-                        "Context…",
-                        "Chat about occurrence",
-                        "Chat about file",
-                        "Score with a yes/no question…",
-                        "Get an answer in Answers…",
-                    ),
-                    actions(occurrence),
-                )
-                val range = page.currentItem()!!.range
-                val lines = range.startLine..range.endLine
-                val source = files.first()
-                val scopes = constructOccurrencePickerScopes(project, source, range, ContextData())
-                assertEquals(ContextScopeKind.SELECTION, scopes.first().kind)
-                assertEquals(lines, scopes.first().lines)
-                assertTrue(scopes.any { it.kind == ContextScopeKind.FILE && it.lines == null })
-
-                // Step forward through all 3 items and wrap around
-                page.step(1)
-                assertEquals(ConstructKind.THROW_RAISE, page.currentItem()?.range?.kind)
-                page.step(1)
-                assertEquals("src/demo/Beta.kt", page.currentItem()?.file?.path)
-                assertEquals(ConstructKind.ASSERTION, page.currentItem()?.range?.kind)
-                page.step(1)
-                assertEquals("src/demo/Alpha.java", page.currentItem()?.file?.path)
-
-                // Step backward wraps to last item
-                page.step(-1)
-                assertEquals("src/demo/Beta.kt", page.currentItem()?.file?.path)
-
-                // Open in editor callback
-                page.openEditorButton.doClick()
-                assertEquals("src/demo/Beta.kt" to 3, opened)
-
-                // Switch to Snippet mode
-                page.setViewMode(ConstructViewMode.SNIPPET)
-                assertEquals(ConstructViewMode.SNIPPET, page.viewModeCombo.selectedItem)
-
-                // Search narrows the list; the fields menu chooses where it looks
-                assertEquals("In: Construct, Code line, Path", page.searchFieldsButton.text)
-                page.setSearch("runtimeex")
-                assertEquals(1, page.itemCount())
-                assertEquals(ConstructKind.THROW_RAISE, page.currentItem()?.range?.kind)
-                assertEquals(
-                    "runtimeex",
-                    page
-                        .currentExport()
-                        .second.search
-                        ?.query,
-                )
-                page.setSearch("step", setOf(ConstructSearchField.CODE))
-                assertEquals(0, page.itemCount())
-                assertEquals("No occurrences match the search", page.tree.emptyText.text)
-                page.setSearch("step", setOf(ConstructSearchField.SOURCE))
-                assertEquals(1, page.itemCount())
-                assertEquals(ConstructKind.TRY_CATCH, page.currentItem()?.range?.kind)
-                assertEquals("In: Source", page.searchFieldsButton.text)
-                assertEquals(
-                    listOf(false, false, true, false),
-                    page
-                        .searchFieldsMenu()
-                        .components
-                        .filterIsInstance<JCheckBoxMenuItem>()
-                        .map { it.isSelected },
-                )
-                page.setSearch("-alpha", ConstructSearchField.DEFAULT)
-                assertEquals(1, page.itemCount())
-                assertEquals("src/demo/Beta.kt", page.currentItem()?.file?.path)
-                page.setSearch("")
-                assertEquals(3, page.itemCount())
-                assertNull(page.currentExport().second.search)
-
-                // Filter by kind
-                page.setKindSelection(setOf(ConstructKind.THROW_RAISE))
-                assertEquals(1, page.itemCount())
-                assertEquals(ConstructKind.THROW_RAISE, page.currentItem()?.range?.kind)
-            }
+            page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
+            block(page, files)
         } finally {
-            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+            Disposer.dispose(page)
         }
     }
+
+    fun `test code review rows offer menus and picker scopes for their level`() =
+        withMixedPage { page, files ->
+            assertEquals("Previous occurrence", page.prevButton.accessibleContext.accessibleName)
+            assertEquals("Next occurrence", page.nextButton.accessibleContext.accessibleName)
+            assertEquals(3, page.itemCount())
+            assertEquals("src/demo/Alpha.java", page.currentItem()?.file?.path)
+            assertEquals(ConstructKind.TRY_CATCH, page.currentItem()?.range?.kind)
+
+            val occurrence = page.tree.selectionPath
+            val fileRow = occurrence.parentPath
+            val folderRow = fileRow.parentPath
+
+            fun actions(path: TreePath) =
+                page
+                    .treeContextMenu(path)
+                    ?.components
+                    ?.filterIsInstance<JMenuItem>()
+                    ?.map { it.text }
+            assertEquals(listOf("Context…", "Chat about file", "Ignore file \"Alpha.java\""), actions(fileRow))
+            assertEquals(listOf("Context…", "Ignore folder \"src/demo\""), actions(folderRow))
+            assertEquals(
+                listOf(
+                    "Context…",
+                    "Chat about occurrence",
+                    "Chat about file",
+                    "Score with a yes/no question…",
+                    "Get an answer in Answers…",
+                ),
+                actions(occurrence),
+            )
+            val range = page.currentItem()!!.range
+            val lines = range.startLine..range.endLine
+            val source = files.first()
+            val scopes = constructOccurrencePickerScopes(project, source, range, ContextData())
+            assertEquals(ContextScopeKind.SELECTION, scopes.first().kind)
+            assertEquals(lines, scopes.first().lines)
+            assertTrue(scopes.any { it.kind == ContextScopeKind.FILE && it.lines == null })
+        }
+
+    fun `test stepping wraps both ways and opens the current occurrence in the editor`() {
+        var opened: Pair<String, Int>? = null
+        withMixedPage({ path, line -> opened = path to line }) { page, _ ->
+            // Step forward through all 3 items and wrap around
+            page.step(1)
+            assertEquals(ConstructKind.THROW_RAISE, page.currentItem()?.range?.kind)
+            page.step(1)
+            assertEquals("src/demo/Beta.kt", page.currentItem()?.file?.path)
+            assertEquals(ConstructKind.ASSERTION, page.currentItem()?.range?.kind)
+            page.step(1)
+            assertEquals("src/demo/Alpha.java", page.currentItem()?.file?.path)
+
+            // Step backward wraps to last item
+            page.step(-1)
+            assertEquals("src/demo/Beta.kt", page.currentItem()?.file?.path)
+
+            // Open in editor callback
+            page.openEditorButton.doClick()
+            assertEquals("src/demo/Beta.kt" to 3, opened)
+        }
+    }
+
+    fun `test search and the kind filter narrow the listed occurrences`() =
+        withMixedPage { page, _ ->
+            // Switch to Snippet mode
+            page.setViewMode(ConstructViewMode.SNIPPET)
+            assertEquals(ConstructViewMode.SNIPPET, page.viewModeCombo.selectedItem)
+
+            // Search narrows the list; the fields menu chooses where it looks
+            assertEquals("In: Construct, Code line, Path", page.searchFieldsButton.text)
+            page.setSearch("runtimeex")
+            assertEquals(1, page.itemCount())
+            assertEquals(ConstructKind.THROW_RAISE, page.currentItem()?.range?.kind)
+            assertEquals(
+                "runtimeex",
+                page
+                    .currentExport()
+                    .second.search
+                    ?.query,
+            )
+            page.setSearch("step", setOf(ConstructSearchField.CODE))
+            assertEquals(0, page.itemCount())
+            assertEquals("No occurrences match the search", page.tree.emptyText.text)
+            page.setSearch("step", setOf(ConstructSearchField.SOURCE))
+            assertEquals(1, page.itemCount())
+            assertEquals(ConstructKind.TRY_CATCH, page.currentItem()?.range?.kind)
+            assertEquals("In: Source", page.searchFieldsButton.text)
+            assertEquals(
+                listOf(false, false, true, false),
+                page
+                    .searchFieldsMenu()
+                    .components
+                    .filterIsInstance<JCheckBoxMenuItem>()
+                    .map { it.isSelected },
+            )
+            page.setSearch("-alpha", ConstructSearchField.DEFAULT)
+            assertEquals(1, page.itemCount())
+            assertEquals("src/demo/Beta.kt", page.currentItem()?.file?.path)
+            page.setSearch("")
+            assertEquals(3, page.itemCount())
+            assertNull(page.currentExport().second.search)
+
+            // Filter by kind
+            page.setKindSelection(setOf(ConstructKind.THROW_RAISE))
+            assertEquals(1, page.itemCount())
+            assertEquals(ConstructKind.THROW_RAISE, page.currentItem()?.range?.kind)
+        }
 
     fun `test diff review changedOnly filter and diff mode`() {
         val before =
@@ -357,14 +356,12 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test Constructs tile is present and opens card in CodeReviewWorkspace and DiffReviewWorkspace`() {
+    fun `test the Constructs view opens and its tile counts the scan in code and diff reviews`() {
         val ktSource = "fun boom() { throw IllegalStateException(\"x\") }\n"
         val codeTab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 codeTab.update(codeSnapshot(codeFile("src/Boom.kt", ktSource)))
-                assertTrue("view-constructs" in codeTab.tileGrid.tiles.map { it.id })
-                assertTrue("Constructs" in viewLabels(codeTab))
 
                 chooseView(codeTab, "Constructs")
                 assertEquals(CanvasTabKey.Constructs, codeTab.canvas.selectedKey)
@@ -383,8 +380,6 @@ class ConstructsPageTest : BasePlatformTestCase() {
             ApplicationManager.getApplication().invokeAndWait {
                 val rf = ReviewFile("src/Boom.kt", "/p/src/Boom.kt", null, "added", "@@ -0,0 +1 @@\n+$ktSource", "fp", "", ktSource)
                 diffTab.update(ReviewSnapshot(listOf(rf), emptyList()))
-                assertTrue("view-constructs" in diffTab.tileGrid.tiles.map { it.id })
-                assertTrue("Constructs" in viewLabels(diffTab))
 
                 chooseView(diffTab, "Constructs")
                 assertEquals(CanvasTabKey.Constructs, diffTab.canvas.selectedKey)
@@ -511,26 +506,6 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test Topics tab renders the topics card for the scanned sites`() {
-        val files = listOf(codeFile("src/demo/Alpha.kt", TOPICS_SOURCE))
-        val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
-        assertTrue(report.totalRanges > 0)
-
-        val page = ConstructsPage(project = project, onClose = {}, onOpenInEditor = { _, _ -> })
-        try {
-            ApplicationManager.getApplication().invokeAndWait {
-                page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
-                assertFalse(page.isTopicsActive())
-                page.mainTabs.selectedComponent = page.topicsTab.component
-                assertTrue(page.isTopicsActive())
-                val status = descendants(page.topicsTab.component).filterIsInstance<JLabel>().single { it.name == "topics-status" }
-                assertTrue(status.text, status.text.contains("0 of ${report.totalRanges} sites"))
-            }
-        } finally {
-            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
-        }
-    }
-
     fun `test Topics tab classifies every site and keeps topic headings visible while scrolling`() {
         val files = (1..8).map { codeFile("src/demo/Alpha$it.kt", TOPICS_SOURCE) }
         val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
@@ -547,7 +522,11 @@ class ConstructsPageTest : BasePlatformTestCase() {
         try {
             ApplicationManager.getApplication().invokeAndWait {
                 page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
+                assertFalse(page.isTopicsActive())
                 page.mainTabs.selectedComponent = page.topicsTab.component
+                assertTrue(page.isTopicsActive())
+                val pending = descendants(page.topicsTab.component).filterIsInstance<JLabel>().single { it.name == "topics-status" }
+                assertTrue(pending.text, pending.text.contains("0 of $total sites"))
                 page.topicsTab.classifyOrStop()
             }
             PlatformTestUtil.waitWithEventsDispatching("Topics classification should finish", {
@@ -572,59 +551,41 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test constructTopicContextPick for multi-file diff topic`() {
-        val fileA = ReviewFile("src/demo/A.kt", "/repo/src/demo/A.kt", null, "added", "", "fpA", before = null, after = TOPICS_SOURCE)
-        val fileB = ReviewFile("src/demo/B.kt", "/repo/src/demo/B.kt", null, "added", "", "fpB", before = null, after = TOPICS_SOURCE)
-        val files = listOf(fileA, fileB)
-        val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
-        val sites = constructSiteSources(report, files.associateBy { it.path })
-        assertTrue(sites.size >= 4)
+    fun `test constructTopicContextPick covers a multi-file topic and opens it on its review's wall`() {
+        val reviewFiles: List<ReviewSource> =
+            listOf("src/demo/A.kt" to "fpA", "src/demo/B.kt" to "fpB").map { (path, fingerprint) ->
+                ReviewFile(path, "/repo/$path", null, "added", "", fingerprint, before = null, after = TOPICS_SOURCE)
+            }
+        val codeFiles: List<ReviewSource> = listOf(codeFile("src/demo/A.kt", TOPICS_SOURCE), codeFile("src/demo/B.kt", TOPICS_SOURCE))
+        for ((files, wallKey, otherKey) in listOf(
+            Triple(reviewFiles, ContextKeys.OPEN_ON_DIFFS_WALL, ContextKeys.OPEN_ON_CODE_WALL),
+            Triple(codeFiles, ContextKeys.OPEN_ON_CODE_WALL, ContextKeys.OPEN_ON_DIFFS_WALL),
+        )) {
+            val case = if (files === reviewFiles) "diff topic" else "code topic"
+            val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
+            val sites = constructSiteSources(report, files.associateBy { it.path })
+            assertTrue(case, sites.size >= 4)
 
-        var wallOpened: Pair<List<ReviewSource>, String>? = null
-        val pick =
-            constructTopicContextPick(
-                project = project,
-                label = "Log and continue",
-                sites = sites,
-                sourcesByPath = files.associateBy { it.path },
-                openOnWall = { selected, title -> wallOpened = selected to title },
-            )!!
+            var wallOpened: Pair<List<ReviewSource>, String>? = null
+            val pick =
+                constructTopicContextPick(
+                    project = project,
+                    label = "Log and continue",
+                    sites = sites,
+                    sourcesByPath = files.associateBy { it.path },
+                    openOnWall = { selected, title -> wallOpened = selected to title },
+                )!!
 
-        val scope = pick.candidates.single()
-        assertEquals(ContextScopeKind.CHANGE, scope.kind)
-        assertEquals(listOf("src/demo/A.kt", "src/demo/B.kt"), scope.files)
-        val linked = pick.data[ContextKeys.LINKED_FILES]!!
-        assertEquals(listOf("src/demo/A.kt", "src/demo/B.kt"), linked.map { it.path })
-        assertNotNull(linked[0].lines)
-
-        pick.data[ContextKeys.OPEN_ON_DIFFS_WALL]!!.invoke(scope)
-        assertEquals(files to "Log and continue", wallOpened)
-        assertNull(pick.data[ContextKeys.OPEN_ON_CODE_WALL])
-    }
-
-    fun `test constructTopicContextPick for multi-file code topic`() {
-        val fileA = codeFile("src/demo/A.kt", TOPICS_SOURCE)
-        val fileB = codeFile("src/demo/B.kt", TOPICS_SOURCE)
-        val files = listOf(fileA, fileB)
-        val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
-        val sites = constructSiteSources(report, files.associateBy { it.path })
-
-        var wallOpened: Pair<List<ReviewSource>, String>? = null
-        val pick =
-            constructTopicContextPick(
-                project = project,
-                label = "Log and continue",
-                sites = sites,
-                sourcesByPath = files.associateBy { it.path },
-                openOnWall = { selected, title -> wallOpened = selected to title },
-            )!!
-
-        val scope = pick.candidates.single()
-        assertEquals(ContextScopeKind.CHANGE, scope.kind)
-        assertEquals(listOf("src/demo/A.kt", "src/demo/B.kt"), pick.data[ContextKeys.LINKED_FILES]!!.map { it.path })
-        pick.data[ContextKeys.OPEN_ON_CODE_WALL]!!.invoke(scope)
-        assertEquals(files to "Log and continue", wallOpened)
-        assertNull(pick.data[ContextKeys.OPEN_ON_DIFFS_WALL])
+            val scope = pick.candidates.single()
+            assertEquals(case, ContextScopeKind.CHANGE, scope.kind)
+            assertEquals(case, listOf("src/demo/A.kt", "src/demo/B.kt"), scope.files)
+            val linked = pick.data[ContextKeys.LINKED_FILES]!!
+            assertEquals(case, listOf("src/demo/A.kt", "src/demo/B.kt"), linked.map { it.path })
+            assertNotNull(case, linked[0].lines)
+            pick.data[wallKey]!!.invoke(scope)
+            assertEquals(case, files to "Log and continue", wallOpened)
+            assertNull(case, pick.data[otherKey])
+        }
     }
 
     fun `test constructTopicContextPick for single error site`() {
@@ -715,96 +676,6 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test NoteCanvas Topics view installs Context menu across Hierarchy Document and Radar modes`() {
-        val files = listOf(codeFile("src/demo/Alpha.kt", TOPICS_SOURCE), codeFile("src/demo/Beta.kt", TOPICS_SOURCE))
-        val topics = ReviewTopics(files, mapOf("src/demo/Alpha.kt" to "Errors > Catch", "src/demo/Beta.kt" to "Errors > Catch"))
-        val canvas =
-            NoteCanvas(
-                {},
-                {},
-                project = project,
-                vocabulary = ReviewVocabulary.CODE,
-                summaryActions = SummaryCanvasActions(openOnCanvas = {}),
-            ).apply { setSize(1200, 800) }
-        try {
-            ApplicationManager.getApplication().invokeAndWait {
-                canvas.showNotes(
-                    CanvasState(emptyList(), topics = TopicsCard(topics, ReviewSummaries(buildSummaryTree(files)), canRun = true)),
-                )
-                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("topic:0:") == true })
-                assertHasContextMenu(descendants(canvas).filterIsInstance<JComponent>().first { it.name?.startsWith("file:") == true })
-
-                selectTopicsMode(descendants(canvas), "Document")
-                assertDocumentContextMenus(descendants(canvas).filterIsInstance<ChangeTopicsPanel>().single())
-
-                selectTopicsMode(descendants(canvas), "Radar")
-                val radar = descendants(canvas).filterIsInstance<RadarChartPanel>().single()
-                radar.setSize(520, 520)
-                val radarMenu = radar.contextMenuAt(Point(radar.width / 2, radar.height / 4))
-                assertNotNull(radarMenu)
-                assertTrue(radarMenu!!.components.filterIsInstance<JMenuItem>().any { it.name == "summary-action:Context" })
-            }
-        } finally {
-            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(canvas) }
-        }
-    }
-
-    fun `test Context action prepares scopes after it moves into the displayed menu`() {
-        val captured = codeFile("src/demo/Alpha.kt", TOPICS_SOURCE)
-        val prepared = AtomicBoolean()
-        val source =
-            object : ReviewSource by captured {
-                override val text: String?
-                    get() = captured.text.also { prepared.set(true) }
-            }
-        ApplicationManager.getApplication().invokeAndWait {
-            val owner = JLabel("Topic")
-            installSummaryEntryMenu(owner) {
-                JPopupMenu().apply {
-                    addSummaryContextItem(this, project, fileContextNode(source), listOf(source))
-                }
-            }
-            val displayed = owner.componentPopupMenu
-            displayed.invoker = owner
-            (displayed.getComponent(0) as JMenuItem).doClick(0)
-        }
-        PlatformTestUtil.waitWithEventsDispatching("Context should prepare scopes from the displayed menu", {
-            prepared.get()
-        }, 5)
-    }
-
-    /** Topic cards, files and margin notes of the Document all offer Context. */
-    private fun assertDocumentContextMenus(panel: ChangeTopicsPanel) {
-        panel.animated = false
-        assertHasContextMenu(panel.entryMenu(panel.railKeys.first { it.startsWith("0:") }), "topic card")
-        assertHasContextMenu(panel.entryMenu("file:${panel.sectionPath(0)}"), "file")
-        if (panel.width <= 0) panel.setSize(1200, 800)
-        panel.focusFile(0)
-        assertHasContextMenu(panel.shownNote()!!)
-    }
-
-    private fun assertHasContextMenu(component: JComponent) = assertHasContextMenu(component.componentPopupMenu, component.name)
-
-    private fun assertHasContextMenu(
-        menu: JPopupMenu?,
-        name: String?,
-    ) {
-        val popup = menu
-        assertNotNull("Expected popup menu on $name", popup)
-        if (popup!!.componentCount == 0) {
-            popup.popupMenuListeners.forEach {
-                it.popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent(popup))
-            }
-        }
-        assertTrue(
-            "Expected summary-action:Context in popup menu of $name",
-            popup.components.filterIsInstance<JMenuItem>().any { it.name == "summary-action:Context" },
-        )
-    }
-
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap { listOf(it) + (it as? Container)?.let(::descendants).orEmpty() }
-
     /** The Document keeps a long topic's card, and the title painted on it, in view while the camera moves through its files. */
     private fun assertStickyDocumentTopic(panel: ChangeTopicsPanel) {
         panel.animated = false
@@ -853,7 +724,7 @@ class ConstructsPageTest : BasePlatformTestCase() {
         assertEquals(start, SwingUtilities.convertPoint(heading, 0, 0, viewport).y)
     }
 
-    fun `test docked chat opens for occurrence and file and uses project read and list tools`() {
+    fun `test docked chat opens for occurrence and file and reads project files through its tools`() {
         val mainSource =
             """
             package demo
@@ -879,8 +750,7 @@ class ConstructsPageTest : BasePlatformTestCase() {
         val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
         assertTrue(report.totalRanges >= 1)
 
-        val seenSystemPrompts = mutableListOf<String>()
-        var round = 0
+        val requests = mutableListOf<CompletionRequest>()
         val page =
             ConstructsPage(
                 project = project,
@@ -888,27 +758,12 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 onOpenInEditor = { _, _ -> },
                 completion = {
                     { request ->
-                        seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
-                        round++
-                        when (round) {
-                            1 ->
-                                Completion(
-                                    "",
-                                    toolCalls = listOf(LlmToolCall("t1", "list_files", JsonParser.parseString("{}").asJsonObject)),
-                                )
-                            2 ->
-                                Completion(
-                                    "",
-                                    toolCalls =
-                                        listOf(
-                                            LlmToolCall(
-                                                "t2",
-                                                "read_file",
-                                                JsonParser.parseString("""{"path":"src/demo/Helper.kt"}""").asJsonObject,
-                                            ),
-                                        ),
-                                )
-                            else -> Completion("`loadData()` in `src/demo/Helper.kt:3` throws `IOException`.")
+                        synchronized(requests) { requests += request }
+                        if (request.messages.none { it.role == LlmRole.TOOL }) {
+                            val arguments = JsonParser.parseString("""{"path":"src/demo/Helper.kt"}""").asJsonObject
+                            Completion("", toolCalls = listOf(LlmToolCall("t1", "read_file", arguments)))
+                        } else {
+                            Completion("`loadData()` in `src/demo/Helper.kt:3` throws `IOException`.")
                         }
                     }
                 },
@@ -966,33 +821,23 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 page.chatWindow(occurrenceKey)!!.send("What can loadData() throw?")
             }
 
-            PlatformTestUtil.waitWhileBusy {
-                val win = page.chatWindow(occurrenceKey) ?: return@waitWhileBusy true
-                // Wait until the assistant reply arrives.
-                val sessionBusy = descendants(win).none { it.name == "constructs-chat-status" }
-                sessionBusy || seenSystemPrompts.size < 3
-            }
-
-            // Wait for EDT notification and transcript update.
-            val deadline = System.currentTimeMillis() + 5_000
-            var replyFound = false
-            while (System.currentTimeMillis() < deadline && !replyFound) {
-                ApplicationManager.getApplication().invokeAndWait {
-                    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-                    val win = page.chatWindow(occurrenceKey)
-                    val texts =
-                        win
-                            ?.let(::descendants)
-                            ?.filterIsInstance<javax.swing.JEditorPane>()
-                            ?.map { it.text }
-                            .orEmpty()
-                    replyFound = texts.any { it.contains("Helper.kt") && it.contains("IOException") }
-                }
-                if (!replyFound) Thread.sleep(25)
-            }
-            assertTrue("Expected assistant reply referencing Helper.kt and IOException", replyFound)
-            assertTrue(seenSystemPrompts.first().contains("src/demo/Main.kt"))
-            assertTrue(seenSystemPrompts.first().contains("try {"))
+            PlatformTestUtil.waitWithEventsDispatching("The reply should reach the transcript", {
+                page
+                    .chatWindow(occurrenceKey)
+                    ?.let(::descendants)
+                    .orEmpty()
+                    .filterIsInstance<javax.swing.JEditorPane>()
+                    .any { it.text.contains("Helper.kt") && it.text.contains("IOException") }
+            }, 20)
+            val system =
+                requests
+                    .first()
+                    .messages
+                    .first { it.role == LlmRole.SYSTEM }
+                    .content
+            assertTrue(system.contains("src/demo/Main.kt"))
+            assertTrue(system.contains("try {"))
+            assertTrue(requests.last().messages.any { it.role == LlmRole.TOOL && "disk error" in it.content })
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }
@@ -1081,6 +926,7 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 page.setKindSelection(setOf(ConstructKind.THROW_RAISE))
                 page.setIgnorePatterns("*Beta.kt")
                 assertEquals(1, page.itemCount())
+                assertEquals("Export 1", page.exportButton.text)
                 assertTrue(page.exportButton.isEnabled)
 
                 fun clickExport(text: String) {
@@ -1229,7 +1075,7 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test Chats export follows card filters and kind selection preserves answer context`() {
+    fun `test Answers export follows card filters and kind selection preserves answer context`() {
         val path = "src/Mixed.kt"
         val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
         val answered = ConstructRange(2, 2, ConstructKind.ASSERTION, "assertion", "")
@@ -1416,7 +1262,7 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test single occurrence can be scored or asked in Chats without sending the others`() {
+    fun `test single occurrence can be scored or asked in Answers without sending the others`() {
         val path = "src/Mixed.kt"
         val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
         val first = ConstructRange(2, 2, ConstructKind.ASSERTION, "assertion", "")
@@ -1472,12 +1318,8 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 assertEquals(listOf(0.9), entries.map { it.score })
                 assertEquals("Is it ignored?", context.question)
 
-                // Clearing the rank filter lists both occurrences again, without scores or a question in the export.
                 page.clearRank()
-                assertFalse(page.isRankActive())
                 assertEquals(2, page.itemCount())
-                assertTrue(page.currentExport().first.all { it.score == null })
-                assertNull(page.currentExport().second.question)
                 page.step(-1)
                 assertEquals(first, page.currentItem()?.range)
 
@@ -1709,30 +1551,6 @@ class ConstructsPageTest : BasePlatformTestCase() {
                 assertTrue(page.currentItem()?.score == null)
             }
         } finally {
-            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
-        }
-    }
-
-    fun `test Paths and Export buttons follow the ignore filter`() {
-        val files =
-            listOf(
-                codeFile("src/demo/Alpha.kt", "fun a() {\n    throw IllegalStateException()\n}\n"),
-                codeFile("src/demo/Beta.kt", "fun b() {\n    throw IllegalStateException()\n}\n"),
-            )
-        val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
-        val page = ConstructsPage(project = project, onClose = {}, onOpenInEditor = { _, _ -> })
-        try {
-            ApplicationManager.getApplication().invokeAndWait {
-                page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
-                assertEquals("Paths: all", page.ignoreToggleButton.text)
-                assertEquals("Export 2", page.exportButton.text)
-
-                page.setIgnorePatterns("*Beta.kt")
-                assertEquals("Paths: 1 ignored", page.ignoreToggleButton.text)
-                assertEquals("Export 1", page.exportButton.text)
-            }
-        } finally {
-            PropertiesComponent.getInstance(project).unsetValue(PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS)
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }
     }

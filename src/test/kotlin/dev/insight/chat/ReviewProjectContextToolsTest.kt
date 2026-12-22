@@ -1,12 +1,10 @@
 package dev.insight.chat
 
 import com.google.gson.JsonParser
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
@@ -16,11 +14,10 @@ import dev.insight.agent.FileTraceContext
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.TraceKey
-import dev.insight.agent.projectContextPrompt
 import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.codeFile
-import dev.insight.codereview.codeReviewPrompt
 import dev.insight.codereview.codeSnapshot
+import dev.insight.core.runWithEvents
 import dev.insight.diff.DiffReviewWorkspace
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
@@ -28,11 +25,6 @@ import dev.insight.diff.diffReviewPrompt
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmToolCall
 import dev.insight.review.ChatFocus
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Suppress("ktlint:standard:function-naming")
@@ -79,7 +71,6 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
                 tab.state.snapshot.files
                     .map { it.path },
             )
-            assertTrue(diffReviewPrompt().contains(projectContextPrompt))
         } finally {
             Disposer.dispose(tab)
         }
@@ -112,7 +103,6 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
                 tab.state.snapshot.files
                     .map { it.path },
             )
-            assertTrue(codeReviewPrompt("app/").contains(projectContextPrompt))
         } finally {
             Disposer.dispose(tab)
         }
@@ -212,25 +202,6 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
             call(tools, name, args)
             fail("$name should reject $args")
         } catch (_: ToolInputException) {
-        }
-    }
-
-    private fun runWithEvents(action: suspend () -> Unit) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        var failure: Throwable? = null
-        val job =
-            scope.launch {
-                try {
-                    action()
-                } catch (e: Throwable) {
-                    failure = e
-                }
-            }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Review tools should finish", { job.isCompleted }, 5)
-            failure?.let { throw it }
-        } finally {
-            scope.cancel()
         }
     }
 }

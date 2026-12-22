@@ -107,9 +107,6 @@ data class AtomUnit(
     /** Content key: the same atoms in the same file, wherever they now are. */
     val key: String by lazy(LazyThreadSafetyMode.PUBLICATION) { Hashing.sha256("unit", path, *atoms.map { it.key }.toTypedArray()) }
 
-    /** Whether [row] is an evidence row of one of the atoms. */
-    fun covers(row: Int): Boolean = atoms.any { row in it.rows }
-
     /** [first]..[last] split at gaps between atoms, keeping only evidence rows; empty when nothing remains. */
     fun clip(
         first: Int,
@@ -280,16 +277,6 @@ class AtomSummaries(
     }
 }
 
-/** The rows one summary sentence describes, with their text, for showing only that snippet. */
-data class AtomEvidence(
-    val path: String,
-    /** Evidence row ranges, 1-based inclusive: patch rows for hunks, file lines otherwise. */
-    val rows: List<IntRange>,
-    val kind: AtomKind,
-    /** The cited rows' text, gaps between ranges left out. */
-    val text: String,
-)
-
 /** One unit as a reader sees it: its atoms and its summary, if written. */
 data class AtomEntry(
     val unit: AtomUnit,
@@ -302,7 +289,7 @@ data class AtomFile(
     val entries: List<AtomEntry>,
 )
 
-/** What the UI shows: per file, ordered units with their summaries, and the evidence behind every sentence. */
+/** What the UI shows: per file, ordered units with their summaries. */
 class AtomDocument(
     val summaries: AtomSummaries,
 ) {
@@ -315,22 +302,4 @@ class AtomDocument(
 
     /** Every unit of [path], in row order; empty for a file without atoms. */
     fun file(path: String): AtomFile? = byPath[path]
-
-    /** The unit of [path] whose evidence holds [row]. */
-    fun unitAt(
-        path: String,
-        row: Int,
-    ): AtomUnit? = byPath[path]?.entries?.firstOrNull { it.unit.covers(row) }?.unit
-
-    /** The rows sentence [segment] of unit [unitId]'s summary cites; null without a summary, segment, or citation. */
-    fun evidence(
-        unitId: String,
-        segment: Int,
-    ): AtomEvidence? {
-        val unit = summaries.unit(unitId) ?: return null
-        val rows = summaries.summary(unitId)?.citedRows(segment).orEmpty()
-        if (rows.isEmpty()) return null
-        val text = rows.joinToString("\n") { unit.text(it.first, it.last) }
-        return AtomEvidence(unit.path, rows, unit.kind, text)
-    }
 }

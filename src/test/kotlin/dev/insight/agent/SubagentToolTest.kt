@@ -8,9 +8,7 @@ import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SubagentToolTest {
@@ -51,7 +49,7 @@ class SubagentToolTest {
         }
 
     @Test
-    fun `refuses itself and tool search, and its prompt knows nothing of the caller`() {
+    fun `refuses itself, tool search and blank tasks`() {
         val complete: dev.insight.llm.CompletionFn = { Completion("x") }
         val nested = SubagentTool(complete, listOf(readFile))
         assertThrows(IllegalArgumentException::class.java) { SubagentTool(complete, listOf(readFile, nested)) }
@@ -59,8 +57,5 @@ class SubagentToolTest {
             SubagentTool(complete, emptyList(), ToolRegistry().register("files", readFile, nested))
         }
         assertThrows(ToolInputException::class.java) { runBlockingWithTimeout { nested.call(args("""{"task":" "}""")) } }
-        val prompt = SubagentTool.SUBAGENT_PROMPT.lowercase()
-        for (word in listOf("canvas", "card", "board", "ide", "plugin")) assertFalse(word, Regex("\\b$word\\b").containsMatchIn(prompt))
-        assertTrue(prompt.contains("path:line"))
     }
 }

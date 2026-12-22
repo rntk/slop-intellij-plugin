@@ -93,13 +93,6 @@ internal fun walkSegmentSpans(
     }
 }
 
-/** The segment of [segments] at [x] in a bar [width] wide, or null outside it. */
-internal fun walkSegmentAt(
-    segments: List<WalkCoverageSegment>,
-    width: Int,
-    x: Int,
-): WalkCoverageSegment? = walkSegmentSpans(segments, width).indexOfFirst { x in it }.takeIf { it >= 0 }?.let(segments::get)
-
 /** "12 / 40 changes handled" and what the rest are. */
 internal fun walkCoverageText(coverage: WalkCoverage): String {
     val parts = walkCoverageSegments(coverage).joinToString(" · ") { it.label }

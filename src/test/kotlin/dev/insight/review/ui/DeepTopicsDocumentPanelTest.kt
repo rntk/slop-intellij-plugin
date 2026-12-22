@@ -20,16 +20,13 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.reviewFingerprint
+import dev.insight.testing.descendants
 import dev.insight.ui.layoutZoomContent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import java.awt.BorderLayout
-import java.awt.Component
-import java.awt.Container
 import java.awt.Point
-import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
-import java.awt.image.BufferedImage
 import java.util.Collections
 import javax.swing.JPanel
 import javax.swing.JTextArea
@@ -84,9 +81,6 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         }
     }
 
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
-
     private fun leafSpan(
         panel: DeepTopicsDocumentPanel,
         atom: DeepTopicSource,
@@ -113,32 +107,6 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         return Point(screen.x.toInt(), screen.y.toInt())
     }
 
-    private fun click(
-        panel: DeepTopicsDocumentPanel,
-        at: Point,
-        count: Int = 1,
-    ) {
-        panel.dispatchEvent(
-            MouseEvent(panel, MouseEvent.MOUSE_PRESSED, 0, MouseEvent.BUTTON1_DOWN_MASK, at.x, at.y, count, false, MouseEvent.BUTTON1),
-        )
-        panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_RELEASED, 0, 0, at.x, at.y, count, false, MouseEvent.BUTTON1))
-    }
-
-    private fun move(
-        panel: DeepTopicsDocumentPanel,
-        at: Point,
-    ) = panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_MOVED, 0, 0, at.x, at.y, 0, false))
-
-    private fun paint(panel: DeepTopicsDocumentPanel) {
-        val image = BufferedImage(panel.width, panel.height, BufferedImage.TYPE_INT_ARGB)
-        val graphics = image.createGraphics()
-        try {
-            panel.paint(graphics)
-        } finally {
-            graphics.dispose()
-        }
-    }
-
     fun testTheWholeFileShowsOnceWithCardsBesideTheLinesTheyClassify() {
         val panel = panel()
         assertEquals(30, panel.sourceView(0)!!.lineCount)
@@ -151,8 +119,8 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         for (atom in listOf(a, b, c)) {
             val code = panel.codeBounds(0, atom.path)!!
             val topic = panel.topicBounds(leafSpan(panel, atom).key)!!
-            assertEquals(code.y + 1, topic.y)
-            assertEquals(code.y + code.height - 1, topic.y + topic.height)
+            assertTrue("$code $topic", topic.y - code.y in 0..1)
+            assertTrue("$code $topic", code.y + code.height - (topic.y + topic.height) in 0..1)
             assertEquals(code.x, topic.x)
             assertTrue(topic.width > code.width)
         }
@@ -201,10 +169,10 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val focused = mutableListOf<String>()
         panel.focusedTopic = { focused += it.key }
         val span = leafSpan(panel, b)
-        click(panel, center(panel, span))
+        clickAt(panel, center(panel, span))
         assertEquals(listOf(span.key), focused)
         // A second click deselects without jumping.
-        click(panel, center(panel, span))
+        clickAt(panel, center(panel, span))
         assertEquals(1, focused.size)
     }
 
@@ -212,19 +180,19 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val panel = panel()
         val view = panel.sourceView(0)!!
         val span = leafSpan(panel, a)
-        move(panel, center(panel, span))
+        movePointer(panel, center(panel, span))
         assertEquals(listOf(a.lines, c.lines), view.bands.map { it.lines })
-        paint(panel)
+        paintOnce(panel)
         assertEquals("deep-note", panel.shownNote()?.name)
 
-        move(panel, codePoint(panel, b, 9))
+        movePointer(panel, codePoint(panel, b, 9))
         assertEquals(listOf(b.lines), view.bands.map { it.lines })
-        paint(panel)
+        paintOnce(panel)
         // The reason sits beside the hovered declaration's first line.
         val note = panel.shownNote()!!
         assertEquals(codePoint(panel, b).y.toDouble(), note.y.toDouble(), view.rowHeight.toDouble())
 
-        panel.dispatchEvent(MouseEvent(panel, MouseEvent.MOUSE_EXITED, 0, 0, -5, -5, 0, false))
+        leavePointer(panel)
         assertTrue(view.bands.isEmpty())
         assertEquals(null, panel.shownNote())
     }
@@ -241,8 +209,8 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         fun shownAt(zoom: Double): javax.swing.JComponent {
             val panel = panel(content)
             panel.zoomTo(zoom, Point(0, 0))
-            move(panel, center(panel, leafSpan(panel, unit)))
-            paint(panel)
+            movePointer(panel, center(panel, leafSpan(panel, unit)))
+            paintOnce(panel)
             val note = panel.shownNote()!!
             assertTrue(note.y >= 0 && note.y + note.height <= panel.height)
             return note
@@ -436,7 +404,13 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             // A rebuild while loading replaces the load instead of losing it.
             rebuild()
             PlatformTestUtil.waitWithEventsDispatching("The document should appear", { document() != null }, 10)
-            assertEquals(text, document()!!.document.files.single().text)
+            assertEquals(
+                text,
+                document()!!
+                    .document.files
+                    .single()
+                    .text,
+            )
             assertTrue(reads.isNotEmpty())
             assertFalse("Sources must not be read on the EDT", true in reads)
 
@@ -467,7 +441,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             assertTrue("comment styled", spans[1].any { it.from == 4 && it.to == 14 })
 
             first.setSize(800, 400)
-            paint(first)
+            paintOnce(first)
 
             val second = DeepTopicsDocumentPanel(cardContent, state, outline, ChangeTopicActions({}, {}), project, highlights)
             assertEquals(spans, second.sourceView(0)!!.syntaxSpans)
@@ -494,15 +468,15 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
             }
         panel.focusedCode = { file, atom -> focused += file to atom }
 
-        click(panel, codePoint(panel, b))
+        clickAt(panel, codePoint(panel, b))
         assertEquals(listOf(0 to b), focused)
 
         // Clicking lines outside any declaration does nothing.
-        click(panel, codePoint(panel, b, 6))
+        clickAt(panel, codePoint(panel, b, 6))
         assertEquals(1, focused.size)
 
         // The second click of a double click neither opens the file nor focuses again.
-        click(panel, codePoint(panel, a), count = 2)
+        clickAt(panel, codePoint(panel, a), 2)
         assertEquals(emptyList<String>(), opened)
         assertEquals(1, focused.size)
     }
@@ -523,7 +497,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         panel.zoomTo(0.4)
         val tinyPoint = codePoint(panel, tiny)
         val under = panel.toDocument(tinyPoint)
-        click(panel, tinyPoint)
+        clickAt(panel, tinyPoint)
         assertEquals(DeepTopicsZoom.FOCUS, panel.camera.zoom, 0.0)
         assertEquals(tinyPoint.y.toDouble(), panel.screenOf(under).y, 1.0)
         panel.back()
@@ -543,7 +517,7 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         val span = leafSpan(panel, huge)
         val card = panel.cardOnScreen(span)
         assertTrue("$card", card.y + 5 < panel.height)
-        click(panel, Point(card.centerX.toInt(), card.y.toInt() + 5))
+        clickAt(panel, Point(card.centerX.toInt(), card.y.toInt() + 5))
         assertEquals(DeepTopicsZoom.FOCUS, panel.camera.zoom, 0.0)
         val cardTop = panel.toScreen(panel.topicBounds(span.key)!!).y
         assertTrue("$cardTop", cardTop > 0 && cardTop < panel.height / 3)

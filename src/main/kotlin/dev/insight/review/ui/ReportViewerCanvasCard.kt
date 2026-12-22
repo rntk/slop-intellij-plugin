@@ -200,7 +200,6 @@ internal class ReportViewerCanvasCard(
     private val summaryActions: ContextSummaryActions? = null,
 ) : Disposable {
     val view = ReportViewerState()
-    var onStatsChanged: () -> Unit = {}
 
     private val reportScope = lazy { uiCoroutineScope(project) }
     private val scope by reportScope
@@ -221,9 +220,6 @@ internal class ReportViewerCanvasCard(
     private var symbolJob: Job? = null
     private var hoveredLink: ReportLink? = null
     private var reportFile: VirtualFile? = null
-
-    /** Tile counts of a report released while its page is closed; cleared once a report renders or the source changes. */
-    private var releasedStats: List<ReviewTileStat> = emptyList()
     private var reloadOnShow = false
 
     init {
@@ -236,16 +232,6 @@ internal class ReportViewerCanvasCard(
         val text = view.rawContent
         if (text != null && view.rawContentSource === view.source) renderTextContent(text, latestContent)
     }
-
-    /** Tile stats: empty before a report has been rendered; link and file counts once loaded. */
-    val stats: List<ReviewTileStat>
-        get() {
-            val rendered = view.rendered ?: return releasedStats
-            return listOf(
-                countStat(rendered.links.size, "link"),
-                countStat(rendered.referencedFiles.size, "file"),
-            )
-        }
 
     fun installNavigation(
         card: JPanel,
@@ -274,13 +260,12 @@ internal class ReportViewerCanvasCard(
 
     /**
      * The page closed: drop the rendered HTML, the file text and the project index, which can be large, and keep only the
-     * source, scroll and tile counts. [card] loads the report again when the page reopens. Pasted text stays, as it is the source.
+     * source and scroll. [card] loads the report again when the page reopens. Pasted text stays, as it is the source.
      */
     private fun releaseLoadedReport() {
         if (view.rendered == null && !view.loading && snapshot == null && indexJob?.isActive != true) return
         renderJob?.cancel()
         indexJob?.cancel()
-        val counts = stats
         view.rendered = null
         view.loading = false
         if (view.source !is ReportSource.PastedText) {
@@ -292,10 +277,7 @@ internal class ReportViewerCanvasCard(
         snapshotDir = null
         view.reportFiles = emptyList()
         view.indexLoaded = false
-        if (view.source != null && view.errorMessage == null) {
-            releasedStats = counts
-            reloadOnShow = true
-        }
+        if (view.source != null && view.errorMessage == null) reloadOnShow = true
     }
 
     fun card(content: ReportViewerCard): JPanel {
@@ -378,7 +360,6 @@ internal class ReportViewerCanvasCard(
         val clean = relativePath.trim().replace('\\', '/').trimStart('/')
         val abs = snapshot?.index?.absolutePathFor(clean)
         view.source = ReportSource.ProjectFile(clean, abs)
-        releasedStats = emptyList()
         view.rawTextOverride = null
         view.scroll = 0
         view.rendered = null
@@ -406,7 +387,6 @@ internal class ReportViewerCanvasCard(
                 null
             }
         view.source = if (rel != null) ReportSource.ProjectFile(rel, file.path) else ReportSource.ExternalFile(file)
-        releasedStats = emptyList()
         view.rawTextOverride = null
         view.scroll = 0
         view.rendered = null
@@ -427,7 +407,6 @@ internal class ReportViewerCanvasCard(
         textEdits.clear()
         val src = ReportSource.PastedText(label, text)
         view.source = src
-        releasedStats = emptyList()
         view.rawTextOverride = null
         view.scroll = 0
         view.rendered = null
@@ -811,7 +790,6 @@ internal class ReportViewerCanvasCard(
                     JButton("Back to file list").apply {
                         addActionListener {
                             view.source = null
-                            releasedStats = emptyList()
                             view.rendered = null
                             view.rawContent = null
                             view.rawContentSource = null
@@ -819,7 +797,6 @@ internal class ReportViewerCanvasCard(
                             view.noticeMessage = null
                             pendingFocusTarget = REPORT_VIEWER_FILTER_NAME
                             pendingFilterCaret = null
-                            onStatsChanged()
                             refreshIfShowing()
                         }
                     },
@@ -1550,10 +1527,8 @@ internal class ReportViewerCanvasCard(
                         view.rawContent = null
                         view.rawContentSource = null
                         view.errorMessage = e.message ?: "Could not load report"
-                        releasedStats = emptyList()
                         pendingFocusTarget = null
                         pendingFilterCaret = null
-                        onStatsChanged()
                         refreshIfShowing()
                     }
                 }
@@ -1609,10 +1584,8 @@ internal class ReportViewerCanvasCard(
             }
             if (attempt == 0 && symbolNames !== usedSymbols) continue
             view.rendered = rendered
-            releasedStats = emptyList()
             view.loading = false
             view.errorMessage = null
-            onStatsChanged()
             refreshIfShowing()
             return
         }

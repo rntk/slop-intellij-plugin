@@ -13,11 +13,6 @@ import org.junit.Test
 class DeepTopicsIndexTest {
     private val absolute = "/project/src/Auth.kt"
 
-    private fun fn(
-        name: String,
-        lines: IntRange,
-    ) = OutlineDeclaration(RadarSymbolKind.FUNCTION, name, lines, bytes = 10, symbols = RadarSymbols(mapOf(RadarSymbolKind.FUNCTION to 1)))
-
     private fun units(
         text: String,
         vararg decls: OutlineDeclaration,
@@ -25,7 +20,7 @@ class DeepTopicsIndexTest {
 
     private val original = "fun login() {\n  check()\n}\nfun logout() {\n  clear()\n}"
 
-    private fun originalUnits() = units(original, fn("login", 1..3), fn("logout", 4..6))
+    private fun originalUnits() = units(original, outlineDeclaration("login", 1..3), outlineDeclaration("logout", 4..6))
 
     private class Disk {
         val saved = HashMap<String, DeepTopicFileEntries>()
@@ -54,7 +49,7 @@ class DeepTopicsIndexTest {
         val other = "/project/src/Other.kt"
         val (login) = originalUnits()
         val (otherLogin) =
-            extractDeepTopicUnitsFromOutline("src/Other.kt", other, original, SourceOutline(listOf(fn("login", 1..3))))
+            extractDeepTopicUnitsFromOutline("src/Other.kt", other, original, SourceOutline(listOf(outlineDeclaration("login", 1..3))))
         core.put(login, "Auth > Login", null)
         core.put(otherLogin, "Other > Login", null)
 
@@ -99,7 +94,7 @@ class DeepTopicsIndexTest {
         val core = Disk().core()
         originalUnits().forEach { core.put(it, "Auth > ${it.qualifiedName}", null) }
         val edited = "// header\nfun login() {\n  check()\n}\nfun logout() {\n  clearAll()\n}"
-        val current = units(edited, fn("login", 2..4), fn("logout", 5..7))
+        val current = units(edited, outlineDeclaration("login", 2..4), outlineDeclaration("logout", 5..7))
 
         val matches = matchDeepTopics(current, core.entries(absolute)!!.entries).associateBy { it.unit.qualifiedName }
         assertFalse(matches.getValue("login").stale)
@@ -116,7 +111,12 @@ class DeepTopicsIndexTest {
         val disk = Disk()
         val core = disk.core()
         originalUnits().forEach { core.put(it, "Auth > Old", "old reason") }
-        val edited = units("fun login() {\n  check(1)\n}\nfun logout() {\n  clear()\n}", fn("login", 1..3), fn("logout", 4..6))
+        val edited =
+            units(
+                "fun login() {\n  check(1)\n}\nfun logout() {\n  clear()\n}",
+                outlineDeclaration("login", 1..3),
+                outlineDeclaration("logout", 4..6),
+            )
         core.put(edited[0], "Auth > New", null)
 
         val entries = core.entries(absolute)!!.entries
@@ -138,13 +138,18 @@ class DeepTopicsIndexTest {
         val disk = Disk()
         val core = disk.core()
         val text = "fun parse(a: Int) {\n  one()\n}\nfun parse(b: String) {\n  two()\n}"
-        val overloads = units(text, fn("parse", 1..3), fn("parse", 4..6))
+        val overloads = units(text, outlineDeclaration("parse", 1..3), outlineDeclaration("parse", 4..6))
         // The second overload has no entry yet; it must not take the first one's as stale.
         core.put(overloads[0], "Parsing > 1", null, overloads)
         core.put(overloads[1], "Parsing > 4", null, overloads)
         assertEquals(2, core.entries(absolute)!!.entries.size)
 
-        val edited = units("fun parse(a: Int) {\n  one()\n}\nfun parse(b: String) {\n  three()\n}", fn("parse", 1..3), fn("parse", 4..6))
+        val edited =
+            units(
+                "fun parse(a: Int) {\n  one()\n}\nfun parse(b: String) {\n  three()\n}",
+                outlineDeclaration("parse", 1..3),
+                outlineDeclaration("parse", 4..6),
+            )
         core.put(edited[1], "Parsing > Text", null, edited)
 
         val entries = core.entries(absolute)!!.entries
@@ -159,7 +164,7 @@ class DeepTopicsIndexTest {
     fun `reclassifying a file drops entries for removed declarations`() {
         val core = Disk().core()
         originalUnits().forEach { core.put(it, "Auth > ${it.qualifiedName}", null) }
-        val current = units("fun login() {\n  check(1)\n}", fn("login", 1..3))
+        val current = units("fun login() {\n  check(1)\n}", outlineDeclaration("login", 1..3))
         core.put(current.single(), "Auth > Updated login", null, current, pruneMissing = true)
 
         assertEquals(listOf("login"), core.entries(absolute)!!.entries.map { it.qualifiedName })
@@ -237,7 +242,7 @@ class DeepTopicsIndexTest {
                 2..6,
                 bytes = 80,
                 symbols = RadarSymbols(mapOf(RadarSymbolKind.CLASS to 1)),
-                children = listOf(fn("login", 4..4)),
+                children = listOf(outlineDeclaration("login", 4..4)),
             )
         val extraction = deepTopicExtraction(file, SourceOutline(listOf(auth)), auth.lines, auth.name)
         val all = extraction.fileUnits.getValue(absolute)
@@ -266,7 +271,7 @@ class DeepTopicsIndexTest {
             start..start + 3,
             bytes = 40,
             symbols = RadarSymbols(),
-            children = listOf(fn("run", start + 1..start + 1)),
+            children = listOf(outlineDeclaration("run", start + 1..start + 1)),
         )
         val all = units(text, container("A", 1), container("B", 5))
         val (first, second) = all.filter { it.isGap }
@@ -280,25 +285,25 @@ class DeepTopicsIndexTest {
     @Test
     fun `unknown gap units persist, stay fresh across line shifts, mark stale on edits, and prune when resolved`() {
         val core = Disk().core()
-        val withGap = units("val topFlag = true\nfun login() {\n  check()\n}", fn("login", 2..4))
+        val withGap = units("val topFlag = true\nfun login() {\n  check()\n}", outlineDeclaration("login", 2..4))
         val gap = withGap.single { it.isGap }
         core.put(gap, "Auth > Flags", "Defines top-level flag.", withGap, pruneMissing = true)
 
         val savedEntry = core.entries(absolute)!!.entries.single()
         assertEquals(UNKNOWN_GAP_KIND, savedEntry.kind)
 
-        val shifted = units("\n\nval topFlag = true\nfun login() {\n  check()\n}", fn("login", 4..6))
+        val shifted = units("\n\nval topFlag = true\nfun login() {\n  check()\n}", outlineDeclaration("login", 4..6))
         val shiftedGap = shifted.single { it.isGap }
         val restored = core.restore(shifted)
         assertEquals("Auth > Flags", restored[shiftedGap.path]?.topic)
         assertEquals("Defines top-level flag.", restored[shiftedGap.path]?.reason)
 
-        val edited = units("val topFlag = false\nfun login() {\n  check()\n}", fn("login", 2..4))
+        val edited = units("val topFlag = false\nfun login() {\n  check()\n}", outlineDeclaration("login", 2..4))
         assertTrue(core.restore(edited).isEmpty())
         val staleMatch = matchDeepTopics(edited, core.entries(absolute)!!.entries).single { it.unit.isGap }
         assertTrue(staleMatch.stale)
 
-        val resolved = units("fun login() {\n  check()\n}", fn("login", 1..3))
+        val resolved = units("fun login() {\n  check()\n}", outlineDeclaration("login", 1..3))
         core.put(resolved.single(), "Auth > Login", null, resolved, pruneMissing = true)
         assertEquals(listOf("FUNCTION"), core.entries(absolute)!!.entries.map { it.kind })
     }

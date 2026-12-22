@@ -15,12 +15,11 @@ import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryWord
 import dev.insight.review.ui.levelsBelow
 import dev.insight.review.ui.summaryNodeTitle
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.awt.Component
-import java.awt.Container
 import javax.swing.JLabel
 
 class SummaryMergedFoldersTest {
@@ -69,8 +68,8 @@ class SummaryMergedFoldersTest {
 
         fun rows() = descendants(canvas).mapNotNull { it.name }.filter { it.startsWith("summary:") }
         try {
+            canvas.summariesView.mode = ReviewSummariesMode.OUTLINE
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, false, true)))
-            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
             assertEquals(
                 listOf(
                     "summary:root",
@@ -183,11 +182,6 @@ class SummaryMergedFoldersTest {
         state.crumbs += SearchCrumb("root", "related", setOf("root", ancestor.identity, tree.shown(ancestor.id).identity))
         assertEquals(setOf("root", tree.shown(ancestor.id).identity), state.shownNodes(changed))
     }
-
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 
     @Test
     fun testRootAbsorbsFoldersThatAreItsOnlyEntry() {

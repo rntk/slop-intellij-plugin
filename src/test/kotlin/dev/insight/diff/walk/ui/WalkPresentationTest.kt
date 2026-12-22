@@ -3,14 +3,11 @@ package dev.insight.diff.walk.ui
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.RenameFixture
 import dev.insight.diff.walk.WalkCoverage
-import dev.insight.diff.walk.WalkLink
 import dev.insight.diff.walk.WalkPhase
 import dev.insight.diff.walk.WalkProgress
 import dev.insight.diff.walk.WalkRelation
-import dev.insight.diff.walk.WalkStep
-import dev.insight.diff.walk.WalkStepKind
+import dev.insight.diff.walk.WalkedFixture
 import dev.insight.diff.walk.Walkthrough
-import dev.insight.diff.walk.walkHunks
 import dev.insight.links.SymbolNames
 import dev.insight.review.ReportProjectIndex
 import dev.insight.review.ReportTargetKind
@@ -22,48 +19,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
-/** The rename fixture walked: the declaration leads to two call sites (one edit) and is weakly tested; one standalone. */
-internal object WalkedFixture {
-    const val DECL = "src/User.kt#1"
-    const val TTL = "src/User.kt#2"
-    const val A = "src/A.kt#1"
-    const val B = "src/B.kt#1"
-    const val TEST = "src/test/UserTest.kt#1"
-    const val LOGO = "images/logo.png#1"
-    const val MOVED = "src/New.kt#1"
-    val hunks = walkHunks(RenameFixture.files)
-    val links =
-        listOf(
-            WalkLink(DECL, A, WalkRelation.CAUSES, "calls the renamed function"),
-            WalkLink(DECL, B, WalkRelation.CAUSES, "calls the renamed function"),
-            WalkLink(A, B, WalkRelation.SAME_EDIT, "same rename"),
-            WalkLink(DECL, TEST, WalkRelation.TESTS, "covers the rename", confidence = 0.3),
-        )
-    val steps =
-        listOf(
-            WalkStep(
-                "S1",
-                "Rename loadUser to fetchUser",
-                "`loadUser` became **fetchUser**; see src/A.kt:6.",
-                DECL,
-                listOf(DECL, A, B, TEST),
-            ),
-            WalkStep("S2", "Cache TTL", "A new TTL constant.", TTL, listOf(TTL), WalkStepKind.STANDALONE),
-        )
-    val status =
-        mapOf(
-            DECL to HunkStatus.LINKED,
-            A to HunkStatus.COVERED,
-            B to HunkStatus.COVERED,
-            TEST to HunkStatus.LINKED,
-            TTL to HunkStatus.STANDALONE,
-            LOGO to HunkStatus.PENDING,
-            MOVED to HunkStatus.PENDING,
-        )
-    val running = Walkthrough(hunks, steps, links, status)
-    val finished = running.ensureEveryHunkShown().copy(complete = true, warnings = listOf("Stopped at the budget of 1 requests."))
-}
 
 class WalkPresentationTest {
     private val w = WalkedFixture.running
@@ -105,10 +60,6 @@ class WalkPresentationTest {
         assertEquals(1.0, segments.sumOf { it.fraction }, 1e-9)
         assertEquals("2 linked", segments.first().label)
         assertEquals(listOf(0 until 19, 19 until 38, 38 until 50, 50 until 70), walkSegmentSpans(segments, 70))
-        assertEquals(HunkStatus.LINKED, walkSegmentAt(segments, 70, 0)?.status)
-        assertEquals(HunkStatus.STANDALONE, walkSegmentAt(segments, 70, 45)?.status)
-        assertEquals(HunkStatus.PENDING, walkSegmentAt(segments, 70, 69)?.status)
-        assertNull(walkSegmentAt(segments, 70, 70))
         val skewed = walkCoverageSegments(WalkCoverage(1001, mapOf(HunkStatus.LINKED to 1000, HunkStatus.UNLINKED to 1)))
         assertTrue(walkSegmentSpans(skewed, 100).last().let { it.last - it.first + 1 } >= 6)
         assertTrue(walkCoverageSegments(WalkCoverage(0, emptyMap())).isEmpty())

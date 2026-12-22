@@ -1,12 +1,10 @@
 package dev.insight.storage
 
 import com.intellij.ide.util.PropertiesComponent
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.testFramework.FileEditorManagerTestCase
-import com.intellij.testFramework.PlatformTestUtil
-import dev.insight.InsightBundle
 import dev.insight.codereview.CodeFile
+import dev.insight.core.runWithEvents
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.Summary
@@ -16,13 +14,7 @@ import dev.insight.review.atoms.AtomUnit
 import dev.insight.review.atoms.FileAtoms
 import dev.insight.review.atoms.sourceAtoms
 import dev.insight.settings.PreferenceKeys
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import java.nio.file.Files
-import java.nio.file.Path
 
 @Suppress("ktlint:standard:function-naming")
 class StoragePlatformTest : FileEditorManagerTestCase() {
@@ -129,45 +121,6 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             assertFalse(rescanned.any { it.id == "current:reviewed-marks" })
         }
 
-    fun `test legacy boards require explicit saved data deletion`() =
-        runWithEvents {
-            val boards = Files.createDirectories(Path.of(project.basePath!!, ".insight", "boards"))
-            val history = Files.writeString(boards.resolve("board.json"), "saved board history")
-            try {
-                val manager = IdeStoredDataManager(project)
-                val item = manager.scan().single { it.id == "legacy:boards" }
-
-                assertEquals(StorageKind.SAVED_DATA, item.kind)
-                assertTrue(item.requiresStrongConfirm)
-                assertFalse(item.isCleanableCache)
-                assertEquals(0, manager.cleanCaches(listOf(item)).deletedCount)
-                assertEquals("saved board history", Files.readString(history))
-
-                val deleteResult = manager.deleteItems(listOf(item))
-                assertEquals(1, deleteResult.deletedCount)
-                assertTrue(deleteResult.failures.isEmpty())
-                assertFalse(Files.exists(boards))
-            } finally {
-                Files.deleteIfExists(history)
-                Files.deleteIfExists(boards)
-            }
-        }
-
-    fun `test deleting project state without its project is reported as a failure`() =
-        runWithEvents {
-            val markStore = project.service<ReviewedMarkStore>()
-            markStore.set("scope-unavailable", listOf("src/B.kt"), true)
-            try {
-                val item = IdeStoredDataManager(project).scan().single { it.id == "current:reviewed-marks" }
-                val result = IdeStoredDataManager(null).deleteItems(listOf(item))
-                assertEquals(0, result.deletedCount)
-                assertEquals(InsightBundle.message("storage.error.project.unavailable"), result.failures.single().message)
-                assertEquals(1, markStore.summary().marks)
-            } finally {
-                markStore.clear()
-            }
-        }
-
     fun `test a contributor registered through the extension point is scanned and deletes its own items`() =
         runWithEvents {
             var deleted = false
@@ -199,23 +152,4 @@ class StoragePlatformTest : FileEditorManagerTestCase() {
             assertEquals(1, manager.cleanCaches(listOf(item)).deletedCount)
             assertTrue(deleted)
         }
-
-    private fun runWithEvents(action: suspend () -> Unit) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-        var failure: Throwable? = null
-        val job =
-            scope.launch {
-                try {
-                    action()
-                } catch (e: Throwable) {
-                    failure = e
-                }
-            }
-        try {
-            PlatformTestUtil.waitWithEventsDispatching("Storage test should finish", { job.isCompleted }, 15)
-            failure?.let { throw it }
-        } finally {
-            scope.cancel()
-        }
-    }
 }

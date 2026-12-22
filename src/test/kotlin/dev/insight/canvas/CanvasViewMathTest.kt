@@ -78,4 +78,12 @@ class CanvasViewMathTest {
         assertEquals(1.7, canvasCardFocusZoom(1.7), 0.0)
         assertEquals(CANVAS_MAX_ZOOM, canvasCardFocusZoom(9.0), 0.0)
     }
+
+    @Test fun `canvasWheelDelta handles zero, whole and small fractional turns`() {
+        assertEquals(0, canvasWheelDelta(0.0, 20))
+        assertEquals(60, canvasWheelDelta(1.0, 20))
+        assertEquals(-60, canvasWheelDelta(-1.0, 20))
+        assertEquals(1, canvasWheelDelta(0.005, 20))
+        assertEquals(-1, canvasWheelDelta(-0.005, 20))
+    }
 }

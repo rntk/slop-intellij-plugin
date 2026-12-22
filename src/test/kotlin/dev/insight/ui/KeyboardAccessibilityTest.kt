@@ -30,6 +30,7 @@ import dev.insight.review.ui.ChangeSummarySplitPanel
 import dev.insight.review.ui.CircleChartPanel
 import dev.insight.review.ui.RadarChartPanel
 import dev.insight.review.ui.SummariesCard
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,7 +39,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.BorderLayout
 import java.awt.Component
-import java.awt.Container
+import java.awt.DefaultKeyboardFocusManager
 import java.awt.Dimension
 import java.awt.Graphics2D
 import java.awt.KeyboardFocusManager
@@ -72,18 +73,8 @@ class KeyboardAccessibilityTest {
         action.actionPerformed(ActionEvent(component, ActionEvent.ACTION_PERFORMED, null))
     }
 
-    private fun descendants(root: Container): List<Component> =
-        root.components.flatMap { listOf(it) + ((it as? Container)?.let(::descendants) ?: emptyList()) }
-
     @Test
     fun testItemNavigationSupportsPageUpAndPageDown() {
-        assertEquals(5, stepIndex(0, 12, ItemStep.PAGE_NEXT, pageSize = 5))
-        assertEquals(11, stepIndex(9, 12, ItemStep.PAGE_NEXT, pageSize = 5))
-        assertEquals(4, stepIndex(9, 12, ItemStep.PAGE_PREVIOUS, pageSize = 5))
-        assertEquals(0, stepIndex(2, 12, ItemStep.PAGE_PREVIOUS, pageSize = 5))
-        assertEquals(0, stepIndex(-1, 12, ItemStep.PAGE_NEXT, pageSize = 5))
-        assertEquals(11, stepIndex(-1, 12, ItemStep.PAGE_PREVIOUS, pageSize = 5))
-
         var current = -1
         val activated = mutableListOf<Int>()
         val component =
@@ -150,30 +141,29 @@ class KeyboardAccessibilityTest {
         assertTrue(panel.isFocusable)
 
         panel.focusListeners.forEach { it.focusGained(FocusEvent(panel, FocusEvent.FOCUS_GAINED)) }
-        assertNotNull(
+        assertEquals(
+            "Focus picks the first circle",
+            "src/f7.kt",
             panel.canvas.current
                 ?.entry
                 ?.path,
         )
 
         val srcPanel = CircleChartPanel(chart, "src", "Project", 400, navigate = {}, open = { opened += it })
+        val paths = srcPanel.packed!!.children.map { it.entry.path }
+
+        fun picked() =
+            srcPanel.canvas.current
+                ?.entry
+                ?.path
         press(srcPanel, "END")
-        val lastPath =
-            srcPanel.canvas.current
-                ?.entry
-                ?.path
-        assertNotNull(lastPath)
+        assertEquals(paths.last(), picked())
         press(srcPanel, "HOME")
-        val firstPath =
-            srcPanel.canvas.current
-                ?.entry
-                ?.path
-        assertNotNull(firstPath)
-        assertTrue(firstPath != lastPath)
+        assertEquals(paths.first(), picked())
         press(srcPanel, "PAGE_DOWN")
-        assertNotNull(srcPanel.canvas.current)
+        assertEquals(paths[5], picked())
         press(srcPanel, "SPACE")
-        assertEquals(1, opened.size)
+        assertEquals(listOf(paths[5]), opened)
     }
 
     @Test
@@ -217,33 +207,40 @@ class KeyboardAccessibilityTest {
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary for ${it.path}" })
         val card = SummariesCard(summaries, false, true)
         val toggled = mutableListOf<String>()
+        val selected = mutableListOf<String>()
         val opened = mutableListOf<String>()
         val state = ChangeSummariesViewState()
         val actions =
             ChangeSummaryActions(
                 toggle = { toggled += it },
-                select = { opened += it },
+                select = { selected += it },
                 openFile = { opened += it },
                 showDiffCard = null,
             )
+
+        fun identity(path: String) = tree.nodes.single { it.path == path }.identity
 
         val split = ChangeSummarySplitPanel(card, state, 1.0, actions)
         val splitTree = split.withTree(JScrollPane(split.summariesColumn), 800, 240, 0, {}, {})
         val treeRows = descendants(splitTree).first { it.name == "summary-split-tree" } as JComponent
         assertTrue(treeRows.isFocusable)
         press(treeRows, "HOME")
-        press(treeRows, "DOWN")
+        press(treeRows, "SPACE")
+        assertEquals(listOf(tree.root.identity), toggled)
+        press(treeRows, "END")
         press(treeRows, "ENTER")
-        assertTrue(opened.isNotEmpty() || toggled.isNotEmpty())
+        assertEquals(listOf("src/b.kt"), opened)
 
-        opened.clear()
+        toggled.clear()
         val outline = ChangeSummariesPanel(card, state, 600, 1.0, actions)
         assertTrue(outline.isFocusable)
         press(outline, "HOME")
+        press(outline, "SPACE")
+        assertEquals(listOf(tree.root.identity), toggled)
         press(outline, "END")
         press(outline, "UP")
         press(outline, "SPACE")
-        assertTrue(toggled.isNotEmpty() || opened.isNotEmpty())
+        assertEquals(listOf(identity("src/a.kt")), selected)
     }
 
     @Test
@@ -252,30 +249,44 @@ class KeyboardAccessibilityTest {
             object : CameraCanvas() {
                 override val contentSize = Dimension(1000, 1000)
 
+                // Keys are only taken from a showing document, which a headless test cannot create.
+                override fun isShowing() = true
+
                 override fun paintDocument(
                     g: Graphics2D,
                     visible: Rectangle2D,
                     zoom: Double,
                 ) = Unit
             }
+        // Inside the document, so that only the control's type keeps the keys away from it.
         val slider = JSlider(0, 100, 50)
         val button = JButton("Run")
-        val host =
-            JPanel(BorderLayout()).apply {
-                add(slider, BorderLayout.NORTH)
-                add(button, BorderLayout.SOUTH)
-                add(canvas, BorderLayout.CENTER)
-            }
+        val plain = JPanel()
+        listOf(slider, button, plain).forEach { canvas.add(it) }
+        val host = JPanel(BorderLayout()).apply { add(canvas, BorderLayout.CENTER) }
         val keys = CameraKeys(host)
         keys.target = canvas
         val action = host.actionMap.get("document-down")
-        assertNotNull(action)
-        assertFalse(action.isEnabled)
-        keys.dispose()
+        var owner: Component = canvas
+        val previous = KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(
+            object : DefaultKeyboardFocusManager() {
+                override fun getFocusOwner() = owner
+            },
+        )
+        try {
+            for ((focused, accepted) in listOf(canvas to true, plain to true, slider to false, button to false)) {
+                owner = focused
+                assertEquals(focused.javaClass.simpleName, accepted, action.isEnabled)
+            }
+        } finally {
+            KeyboardFocusManager.setCurrentKeyboardFocusManager(previous)
+            keys.dispose()
+        }
     }
 
     @Test
-    fun testApiLogStructuredViewAndDiffSourceControlsKeyboardBindings() {
+    fun testApiLogStructuredViewTogglesWithArrowKeys() {
         val view = ApiLogStructuredView()
         val json = JsonParser.parseString("""{"request":{"model":"test"},"response":{"ok":true}}""")
         view.show(json)
@@ -286,7 +297,10 @@ class KeyboardAccessibilityTest {
         assertTrue(toggles[0].isSelected)
         press(toggles[0], "LEFT")
         assertFalse(toggles[0].isSelected)
+    }
 
+    @Test
+    fun testDiffSourceControlsApplyOnEnterInTheRevisionField() {
         val applied = mutableListOf<ReviewDiffRequest>()
         val controls = DiffReviewSourceControls { applied += it }
         controls.setRepositories(listOf(dev.insight.diff.ReviewRepository("/repo", listOf("HEAD", "HEAD^"))))

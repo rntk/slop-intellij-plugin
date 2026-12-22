@@ -7,6 +7,7 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -97,7 +98,7 @@ class FileStructureViewTest {
             assertTrue(texts(panel).contains("Places an order."))
             assertFalse(texts(panel).contains("Sends a message."))
             assertEquals(setOf(2, 5), source.highlightedLines)
-            allDescendants(panel).filterIsInstance<ActionLink>().single { it.text == orders.path }.doClick()
+            descendants(panel).filterIsInstance<ActionLink>().single { it.text == orders.path }.doClick()
             assertEquals(orders.path, opened.last())
             // Leaving the card ends its summary unless a click pinned it; clicking beside the document unpins it.
             leavePointer(panel)
@@ -166,5 +167,5 @@ class FileStructureViewTest {
         }
     }
 
-    private fun texts(panel: Container) = allDescendants(panel).filterIsInstance<JTextArea>().map { it.text }
+    private fun texts(panel: Container) = descendants(panel).filterIsInstance<JTextArea>().map { it.text }
 }

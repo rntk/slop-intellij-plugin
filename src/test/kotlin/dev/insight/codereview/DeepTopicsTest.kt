@@ -12,7 +12,6 @@ import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
-import dev.insight.review.reviewFingerprint
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,19 +27,7 @@ class DeepTopicsTest {
         var disk: String? = "import a.B\n\nfun one() {\n}\n\nfun two() = 2\n"
         val text = disk!!
         val file =
-            CodeFile.deferred(
-                path = "A.kt",
-                absolutePath = "/p/A.kt",
-                fingerprint = reviewFingerprint("code", "A.kt", text),
-                chunks = emptyList(),
-                stamp = 1L,
-                length = text.length.toLong(),
-                fileTypeName = "Kotlin",
-                lineCount = 6,
-                textLength = text.length,
-                utf8Size = text.length,
-                store = null,
-            ) { disk }
+            deferredCodeFile("A.kt", text, "/p/A.kt") { disk }
         val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "one", 3..4), decl(RadarSymbolKind.FUNCTION, "two", 6..6)))
         val extraction = deepTopicExtraction(file, outline, null, null, listOf(DeepTopicImport("a.B", 1..1)))
         val (one, two) = extraction.units.filter { it.symbolKind == RadarSymbolKind.FUNCTION }
@@ -64,7 +51,7 @@ class DeepTopicsTest {
         lines: IntRange,
         children: List<OutlineDeclaration> = emptyList(),
         symbols: RadarSymbols = RadarSymbols(mapOf(kind to 1)),
-    ) = OutlineDeclaration(kind, name, lines, bytes = 100, symbols = symbols, children = children)
+    ) = outlineDeclaration(name, lines, kind, children, symbols)
 
     @Test
     fun `container classes decompose into member functions while properties and variables are skipped and leaf types stay single units`() {
@@ -439,28 +426,5 @@ class DeepTopicsTest {
                     run.topics,
                 )
             assertEquals(run.topics.labels, retained.labels)
-        }
-
-    @Test
-    fun `generator classifies unknown gap units end to end`() =
-        runBlockingWithTimeout {
-            val text = "val fallbackConfig = mapOf(\"a\" to 1)\nfun loadConfig() {}"
-            val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "loadConfig", 2..2)))
-            val units = extractDeepTopicUnitsFromOutline("src/Cfg.kt", "/p/src/Cfg.kt", text, outline)
-            val gap = units.single { it.isGap }
-            var topics = ReviewTopics(units)
-            val kindsSeen = mutableListOf<String>()
-            val run =
-                deepTopicGenerator({ request ->
-                    val user = request.messages.last().content
-                    if ("unknown gap" in user) kindsSeen += UNKNOWN_GAP_UNIT
-                    Completion("""{"topic":"Configuration > Defaults","reason":"Defines fallback config."}""")
-                }, emptyList()).run(
-                    topics,
-                    focus = "",
-                    save = { path, topic -> topics.assign(path, topic).also { topics = it } },
-                )
-            assertEquals(listOf(UNKNOWN_GAP_UNIT), kindsSeen)
-            assertEquals("Configuration > Defaults", run.topics.labels[gap.path])
         }
 }

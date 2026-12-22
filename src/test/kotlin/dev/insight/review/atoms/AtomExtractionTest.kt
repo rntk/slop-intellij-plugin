@@ -41,8 +41,11 @@ class AtomExtractionTest {
         """.trimIndent() + "\n"
 
     @Test fun `diff atoms carry patch rows, headers and changed weights`() {
-        val atoms = diffAtoms(listOf(file("src/A.kt", patch)))
+        val changed = file("src/A.kt", patch)
+        val atoms = diffAtoms(listOf(changed))
         assertEquals(2, atoms.size)
+        assertEquals(ReviewDialect.DIFF, changed.dialect)
+        assertTrue(atoms.all { it.dialect == ReviewDialect.DIFF })
         val (imports, body) = atoms
         assertEquals(4..7, imports.rows)
         assertEquals("@@ -1,3 +1,3 @@ package a", imports.header)
@@ -153,6 +156,7 @@ class AtomExtractionTest {
                 ),
             )
         assertEquals(listOf(AtomKind.REST, AtomKind.DECLARATION, AtomKind.DECLARATION), atoms.map { it.kind })
+        assertTrue(atoms.all { it.dialect == ReviewDialect.CODE })
         assertEquals(5..8, atoms[0].rows)
         assertEquals(listOf("Foo.one", "Foo.two"), atoms.drop(1).map { it.label })
         assertEquals("    fun two() = 2", atoms[2].text)
@@ -163,6 +167,7 @@ class AtomExtractionTest {
             sourceAtoms(listOf(AtomSourceFile("a.txt", (1..5).joinToString("\n") { "x$it" }, null)), AtomExtractOptions(maxAtomLines = 3))
         assertEquals(listOf(1..3, 4..5), atoms.map { it.rows })
         assertTrue(atoms.all { it.kind == AtomKind.FILE })
+        assertTrue(atoms.all { it.dialect == ReviewDialect.CODE })
         assertEquals(2, atoms.map { it.id }.toSet().size)
     }
 
@@ -180,60 +185,13 @@ class AtomExtractionTest {
     }
 
     @Test fun `retention reuses summaries by content and shifts rows`() {
-        val old =
-            AtomUnit.of(
-                sourceAtoms(
-                    listOf(
-                        AtomSourceFile(
-                            "F.kt",
-                            "fun a() {\n  work()\n}\n",
-                            listOf(
-                                AtomDeclaration(
-                                    "a",
-                                    "function",
-                                    1..3,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            )
-        val moved =
-            AtomUnit.of(
-                sourceAtoms(
-                    listOf(
-                        AtomSourceFile(
-                            "F.kt",
-                            "\n\nfun a() {\n  work()\n}\n",
-                            listOf(
-                                AtomDeclaration(
-                                    "a",
-                                    "function",
-                                    3..5,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            )
-        val changed =
-            AtomUnit.of(
-                sourceAtoms(
-                    listOf(
-                        AtomSourceFile(
-                            "F.kt",
-                            "fun a() {\n  rest()\n}\n",
-                            listOf(
-                                AtomDeclaration(
-                                    "a",
-                                    "function",
-                                    1..3,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            )
+        fun unit(
+            text: String,
+            lines: IntRange,
+        ) = AtomUnit.of(sourceAtoms(listOf(AtomSourceFile("F.kt", text, listOf(AtomDeclaration("a", "function", lines))))))
+        val old = unit("fun a() {\n  work()\n}\n", 1..3)
+        val moved = unit("\n\nfun a() {\n  work()\n}\n", 3..5)
+        val changed = unit("fun a() {\n  rest()\n}\n", 1..3)
         val summary = Summary(listOf(SummarySegment("Does work.", listOf(SummarySource.Rows(2, 2)))))
         val store = AtomSummaries(listOf(old)).with(mapOf(old.id to summary))
 
@@ -247,9 +205,6 @@ class AtomExtractionTest {
                 .single()
                 .sources,
         )
-        val evidence = AtomDocument(retained).evidence(moved.id, 0)!!
-        assertEquals("  work()", evidence.text)
-        assertEquals(listOf(4..4), evidence.rows)
 
         val stale = store.retainedIn(listOf(changed))
         assertFalse(stale.complete)
@@ -389,23 +344,30 @@ class AtomExtractionTest {
         assertEquals(listOf(2..2), cleanAtoms.map { it.rows })
     }
 
+    private fun deferred(
+        path: String,
+        text: String,
+        read: () -> String?,
+    ) = CodeFile.deferred(
+        path = path,
+        absolutePath = "/p/$path",
+        fingerprint = reviewFingerprint("code", path, text),
+        chunks = emptyList(),
+        stamp = 1L,
+        length = text.length.toLong(),
+        fileTypeName = "Kotlin",
+        lineCount = text.removeSuffix("\n").count { it == '\n' } + 1,
+        textLength = text.length,
+        utf8Size = text.length,
+        store = null,
+        read = read,
+    )
+
     @Test fun `source atoms read their text from the file on demand and compare without it`() {
         for (text in listOf("fun a() {\n}\nval x = 1\n\n", "fun a() {\n}\nval x = 1", "fun a() {\r\n}\r\nval x = 1\r\n")) {
             var reads = 0
             val file =
-                CodeFile.deferred(
-                    path = "A.kt",
-                    absolutePath = "/p/A.kt",
-                    fingerprint = reviewFingerprint("code", "A.kt", text),
-                    chunks = emptyList(),
-                    stamp = 1L,
-                    length = text.length.toLong(),
-                    fileTypeName = "Kotlin",
-                    lineCount = text.removeSuffix("\n").count { it == '\n' } + 1,
-                    textLength = text.length,
-                    utf8Size = text.length,
-                    store = null,
-                ) {
+                deferred("A.kt", text) {
                     reads++
                     text
                 }
@@ -431,19 +393,7 @@ class AtomExtractionTest {
         var diskText = text
         var reads = 0
         val file =
-            CodeFile.deferred(
-                path = "A.kt",
-                absolutePath = "/p/A.kt",
-                fingerprint = reviewFingerprint("code", "A.kt", text),
-                chunks = emptyList(),
-                stamp = 1L,
-                length = text.length.toLong(),
-                fileTypeName = "Kotlin",
-                lineCount = 3,
-                textLength = text.length,
-                utf8Size = text.length,
-                store = null,
-            ) {
+            deferred("A.kt", text) {
                 reads++
                 diskText
             }
@@ -458,19 +408,7 @@ class AtomExtractionTest {
         // CRLF text keeps inline text and never reads the changed deferred file either.
         val crlf = "fun a() {\r\n}\r\n"
         val crlfFile =
-            CodeFile.deferred(
-                path = "B.kt",
-                absolutePath = "/p/B.kt",
-                fingerprint = reviewFingerprint("code", "B.kt", crlf),
-                chunks = emptyList(),
-                stamp = 1L,
-                length = crlf.length.toLong(),
-                fileTypeName = "Kotlin",
-                lineCount = 2,
-                textLength = crlf.length,
-                utf8Size = crlf.length,
-                store = null,
-            ) {
+            deferred("B.kt", crlf) {
                 reads++
                 null
             }

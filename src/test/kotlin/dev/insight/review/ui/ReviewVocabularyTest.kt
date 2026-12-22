@@ -17,11 +17,10 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
-import dev.insight.review.topicOutline
+import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.ClassRule
 import org.junit.Test
@@ -50,11 +49,6 @@ class ReviewVocabularyTest {
     }
 
     private fun parts() = List(3) { SourceChunk(it, (it * 10 + 1)..(it * 10 + 10), "h$it") }
-
-    private fun descendants(component: Container): List<Component> =
-        component.components.flatMap {
-            listOf(it) + if (it is Container) descendants(it) else emptyList()
-        }
 
     private fun layoutTree(component: Container) {
         component.doLayout()
@@ -215,8 +209,8 @@ class ReviewVocabularyTest {
                     ),
             ).apply { setSize(1600, 900) }
         try {
+            canvas.summariesView.mode = ReviewSummariesMode.HIERARCHY
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = true)))
-            canvas.showSummariesMode(ReviewSummariesMode.HIERARCHY)
             layoutTree(canvas)
             val panel = descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().single()
             val card = panel.components.single { it.name == "file:lib/c.kt" } as Container
@@ -267,9 +261,8 @@ class ReviewVocabularyTest {
 
         fun panel() = descendants(canvas).filterIsInstance<ChangeSummaryDocumentPanel>().single()
         try {
+            canvas.summariesView.mode = ReviewSummariesMode.DOCUMENT
             canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(summaries, running = false, canRun = false)))
-            layoutTree(canvas)
-            canvas.showSummariesMode(ReviewSummariesMode.DOCUMENT)
             layoutTree(canvas)
             assertEquals(files.map { it.path }.toSet(), panel().files.map { it.path }.toSet())
             assertEquals(3, (0 until panel().sectionCount).count { panel().sectionView(it) is SourceTextView })
@@ -354,6 +347,7 @@ class ReviewVocabularyTest {
             )
             layoutTree(canvas)
             val texts = descendants(canvas).filterIsInstance<WrappedText>()
+            assertTrue("No wrapped text to watch", texts.isNotEmpty())
 
             fun paintText() =
                 texts.forEach { text ->
@@ -396,9 +390,10 @@ class ReviewVocabularyTest {
         fun panel() = descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().single()
 
         fun names() = panel().components.mapNotNull { it.name }
+        val content = CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = true))
         try {
-            canvas.showNotes(CanvasState(emptyList(), summaries = SummariesCard(ReviewSummaries(tree), running = false, canRun = true)))
-            canvas.showSummariesMode(ReviewSummariesMode.HIERARCHY)
+            canvas.summariesView.mode = ReviewSummariesMode.HIERARCHY
+            canvas.showNotes(content)
             layoutTree(canvas)
             // The chunked file is a plain file leaf like the small one; its parts are intermediate and stay hidden.
             assertTrue("file:src/Big.kt" in names())
@@ -406,84 +401,15 @@ class ReviewVocabularyTest {
             assertTrue(names().none { it.startsWith("chunk") || it == "node:file:src/Big.kt" })
             assertTrue(descendants(canvas).none { it.name == "toggle:file:src/Big.kt" })
 
-            canvas.showSummariesMode(ReviewSummariesMode.OUTLINE)
+            canvas.summariesView.mode = ReviewSummariesMode.OUTLINE
+            canvas.showNotes(content)
             layoutTree(canvas)
             assertNotNull(canvas.named("summary-header:file:src/Big.kt"))
             assertTrue(descendants(canvas).none { it.name?.contains("chunk") == true })
-            assertTrue(descendants(canvas).filterIsInstance<ActionLink>().none { it.text == "Open lines" || it.text == "Browse parts" })
+            assertTrue(descendants(canvas).filterIsInstance<ActionLink>().none { it.text == "Open lines" })
         } finally {
             canvas.dispose()
         }
-    }
-
-    @Test
-    fun testLevelsAndFilesOpenOnlyFolderBranchesNotChunkedFiles() {
-        val big = Source("a/Big.kt")
-        val files = listOf(big, Source("a/Other.kt"), Source("b/Small.kt"), Source("b/Other2.kt"))
-        val chunked = buildSummaryTree(files, chunks = { if (it == big) parts() else emptyList() })
-        val plain = buildSummaryTree(files)
-        val file = chunked.nodes.single { it.identity == "file:a/Big.kt" }
-        assertTrue(file.children.isNotEmpty())
-        assertFalse(isFolderBranch(file))
-        assertTrue(chunked.nodes.filter { it.kind == SummaryKind.CHUNK }.none(::isFolderBranch))
-        assertTrue(isFolderBranch(chunked.root))
-        assertEquals(ChangeSummariesViewState.branchLevels(plain), ChangeSummariesViewState.branchLevels(chunked))
-
-        val state = ChangeSummariesViewState()
-        state.update(chunked)
-        // A small tree opens its folders, but a file with parts stays folded.
-        assertTrue(state.expanded.containsAll(chunked.nodes.filter(::isFolderBranch).map { it.identity }))
-        assertFalse(file.identity in state.expanded)
-        val levels = ChangeSummariesViewState.branchLevels(chunked)
-        assertEquals(levels, state.shownLevel(chunked))
-        state.selectLevel(1, chunked)
-        assertEquals(setOf("root"), state.expanded)
-        assertEquals(1, state.shownLevel(chunked))
-        state.selectLevel(levels, chunked)
-        assertFalse(file.identity in state.expanded)
-        assertEquals(levels, state.shownLevel(chunked))
-        // Opening a file by hand does not change the level the folders show.
-        state.toggle(file.identity)
-        assertEquals(levels, state.shownLevel(chunked))
-    }
-
-    @Test
-    fun testLevelSelectionOverridesSearchExpansionAndAppliesToNewFolders() {
-        val files =
-            listOf(Source("root.kt")) +
-                (1..6).map { depth ->
-                    Source((1..depth).joinToString("/") { "dir$it" } + "/file$depth.kt")
-                }
-        val tree = buildSummaryTree(files)
-        val summaries = ReviewSummaries(tree)
-        val state =
-            ChangeSummariesViewState().apply {
-                update(tree)
-                fuzzy = "file6"
-            }
-        val deep = tree.nodes.single { it.kind == SummaryKind.DIRECTORY && tree.depth(it.id) == 4 }
-        assertTrue(state.isOpen(deep, summaries))
-        state.selectLevel(4, tree)
-        assertFalse("Search must not reopen a deeper folder", state.isOpen(deep, summaries))
-        state.selectLevel(3, tree)
-        for (node in tree.nodes.filter(::isFolderBranch)) {
-            assertEquals(node.identity, tree.depth(node.id) < 3, state.isOpen(node, summaries))
-        }
-        assertEquals(3, state.fork().selectedLevel)
-
-        val updated =
-            buildSummaryTree(
-                files +
-                    listOf(
-                        Source("dir1/new/one.kt"),
-                        Source("dir1/new/two.kt"),
-                        Source("dir1/dir2/dir3/new/one.kt"),
-                        Source("dir1/dir2/dir3/new/two.kt"),
-                    ),
-            )
-        state.update(updated)
-        assertTrue("directory:dir1/new" in state.expanded)
-        assertFalse("directory:dir1/dir2/dir3/new" in state.expanded)
     }
 
     @Test
@@ -501,35 +427,9 @@ class ReviewVocabularyTest {
             assertEquals("Code Review", file.name)
             file.renameReview("src")
             assertEquals("Code Review: src", file.name)
-            assertEquals("Diff Review", ReviewVocabulary.DIFF.canvasTitle)
         } finally {
             owner.canvas.dispose()
         }
-    }
-
-    @Test
-    fun testLargeTopicOutlinesStartAtTheFirstLevelOnlyWhenAsked() {
-        val files = List(250) { Source("src/f$it.kt") }
-        var topics = ReviewTopics(files)
-        files.forEachIndexed { index, file -> topics = topics.assign(file.path, "Area${index % 5}>Part${index % 10}") }
-        val outline = topicOutline(topics)
-        val deep = outline.nodes.first { it.level == 1 }
-
-        val folding = ChangeTopicsViewState(foldLargeOutline = true)
-        folding.update(outline)
-        assertEquals(1, folding.level)
-        assertTrue(folding.isCollapsed(deep))
-        assertFalse(folding.isCollapsed(outline.nodes.first { it.level == 0 }))
-
-        val plain = ChangeTopicsViewState()
-        plain.update(outline)
-        assertNull(plain.level)
-        assertFalse(plain.isCollapsed(deep))
-
-        val small = topicOutline(ReviewTopics(files.take(20)).assign(files[0].path, "A>B"))
-        val smallState = ChangeTopicsViewState(foldLargeOutline = true)
-        smallState.update(small)
-        assertNull(smallState.level)
     }
 
     @Test

@@ -1,10 +1,6 @@
 package dev.insight.review.ui
 
-import dev.insight.codereview.DeepTopicSource
-import dev.insight.review.RadarSymbolKind
 import dev.insight.review.ReportProjectIndex
-import dev.insight.review.ReviewSource
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -53,24 +49,5 @@ class ExtendedReportIndexesTest {
 
         assertNotSame(old, extended)
         assertSame(extended, indexes.of(next, missing))
-    }
-
-    @Test
-    fun `a declaration links against its file, not its entry key`() {
-        val source: ReviewSource =
-            DeepTopicSource(
-                path = "src/A.kt#A.run:3",
-                filePath = "src/A.kt",
-                absolutePath = "/root/src/A.kt",
-                qualifiedName = "A.run",
-                symbolKind = RadarSymbolKind.FUNCTION,
-                lines = 3..5,
-                fileText = null,
-                text = "",
-                symbolCounts = null,
-                fingerprint = "a",
-            )
-
-        assertEquals("src/A.kt", source.filePath)
     }
 }

@@ -97,34 +97,35 @@ class LlmConfigurationTest {
             assertEquals(Int.MAX_VALUE, contextInputChars(Int.MAX_VALUE))
         }
 
-    @Test fun `factory selects each provider and applies default output tokens`() =
+    @Test fun `factory selects each provider and sends its model and credential`() =
         runBlocking {
             for (provider in LlmProvider.entries) {
-                val client = LlmConfiguration(provider, baseUrl, "test-model", maxOutputTokens = 123).createClient("test-key")
+                val client = LlmConfiguration(provider, baseUrl, "test-model").createClient("test-key")
                 assertEquals("Hi", client.complete(CompletionRequest(listOf(LlmMessage.user("Hello")))).content)
                 val (path, body) = requests.last()
                 assertEquals(if (provider == LlmProvider.ANTHROPIC) "/v1/messages" else "/v1/chat/completions", path)
                 assertEquals("test-model", body["model"].asString)
-                assertEquals(123, body[if (provider == LlmProvider.OPENAI) "max_completion_tokens" else "max_tokens"].asInt)
                 assertEquals(if (provider == LlmProvider.ANTHROPIC) "test-key" else "Bearer test-key", credentials.last())
             }
         }
 
-    @Test fun `JSON completion fits a small window for every provider`() =
+    @Test fun `JSON completion fits a small window for every provider, with or without an output default`() =
         runBlocking {
             completionText = "{}"
-            for (provider in LlmProvider.entries) {
+            val cases = LlmProvider.entries.map { it to 2000 } + (LlmProvider.LLAMA_CPP to 0)
+            for ((provider, maxOutput) in cases) {
                 val client =
                     LlmConfiguration(
                         provider,
                         baseUrl,
                         "m",
-                        maxOutputTokens = 2000,
+                        maxOutputTokens = maxOutput,
                         contextWindowTokens = 8192,
                     ).createClient("key")
-                assertEquals(JsonObject(), completeJson(client::complete, "s", "u", null, maxTokens = 2048))
+                val case = "$provider maxOutput=$maxOutput"
+                assertEquals(case, JsonObject(), completeJson(client::complete, "s", "u", null, maxTokens = 2048))
                 val key = if (provider == LlmProvider.OPENAI) "max_completion_tokens" else "max_tokens"
-                assertTrue(requests.last().second[key].asInt in 1..8191)
+                assertTrue(case, requests.last().second[key].asInt in 1..8191)
             }
         }
 
@@ -148,21 +149,6 @@ class LlmConfigurationTest {
                 assertTrue(outputTokens in 1..899)
                 assertTrue(body.toString().length.toLong() + outputTokens * 4L <= 4000)
             }
-        }
-
-    @Test fun `zero output default still lets JSON output fit its configured window`() =
-        runBlocking {
-            completionText = "{}"
-            val client =
-                LlmConfiguration(
-                    LlmProvider.LLAMA_CPP,
-                    baseUrl,
-                    "m",
-                    maxOutputTokens = 0,
-                    contextWindowTokens = 8192,
-                ).createClient(null)
-            completeJson(client::complete, "s", "u", null, maxTokens = 2048)
-            assertTrue(requests.single().second["max_tokens"].asInt in 1..8191)
         }
 
     @Test fun `JSON truncation retries stay within the configured window and fail as IOException`() =
@@ -190,58 +176,30 @@ class LlmConfigurationTest {
             assertEquals(budgets[2], budgets[3])
         }
 
-    @Test fun `explicit analysis budgets take precedence over the configured default`() =
+    @Test fun `output tokens come from the request, else the configured default, and llama needs no key`() =
         runBlocking {
             for (provider in LlmProvider.entries) {
-                val client = LlmConfiguration(provider, baseUrl, "m", maxOutputTokens = 123).createClient("test-key")
-                client.complete(CompletionRequest(listOf(LlmMessage.user("Hello")), maxTokens = 456))
-                assertEquals(
-                    456,
-                    requests.last().second[
-                        if (provider ==
-                            LlmProvider.OPENAI
-                        ) {
-                            "max_completion_tokens"
-                        } else {
-                            "max_tokens"
-                        },
-                    ].asInt,
-                )
-            }
-        }
-
-    @Test fun `default configuration sends 10000 output tokens for each provider`() =
-        runBlocking {
-            for (provider in LlmProvider.entries) {
-                LlmConfiguration(provider, baseUrl, "m")
-                    .createClient("key")
-                    .complete(CompletionRequest(listOf(LlmMessage.user("Hello"))))
-                val key = if (provider == LlmProvider.OPENAI) "max_completion_tokens" else "max_tokens"
-                assertEquals(10_000, requests.last().second[key].asInt)
-            }
-        }
-
-    @Test fun `zero leaves the provider token default and llama credentials are optional`() =
-        runBlocking {
-            for (provider in LlmProvider.entries) {
-                LlmConfiguration(provider, baseUrl, "m", maxOutputTokens = 0)
-                    .createClient(
-                        if (provider ==
-                            LlmProvider.LLAMA_CPP
-                        ) {
-                            null
-                        } else {
-                            "key"
-                        },
-                    ).complete(CompletionRequest(listOf(LlmMessage.user("Hello"))))
-                val body = requests.last().second
-                if (provider == LlmProvider.ANTHROPIC) {
-                    assertEquals(10_000, body["max_tokens"].asInt)
-                } else {
-                    assertFalse(body.has(if (provider == LlmProvider.OPENAI) "max_completion_tokens" else "max_tokens"))
+                val llama = provider == LlmProvider.LLAMA_CPP
+                val field = if (provider == LlmProvider.OPENAI) "max_completion_tokens" else "max_tokens"
+                // Configured default (null: untouched), request budget, sent value (null: field omitted).
+                val cases =
+                    listOf(
+                        Triple(null, null, 10_000),
+                        Triple(123, null, 123),
+                        Triple(123, 456, 456),
+                        Triple(0, null, if (provider == LlmProvider.ANTHROPIC) 10_000 else null),
+                    )
+                for ((configured, requested, sent) in cases) {
+                    val defaults = LlmConfiguration(provider, baseUrl, "m")
+                    val configuration = configured?.let { defaults.copy(maxOutputTokens = it) } ?: defaults
+                    configuration
+                        .createClient(if (llama) null else "key")
+                        .complete(CompletionRequest(listOf(LlmMessage.user("Hello")), maxTokens = requested))
+                    val case = "$provider configured=$configured requested=$requested"
+                    assertEquals(case, sent, requests.last().second[field]?.asInt)
+                    if (llama) assertNull(case, credentials.last())
                 }
             }
-            assertNull(credentials.first())
         }
 
     @Test fun `provider options are sent to the selected client`() =
@@ -255,10 +213,28 @@ class LlmConfigurationTest {
                 .complete(CompletionRequest(listOf(LlmMessage.user("Hi"))))
             assertEquals("flex", requests.last().second["service_tier"].asString)
             assertEquals("project", requests.last().second["prompt_cache_key"].asString)
+            val withSystem = CompletionRequest(listOf(LlmMessage.system("Policy"), LlmMessage.user("Hi")))
             LlmConfiguration(LlmProvider.ANTHROPIC, baseUrl, "m", serviceTier = "standard_only")
                 .createClient("key")
-                .complete(CompletionRequest(listOf(LlmMessage.user("Hi"))))
+                .complete(withSystem)
             assertEquals("standard_only", requests.last().second["service_tier"].asString)
+            assertTrue(
+                requests
+                    .last()
+                    .second
+                    .toString()
+                    .contains("cache_control"),
+            )
+            LlmConfiguration(LlmProvider.ANTHROPIC, baseUrl, "m", cachePrompt = false)
+                .createClient("key")
+                .complete(withSystem)
+            assertFalse(
+                requests
+                    .last()
+                    .second
+                    .toString()
+                    .contains("cache_control"),
+            )
         }
 
     @Test fun `configuration validates required fields and transport before sending`() {
@@ -278,25 +254,36 @@ class LlmConfigurationTest {
         assertTrue(requests.isEmpty())
     }
 
-    @Test fun `Anthropic configuration enables or disables the policy cache breakpoint`() =
-        runBlocking {
-            val request = CompletionRequest(listOf(LlmMessage.system("Review the supplied code."), LlmMessage.user("file content")))
-            for (enabled in listOf(true, false)) {
-                LlmConfiguration(LlmProvider.ANTHROPIC, baseUrl, "m", cachePrompt = enabled).createClient("key").complete(request)
-                val body = requests.last().second
-                assertFalse(body.has("cache_control"))
-                if (enabled) {
-                    val system = body.getAsJsonArray("system").single().asJsonObject
-                    assertEquals("Review the supplied code.", system["text"].asString)
-                    assertEquals("ephemeral", system.getAsJsonObject("cache_control")["type"].asString)
-                } else {
-                    assertEquals("Review the supplied code.", body["system"].asString)
-                    assertFalse(body.toString().contains("cache_control"))
-                }
+    @Test fun `DeepSeek fits a large response schema into the compact request budget`() {
+        val model = "deepseek-chat"
+        val outputTokens = 100
+        val schema = JsonSchemas.obj("value" to JsonSchemas.string(description = "x".repeat(10_000)))
+        val format =
+            JsonObject().apply {
+                addProperty("type", "json_schema")
+                add("json_schema", JsonObject().apply { add("schema", schema) })
             }
+        val request = CompletionRequest(listOf(LlmMessage.user("Return a JSON object.")), responseFormat = format)
+        val configured = request.copy(maxTokens = outputTokens)
+        val body = DeepSeekClient.encodeRequest(configured, model)
+        assertEquals(
+            JsonParser.parseString("""{"type":"json_object"}"""),
+            JsonParser.parseString(body).asJsonObject["response_format"],
+        )
+        val context = (body.length + 3) / 4 + outputTokens
+        val configuration =
+            LlmConfiguration(LlmProvider.DEEPSEEK, model = model, maxOutputTokens = outputTokens, contextWindowTokens = context)
+
+        assertEquals(configured, configuration.prepareRequest(request))
+        val fitting = request.copy(fitOutputToContext = true)
+        assertEquals(outputTokens, configuration.prepareRequest(fitting).maxTokens)
+        assertThrows(LlmContextLimitException::class.java) {
+            configuration.copy(contextWindowTokens = context - 1).prepareRequest(request)
         }
+    }
 
     @Test fun `blank URL uses the selected providers default endpoint`() {
+        assertEquals(URI("http://localhost:8080/v1/chat/completions"), LlmConfiguration(LlmProvider.LLAMA_CPP).endpoint)
         assertEquals(URI("https://api.openai.com/v1/chat/completions"), LlmConfiguration(LlmProvider.OPENAI).endpoint)
         assertEquals(URI("https://api.deepseek.com/chat/completions"), LlmConfiguration(LlmProvider.DEEPSEEK).endpoint)
         assertEquals(URI("https://api.anthropic.com/v1/messages"), LlmConfiguration(LlmProvider.ANTHROPIC).endpoint)

@@ -441,15 +441,6 @@ internal fun wallFocusCompactHeight(
     return wallCompactHeight(viewportHeight, focusZoom, metrics, share)
 }
 
-/** Whether a block [height] tall (at 100%) opens compact: it exceeds [wallCompactHeight] for [viewportHeight] at [zoom]. */
-internal fun wallDefaultCompact(
-    height: Int,
-    viewportHeight: Int,
-    zoom: Double,
-    metrics: WallMetrics,
-    share: Double = WALL_COMPACT_SHARE,
-): Boolean = viewportHeight > 0 && height > wallCompactHeight(viewportHeight, zoom, metrics, share)
-
 /** A compact block's body scroll after moving [offset] by [delta], within the rows its [height] hides under its [cap]. */
 internal fun wallBodyScroll(
     offset: Int,

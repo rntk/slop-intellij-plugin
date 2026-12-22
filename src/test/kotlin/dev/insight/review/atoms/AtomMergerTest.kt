@@ -1,29 +1,13 @@
 package dev.insight.review.atoms
 
-import dev.insight.decisions.DecisionRequest
 import dev.insight.diff.walk.FakeDecisions
 import dev.insight.diff.walk.noul
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
-
-internal fun testAtom(
-    name: String,
-    first: Int,
-    lines: Int = 5,
-    path: String = "A.kt",
-    trivial: Boolean = false,
-) = ReviewAtom(
-    id = "$path#$name",
-    path = path,
-    kind = AtomKind.DECLARATION,
-    label = name,
-    rows = first until first + lines,
-    text = (0 until lines).joinToString("\n") { "$name line $it" },
-    trivial = trivial,
-)
 
 class AtomMergerTest {
     private val atoms = listOf(testAtom("a", 1), testAtom("b", 10), testAtom("c", 20), testAtom("d", 30), testAtom("e", 1, path = "B.kt"))
@@ -33,21 +17,9 @@ class AtomMergerTest {
     /** Approves pairs whose state names both [labels] in the asked pair. */
     private fun approving(vararg pairs: Pair<String, String>) =
         FakeDecisions { id, _, request ->
-            val pair = pair(request, id)
+            val pair = pairLabels(request, id)
             noul(if (pairs.any { it == pair }) 0.9 else 0.1)
         }
-
-    private fun pair(
-        request: DecisionRequest,
-        ref: String,
-    ): Pair<String, String> {
-        val item =
-            request.state.asJsonObject["pairs"]
-                .asJsonArray
-                .map { it.asJsonObject }
-                .single { it["ref"].asString == ref }
-        return item["first"].asJsonObject["label"].asString to item["second"].asJsonObject["label"].asString
-    }
 
     @Test fun `merges only approved pairs, never across files`() =
         runBlockingWithTimeout {
@@ -182,17 +154,10 @@ class AtomMergerTest {
             AtomMerger(fake::decide).merge(hunks)
             val questions = fake.requests.single().questions
             assertEquals(2, questions.size)
-            assertTrue(
-                questions
-                    .getValue("merge_1")
-                    .instructions.asString
-                    .contains("neighbouring diff hunks"),
-            )
-            assertTrue(
-                questions
-                    .getValue("merge_2")
-                    .instructions.asString
-                    .contains("neighbouring pieces of code"),
-            )
+            assertEquals(ReviewDialect.DIFF.mergeQuestion("merge_1"), questions.getValue("merge_1").instructions.asString)
+            assertEquals(ReviewDialect.CODE.mergeQuestion("merge_2"), questions.getValue("merge_2").instructions.asString)
+            assertNotEquals(ReviewDialect.DIFF.mergeQuestion("merge_1"), ReviewDialect.CODE.mergeQuestion("merge_1"))
+            assertTrue(ReviewDialect.DIFF.mergeQuestion("merge_1").contains("`merge_1`"))
+            assertTrue(ReviewDialect.CODE.mergeQuestion("merge_2").contains("`merge_2`"))
         }
 }

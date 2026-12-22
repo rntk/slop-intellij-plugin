@@ -218,6 +218,11 @@ class ReportLinkParserTest {
         )
         // Bare words "chat" or "state" without slash must not be linked
         assertFalse(rendered.links.any { it.displayText == "chat" || it.displayText == "state" })
+
+        // A trailing part of a directory path names it.
+        val suffixes = renderMarkdownReport("Scope: `src/`, `core/llm`, `core/metrics`.", index()).links
+        assertEquals(listOf("src", "src/core/llm", "src/core/metrics"), suffixes.map { it.primaryPath })
+        assertTrue(suffixes.all { it.kind == ReportTargetKind.DIRECTORY })
     }
 
     @Test fun `disambiguates duplicate filenames using section directory, prior mentions, and review scope`() {
@@ -284,48 +289,6 @@ class ReportLinkParserTest {
 
         val mdLink = renderMarkdownReport("Read [the license](LICENSE).", index())
         assertEquals(listOf("LICENSE"), mdLink.links.map { it.primaryPath })
-    }
-
-    @Test fun `realistic code-smells style audit report links paths, multi-ranges, dirs, and nested bullets accurately`() {
-        val auditReport =
-            """
-            # Code-Smell Audit Log
-            - **Scope:** Read-only audit of **338** files across `src/` (336 files) (`6.4%`, `188` findings).
-            ---
-            | # | Area | Files |
-            | ---: | --- | ---: |
-            | 1 | `core/llm`, `core/metrics` | 25 |
-            | 10 | `content/rails` (`in-page/`, `shared/`, `youtube/`) | 21 |
-            ---
-            ## Top High-Impact Candidates
-            1. **`[CS-016]`** `src/core/pipeline/topicTreeMerge.js:L256-L337` — Per-run `Set` rebuilds (`O(N^2 * depth)`).
-            2. **`[CS-057]`** `src/core/storage/chatStorage.js:L465-L477, L592-L607` — Scans storage repeatedly.
-
-            ### 1. `core/llm`, `core/metrics` (25 files)
-            - [ ] **[CS-001]** `src/core/llm/providers.js:L447-L511` (`setTopicSplitter`)
-              - **Issue:** `setTopicSplitter` (L447-L464, L483-L500) duplicates `getDecisionProvider` (L471-L475, L507-L511).
-              - **Suggestion:** Refactor helpers.
-            - [ ] **[CS-003]** `src/core/metrics/llm.js:L312-L325, L505-L518` (`normalizeLlmMetrics`)
-              - **Issue:** Sanitization is copy-pasted.
-            """.trimIndent()
-        val rendered = renderMarkdownReport(auditReport, index())
-        val dirs = rendered.links.filter { it.kind == ReportTargetKind.DIRECTORY }.map { it.primaryPath }
-        assertTrue("src" in dirs)
-        assertTrue("src/core/llm" in dirs)
-        assertTrue("src/core/metrics" in dirs)
-        assertTrue("src/content/rails" in dirs)
-        assertTrue("src/content/rails/in-page" in dirs)
-        assertTrue("src/content/rails/shared" in dirs)
-        assertTrue("src/content/rails/youtube" in dirs)
-
-        val storageLinks = rendered.links.filter { it.primaryPath == "src/core/storage/chatStorage.js" }
-        assertEquals(listOf(465..477, 592..607), storageLinks.map { it.lines })
-
-        val providerLinks = rendered.links.filter { it.primaryPath == "src/core/llm/providers.js" }
-        assertEquals(listOf(447..511, 447..464, 483..500, 471..475, 507..511), providerLinks.map { it.lines })
-
-        val metricsLinks = rendered.links.filter { it.primaryPath == "src/core/metrics/llm.js" }
-        assertEquals(listOf(312..325, 505..518), metricsLinks.map { it.lines })
     }
 
     @Test fun `preserves root order and root identity for nested and separate content roots`() {

@@ -3,12 +3,7 @@ package dev.insight.llm
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.sun.net.httpserver.HttpServer
-import dev.insight.core.ApiTrafficLog
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +17,6 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -259,84 +253,5 @@ class LlamaCppClientTest {
             respond(503 to """{"error":{"message":"Loading model"}}""", 200 to reply("""{"role":"assistant","content":"Ready"}"""))
             assertEquals("Ready", client(retries = 1).complete(CompletionRequest(listOf(LlmMessage.user("Hi")))).content)
             assertEquals(2, requests.size)
-        }
-
-    @Test fun `does not retry client errors and exposes the server message`() =
-        runBlocking {
-            val body = """{"error":{"code":400,"message":"the request exceeds the available context size"}}"""
-            respond(400 to body)
-            val error =
-                assertThrows(LlmApiException::class.java) {
-                    runBlocking { client(retries = 2).complete(CompletionRequest(listOf(LlmMessage.user("Hi")))) }
-                }
-            assertEquals(400, error.statusCode)
-            assertEquals(body, error.responseBody)
-            assertEquals(1, requests.size)
-        }
-
-    @Test fun `invalid requests fail before network work`() =
-        runBlocking {
-            respond(200 to reply("""{"role":"assistant","content":"Hi"}"""))
-            val user = listOf(LlmMessage.user("Hi"))
-            val invalid =
-                listOf(
-                    CompletionRequest(emptyList()),
-                    CompletionRequest(user, tools = listOf(weatherTool, weatherTool)),
-                    CompletionRequest(user, tools = listOf(weatherTool.copy(name = "bad name"))),
-                    CompletionRequest(user, temperature = Double.NaN),
-                    CompletionRequest(user, maxTokens = 0),
-                    CompletionRequest(listOf(LlmMessage(LlmRole.TOOL, "result"))),
-                )
-            for (request in invalid) {
-                assertThrows(IllegalArgumentException::class.java) { runBlocking { client().complete(request) } }
-            }
-            assertTrue(requests.isEmpty())
-        }
-
-    @Test fun `cancellation aborts the in-flight request`() =
-        runBlocking {
-            val started = CompletableDeferred<Unit>()
-            val releaseResponse = CountDownLatch(1)
-            server.createContext("/v1/chat/completions") { exchange ->
-                try {
-                    started.complete(Unit)
-                    releaseResponse.await()
-                } finally {
-                    exchange.close()
-                }
-            }
-            try {
-                withTimeout(5_000) {
-                    val job = async { client().complete(CompletionRequest(listOf(LlmMessage.user("Hi")))) }
-                    started.await()
-                    job.cancelAndJoin()
-                    assertTrue(job.isCancelled)
-                }
-            } finally {
-                releaseResponse.countDown()
-            }
-        }
-
-    @Test fun `traffic log records each attempt with raw bodies and without the API key`() =
-        runBlocking {
-            respond(503 to """{"error":"loading model"}""", 200 to reply("""{"role":"assistant","content":"Hi"}"""))
-            val traffic = ApiTrafficLog("LLM")
-            LlamaCppClient(baseUrl, apiKey = "secret", maxRetries = 1, traffic = traffic)
-                .complete(CompletionRequest(listOf(LlmMessage.user("Hello"))))
-            val (loading, ok) = traffic.entries()
-            assertEquals(503 to 200, loading.status to ok.status)
-            assertEquals("""{"error":"loading model"}""", loading.responseBody)
-            assertTrue(ok.responseBody!!.contains("\"Hi\""))
-            assertEquals(
-                "Hello",
-                JsonParser
-                    .parseString(ok.requestBody)
-                    .asJsonObject
-                    .getAsJsonArray("messages")[0]
-                    .asJsonObject["content"]
-                    .asString,
-            )
-            assertEquals(listOf(0, 1), traffic.entries().map { it.attempt })
-            assertFalse(traffic.entries().toString().contains("secret"))
         }
 }

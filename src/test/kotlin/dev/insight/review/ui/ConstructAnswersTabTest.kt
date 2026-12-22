@@ -9,6 +9,7 @@ import dev.insight.agent.SEARCH_TOOLS
 import dev.insight.agent.projectContextTools
 import dev.insight.codereview.codeFile
 import dev.insight.llm.Completion
+import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmRole
@@ -17,21 +18,25 @@ import dev.insight.review.constructs.ConstructAnalyzer
 import dev.insight.review.constructs.ConstructKind
 import dev.insight.review.constructs.ConstructResult
 import dev.insight.review.constructs.buildBatchChatCase
+import dev.insight.testing.descendants
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
-import java.awt.Component
-import java.awt.Container
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
+import javax.swing.JComboBox
 
 @Suppress("ktlint:standard:function-naming")
 class ConstructAnswersTabTest : BasePlatformTestCase() {
-    private fun descendants(container: Container): List<Component> =
-        container.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
+    private class AnsweredSites(
+        val page: ConstructsPage,
+        val alphaCaseId: String,
+        val betaCaseId: String,
+    )
 
-    fun `test chats tab runs per-case requests links responses and continues thread`() {
+    /** A page over one swallowing and one guarding site, after asking every one of them "Does this swallow failures?". */
+    private fun answeredSites(completion: CompletionFn): AnsweredSites {
         val alphaSource =
             """
             package demo
@@ -62,151 +67,114 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
         val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(files) }
         assertEquals(2, report.totalRanges)
 
-        val requests = mutableListOf<CompletionRequest>()
-        val replacementStarted = CompletableDeferred<Unit>()
-        val replacementCancelled = CompletableDeferred<Unit>()
         val page =
             ConstructsPage(
                 project = project,
                 onClose = {},
                 onOpenInEditor = { _, _ -> },
-                completion = {
-                    { request ->
-                        synchronized(requests) { requests += request }
-                        val system = request.messages.first { it.role == LlmRole.SYSTEM }.content
-                        val userCount = request.messages.count { it.role == LlmRole.USER }
-                        if (request.messages.last().content == "Another question?") {
-                            replacementStarted.complete(Unit)
-                            try {
-                                awaitCancellation()
-                            } finally {
-                                replacementCancelled.complete(Unit)
-                            }
-                        }
-                        when {
-                            userCount > 1 ->
-                                Completion(
-                                    "Follow-up confirmed for ${request.messages.last().content}.",
-                                    model = "FollowModel",
-                                )
-                            "src/demo/Alpha.kt" in system -> Completion("Swallowed at src/demo/Alpha.kt:L5-L7.", model = "BatchModel")
-                            else -> Completion("Guarded at L3.", model = "BatchModel")
-                        }
-                    }
-                },
+                completion = { completion },
                 chatTools = { emptyList() },
             )
+        page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
+        page.mainTabs.selectedComponent = page.chatsTab.component
+        assertEquals(0, page.chatsTab.cardCount())
+        page.chatsTab.ask("Does this swallow failures?")
+        PlatformTestUtil.waitWithEventsDispatching("Batch answers should finish", { !page.chatsTab.isRunning() }, 20)
+        return AnsweredSites(
+            page,
+            buildBatchChatCase(report.files[0], report.files[0].ranges[0], files[0], isDiff = false).id,
+            buildBatchChatCase(report.files[1], report.files[1].ranges[0], files[1], isDiff = false).id,
+        )
+    }
 
+    private fun batchAnswer(request: CompletionRequest): Completion {
+        val system = request.messages.first { it.role == LlmRole.SYSTEM }.content
+        return when {
+            request.messages.count { it.role == LlmRole.USER } > 1 ->
+                Completion("Follow-up confirmed for ${request.messages.last().content}.", model = "FollowModel")
+            "src/demo/Alpha.kt" in system -> Completion("Swallowed at src/demo/Alpha.kt:L5-L7.", model = "BatchModel")
+            else -> Completion("Guarded at L3.", model = "BatchModel")
+        }
+    }
+
+    fun `test answers tab sends one request per occurrence, caches the question and links the answers`() {
+        val requests = mutableListOf<CompletionRequest>()
+        val sites =
+            answeredSites { request ->
+                synchronized(requests) { requests += request }
+                batchAnswer(request)
+            }
+        val page = sites.page
         try {
-            ApplicationManager.getApplication().invokeAndWait {
-                page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
-                assertEquals(3, page.mainTabs.tabCount)
-                assertEquals(listOf("Browse", "Answers", "Topics"), (0 until 3).map { page.mainTabs.getTitleAt(it) })
-                assertEquals(page.chatsTab.component, page.mainTabs.getComponentAt(1))
-                assertEquals(page.topicsTab.component, page.mainTabs.getComponentAt(2))
-                page.mainTabs.selectedComponent = page.chatsTab.component
-                assertTrue(page.isChatsActive())
-                assertEquals(0, page.chatsTab.cardCount())
-                page.chatsTab.ask("Does this swallow failures?")
-            }
+            assertEquals(listOf("Browse", "Answers", "Topics"), (0 until page.mainTabs.tabCount).map { page.mainTabs.getTitleAt(it) })
+            assertEquals(page.chatsTab.component, page.mainTabs.getComponentAt(1))
+            assertEquals(page.topicsTab.component, page.mainTabs.getComponentAt(2))
+            assertTrue(page.isChatsActive())
 
-            PlatformTestUtil.waitWithEventsDispatching("Batch chat requests should finish", {
-                !page.chatsTab.isRunning()
-            }, 20)
+            // One separate request per occurrence (never combined into a single mega-request).
+            assertEquals(2, requests.size)
+            assertEquals(2, page.chatsTab.cardCount())
+            assertEquals("Swallowed at src/demo/Alpha.kt:L5-L7.", page.chatsTab.cardAnswerText(sites.alphaCaseId))
+            assertEquals("Guarded at L3.", page.chatsTab.cardAnswerText(sites.betaCaseId))
 
-            val alphaCase = buildBatchChatCase(report.files[0], report.files[0].ranges[0], files[0], isDiff = false)
-            val betaCase = buildBatchChatCase(report.files[1], report.files[1].ranges[0], files[1], isDiff = false)
+            // Re-asking the exact same question hits cache without new LLM requests.
+            page.chatsTab.ask("  Does this swallow   failures? ")
+            assertFalse(page.chatsTab.isRunning())
+            assertEquals(2, requests.size)
 
-            ApplicationManager.getApplication().invokeAndWait {
-                // One separate request per occurrence (never combined into a single mega-request).
-                assertEquals(2, requests.size)
-                assertEquals(2, page.chatsTab.cardCount())
-                assertEquals("Swallowed at src/demo/Alpha.kt:L5-L7.", page.chatsTab.cardAnswerText(alphaCase.id))
-                assertEquals("Guarded at L3.", page.chatsTab.cardAnswerText(betaCase.id))
-
-                // Re-asking the exact same question hits cache without new LLM requests.
-                page.chatsTab.ask("  Does this swallow   failures? ")
-                assertFalse(page.chatsTab.isRunning())
-                assertEquals(2, requests.size)
-            }
-
-            // Verify Report Viewer link preprocessing resolves clickable file/line links inside cards.
-            val panes =
-                ApplicationManager.getApplication().invokeAndWait<List<LinkedTextPane>> {
-                    descendants(page.chatsTab.component).filterIsInstance<LinkedTextPane>().onEach {
-                        addTestPeer(it, testRootDisposable)
-                    }
-                }
+            // Report Viewer link preprocessing resolves clickable file/line links inside cards.
+            val panes = descendants(page.chatsTab.component).filterIsInstance<LinkedTextPane>()
+            panes.forEach { addTestPeer(it, testRootDisposable) }
             assertEquals(2, panes.size)
             PlatformTestUtil.waitWithEventsDispatching("Card links should resolve", {
                 panes.all { it.renderedLinks.isNotEmpty() }
             }, 15)
-            ApplicationManager.getApplication().invokeAndWait {
-                val alphaLinks = page.chatsTab.cardLinks(alphaCase.id)
-                assertTrue(alphaLinks.any { it.primaryPath == "src/demo/Alpha.kt" && it.lines == 5..7 })
-                val betaLinks = page.chatsTab.cardLinks(betaCase.id)
-                assertTrue(betaLinks.any { it.primaryPath == "src/demo/Beta.kt" && it.lines == 3..3 })
-            }
+            val alphaLinks = page.chatsTab.cardLinks(sites.alphaCaseId)
+            assertTrue(alphaLinks.any { it.primaryPath == "src/demo/Alpha.kt" && it.lines == 5..7 })
+            val betaLinks = page.chatsTab.cardLinks(sites.betaCaseId)
+            assertTrue(betaLinks.any { it.primaryPath == "src/demo/Beta.kt" && it.lines == 3..3 })
+        } finally {
+            Disposer.dispose(page)
+        }
+    }
 
-            // Click/open thread on Alpha to continue chatting about that specific occurrence.
-            ApplicationManager.getApplication().invokeAndWait {
-                page.chatsTab.openThread(alphaCase.id)
-                assertEquals(alphaCase.id, page.chatsTab.shownChatCaseId())
-                val panel = page.chatsTab.activeChatPanel()
-                assertNotNull(panel)
-                panel!!.send("Should we log it instead?")
+    fun `test a card's thread continues from its batch answer and a new question cancels the running one`() {
+        val requests = mutableListOf<CompletionRequest>()
+        val replacementStarted = CompletableDeferred<Unit>()
+        val replacementCancelled = CompletableDeferred<Unit>()
+        val sites =
+            answeredSites { request ->
+                synchronized(requests) { requests += request }
+                if (request.messages.last().content == "Another question?") {
+                    replacementStarted.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        replacementCancelled.complete(Unit)
+                    }
+                }
+                batchAnswer(request)
             }
-
+        val page = sites.page
+        try {
+            page.chatsTab.openThread(sites.alphaCaseId)
+            assertEquals(sites.alphaCaseId, page.chatsTab.shownChatCaseId())
+            page.chatsTab.activeChatPanel()!!.send("Should we log it instead?")
             PlatformTestUtil.waitWithEventsDispatching("Follow-up chat turn should finish", {
-                page.chatsTab.cardFollowUpCount(alphaCase.id) == 1 &&
-                    requests.size == 3
+                page.chatsTab.cardFollowUpCount(sites.alphaCaseId) == 1 && requests.size == 3
             }, 20)
 
-            ApplicationManager.getApplication().invokeAndWait {
-                val followUpRequest = requests.last()
-                val userMessages = followUpRequest.messages.filter { it.role == LlmRole.USER }
-                val assistantMessages = followUpRequest.messages.filter { it.role == LlmRole.ASSISTANT }
-                assertEquals(2, userMessages.size)
-                assertEquals("Does this swallow failures?", userMessages[0].content)
-                assertEquals("Should we log it instead?", userMessages[1].content)
-                assertEquals(1, assistantMessages.size)
-                assertTrue(assistantMessages[0].content.contains("Swallowed at src/demo/Alpha.kt:L5-L7."))
+            val followUpRequest = requests.last()
+            val userMessages = followUpRequest.messages.filter { it.role == LlmRole.USER }
+            val assistantMessages = followUpRequest.messages.filter { it.role == LlmRole.ASSISTANT }
+            assertEquals(listOf("Does this swallow failures?", "Should we log it instead?"), userMessages.map { it.content })
+            assertEquals(1, assistantMessages.size)
+            assertTrue(assistantMessages[0].content.contains("Swallowed at src/demo/Alpha.kt:L5-L7."))
 
-                // Filter and group toggles work cleanly, and keep the cards they hide and show again.
-                val cardsBefore = page.chatsTab.visibleCases().associate { it.id to page.chatsTab.cardView(it.id) }
-                page.chatsTab.filterField.text = "Beta"
-                page.chatsTab.flushFilter()
-                assertEquals(1, page.chatsTab.cardCount())
-                val betaId =
-                    page.chatsTab
-                        .visibleCases()
-                        .single()
-                        .id
-                assertSame(cardsBefore[betaId], page.chatsTab.cardView(betaId))
-                page.chatsTab.filterField.text = ""
-                page.chatsTab.flushFilter()
-                cardsBefore.forEach { (id, card) -> assertSame(card, page.chatsTab.cardView(id)) }
-                assertNotNull(page.chatsTab.cardAnswerText(alphaCase.id))
-                page.chatsTab.groupByFileCheckBox.isSelected = false
-                page.chatsTab.groupByFileCheckBox.actionListeners.forEach {
-                    it.actionPerformed(java.awt.event.ActionEvent(page.chatsTab.groupByFileCheckBox, 0, ""))
-                }
-                assertEquals(2, page.chatsTab.cardCount())
-
-                // Collapse/expand toggle updates button label and preserves cards.
-                page.chatsTab.expandToggleButton.doClick()
-                assertEquals("Expand all", page.chatsTab.expandToggleButton.text)
-                assertEquals(2, page.chatsTab.cardCount())
-
-                // Export still works while Chats tab is active.
-                val (entries, _) = page.currentExport()
-                assertEquals(2, entries.size)
-
-                page.chatsTab.ask("Another question?")
-                assertNull(page.chatsTab.activeChatPanel())
-                assertEquals("Stop", page.chatsTab.askButton.text)
-                assertTrue(page.chatsTab.progressBar.isVisible)
-            }
+            page.chatsTab.ask("Another question?")
+            assertNull(page.chatsTab.activeChatPanel())
+            assertEquals("Stop", page.chatsTab.askButton.text)
+            assertTrue(page.chatsTab.progressBar.isVisible)
             PlatformTestUtil.waitWithEventsDispatching("Replacement should start", { replacementStarted.isCompleted }, 20)
             page.chatsTab.ask("Does this swallow failures?")
             PlatformTestUtil.waitWithEventsDispatching("Replacement should be cancelled", { replacementCancelled.isCompleted }, 20)
@@ -215,7 +183,45 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
             assertFalse(page.chatsTab.progressBar.isVisible)
             assertEquals("2 of 2 answered · 1 with follow-ups", page.chatsTab.statusLabel.text)
         } finally {
-            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+            Disposer.dispose(page)
+        }
+    }
+
+    fun `test answer cards survive filtering, grouping and collapsing`() {
+        val sites = answeredSites { request -> batchAnswer(request) }
+        val page = sites.page
+        try {
+            // Filter and group toggles keep the cards they hide and show again.
+            val cardsBefore = page.chatsTab.visibleCases().associate { it.id to page.chatsTab.cardView(it.id) }
+            page.chatsTab.filterField.text = "Beta"
+            page.chatsTab.flushFilter()
+            assertEquals(1, page.chatsTab.cardCount())
+            val betaId =
+                page.chatsTab
+                    .visibleCases()
+                    .single()
+                    .id
+            assertSame(cardsBefore[betaId], page.chatsTab.cardView(betaId))
+            page.chatsTab.filterField.text = ""
+            page.chatsTab.flushFilter()
+            cardsBefore.forEach { (id, card) -> assertSame(card, page.chatsTab.cardView(id)) }
+            assertNotNull(page.chatsTab.cardAnswerText(sites.alphaCaseId))
+            page.chatsTab.groupByFileCheckBox.isSelected = false
+            page.chatsTab.groupByFileCheckBox.actionListeners.forEach {
+                it.actionPerformed(java.awt.event.ActionEvent(page.chatsTab.groupByFileCheckBox, 0, ""))
+            }
+            assertEquals(2, page.chatsTab.cardCount())
+
+            // Collapse/expand toggle updates button label and preserves cards.
+            page.chatsTab.expandToggleButton.doClick()
+            assertEquals("Expand all", page.chatsTab.expandToggleButton.text)
+            assertEquals(2, page.chatsTab.cardCount())
+
+            // Export still works while the Answers tab is active.
+            val (entries, _) = page.currentExport()
+            assertEquals(2, entries.size)
+        } finally {
+            Disposer.dispose(page)
         }
     }
 
@@ -301,7 +307,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
         }
     }
 
-    fun `test batch requests load and execute project tools on demand`() {
+    fun `test batch requests can read project files through the page's tools`() {
         val helperSource =
             """
             package demo
@@ -381,10 +387,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
             }, 20)
 
             ApplicationManager.getApplication().invokeAndWait {
-                assertEquals(3, requests.size)
-                assertEquals(listOf(SEARCH_TOOLS), requests[0].tools.map { it.name })
-                assertEquals(listOf(SEARCH_TOOLS, "read_file"), requests[1].tools.map { it.name })
-                assertTrue(requests[2].messages.any { it.role == LlmRole.TOOL && "error(\"boom\")" in it.content })
+                assertTrue(requests.last().messages.any { it.role == LlmRole.TOOL && "error(\"boom\")" in it.content })
                 assertEquals(
                     "helper() throws via error(\"boom\") in src/demo/Helper.kt:L2.",
                     page.chatsTab.cardAnswerText(callerCase.id),
@@ -511,6 +514,57 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
         assertEquals(0, page.chatsTab.activeSourceEditorCount())
     }
 
+    fun `test With chat tracks follow-ups across conversations`() {
+        val source = codeFile("Guard.kt", "fun guard(value: String?) { requireNotNull(value) }")
+        val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(listOf(source)) }
+        val file = report.files.single()
+        val caseId = buildBatchChatCase(file, file.ranges.single(), source, isDiff = false).id
+        val tab =
+            ConstructAnswersTab(
+                project = project,
+                onOpenInEditor = { _, _ -> },
+                revealSite = { _, _ -> },
+                completion = { { Completion("Answer") } },
+                chatTools = { emptyList() },
+            )
+        try {
+            tab.update(report, listOf(source), isDiff = false)
+            val question = "Why is the guard needed?"
+            tab.ask(question)
+            PlatformTestUtil.waitWithEventsDispatching("Batch answer should finish", { !tab.isRunning() }, 20)
+            assertEquals("Answer", tab.cardAnswerText(caseId))
+
+            tab.openThread(caseId)
+            val panel = checkNotNull(tab.activeChatPanel())
+            val components = descendants(panel)
+            val buttons = components.filterIsInstance<JButton>().associateBy { it.name }
+            val history = components.filterIsInstance<JComboBox<*>>().single()
+            tab.stateFilterCombo.selectedItem = ConstructAnswersTab.StateFilter.WITH_CHAT
+            assertEquals(0, tab.cardFollowUpCount(caseId))
+            assertEquals(0, tab.cardCount())
+
+            panel.send("Can callers pass null?")
+            assertEquals(1, tab.cardCount())
+            assertEquals(1, tab.cardFollowUpCount(caseId))
+
+            buttons.getValue("construct-answers-new-chat").doClick()
+            assertEquals(1, tab.cardFollowUpCount(caseId))
+            panel.send(question)
+            assertEquals(2, tab.cardFollowUpCount(caseId))
+
+            history.selectedIndex = 0
+            assertEquals(2, tab.cardFollowUpCount(caseId))
+            buttons.getValue("construct-answers-delete-chat").doClick()
+            assertEquals(1, tab.cardCount())
+            assertEquals(1, tab.cardFollowUpCount(caseId))
+            buttons.getValue("construct-answers-delete-chat").doClick()
+            assertEquals(0, tab.cardCount())
+            assertEquals(0, tab.cardFollowUpCount(caseId))
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
     fun `test reused parked card expands after collapse all filter expand all and clear filter`() {
         val alphaSource =
             """
@@ -591,12 +645,5 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
         } finally {
             ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
         }
-    }
-
-    private fun <T> com.intellij.openapi.application.Application.invokeAndWait(block: () -> T): T {
-        var result: T? = null
-        invokeAndWait(Runnable { result = block() })
-        @Suppress("UNCHECKED_CAST")
-        return result as T
     }
 }

@@ -29,7 +29,7 @@ class AtomSummaryCacheTest {
             val source = CodeFile("main.kt", "/src/main.kt", "fun first() = 1\n\nfun second() = 2\n")
             val empty = CodeFile("empty.kt", "/src/empty.kt", "\n")
             val declarations = listOf(AtomDeclaration("first", "function", 1..1), AtomDeclaration("second", "function", 3..3))
-            val units = sourceAtoms(listOf(AtomSourceFile(source.path, source.text, declarations))).map { AtomUnit.of(listOf(it)) }
+            val units = sourceUnits(source.path, source.text, declarations)
             val summary = Summary(listOf(SummarySegment("Returns one.", listOf(Rows(1, 1)))))
             val partial = FileAtoms(units, mapOf(units.first().id to summary))
             cache().save(listOf(source, empty), mapOf(source.path to partial, empty.path to FileAtoms.EMPTY))
@@ -43,7 +43,14 @@ class AtomSummaryCacheTest {
             assertEquals(units, reopened.units)
             assertEquals(listOf(units.last()), reopened.missing())
             assertEquals(summary, reopened.summary(units.first().id))
-            assertEquals("fun first() = 1", AtomDocument(reopened).evidence(units.first().id, 0)?.text)
+            assertEquals(
+                "fun first() = 1",
+                reopened
+                    .unit(units.first().id)!!
+                    .atoms
+                    .single()
+                    .text,
+            )
 
             val edited = CodeFile(source.path, source.absolutePath, source.text.replace("= 2", "= 3"))
             assertFalse(view.covers(listOf(edited)))
@@ -51,33 +58,26 @@ class AtomSummaryCacheTest {
             assertTrue(cache("diff").restore(listOf(source)).isEmpty())
         }
 
-    @Test fun `an interrupted regeneration leaves the complete saved file available`() =
+    @Test fun `saving over a complete file keeps it on a partial save and replaces it on a complete one`() =
         runBlockingWithTimeout {
             val source = CodeFile("a.txt", "/src/a.txt", "one\ntwo")
-            val units = sourceAtoms(listOf(AtomSourceFile(source.path, source.text, null))).map { AtomUnit.of(listOf(it)) }
-            val complete = FileAtoms(units, mapOf(units.single().id to Summary.plain("Describes both lines.")))
-            val disk = cache()
-            disk.save(listOf(source), mapOf(source.path to complete))
-            disk.save(listOf(source), mapOf(source.path to FileAtoms(units)))
-
-            val reopened = cache().restore(listOf(source)).getValue(source.path)
-            assertTrue(reopened.complete)
-            assertEquals(complete.summary(units.single().id), reopened.summary(units.single().id))
-        }
-
-    @Test fun `a newer complete save replaces an earlier complete save`() =
-        runBlockingWithTimeout {
-            val source = CodeFile("a.txt", "/src/a.txt", "one\ntwo")
-            val units = sourceAtoms(listOf(AtomSourceFile(source.path, source.text, null))).map { AtomUnit.of(listOf(it)) }
+            val units = sourceUnits(source.path, source.text, null)
             val first = FileAtoms(units, mapOf(units.single().id to Summary.plain("First summary.")))
             val second = FileAtoms(units, mapOf(units.single().id to Summary.plain("Second summary.")))
             val disk = cache()
-            disk.save(listOf(source), mapOf(source.path to first))
-            disk.save(listOf(source), mapOf(source.path to second))
 
-            val reopened = cache().restore(listOf(source)).getValue(source.path)
-            assertTrue(reopened.complete)
-            assertEquals(second.summary(units.single().id), reopened.summary(units.single().id))
+            suspend fun saveThenReopen(update: FileAtoms): FileAtoms {
+                disk.save(listOf(source), mapOf(source.path to update))
+                return cache().restore(listOf(source)).getValue(source.path)
+            }
+            saveThenReopen(first)
+            // An interrupted regeneration saves its plan before any summary.
+            val afterPartial = saveThenReopen(FileAtoms(units))
+            assertTrue(afterPartial.complete)
+            assertEquals(first.summary(units.single().id), afterPartial.summary(units.single().id))
+            val afterComplete = saveThenReopen(second)
+            assertTrue(afterComplete.complete)
+            assertEquals(second.summary(units.single().id), afterComplete.summary(units.single().id))
         }
 
     @Test fun `partial saves with matching units combine disjoint and overlapping summaries`() =
@@ -94,7 +94,7 @@ class AtomSummaryCacheTest {
                     AtomDeclaration("two", "function", 3..3),
                     AtomDeclaration("three", "function", 5..5),
                 )
-            val units = sourceAtoms(listOf(AtomSourceFile(source.path, source.text, declarations))).map { AtomUnit.of(listOf(it)) }
+            val units = sourceUnits(source.path, source.text, declarations)
             val (u1, u2, u3) = units
             val s1Old = Summary(listOf(SummarySegment("One old.", listOf(Rows(1, 1)))))
             val s1New = Summary(listOf(SummarySegment("One new.", listOf(Rows(1, 1)))))
@@ -112,7 +112,7 @@ class AtomSummaryCacheTest {
             assertEquals(s3, reopened.summary(u3.id))
         }
 
-    @Test fun `partial saves with different merge plans keep more summaries and replace on tie`() =
+    @Test fun `a partial save with another merge plan and fewer summaries keeps the richer one`() =
         runBlockingWithTimeout {
             val source =
                 CodeFile(
@@ -146,7 +146,6 @@ class AtomSummaryCacheTest {
                 listOf(source),
                 mapOf(source.path to FileAtoms(threeUnits, mapOf(threeUnits[0].id to s1, threeUnits[1].id to s2))),
             )
-            // Fewer summaries (1 vs 2) with a different merge structure does not clobber the richer partial plan.
             disk.save(
                 listOf(source),
                 mapOf(source.path to FileAtoms(twoUnits, mapOf(twoUnits[0].id to mergedS1))),
@@ -154,8 +153,11 @@ class AtomSummaryCacheTest {
             val afterFewer = cache().restore(listOf(source)).getValue(source.path)
             assertEquals(threeUnits, afterFewer.units)
             assertEquals(2, afterFewer.count)
+        }
 
-            // Same summary count (2 vs 2) with a different merge structure replaces with the newer plan.
+    @Test fun `a partial save with another merge plan and as many summaries replaces it`() =
+        runBlockingWithTimeout {
+            val disk = cache()
             val fourSource =
                 CodeFile(
                     "four.kt",
@@ -213,7 +215,7 @@ class AtomSummaryCacheTest {
     @Test fun `restoreInto ignores stale results when current becomes false or target updates mid-restore`() =
         runBlockingWithTimeout {
             val source = CodeFile("a.txt", "/src/a.txt", "one\ntwo")
-            val units = sourceAtoms(listOf(AtomSourceFile(source.path, source.text, null))).map { AtomUnit.of(listOf(it)) }
+            val units = sourceUnits(source.path, source.text, null)
             val cached = FileAtoms(units, mapOf(units.single().id to Summary.plain("Cached.")))
             cache().save(listOf(source), mapOf(source.path to cached))
 
@@ -237,7 +239,7 @@ class AtomSummaryCacheTest {
         runBlockingWithTimeout {
             val source = CodeFile("main.kt", "/src/main.kt", "fun first() = 1\n\nfun second() = 2\n")
             val declarations = listOf(AtomDeclaration("first", "function", 1..1), AtomDeclaration("second", "function", 3..3))
-            val units = sourceAtoms(listOf(AtomSourceFile(source.path, source.text, declarations))).map { AtomUnit.of(listOf(it)) }
+            val units = sourceUnits(source.path, source.text, declarations)
             val validSummary = Summary(listOf(SummarySegment("Valid.", listOf(Rows(1, 1)))))
             val badCitationSummary = Summary(listOf(SummarySegment("Out of unit.", listOf(Rows(99, 99)))))
 

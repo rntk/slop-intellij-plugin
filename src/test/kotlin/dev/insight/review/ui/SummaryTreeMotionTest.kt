@@ -48,7 +48,6 @@ class SummaryTreeMotionTest {
         val extent = Dimension(2000, 2000)
         val port = Dimension(300, 200)
         assertEquals(Point(50, 70), SummaryTreeMotion.reveal(Rectangle(60, 80, 20, 10), Point(50, 70), port, extent, 5))
-        assertEquals(Point(50, 70), SummaryTreeMotion.reveal(Rectangle(60, 80, 20, 10), Point(50, 70), port, extent, 5))
         assertEquals(Point(1000 + 20 + 5 - 300, 70), SummaryTreeMotion.reveal(Rectangle(1000, 80, 20, 10), Point(50, 70), port, extent, 5))
         assertEquals(Point(0, 0), SummaryTreeMotion.reveal(Rectangle(2, 2, 20, 10), Point(50, 70), port, extent, 5))
     }
