@@ -573,6 +573,13 @@ internal class TreeBoardPanel(
 
     internal val canvas = TreeBoardCanvas()
 
+    private val huds =
+        TreeBoardHuds(canvas, focusChip, statusHud, zoomHud) {
+            // The docked preview window on the canvas, if one shows: the link window, or else the source preview.
+            connectionPreview.activePanel?.takeIf { it.isVisible }
+                ?: this.sourcePreview.shown?.takeIf { it.isVisible }
+        }
+
     /** The floating link window on the canvas; while it shows, it holds the dock and the source preview waits. */
     internal val connectionPreview: TreeConnectionPreviewController =
         TreeConnectionPreviewController(
@@ -585,7 +592,7 @@ internal class TreeBoardPanel(
             escape = { requestFocusInWindow() },
             changed = {
                 this.sourcePreview.yieldTo(connectionPreview.activePanel != null)
-                positionHuds()
+                huds.position()
                 canvas.repaint()
             },
             snippetMenu = { path, snippet, line ->
@@ -622,7 +629,7 @@ internal class TreeBoardPanel(
             widthChanged = previewWidthChanged,
             escape = { requestFocusInWindow() },
             changed = {
-                positionHuds()
+                huds.position()
                 canvas.repaint()
             },
             // A window's title is its row: right-click it for the row's menu, Context… first.
@@ -670,7 +677,7 @@ internal class TreeBoardPanel(
             exitFocusButton.isVisible = value != null
             focusChip.update(value?.path)
             updateFocusStatus()
-            positionHuds()
+            huds.position()
             canvas.invalidateRoutes()
             canvas.repaint()
         }
@@ -1501,114 +1508,8 @@ internal class TreeBoardPanel(
         val active = activeDetailsStatus()
         details.isVisible = !active.text.isNullOrEmpty()
         (details.layout as CardLayout).show(details, active.name)
-        positionStatusHud()
+        huds.positionStatus()
     }
-
-    private data class ZoomHudPlacement(
-        val x: Int,
-        val y: Int,
-        val onTop: Boolean,
-    )
-
-    private fun computeZoomHudPlacement(
-        w: Int,
-        h: Int,
-    ): ZoomHudPlacement {
-        val margin = JBUI.scale(HUD_MARGIN)
-        val gap = JBUI.scale(HUD_GAP)
-        val zoomPref = zoomHud.preferredSize
-        val bottomZy = (h - margin - zoomPref.height).coerceAtLeast(margin)
-        val defaultZx = (w - margin - zoomPref.width).coerceAtLeast(margin)
-        var zx = defaultZx
-        var zy = bottomZy
-        var zoomOnTop = false
-        val preview = dockedPreview()
-        if (preview != null) {
-            val previewRect = preview.bounds
-
-            fun overlapsZoom(
-                x: Int,
-                y: Int,
-            ): Boolean =
-                previewRect.x < x + zoomPref.width + gap &&
-                    previewRect.x + previewRect.width > x - gap &&
-                    previewRect.y < y + zoomPref.height + gap &&
-                    previewRect.y + previewRect.height > y - gap
-            if (overlapsZoom(zx, zy)) {
-                val leftOfPreview = previewRect.x - gap - zoomPref.width
-                val abovePreview = previewRect.y - gap - zoomPref.height
-                when {
-                    leftOfPreview >= margin -> zx = leftOfPreview
-                    abovePreview >= margin -> zy = abovePreview
-                    else -> zoomOnTop = true
-                }
-            }
-        }
-        return ZoomHudPlacement(zx, zy, zoomOnTop)
-    }
-
-    /** Places the floating focus, status, and zoom HUDs over the canvas edges. */
-    private fun positionHuds() {
-        val w = canvas.width
-        val h = canvas.height
-        if (w <= 0 || h <= 0) return
-        val margin = JBUI.scale(HUD_MARGIN)
-
-        if (focusChip.isVisible) {
-            val pref = focusChip.preferredSize
-            val chipW = minOf(pref.width, (w - 2 * margin).coerceAtLeast(JBUI.scale(100)))
-            val chipX = ((w - chipW) / 2).coerceAtLeast(margin)
-            focusChip.setBounds(chipX, margin, chipW, pref.height)
-            focusChip.revalidate()
-        }
-
-        val zoomPref = zoomHud.preferredSize
-        val zoomPlacement = computeZoomHudPlacement(w, h)
-        zoomHud.setBounds(zoomPlacement.x, zoomPlacement.y, zoomPref.width, zoomPref.height)
-        zoomHud.revalidate()
-        if (zoomPlacement.onTop && zoomHud.parent === canvas && canvas.getComponentZOrder(zoomHud) != 0) {
-            canvas.setComponentZOrder(zoomHud, 0)
-        }
-
-        positionStatusHud(zoomPlacement)
-    }
-
-    private fun positionStatusHud(zoomPlacement: ZoomHudPlacement? = null) {
-        val w = canvas.width
-        val h = canvas.height
-        if (w <= 0 || h <= 0) return
-        val margin = JBUI.scale(HUD_MARGIN)
-        val gap = JBUI.scale(HUD_GAP)
-        val zoom = zoomPlacement ?: computeZoomHudPlacement(w, h)
-        val zoomPref = zoomHud.preferredSize
-        val statusPref = statusHud.preferredSize
-        val bottomSy = (h - margin - statusPref.height).coerceAtLeast(margin)
-        val zoomOnBottomRow = zoom.y + zoomPref.height > bottomSy - gap
-        var statusY = bottomSy
-        var statusW = minOf(statusPref.width, (w - 2 * margin).coerceAtLeast(1))
-        if (zoomOnBottomRow) {
-            val availW = zoom.x - margin - gap
-            if (availW >= JBUI.scale(60)) {
-                statusW = minOf(statusPref.width, availW)
-            } else {
-                statusY = (zoom.y - gap - statusPref.height).coerceAtLeast(margin)
-            }
-        }
-        statusHud.setBounds(margin, statusY, statusW, statusPref.height)
-        statusHud.revalidate()
-        val preview = dockedPreview()
-        if (preview != null &&
-            preview.bounds.intersects(statusHud.bounds) &&
-            statusHud.parent === canvas &&
-            canvas.getComponentZOrder(statusHud) != 0
-        ) {
-            canvas.setComponentZOrder(statusHud, 0)
-        }
-    }
-
-    /** The docked preview window on the canvas, if one shows: the link window, or else the source preview. */
-    private fun dockedPreview(): JComponent? =
-        connectionPreview.activePanel?.takeIf { it.isVisible } ?: sourcePreview.shown?.takeIf { it.isVisible }
 
     private fun notifyViewportChanged() {
         // Like the source preview, the link window stays docked and steady while the board pans and zooms.
@@ -1960,7 +1861,7 @@ internal class TreeBoardPanel(
             positionSummary()
             sourcePreview.position()
             connectionPreview.position()
-            positionHuds()
+            huds.position()
         }
 
         private fun railCardAt(point: Point): TreeRailPlacement? =
@@ -3644,8 +3545,6 @@ internal class TreeBoardPanel(
         const val FONT_RATIO = 1.05f
         const val SUMMARY_FONT_SCALE = 1.1f
         const val PAGE_ROWS = 12
-        const val HUD_MARGIN = 10
-        const val HUD_GAP = 8
         const val PAN_THRESHOLD_PX = 4.0
         const val ZOOM_WHEEL_BASE = 1.15
         const val BRIEF_SEPARATOR = "   ·   "
