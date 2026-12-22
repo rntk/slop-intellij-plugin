@@ -57,7 +57,7 @@ For containerized builds and checks without a local toolchain, use the Docker he
 ./docker.sh check
 ```
 
-Both helpers accept `lint` to check Kotlin style, `format` to apply fixes in place, and `coverage` to run tests and generate Kover reports. Lint is opt-in while existing style violations are addressed.
+Both helpers accept `lint` to check Kotlin style, `format` to apply fixes in place, and `coverage` to run tests and generate Kover reports. `check`, `build`, and any other task that packages the plugin also run lint and fail on violations.
 
 ## Entry Points
 
