@@ -2,8 +2,6 @@ package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.UISettings
-import com.intellij.openapi.application.EDT
-import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.JBColor
@@ -21,7 +19,6 @@ import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewTreeBoard
 import dev.insight.review.ReviewedFiles
-import dev.insight.review.SummaryLinkSpan
 import dev.insight.review.TreeBoardGroupHighlight
 import dev.insight.review.TreeBoardNode
 import dev.insight.review.TreeBoardScope
@@ -34,20 +31,12 @@ import dev.insight.review.TreeRailCard
 import dev.insight.review.TreeRailMode
 import dev.insight.review.TreeRailModel
 import dev.insight.review.TreeRailPlacement
-import dev.insight.review.WrappedSummaryLine
 import dev.insight.review.clampedFloatingCardOrigin
 import dev.insight.review.computeTreeRailPlacements
 import dev.insight.review.dotLeader
 import dev.insight.review.floatingCardTop
-import dev.insight.review.lineLinkSpans
 import dev.insight.review.linkTooltip
 import dev.insight.review.treeCanvasCardScale
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.CardLayout
@@ -84,7 +73,6 @@ import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.pow
@@ -109,11 +97,6 @@ internal data class BriefSegment(
     val color: Color,
     val text: String,
     val ready: Boolean,
-)
-
-private data class SummaryText(
-    val path: String,
-    val text: String,
 )
 
 /**
@@ -199,10 +182,6 @@ internal class TreeBoardPanel(
             fileOrder = { railFileOrder },
         )
     private var expandedSummaryPaths: Set<String> = expandedSummaries.intersect(fileSummaries.keys)
-    private val resolvedSummaryLinks = HashMap<SummaryText, PlainTextLinks>()
-    private val summaryLinkJobs = HashMap<SummaryText, Job>()
-    private var listeningSummaryLinks = false
-    private val summaryLinksChanged: () -> Unit = { loadSummaryLinks() }
     private var savedViewport: Triple<Double, Double, Double>? = null
     private var viewedRevision = reviewed?.revision
 
@@ -554,6 +533,9 @@ internal class TreeBoardPanel(
 
     internal val canvas = TreeBoardCanvas()
 
+    private val summaryLinks = TreeBoardSummaryLinks(project, canvas, summaryLinkNavigator, ::shownSummaryTexts)
+    private val summaries = TreeBoardSummaries(state, geometry, summaryLinks, fontMetrics)
+
     private val huds =
         TreeBoardHuds(canvas, focusChip, statusHud, zoomHud) {
             // The docked preview window on the canvas, if one shows: the link window, or else the source preview.
@@ -680,7 +662,7 @@ internal class TreeBoardPanel(
         set(value) {
             field = value
             canvas.invalidateRowWidth()
-            loadSummaryLinks()
+            summaryLinks.load()
             updateConnectionStatus()
             // The link window shows the same link briefs, so one written for the Tree appears there too.
             connectionPreview.refreshBriefs()
@@ -726,7 +708,7 @@ internal class TreeBoardPanel(
         canvas.invalidateRowLayout()
         updateSummariesButton()
         expandedSummariesChanged(expandedSummaryPaths, allSummariesShown())
-        loadSummaryLinks()
+        summaryLinks.load()
         canvas.repaint()
     }
 
@@ -736,93 +718,34 @@ internal class TreeBoardPanel(
         canvas.invalidateRowLayout()
         updateSummariesButton()
         expandedSummariesChanged(expandedSummaryPaths, allSummariesShown())
-        loadSummaryLinks()
+        summaryLinks.load()
         canvas.repaint()
     }
 
     internal fun summaryLinksFor(path: String): List<LineLinkMatch> =
         fileSummaries[path]
-            ?.let {
-                resolvedSummaryLinks[SummaryText(path, it)]?.matches
-            }.orEmpty()
+            ?.let { summaryLinks.matches(SummaryText(path, it)) }
+            .orEmpty()
 
     internal fun summaryLinkScreenBounds(
         path: String,
         match: LineLinkMatch,
-    ): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let { canvas.summaryLinkScreenBounds(it, match) }
+    ): Rectangle? = board.nodes.getOrNull(board.indexOf(path))?.let { summaries.linkScreenBounds(it, match) }
 
-    private fun listenSummaryLinks(on: Boolean) {
-        val ownerProject = project?.takeUnless { it.isDisposed } ?: return
-        if (on == listeningSummaryLinks) return
-        listeningSummaryLinks = on
-        val links = ownerProject.service<LinkedTextLinks>()
-        if (on) links.addListener(summaryLinksChanged) else links.removeListener(summaryLinksChanged)
-    }
-
-    private fun loadSummaryLinks() {
-        val ownerProject = project?.takeUnless { it.isDisposed } ?: return
-        val texts =
-            buildSet {
-                for (path in expandedSummaryPaths) {
-                    fileSummaries[path]?.let { add(SummaryText(path, it)) }
-                }
-                briefs?.let { current ->
-                    for (path in setOf(current.path) + current.incoming.keys + current.outgoing.keys) {
-                        for (segment in geometry.briefSegments(path)) {
-                            if (segment.ready) add(SummaryText(path, segment.text))
-                        }
+    /** Every summary and brief on the canvas whose links can be followed. */
+    private fun shownSummaryTexts(): Set<SummaryText> =
+        buildSet {
+            for (path in expandedSummaryPaths) {
+                fileSummaries[path]?.let { add(SummaryText(path, it)) }
+            }
+            briefs?.let { current ->
+                for (path in setOf(current.path) + current.incoming.keys + current.outgoing.keys) {
+                    for (segment in geometry.briefSegments(path)) {
+                        if (segment.ready) add(SummaryText(path, segment.text))
                     }
                 }
             }
-        resolvedSummaryLinks.keys.retainAll(texts)
-        for (key in summaryLinkJobs.keys - texts) summaryLinkJobs.remove(key)?.cancel()
-        if (texts.isEmpty()) return
-        val links = ownerProject.service<LinkedTextLinks>()
-        for (key in texts) {
-            val (path, text) = key
-            val navigator = summaryLinkNavigator?.invoke(path)
-            val defaultFile = navigator?.defaultFile() ?: path
-            val extras = navigator?.extraFiles().orEmpty()
-            val cached = links.cachedPlain(text, defaultFile, extras)
-            if (cached != null) {
-                if (resolvedSummaryLinks[key] !== cached) {
-                    resolvedSummaryLinks[key] = cached
-                    canvas.repaint()
-                }
-                continue
-            }
-            if (summaryLinkJobs[key]?.isActive == true) continue
-            summaryLinkJobs[key] =
-                links.coroutineScope.launch(Dispatchers.EDT) {
-                    while (true) {
-                        val next =
-                            try {
-                                links.findPlain(text, defaultFile, extras)
-                            } catch (e: CancellationException) {
-                                currentCoroutineContext().ensureActive()
-                                continue
-                            }
-                        if (resolvedSummaryLinks[key] !== next) {
-                            resolvedSummaryLinks[key] = next
-                            canvas.repaint()
-                        }
-                        break
-                    }
-                }
         }
-    }
-
-    private fun summaryFollower(key: SummaryText): LinkedTextFollower? {
-        val ownerProject = project?.takeUnless { it.isDisposed } ?: return null
-        val links = ownerProject.service<LinkedTextLinks>()
-        return LinkedTextFollower(
-            ownerProject,
-            links.coroutineScope,
-            canvas,
-            { summaryLinkNavigator?.invoke(key.path) },
-            { resolvedSummaryLinks[key]?.index },
-        )
-    }
 
     fun hideConnectionPreview() = connectionPreview.hide()
 
@@ -834,15 +757,12 @@ internal class TreeBoardPanel(
 
     override fun addNotify() {
         super.addNotify()
-        listenSummaryLinks(true)
-        loadSummaryLinks()
+        summaryLinks.start()
         sourcePreview.restore()
     }
 
     override fun removeNotify() {
-        listenSummaryLinks(false)
-        summaryLinkJobs.values.forEach { it.cancel() }
-        summaryLinkJobs.clear()
+        summaryLinks.stop()
         connectionPreview.dispose()
         sourcePreview.release()
         super.removeNotify()
@@ -895,7 +815,7 @@ internal class TreeBoardPanel(
         updateGroupHighlight()
         syncRailPlacements()
         updateSidePanels()
-        loadSummaryLinks()
+        summaryLinks.load()
         initialPinnedPreview?.let { path -> previewTarget(board.nodes.getOrNull(board.indexOf(path))) }?.let { this.sourcePreview.pin(it) }
         installKeys()
         addFocusListener(
@@ -1675,25 +1595,6 @@ internal class TreeBoardPanel(
         return null
     }
 
-    private data class SummaryLinkHit(
-        val text: SummaryText,
-        val match: LineLinkMatch,
-    )
-
-    private data class SummaryBlockGeometry(
-        val boxX: Double,
-        val boxY: Double,
-        val boxW: Double,
-        val boxH: Double,
-        val padX: Double,
-        val padY: Double,
-        val barW: Double,
-        val stepY: Double,
-        val textX: Float,
-        val firstBaseline: Double,
-        val metrics: FontMetrics,
-    )
-
     private inner class State : TreeBoardState {
         override val chart get() = this@TreeBoardPanel.chart
         override val rootLabel get() = this@TreeBoardPanel.rootLabel
@@ -1722,8 +1623,6 @@ internal class TreeBoardPanel(
         private var dragStart: Point? = null
         private var dragPanStart: Pair<Double, Double>? = null
         private var dragged = false
-
-        private var hoveredSummaryLink: SummaryLinkHit? = null
 
         fun briefSegments(path: String): List<BriefSegment> = geometry.briefSegments(path)
 
@@ -1765,12 +1664,12 @@ internal class TreeBoardPanel(
                         sourcePreview.pointerMoved(e.point)
                         connectionPreview.pointerMoved(e.point)
                         val cardHit = railCardAt(e.point)
-                        val linkHit = if (cardHit == null) textLinkAt(e.point) else null
+                        val linkHit = if (cardHit == null) summaries.linkAt(e.point) else null
                         val hit = if (linkHit == null && cardHit == null) geometry.nodeAt(e.x, e.y) else null
                         val nextHover = hit?.index ?: -1
                         val route = if (hit == null && linkHit == null && cardHit == null) connections.at(e.point) else null
-                        if (nextHover != hoveredIndex || route != connections.hovered || linkHit != hoveredSummaryLink) {
-                            hoveredSummaryLink = linkHit
+                        if (nextHover != hoveredIndex || route != connections.hovered || linkHit != summaries.hovered) {
+                            summaries.hovered = linkHit
                             connections.hovered = route
                             val hoverChanged = nextHover != hoveredIndex
                             hoveredIndex = nextHover
@@ -1802,8 +1701,8 @@ internal class TreeBoardPanel(
                         if (connectionPreview.activePanel?.let { it.isVisible && it.bounds.contains(e.point) } == true) return
                         if (listOf(zoomHud, statusHud, focusChip).any { it.isVisible && it.bounds.contains(e.point) }) return
                         hoverRailCard(null)
-                        if (hoveredIndex != -1 || connections.hovered != null || hoveredSummaryLink != null) {
-                            hoveredSummaryLink = null
+                        if (hoveredIndex != -1 || connections.hovered != null || summaries.hovered != null) {
+                            summaries.hovered = null
                             connections.hovered = null
                             val hoverChanged = hoveredIndex != -1
                             hoveredIndex = -1
@@ -1864,9 +1763,9 @@ internal class TreeBoardPanel(
                             }
                             return
                         }
-                        textLinkAt(e.point)?.let { hit ->
+                        summaries.linkAt(e.point)?.let { hit ->
                             if (e.clickCount == 1) {
-                                summaryFollower(hit.text)?.activate(
+                                summaryLinks.follower(hit.text)?.activate(
                                     hit.match.link,
                                     e.point,
                                     shift = e.isShiftDown,
@@ -1960,7 +1859,7 @@ internal class TreeBoardPanel(
                             menu.show(this@TreeBoardCanvas, e.x, e.y)
                             return true
                         }
-                        textLinkAt(e.point)?.let { hit ->
+                        summaries.linkAt(e.point)?.let { hit ->
                             connectionPreview.hide()
                             return showSummaryLinkPopup(hit, e)
                         }
@@ -1997,8 +1896,8 @@ internal class TreeBoardPanel(
 
         override fun getToolTipText(event: MouseEvent): String? {
             rail?.takeIf { isRailVisible }?.hitTest(event.point)?.let { return rail.tooltip(it) }
-            textLinkAt(event.point)?.let { hit ->
-                return summaryFollower(hit.text)?.tooltip(hit.match.link)
+            summaries.linkAt(event.point)?.let { hit ->
+                return summaryLinks.follower(hit.text)?.tooltip(hit.match.link)
                     ?: linkTooltip(hit.match.link, inReviewScope = false, isDiffReview = diffMode)
             }
             val node =
@@ -2102,15 +2001,19 @@ internal class TreeBoardPanel(
 
                 val baseLineColor = JBColor(Color(0xB0B7C0), Color(0x525964))
                 val primaryAccent = accentColor
-                val hoverAccent = alpha(primaryAccent, 195)
+                val hoverAccent = TreeBoardPalette.alpha(primaryAccent, 195)
                 val groupColor = activeRailCard?.family?.let(DocumentColumnsPanel::accent) ?: primaryAccent
-                val groupBranchColor = alpha(groupColor, 175)
+                val groupBranchColor = TreeBoardPalette.alpha(groupColor, 175)
                 val normalStroke = BasicStroke((1.0f * viewport.zoom.toFloat()).coerceAtLeast(1.0f))
                 val highlightStroke =
                     BasicStroke((2.0f * viewport.zoom.toFloat()).coerceAtLeast(1.8f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
                 val panelFocused = this@TreeBoardPanel.isFocusOwner
                 val treeRightScreen = viewport.worldToScreenX(geometry.treeRightWorldX())
-                val hoveredLinkRow = hoveredSummaryLink?.text?.path?.let(board::indexOf) ?: -1
+                val hoveredLinkRow =
+                    summaries.hovered
+                        ?.text
+                        ?.path
+                        ?.let(board::indexOf) ?: -1
                 val metricColumns = geometry.metricColumnChars()
                 val metricLeftWorld = -(geometry.metricColumnWorldWidth() + geometry.metricGapWorld)
                 val metricRightScreen = viewport.worldToScreenX(-geometry.metricGapWorld)
@@ -2166,16 +2069,16 @@ internal class TreeBoardPanel(
                                 g.fill(band)
                             }
                             isActiveTarget -> {
-                                g.color = alpha(primaryAccent, 26)
+                                g.color = TreeBoardPalette.alpha(primaryAccent, 26)
                                 g.fill(band)
-                                g.color = alpha(primaryAccent, 110)
+                                g.color = TreeBoardPalette.alpha(primaryAccent, 110)
                                 g.stroke = BasicStroke((1.0f * viewport.zoom.toFloat()).coerceAtLeast(1.0f))
                                 g.draw(band)
                             }
                             isGroupRow -> {
-                                g.color = alpha(groupColor, 38)
+                                g.color = TreeBoardPalette.alpha(groupColor, 38)
                                 g.fill(band)
-                                g.color = alpha(groupColor, 160)
+                                g.color = TreeBoardPalette.alpha(groupColor, 160)
                                 g.stroke = BasicStroke((1.0f * viewport.zoom.toFloat()).coerceAtLeast(1.0f))
                                 g.draw(band)
                             }
@@ -2190,7 +2093,7 @@ internal class TreeBoardPanel(
                     val metricLeaderLen = metricLine.length - metricNumText.length
                     val metricNumX = (metricRightScreen - metricLine.length * metricCell).toFloat()
                     val metricBaselineY = (centerY + (plainMetrics.ascent - plainMetrics.descent) / 2.0).toFloat()
-                    g.color = alpha(UIUtil.getContextHelpForeground(), 150)
+                    g.color = TreeBoardPalette.alpha(UIUtil.getContextHelpForeground(), 150)
                     g.drawString(metricLine.substring(0, metricLeaderLen), metricNumX, metricBaselineY)
                     g.color = numberColor
                     g.drawString(metricNumText, metricNumX + metricLeaderLen * metricCell, metricBaselineY)
@@ -2360,7 +2263,7 @@ internal class TreeBoardPanel(
                             paintPreviewButton(g, buttonRightX - previewW / 2.0, centerY, node.entry.path)
                         }
                     }
-                    paintBriefs(
+                    summaries.paintBriefs(
                         g,
                         node,
                         centerY,
@@ -2369,7 +2272,7 @@ internal class TreeBoardPanel(
                         emphasized = i == cursorIndex || isHoveredRow || isActiveTarget,
                     )
                     layout.summaries[i]?.let { block ->
-                        paintSummaryBlock(g, node, block, summaryFont)
+                        summaries.paintBlock(g, node, block, summaryFont)
                     }
                 }
                 connections.paint(g, height, connectionPreview.activePair)
@@ -2526,100 +2429,11 @@ internal class TreeBoardPanel(
             g.drawLine(left + pad, line2Y, (left + pad + (textRight - left - pad) * 0.7).roundToInt(), line2Y)
         }
 
-        private fun summaryBlockGeometry(
-            node: TreeBoardNode,
-            block: WrappedSummaryBlock,
-            metrics: FontMetrics,
-        ): SummaryBlockGeometry {
-            val boxX = viewport.worldToScreenX(geometry.nodeContentStartWorldX(node.depth) + geometry.summaryIndent)
-            val boxY = viewport.worldToScreenY(geometry.rowHeaderBottomWorld(node.index) + geometry.summaryTopGap)
-            val padX = geometry.summaryPadX * viewport.zoom
-            val padY = geometry.summaryPadY * viewport.zoom
-            val barW = (JBUI.scale(2) * viewport.zoom).coerceAtLeast(1.5)
-            val maxScreenLineW = block.lines.maxOf { metrics.stringWidth(it.text) }.toDouble()
-            val boxW = maxOf(block.blockWidth * viewport.zoom, maxScreenLineW + padX * 2 + barW * 0.5)
-            val boxH = block.blockHeight * viewport.zoom
-            val stepY = block.lineHeight * viewport.zoom
-            val textX = (boxX + padX + barW * 0.5).toFloat()
-            val firstBaseline = boxY + padY + (stepY - metrics.height) / 2.0 + metrics.ascent
-            return SummaryBlockGeometry(boxX, boxY, boxW, boxH, padX, padY, barW, stepY, textX, firstBaseline, metrics)
-        }
-
-        fun summaryLinkScreenBounds(
-            node: TreeBoardNode,
-            match: LineLinkMatch,
-        ): Rectangle? {
-            val block = geometry.rowLayout().summaries[node.index] ?: return null
-            val metrics = getFontMetrics(geometry.scaledSummaryFont())
-            val geom = summaryBlockGeometry(node, block, metrics)
-            var result: Rectangle? = null
-            for ((idx, line) in block.lines.withIndex()) {
-                val span = lineLinkSpans(line, listOf(match)).firstOrNull() ?: continue
-                val startX = geom.textX + geom.metrics.stringWidth(line.text.substring(0, span.startCol))
-                val endX = geom.textX + geom.metrics.stringWidth(line.text.substring(0, span.endCol))
-                val topY = geom.boxY + geom.padY + idx * geom.stepY
-                val rect =
-                    Rectangle(
-                        floor(startX.toDouble()).toInt(),
-                        floor(topY).toInt(),
-                        ceil((endX - startX).toDouble()).toInt().coerceAtLeast(1),
-                        ceil(geom.stepY).toInt().coerceAtLeast(1),
-                    )
-                result = result?.union(rect) ?: rect
-            }
-            return result
-        }
-
-        private fun textLinkAt(point: Point): SummaryLinkHit? {
-            val wy = viewport.screenToWorldY(point.y.toDouble())
-            val node = board.nodes.getOrNull(geometry.rowIndexAtWorldY(wy)) ?: return null
-            if (wy >= geometry.rowHeaderBottomWorld(node.index)) return summaryLinkAt(node, point)
-            if (briefs == null) return null
-            val metrics = getFontMetrics(geometry.scaledFont(bold = false))
-            for ((segment, x) in positionedBriefs(node, metrics)) {
-                val key = SummaryText(node.entry.path, segment.text)
-                val match =
-                    briefLinkSpans(key, segment).firstOrNull {
-                        val start = x + metrics.stringWidth(segment.text.substring(0, it.startCol))
-                        val end = x + metrics.stringWidth(segment.text.substring(0, it.endCol))
-                        point.x >= start && point.x < end
-                    }
-                if (match != null) return SummaryLinkHit(key, match.match)
-            }
-            return null
-        }
-
-        private fun summaryLinkAt(
-            node: TreeBoardNode,
-            point: Point,
-        ): SummaryLinkHit? {
-            val block = geometry.rowLayout().summaries[node.index] ?: return null
-            val path = node.entry.path
-            val key = SummaryText(path, fileSummaries.getValue(path))
-            val matches = resolvedSummaryLinks[key]?.matches.orEmpty()
-            if (matches.isEmpty()) return null
-            val metrics = getFontMetrics(geometry.scaledSummaryFont())
-            val geom = summaryBlockGeometry(node, block, metrics)
-            if (point.x < geom.boxX || point.x > geom.boxX + geom.boxW || point.y < geom.boxY || point.y > geom.boxY + geom.boxH) {
-                return null
-            }
-            val lineIdx = floor((point.y - (geom.boxY + geom.padY)) / geom.stepY).toInt()
-            val line = block.lines.getOrNull(lineIdx) ?: return null
-            for (span in lineLinkSpans(line, matches)) {
-                val startX = geom.textX + geom.metrics.stringWidth(line.text.substring(0, span.startCol))
-                val endX = geom.textX + geom.metrics.stringWidth(line.text.substring(0, span.endCol))
-                if (point.x >= startX && point.x <= endX) {
-                    return SummaryLinkHit(key, span.match)
-                }
-            }
-            return null
-        }
-
         private fun showSummaryLinkPopup(
             hit: SummaryLinkHit,
             e: MouseEvent,
         ): Boolean {
-            val follower = summaryFollower(hit.text) ?: return false
+            val follower = summaryLinks.follower(hit.text) ?: return false
             val link = hit.match.link
             val menu = JPopupMenu()
             follower.addMenuItems(menu, link, e.point, hasSelection = false)
@@ -2630,73 +2444,6 @@ internal class TreeBoardPanel(
             if (menu.componentCount == 0) return false
             menu.show(this@TreeBoardCanvas, e.x, e.y)
             return true
-        }
-
-        private fun paintSummaryBlock(
-            g: Graphics2D,
-            node: TreeBoardNode,
-            block: WrappedSummaryBlock,
-            font: Font,
-        ) {
-            g.font = font
-            val geom = summaryBlockGeometry(node, block, g.getFontMetrics(font))
-            val arc = 6.0 * viewport.zoom
-            val shape = RoundRectangle2D.Double(geom.boxX, geom.boxY, geom.boxW, geom.boxH, arc, arc)
-            g.color = summaryBgColor
-            g.fill(shape)
-            g.color = JBColor.border()
-            g.stroke = BasicStroke((1.0f * viewport.zoom.toFloat()).coerceAtLeast(1.0f))
-            g.draw(shape)
-            val barMargin = 2.0 * viewport.zoom
-            g.color = alpha(accentColor, 180)
-            g.fill(
-                RoundRectangle2D.Double(
-                    geom.boxX,
-                    geom.boxY + barMargin,
-                    geom.barW,
-                    (geom.boxH - barMargin * 2).coerceAtLeast(1.0),
-                    geom.barW,
-                    geom.barW,
-                ),
-            )
-            val path = node.entry.path
-            val key = SummaryText(path, fileSummaries.getValue(path))
-            val matches = resolvedSummaryLinks[key]?.matches.orEmpty()
-            for ((idx, line) in block.lines.withIndex()) {
-                val baseline = (geom.firstBaseline + idx * geom.stepY).toFloat()
-                paintLinkedLine(g, key, line.text, lineLinkSpans(line, matches), geom.textX, baseline, geom.metrics)
-            }
-        }
-
-        private fun paintLinkedLine(
-            g: Graphics2D,
-            key: SummaryText,
-            text: String,
-            spans: List<SummaryLinkSpan>,
-            x: Float,
-            baseline: Float,
-            metrics: FontMetrics,
-        ) {
-            var col = 0
-            var start = x
-            val underlineY = (baseline + 1.5f * viewport.zoom.toFloat()).roundToInt()
-            for (span in spans) {
-                g.color = UIUtil.getLabelForeground()
-                g.drawString(text.substring(col, span.startCol), start, baseline)
-                start = x + metrics.stringWidth(text.substring(0, span.startCol))
-                val end = x + metrics.stringWidth(text.substring(0, span.endCol))
-                val hovered = hoveredSummaryLink == SummaryLinkHit(key, span.match)
-                g.color = JBUI.CurrentTheme.Link.Foreground.ENABLED
-                g.drawString(text.substring(span.startCol, span.endCol), start, baseline)
-                val weight = if (hovered) 1.6f else 1.0f
-                val minimum = if (hovered) 1.5f else 1.0f
-                g.stroke = BasicStroke((weight * viewport.zoom.toFloat()).coerceAtLeast(minimum))
-                g.drawLine(start.roundToInt(), underlineY, end.roundToInt().coerceAtLeast(start.roundToInt() + 1), underlineY)
-                start = end
-                col = span.endCol
-            }
-            g.color = UIUtil.getLabelForeground()
-            g.drawString(text.substring(col), start, baseline)
         }
 
         private fun paintBriefButton(
@@ -2720,121 +2467,6 @@ internal class TreeBoardPanel(
             for ((row, length) in listOf(1.0, 0.75, 0.5).withIndex()) {
                 val lineY = (y + (row - 1) * gap).roundToInt()
                 g.drawLine(left, lineY, (left + 2 * half * length).roundToInt(), lineY)
-            }
-        }
-
-        private fun positionedBriefs(
-            node: TreeBoardNode,
-            metrics: FontMetrics,
-        ): List<Pair<BriefSegment, Float>> {
-            val segments = geometry.briefSegments(node.entry.path)
-            if (segments.isEmpty()) return emptyList()
-            val startUnpanned =
-                geometry.briefStartUnpanned(node, getFontMetrics(geometry.scaledFont(bold = true)), metrics) ?: return emptyList()
-            var x = (startUnpanned + viewport.panX).toFloat()
-            val separatorWidth = metrics.stringWidth(TREE_BRIEF_SEPARATOR)
-            return segments.map { segment ->
-                val textStart = x + metrics.stringWidth(segment.prefix)
-                x = textStart + metrics.stringWidth(segment.text) + separatorWidth
-                segment to textStart
-            }
-        }
-
-        private fun briefLinkSpans(
-            key: SummaryText,
-            segment: BriefSegment,
-        ): List<SummaryLinkSpan> {
-            if (!segment.ready) return emptyList()
-            val matches = resolvedSummaryLinks[key]?.matches.orEmpty()
-            if (matches.isEmpty()) return emptyList()
-            val text = segment.text
-            return lineLinkSpans(WrappedSummaryLine(text, 0, text.length, IntArray(text.length) { it }), matches)
-        }
-
-        private fun paintBriefLeader(
-            g: Graphics2D,
-            path: String,
-            visibleRowEndX: Double,
-            briefStartX: Double,
-            centerY: Double,
-            emphasized: Boolean,
-        ) {
-            val current = briefs ?: return
-            val leaderStartX = visibleRowEndX + JBUI.scale(6) * viewport.zoom
-            val leaderEndX = briefStartX - JBUI.scale(6) * viewport.zoom
-            if (leaderEndX - leaderStartX < JBUI.scale(4) * viewport.zoom) return
-            val strokeWidth = (JBUI.scale(if (emphasized) 2 else 1) * viewport.zoom).toFloat().coerceAtLeast(if (emphasized) 1.6f else 1.2f)
-            val solid = BasicStroke(strokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-            val dashed =
-                BasicStroke(
-                    strokeWidth,
-                    BasicStroke.CAP_BUTT,
-                    BasicStroke.JOIN_ROUND,
-                    1f,
-                    floatArrayOf(strokeWidth * 3, strokeWidth * 2),
-                    0f,
-                )
-            val x1 = leaderStartX.roundToInt()
-            val x2 = leaderEndX.roundToInt()
-            val yMid = centerY.roundToInt()
-            if (path == current.path) {
-                g.color = alpha(accentColor, if (emphasized) 220 else 150)
-                g.stroke = solid
-                g.drawLine(x1, yMid, x2, yMid)
-                return
-            }
-            val hasIncoming = path in current.incoming
-            val hasOutgoing = path in current.outgoing
-            when {
-                hasIncoming && hasOutgoing -> {
-                    val dy = (2.0 * viewport.zoom).roundToInt().coerceAtLeast(2)
-                    g.color = alpha(TreeBoardPalette.incoming, if (emphasized) 235 else 175)
-                    g.stroke = dashed
-                    g.drawLine(x1, yMid - dy, x2, yMid - dy)
-                    g.color = alpha(TreeBoardPalette.outgoing, if (emphasized) 235 else 175)
-                    g.stroke = solid
-                    g.drawLine(x1, yMid + dy, x2, yMid + dy)
-                }
-                hasIncoming -> {
-                    g.color = alpha(TreeBoardPalette.incoming, if (emphasized) 235 else 175)
-                    g.stroke = dashed
-                    g.drawLine(x1, yMid, x2, yMid)
-                }
-                hasOutgoing -> {
-                    g.color = alpha(TreeBoardPalette.outgoing, if (emphasized) 235 else 175)
-                    g.stroke = solid
-                    g.drawLine(x1, yMid, x2, yMid)
-                }
-            }
-        }
-
-        private fun paintBriefs(
-            g: Graphics2D,
-            node: TreeBoardNode,
-            centerY: Double,
-            font: Font,
-            visibleRowEndX: Double,
-            emphasized: Boolean,
-        ) {
-            g.font = font
-            val metrics = g.getFontMetrics(font)
-            val positioned = positionedBriefs(node, metrics)
-            if (positioned.isEmpty()) return
-            val first = positioned.first()
-            val briefStartX = (first.second - metrics.stringWidth(first.first.prefix)).toDouble()
-            paintBriefLeader(g, node.entry.path, visibleRowEndX, briefStartX, centerY, emphasized)
-            val baseline = (centerY + (metrics.ascent - metrics.descent) / 2.0).toFloat()
-            for ((index, entry) in positioned.withIndex()) {
-                val (segment, x) = entry
-                val prefixX = x - metrics.stringWidth(segment.prefix)
-                if (index > 0) {
-                    g.color = UIUtil.getContextHelpForeground()
-                    g.drawString(TREE_BRIEF_SEPARATOR, prefixX - metrics.stringWidth(TREE_BRIEF_SEPARATOR), baseline)
-                }
-                g.color = segment.color
-                g.drawString(segment.prefix, prefixX, baseline)
-                val key = SummaryText(node.entry.path, segment.text)
-                paintLinkedLine(g, key, segment.text, briefLinkSpans(key, segment), x, baseline, metrics)
             }
         }
 
@@ -2928,17 +2560,11 @@ internal class TreeBoardPanel(
         }
     }
 
-    private fun alpha(
-        color: Color,
-        alpha: Int,
-    ) = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
-
     private fun valueText(value: Long) = "${treeNumber(value)} ${metric.unitText(value)}"
 
     private companion object {
         const val PAGE_ROWS = 12
         const val PAN_THRESHOLD_PX = 4.0
         const val ZOOM_WHEEL_BASE = 1.15
-        val summaryBgColor: Color get() = TreeBoardPalette.card
     }
 }

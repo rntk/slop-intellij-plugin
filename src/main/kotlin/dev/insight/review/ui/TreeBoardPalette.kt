@@ -39,6 +39,11 @@ internal object TreeBoardPalette {
     val outgoing: Color = JBColor(Color(0x087D76), Color(0x65C9BD))
     val incoming: Color = JBColor(Color(0x7050AA), Color(0xBD9BFD))
 
+    fun alpha(
+        color: Color,
+        alpha: Int,
+    ) = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))
+
     /** A card fill tinted with its family [accent], so a family reads beyond its edge stripe. */
     fun tinted(
         base: Color,
