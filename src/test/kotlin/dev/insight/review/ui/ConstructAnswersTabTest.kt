@@ -177,7 +177,11 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
                 page.chatsTab.filterField.text = "Beta"
                 page.chatsTab.flushFilter()
                 assertEquals(1, page.chatsTab.cardCount())
-                val betaId = page.chatsTab.visibleCases().single().id
+                val betaId =
+                    page.chatsTab
+                        .visibleCases()
+                        .single()
+                        .id
                 assertSame(cardsBefore[betaId], page.chatsTab.cardView(betaId))
                 page.chatsTab.filterField.text = ""
                 page.chatsTab.flushFilter()

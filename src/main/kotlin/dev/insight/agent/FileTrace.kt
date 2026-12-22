@@ -40,27 +40,17 @@ internal data class TraceKey(
     val kind: String,
 )
 
+/** One version of a file as a tool or review supplied it; only its measurements are sure to be on the heap. */
 internal data class TraceDocument(
     val key: TraceKey,
-    val text: String,
+    val content: CapturedText,
 ) {
-    val starts: List<Int> by lazy { listOf(0) + text.indices.filter { text[it] == '\n' && it + 1 < text.length }.map { it + 1 } }
+    constructor(key: TraceKey, text: String) : this(key, CapturedText.of(text))
 
-    fun line(number: Int): String? =
-        starts.getOrNull(number - 1)?.let { start ->
-            text.substring(
-                start,
-                text.indexOf('\n', start).let {
-                    if (it <
-                        0
-                    ) {
-                        text.length
-                    } else {
-                        it
-                    }
-                },
-            )
-        }
+    /** Read back from disk when it was spilled; prefer [length] and [starts] where they are enough. */
+    val text: String get() = content.text
+    val length: Int get() = content.length
+    val starts: IntArray get() = content.starts
 }
 
 internal data class TraceRequest(
@@ -83,21 +73,9 @@ internal class FileTraceContext(
     companion object Key : CoroutineContext.Key<FileTraceContext>
 }
 
-/**
- * Shares identical captured texts between the traces of one chat, so a file read again in a later turn keeps one copy
- * instead of one per turn. The owner clears the pool together with its traces.
- */
-internal class TraceTextPool {
-    private val texts = hashMapOf<String, String>()
-
-    @Synchronized fun share(text: String): String = texts.putIfAbsent(text, text) ?: text
-
-    @Synchronized fun clear() = texts.clear()
-}
-
 internal class FileTrace(
     val question: String,
-    private val texts: TraceTextPool? = null,
+    private val texts: CapturedTextPool? = null,
     private val changed: suspend () -> Unit = {},
 ) {
     private val documents = linkedMapOf<TraceKey, TraceDocument>()
@@ -109,7 +87,7 @@ internal class FileTrace(
     private val changedAt = hashMapOf<String, Int>()
 
     /** Evidence found in each message of the previous request, reused while the documents it consulted are unchanged. */
-    private var parsed = hashMapOf<Pair<LlmRole, String>, MessageEvidence>()
+    private var parsed: Map<Pair<LlmRole, String>, MessageEvidence> = hashMapOf()
 
     private class MessageEvidence(
         val found: Map<TraceKey, List<IntRange>>,
@@ -119,38 +97,58 @@ internal class FileTrace(
         val consulted: Set<String>?,
     )
 
-    private fun MessageEvidence.current(): Boolean =
-        if (consulted == null) version == this@FileTrace.version else consulted.all { (changedAt[it] ?: 0) <= version }
-
-    @Synchronized fun register(files: List<TraceFile>) {
-        for (file in files) {
-            for ((kind, text) in listOf(
-                "Source" to file.source,
-                "Diff" to file.patch,
-                "Before" to file.before,
-                "After" to file.after,
-                "Project" to file.project,
-            )) {
-                if (text != null) {
-                    val text = texts?.share(text) ?: text
-                    val versions =
-                        if (kind == "Project") {
-                            documents.values.filter {
-                                it.key.path == file.path && it.key.kind.startsWith("Project")
-                            }
-                        } else {
-                            emptyList()
-                        }
-                    val key =
-                        versions.firstOrNull { it.text == text }?.key
-                            ?: TraceKey(file.path, if (versions.isEmpty()) kind else "Project ${versions.size + 1}")
-                    // Retain the immutable snapshot string instead of copying every file for every turn.
-                    if (documents[key]?.text != text) {
-                        documents[key] = TraceDocument(key, text)
-                        changedAt[file.path] = ++version
-                    }
-                }
+    /** What [extract] reads, copied so that it can run without the lock. [parsed] is never modified once published. */
+    private class ExtractionState(
+        val documents: Map<TraceKey, TraceDocument>,
+        val version: Int,
+        val changedAt: Map<String, Int>,
+        val parsed: Map<Pair<LlmRole, String>, MessageEvidence>,
+    ) {
+        fun isCurrent(evidence: MessageEvidence): Boolean =
+            if (evidence.consulted == null) {
+                evidence.version == version
+            } else {
+                evidence.consulted.all { (changedAt[it] ?: 0) <= evidence.version }
             }
+    }
+
+    private class Extraction(
+        val evidence: Map<TraceKey, List<IntRange>>,
+        val unparsed: Int,
+        val parsed: Map<Pair<LlmRole, String>, MessageEvidence>,
+    )
+
+    fun register(files: List<TraceFile>) {
+        // Capturing hashes and may write each text, so it happens before taking the lock the EDT needs for a snapshot.
+        val captured =
+            files.flatMap { file ->
+                listOf(
+                    "Source" to file.source,
+                    "Diff" to file.patch,
+                    "Before" to file.before,
+                    "After" to file.after,
+                    "Project" to file.project,
+                ).mapNotNull { (kind, text) -> text?.let { TraceKey(file.path, kind) to (texts?.share(it) ?: CapturedText.of(it)) } }
+            }
+        synchronized(this) { captured.forEach { (key, content) -> add(key, content) } }
+    }
+
+    private fun add(
+        base: TraceKey,
+        content: CapturedText,
+    ) {
+        val versions =
+            if (base.kind == "Project") {
+                documents.values.filter { it.key.path == base.path && it.key.kind.startsWith("Project") }
+            } else {
+                emptyList()
+            }
+        val key =
+            versions.firstOrNull { it.content == content }?.key
+                ?: if (versions.isEmpty()) base else base.copy(kind = "Project ${versions.size + 1}")
+        if (documents[key]?.content != content) {
+            documents[key] = TraceDocument(key, content)
+            changedAt[base.path] = ++version
         }
     }
 
@@ -226,10 +224,14 @@ internal class FileTrace(
         request: CompletionRequest,
         complete: CompletionFn,
     ): Completion {
+        // Extracting may read spilled documents back from disk, so it must not hold the lock the EDT needs.
+        val state = synchronized(this) { ExtractionState(documents.toMap(), version, changedAt.toMap(), parsed) }
+        val extracted = extract(request, state)
         val record =
             synchronized(this) {
-                val extracted = extract(request)
-                TraceRequest(requests.size + 1, "Sending", extracted.first, extracted.second).also { requests += it }
+                // Replaced meanwhile by a concurrent request, or released by finish().
+                if (parsed === state.parsed) parsed = extracted.parsed
+                TraceRequest(requests.size + 1, "Sending", extracted.evidence, extracted.unparsed).also { requests += it }
             }
         changed()
         try {
@@ -254,13 +256,22 @@ internal class FileTrace(
      * Only data messages are inspected. Every excerpt must match the captured source at its stated coordinates. Each
      * request resends the whole conversation, so a message's evidence is cached until a document it consulted changes.
      */
-    private fun extract(request: CompletionRequest): Pair<Map<TraceKey, List<IntRange>>, Int> {
+    private fun extract(
+        request: CompletionRequest,
+        state: ExtractionState,
+    ): Extraction {
+        val documents = state.documents
         var found = linkedMapOf<TraceKey, MutableList<IntRange>>()
         var unparsed = 0
 
         // Paths looked up while parsing one message; null while mapping patches, which is not cached.
         var consulted: MutableSet<String>? = null
         var readsAll = false
+
+        // Texts consulted by this extraction, so checking many lines of a spilled document reads it back once.
+        val texts = hashMapOf<TraceKey, String>()
+
+        fun text(document: TraceDocument): String = texts.getOrPut(document.key) { document.text }
 
         fun document(key: TraceKey): TraceDocument? {
             consulted?.add(key.path)
@@ -273,7 +284,7 @@ internal class FileTrace(
             shown: String,
         ) {
             val document = document(key) ?: return
-            if (start < 0 || start > document.text.length || !document.text.startsWith(shown, start)) return
+            if (start < 0 || start > document.length || !text(document).startsWith(shown, start)) return
             if (shown.isNotEmpty()) found.getOrPut(key) { mutableListOf() } += start until start + shown.length
         }
 
@@ -284,7 +295,9 @@ internal class FileTrace(
             trimmed: Boolean = false,
         ) {
             val document = document(key) ?: return
-            val original = document.line(number) ?: return
+            val start = document.starts.getOrNull(number - 1) ?: return
+            val text = text(document)
+            val original = text.substring(start, text.indexOf('\n', start).let { if (it < 0) text.length else it })
             val offset = if (trimmed) original.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0) else 0
             val available = original.substring(offset)
             val content =
@@ -294,7 +307,7 @@ internal class FileTrace(
                     val marker = clippedLine.find(shown) ?: return
                     shown.substring(0, marker.range.first).takeIf { available.startsWith(it) } ?: return
                 }
-            add(key, document.starts[number - 1] + offset, content)
+            add(key, start + offset, content)
         }
 
         fun projectLine(
@@ -377,6 +390,7 @@ internal class FileTrace(
             // Summaries, names, coordinates and presentation acknowledgements never count as source.
             for ((name, child) in obj.entrySet()) if (name in setOf("files", "ranges", "matches", "nodes")) visit(child)
         }
+
         fun parse(message: LlmMessage) {
             // Focused review chats pin their evidence in the system prompt, outside the JSON overview.
             // Only inspect the explicit evidence section and verify every character against its snapshot.
@@ -391,7 +405,7 @@ internal class FileTrace(
                         if (!section.contains(delimiter)) continue
                         val excerpt = section.substringAfter(delimiter)
                         if (kind == "Diff") {
-                            val patch = document.text.trimEnd()
+                            val patch = text(document).trimEnd()
                             if (excerpt.startsWith(patch)) add(key, 0, patch)
                         } else {
                             for (row in excerpt.lineSequence()) {
@@ -454,20 +468,18 @@ internal class FileTrace(
         for (message in request.messages) {
             val id = message.role to message.content
             val evidence =
-                (reused[id] ?: parsed[id])?.takeIf { it.current() } ?: run {
+                (reused[id] ?: state.parsed[id])?.takeIf(state::isCurrent) ?: run {
                     found = linkedMapOf()
                     unparsed = 0
                     consulted = hashSetOf()
                     readsAll = false
                     parse(message)
-                    MessageEvidence(found, unparsed, version, consulted.takeUnless { readsAll })
+                    MessageEvidence(found, unparsed, state.version, consulted.takeUnless { readsAll })
                 }
             reused[id] = evidence
             for ((key, ranges) in evidence.found) total.getOrPut(key) { mutableListOf() } += ranges
             totalUnparsed += evidence.unparsed
         }
-        // Only the previous request's messages are kept, so the cache never outgrows the conversation.
-        parsed = reused
         consulted = null
         found = total
         unparsed = totalUnparsed
@@ -475,7 +487,7 @@ internal class FileTrace(
         for ((key, ranges) in found.toMap()) {
             if (key.kind != "Diff") continue
             val merged = mergeRanges(ranges)
-            val patch = documents.getValue(key).text
+            val patch = text(documents.getValue(key))
             var before = 0
             var after = 0
             var offset = 0
@@ -508,7 +520,8 @@ internal class FileTrace(
                 offset += row.length + 1
             }
         }
-        return found.mapValues { mergeRanges(it.value) } to unparsed
+        // Only this request's messages are kept, so the cache never outgrows the conversation.
+        return Extraction(found.mapValues { mergeRanges(it.value) }, unparsed, reused)
     }
 }
 
@@ -572,9 +585,9 @@ internal fun traceCoverage(
     document: TraceDocument,
     ranges: List<IntRange>,
 ): String {
-    val total = document.text.count { it != '\n' }
+    val total = document.length - document.content.newlines(0 until document.length)
     if (total == 0) return "N/A (empty content)"
-    val count = mergeRanges(ranges).sumOf { range -> document.text.substring(range.first, range.last + 1).count { it != '\n' } }
+    val count = mergeRanges(ranges).sumOf { range -> range.last - range.first + 1 - document.content.newlines(range) }
     val percent = count * 100.0 / total
     if (count < total && percent > 99.9) return String.format(Locale.ROOT, ">99.9%% (%d/%d)", count, total)
     return String.format(Locale.ROOT, "%.1f%% (%d/%d)", percent, count, total)
@@ -599,7 +612,7 @@ internal fun traceLineRanges(
     for ((index, start) in document.starts.withIndex()) {
         val end =
             document.starts.getOrNull(index + 1)?.minus(1)
-                ?: (document.text.length - if (document.text.endsWith('\n')) 1 else 0)
+                ?: (document.length - if (document.content.endsWithNewline) 1 else 0)
         val length = end - start
         val count = covered(merged, start until end)
         if (length > 0 && count == length) {

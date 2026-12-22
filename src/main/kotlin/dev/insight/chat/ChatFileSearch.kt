@@ -10,13 +10,19 @@ import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolInputException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.PriorityQueue
 
-/** One path snapshot shared by all chat panes; content edits do not invalidate file names. */
+/**
+ * One path snapshot shared by all chat panes; content edits do not invalidate file names. The snapshot is dropped after
+ * [IDLE_RELEASE_MS] without a search, so a project that used the file picker once does not keep every path for its lifetime.
+ */
 @Service(Service.Level.PROJECT)
 internal class ChatFileSearch(
     private val project: Project,
@@ -30,6 +36,7 @@ internal class ChatFileSearch(
 
     private val mutex = Mutex()
     private var snapshot: Snapshot? = null
+    private var release: Job? = null
 
     suspend fun search(query: String): List<String> =
         withContext(Dispatchers.Default) {
@@ -47,11 +54,29 @@ internal class ChatFileSearch(
                                 .distinct()
                                 .also { snapshot = Snapshot(structure, roots, it) }
                         }
-                    }
+                    }.also { scheduleRelease() }
                 }
             val context = coroutineContext
             rankChatFiles(query, paths) { context.ensureActive() }
         }
+
+    /** Restarts the idle countdown; called under [mutex]. */
+    private fun scheduleRelease() {
+        release?.cancel()
+        release =
+            scope.launch {
+                delay(IDLE_RELEASE_MS)
+                mutex.withLock {
+                    // An uncontended lock does not check cancellation; a search may have refreshed the snapshot since the delay.
+                    ensureActive()
+                    snapshot = null
+                }
+            }
+    }
+
+    private companion object {
+        const val IDLE_RELEASE_MS = 60_000L
+    }
 }
 
 /** Bounded ranking: prefer file names, then paths; accept camel humps and partial letters. */

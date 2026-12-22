@@ -59,9 +59,23 @@ class DeepTopicsIndexTest {
         core.put(otherLogin, "Other > Login", null)
 
         val before = loads
-        assertEquals("Other > Login", core.entries(other)?.entries?.single()?.topic)
+        assertEquals(
+            "Other > Login",
+            core
+                .entries(other)
+                ?.entries
+                ?.single()
+                ?.topic,
+        )
         assertEquals("a recent file is served from memory", before, loads)
-        assertEquals("Auth > Login", core.entries(absolute)?.entries?.single()?.topic)
+        assertEquals(
+            "Auth > Login",
+            core
+                .entries(absolute)
+                ?.entries
+                ?.single()
+                ?.topic,
+        )
         assertEquals("an evicted file is loaded again", before + 1, loads)
     }
 

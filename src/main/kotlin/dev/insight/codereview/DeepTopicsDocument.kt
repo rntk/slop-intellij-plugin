@@ -1,6 +1,10 @@
 package dev.insight.codereview
 
 import dev.insight.review.ReviewSource
+import java.io.IOException
+import java.io.UncheckedIOException
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 
 /** One source file of the Document view: its whole text, shown as is, and its classified atoms top to bottom. */
 internal class DeepTopicDocumentFile(
@@ -29,6 +33,62 @@ internal data class DeepTopicSpan(
     /** Equal to the [dev.insight.review.TopicNode.identity] of the topic, so selection is shared with the other views. */
     val identity: String? = path?.joinToString(" > ")?.lowercase()
     val key: String = "$file:$level:${lines.first}"
+}
+
+/**
+ * The file texts a Document view shows, read off the EDT with [load] before its document is built and kept while it is
+ * shown, so rebuilding it for a new label or fold reads nothing. The document on screen holds the same strings.
+ */
+internal class DeepTopicTexts {
+    private class Loaded(
+        val source: ReviewSource?,
+        val text: String,
+        val available: Boolean,
+    )
+
+    private val loaded = ConcurrentHashMap<String, Loaded>()
+
+    private fun current(atom: DeepTopicSource): Loaded? =
+        loaded[atom.absolutePath]?.takeIf {
+            // An unavailable file is tried again once a reload replaces it, even with equal content.
+            if (it.available) it.source == atom.sourceFile else it.source === atom.sourceFile
+        }
+
+    /** The text of [atom]'s file, or why it is unavailable; null when it is not loaded. */
+    fun text(atom: DeepTopicSource): String? = current(atom)?.text
+
+    /** One atom of each file among [units] whose text has to be read before it can be shown. */
+    fun missing(units: List<ReviewSource>): List<DeepTopicSource> =
+        units
+            .asSequence()
+            .filterIsInstance<DeepTopicSource>()
+            .distinctBy { it.absolutePath }
+            .filter { it.textNeedsMaterialization && current(it) == null }
+            .toList()
+
+    /** Reads the text of [atom]'s file. Blocking; call it off the EDT. */
+    fun load(atom: DeepTopicSource) {
+        loaded[atom.absolutePath] =
+            try {
+                Loaded(atom.sourceFile, atom.fileText.orEmpty(), true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                Loaded(atom.sourceFile, e.message.orEmpty(), false)
+            } catch (e: IOException) {
+                Loaded(atom.sourceFile, unreadable(atom), false)
+            } catch (e: UncheckedIOException) {
+                Loaded(atom.sourceFile, unreadable(atom), false)
+            }
+    }
+
+    private fun unreadable(atom: DeepTopicSource) = "${atom.filePath} could not be read."
+
+    /** Drops the texts of files no longer among [units]. */
+    fun retain(units: List<ReviewSource>) {
+        if (loaded.isEmpty()) return
+        loaded.keys.retainAll(units.filterIsInstance<DeepTopicSource>().mapTo(hashSetOf()) { it.absolutePath })
+    }
 }
 
 /** The files of the Document view in scope order, and the rail cards beside their atoms. */
@@ -65,12 +125,14 @@ internal class DeepTopicDocument(
 
 /**
  * Groups the atoms among [units] by file, each file whole and in the order its first atom appears, and builds the rail
- * cards of [depth] levels from [labels]. Atoms without a topic get a placeholder card in the leaf column.
+ * cards of [depth] levels from [labels]. Atoms without a topic get a placeholder card in the leaf column. Files whose text
+ * is not in [texts] are read now.
  */
 internal fun deepTopicDocument(
     units: List<ReviewSource>,
     labels: Map<String, String>,
     depth: Int,
+    texts: DeepTopicTexts? = null,
 ): DeepTopicDocument {
     val byFile = units.filterIsInstance<DeepTopicSource>().distinctBy { it.path }.groupBy { it.absolutePath }
     val files =
@@ -80,7 +142,8 @@ internal fun deepTopicDocument(
             DeepTopicDocumentFile(
                 first.filePath,
                 first.absolutePath,
-                first.fileText ?: sorted.joinToString("\n") { it.text.orEmpty() },
+                texts?.text(first)
+                    ?: shownSourceText { first.fileText ?: sorted.joinToString("\n") { it.text.orEmpty() } }.orEmpty(),
                 sorted,
             )
         }

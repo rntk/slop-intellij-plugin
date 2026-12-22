@@ -764,7 +764,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 }
             }
             val view = manager.openFiles.filterIsInstance<dev.insight.chat.SourcePointsFile>().single()
-            assertEquals(listOf(source.before, source.after), view.source.points.map { it.text })
+            assertEquals(listOf(source.before, source.after), view.source.points.map { it.content.text })
             assertEquals(listOf(SourceSide.BEFORE, SourceSide.AFTER), view.source.points.map { it.point.side })
             assertEquals(
                 "Removed behavior",

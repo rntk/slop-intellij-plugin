@@ -3,6 +3,8 @@ package dev.insight.review.ui
 import dev.insight.review.PatchSource
 import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySource
+import dev.insight.review.contentLineCount
+import dev.insight.review.linesBetween
 
 /** The side of a diff a line opens on; a source file has only [AFTER]. */
 enum class LineSide { BEFORE, AFTER }
@@ -115,22 +117,17 @@ internal fun citedLineBlocks(
     if (rows.isEmpty()) return emptyList()
     val file = node.file ?: return emptyList()
     file.text?.let { text ->
-        val lines =
-            text
-                .replace("\r\n", "\n")
-                .replace('\r', '\n')
-                .removeSuffix("\n")
-                .split('\n')
-        val available = node.lines ?: 1..lines.size
-        return rows.mapNotNull { row ->
-            val first = maxOf(row.first, available.first, 1)
-            val last = minOf(row.last, available.last, lines.size)
-            if (first > last) {
-                null
-            } else {
-                LineMatch((first..last).map { EvidenceLine(LineSide.AFTER, it, lines[it - 1]) })
-            }
-        }
+        val total = contentLineCount(text)
+        val available = node.lines ?: 1..total
+        val cited =
+            rows
+                .map { maxOf(it.first, available.first, 1)..minOf(it.last, available.last, total) }
+                .filterNot { it.isEmpty() }
+        if (cited.isEmpty()) return emptyList()
+        // One scan covers every citation; only the rows between the first and the last cited one are copied.
+        val offset = cited.minOf { it.first }
+        val lines = linesBetween(text, offset, cited.maxOf { it.last })
+        return cited.map { range -> LineMatch(range.map { EvidenceLine(LineSide.AFTER, it, lines[it - offset]) }) }
     }
     val diff = file as? PatchSource ?: return emptyList()
     val lines = indexedPatchLines(diff.patch, inPatch = diff.before == null || diff.after == null)

@@ -130,6 +130,7 @@ class SourceCallChainFile(
             if (editors == 0 && (project.isDisposed || !FileEditorManager.getInstance(project).isFileOpen(this))) {
                 content = null
                 setValid(false)
+                if (!project.isDisposed) project.service<CallGraphService>().releaseProjectWhenUnused()
             }
         }
     }
@@ -244,6 +245,9 @@ class OpenSideBySideAction : GraphSymbolAction() {
                 ensureActive()
                 showNotice("Side-by-side view cancelled. Choose Side by side to retry.")
                 throw e
+            } finally {
+                // Keeps the graph only while a side-by-side tab shows it, e.g. not after "not in the call graph".
+                service.releaseProjectWhenUnused()
             }
         }
     }

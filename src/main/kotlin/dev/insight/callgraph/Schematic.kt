@@ -300,6 +300,22 @@ fun calleeColumns(
     return if (start >= lineStart && end < lineEnd) (start - lineStart)..(end - lineStart) else null
 }
 
+/**
+ * Columns of [occurrence]'s callee on the line it starts on, read from the current document text [chars]. The graph
+ * keeps no copy of the call's text. The callee must start on the first line but may continue past it, as in
+ * `new HashMap<\n String>()`, so the search extends beyond [lineEnd] by at most the callee's length.
+ */
+internal fun occurrenceCalleeColumns(
+    occurrence: CallOccurrence,
+    chars: CharSequence,
+    lineStart: Int,
+    lineEnd: Int,
+): IntRange? {
+    val start = occurrence.startOffset.coerceIn(lineStart, lineEnd.coerceAtMost(chars.length))
+    val end = occurrence.endOffset.coerceIn(start, (lineEnd + occurrence.expression.length).coerceAtMost(chars.length))
+    return calleeColumns(start, chars.subSequence(start, end).toString(), occurrence.expression, lineStart, lineEnd)
+}
+
 private val IDENTIFIER = Regex("[\\p{L}_$][\\p{L}\\p{N}_$]*")
 
 /**
@@ -403,10 +419,9 @@ object SchematicBuilder {
                     }.flatMap { occurrence ->
                         val line = document.getLineNumber(occurrence.startOffset.coerceIn(0, document.textLength))
                         val columns =
-                            calleeColumns(
-                                occurrence.startOffset,
-                                occurrence.text,
-                                occurrence.expression,
+                            occurrenceCalleeColumns(
+                                occurrence,
+                                document.immutableCharSequence,
                                 document.getLineStartOffset(line),
                                 document.getLineEndOffset(line),
                             )
@@ -593,10 +608,9 @@ object SchematicBuilder {
             if (occurrence.filePath != filePath || occurrence.startOffset !in lineStart until lineEnd) continue
             val line = document.getLineNumber(occurrence.startOffset.coerceIn(0, document.textLength))
             val columns =
-                calleeColumns(
-                    occurrence.startOffset,
-                    occurrence.text,
-                    occurrence.expression,
+                occurrenceCalleeColumns(
+                    occurrence,
+                    document.immutableCharSequence,
                     document.getLineStartOffset(line),
                     document.getLineEndOffset(line),
                 ) ?: continue

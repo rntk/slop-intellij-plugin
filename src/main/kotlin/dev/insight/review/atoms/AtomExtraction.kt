@@ -1,5 +1,6 @@
 package dev.insight.review.atoms
 
+import dev.insight.codereview.CodeFile
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.walkHunks
@@ -32,6 +33,8 @@ data class AtomSourceFile(
     val text: String,
     val declarations: List<AtomDeclaration>?,
     val containerHeaderLines: Set<Int> = emptySet(),
+    /** The file [text] was read from; its atoms then read their text from it instead of keeping a copy. */
+    val source: CodeFile? = null,
 )
 
 /**
@@ -41,11 +44,16 @@ data class AtomSourceFile(
 fun diffAtoms(
     files: List<ReviewFile>,
     options: AtomExtractOptions = AtomExtractOptions(),
-): List<ReviewAtom> = files.flatMap { file -> walkHunks(file).flatMap { hunkAtoms(it, options) } }
+): List<ReviewAtom> =
+    files.flatMap { file ->
+        val source = AtomTextSource.of(file)
+        walkHunks(file).flatMap { hunkAtoms(it, options, source) }
+    }
 
 private fun hunkAtoms(
     hunk: WalkHunk,
     options: AtomExtractOptions,
+    source: AtomTextSource?,
 ): List<ReviewAtom> {
     val lines = evidenceLines(hunk.patch)
     if (lines.all { it.isBlank() }) return emptyList()
@@ -76,6 +84,7 @@ private fun hunkAtoms(
                 header = hunk.header,
                 weight = sliceChanged.size,
                 trivial = trivial,
+                source = source,
             )
         }
     }
@@ -141,6 +150,7 @@ private fun sourceFileAtoms(
 ): List<ReviewAtom> {
     if (file.text.isBlank()) return emptyList()
     val lines = evidenceLines(file.text)
+    val source = file.source?.let { AtomTextSource.of(it, file.text) }
     val name = file.path.substringAfterLast('/')
     val usedIds = HashSet<String>()
 
@@ -166,6 +176,7 @@ private fun sourceFileAtoms(
                 text = text,
                 weight = lines.subList(rows.first - 1, rows.last).count { it.isNotBlank() },
                 trivial = lines.subList(rows.first - 1, rows.last).all { isTrivialSourceLine(it, file.path) },
+                source = source,
             )
         }
     }

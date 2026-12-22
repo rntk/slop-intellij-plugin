@@ -62,6 +62,7 @@ internal fun componentMinUnwrappedWidth(component: Component): Int {
     return when (component) {
         is JEditorPane -> maxOf(component.minimumSize.width, maxTablePreferredWidth(component))
         is Container -> {
+            if (component is DeferredBody && component.usesReservedSize) return component.reservedMinWidth
             val insets = component.insets
             val horizontalInsets = insets.left + insets.right
             val maxChild =
@@ -94,16 +95,12 @@ private fun maxTablePreferredWidth(pane: JEditorPane): Int {
 }
 
 /**
- * Returns whether [scroll]'s vertical scrollbar is at or within [threshold] pixels of the bottom.
+ * Returns whether [scroll]'s vertical scrollbar is at the bottom.
  * Call before mutating the transcript so updates preserve scroll position when the user scrolled up to read earlier messages.
  */
-internal fun isScrollAtBottom(
-    scroll: JScrollPane,
-    threshold: Int = JBUI.scale(24),
-): Boolean {
+internal fun isScrollAtBottom(scroll: JScrollPane): Boolean {
     val bar = scroll.verticalScrollBar ?: return true
-    if (bar.maximum <= bar.visibleAmount) return true
-    return bar.value + bar.visibleAmount >= bar.maximum - threshold
+    return bar.value + bar.visibleAmount >= bar.maximum
 }
 
 /**
@@ -317,6 +314,9 @@ internal class ChatMessageCard(
     /** The model that wrote an assistant reply, named beside its label. */
     author: String? = null,
 ) : JPanel(WidthPropagatingStackLayout(JBUI.scale(3))) {
+    /** The body when it is built only near the viewport. */
+    val deferredBody: DeferredBody? = body as? DeferredBody
+
     init {
         isOpaque = false
         border =
@@ -407,37 +407,48 @@ internal class ChatToolRow(
             toolTipText = tooltip
         }
 
-    private val detailScroll: JBScrollPane? =
-        if (!compact && !detail.isNullOrBlank()) {
+    /** The tool output until the first expand. The text area is built only then, so collapsed rows hold no Swing text model. */
+    private var pendingDetail: String? = detail?.takeIf { !compact && it.isNotBlank() }
+
+    private var detailScroll: JBScrollPane? = null
+
+    init {
+        isOpaque = false
+        border = JBUI.Borders.empty(2, 4)
+        add(headerLabel)
+        if (pendingDetail != null) installToggleBehavior()
+    }
+
+    private fun detailPane(): JBScrollPane? {
+        detailScroll?.let { return it }
+        val text = pendingDetail ?: return null
+        pendingDetail = null
+        val scroll =
             JBScrollPane(
-                JBTextArea(detail).apply {
+                JBTextArea(text).apply {
                     isEditable = false
                     lineWrap = true
                     wrapStyleWord = true
                     font = JBUI.Fonts.smallFont()
-                    rows = detail.lineSequence().count().coerceIn(1, 6)
+                    rows =
+                        text
+                            .lineSequence()
+                            .take(6)
+                            .count()
+                            .coerceIn(1, 6)
                     caretPosition = 0
                 },
             ).apply {
                 isVisible = false
                 border = JBUI.Borders.customLine(JBColor.border(), 1)
             }
-        } else {
-            null
-        }
-
-    init {
-        isOpaque = false
-        border = JBUI.Borders.empty(2, 4)
-        add(headerLabel)
-        if (detailScroll != null) {
-            add(detailScroll)
-            installToggleBehavior()
-        }
+        detailScroll = scroll
+        add(scroll)
+        return scroll
     }
 
     fun toggle() {
-        val scroll = detailScroll ?: return
+        val scroll = detailPane() ?: return
         expanded = !expanded
         scroll.isVisible = expanded
         headerLabel.text = "${if (expanded) "▾" else "▸"} Tool · $summary"
@@ -521,7 +532,9 @@ internal class TranscriptRows<T>(
             while (kept < limit && shown[kept].first.let { it === items[kept] || it == items[kept] }) kept++
         }
         val unchangedTail =
-            kept == items.size && kept == shown.size && panel.componentCount == kept + trailing.size &&
+            kept == items.size &&
+                kept == shown.size &&
+                panel.componentCount == kept + trailing.size &&
                 trailing.indices.all { panel.getComponent(kept + it) === trailing[it] }
         if (unchangedTail) return false
         while (panel.componentCount > kept) panel.remove(panel.componentCount - 1)

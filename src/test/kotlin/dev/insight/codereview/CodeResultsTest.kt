@@ -222,6 +222,8 @@ class CodeResultsTest {
         val block = resolveCodeSource(snapshot, ReviewSourceRange(numbered.path, 3, 4))
         assertEquals(SourceSide.CURRENT, block.range.side)
         assertEquals("line 3\nline 4", block.text)
+        assertEquals(numbered.text, block.fullText?.read())
+        assertEquals(block, resolveCodeSource(snapshot, ReviewSourceRange(numbered.path, 3, 4)))
         rejected("not a file in this review's scope") { resolveCodeSource(snapshot, ReviewSourceRange("x.kt", 1, 1)) }
         rejected("1–200 lines") { resolveCodeSource(snapshot, ReviewSourceRange(numbered.path, 1, 200 + 1)) }
         rejected("1–200 lines") { resolveCodeSource(snapshot, ReviewSourceRange(numbered.path, 0, 3)) }

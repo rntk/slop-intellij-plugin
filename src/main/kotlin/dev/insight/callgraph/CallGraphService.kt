@@ -1,9 +1,11 @@
 package dev.insight.callgraph
 
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.psi.PsiElement
@@ -18,7 +20,9 @@ import dev.insight.graph.exploreCalls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -145,6 +149,34 @@ class CallGraphService(
         return building.withLock { reusable(codeStamp()) ?: buildProjectLocked() }
     }
 
+    /** Pending [releaseProjectWhenUnused] check. */
+    @Volatile private var releaseJob: Job? = null
+
+    /**
+     * Drops the cached application graph and its snapshot after [RELEASE_DELAY_MS] unless a side-by-side tab still shows a
+     * graph by then. The graph covers every call site in the project, so it must not outlive its last consumer; the delay
+     * keeps it for a quick reopen or a second "Side by side" on another symbol.
+     */
+    fun releaseProjectWhenUnused() {
+        releaseJob?.cancel()
+        releaseJob =
+            scope.launch(Dispatchers.EDT) {
+                delay(RELEASE_DELAY_MS)
+                if (project.isDisposed || sideBySideTabOpen()) return@launch
+                // A running build belongs to a caller that schedules its own release check when it finishes.
+                if (!building.tryLock()) return@launch
+                try {
+                    latestProject = null
+                    latestSnapshot = null
+                } finally {
+                    building.unlock()
+                }
+            }
+    }
+
+    private fun sideBySideTabOpen(): Boolean =
+        FileEditorManager.getInstance(project).openFiles.any { it is SourceCallChainFile && it.content != null }
+
     /**
      * Changes to the PSI of languages the call graph reads (and to roots, file types and deleted directories, which count
      * for every language), so edits to Markdown, JSON or saved boards keep the graph. Any thread; needs no read action.
@@ -154,6 +186,9 @@ class CallGraphService(
     private companion object {
         /** How long the code must stay unchanged before a build interrupted by edits starts again. */
         const val SETTLE_MS = 500L
+
+        /** How long an unused application graph is kept before [releaseProjectWhenUnused] drops it. */
+        const val RELEASE_DELAY_MS = 120_000L
     }
 
     /**

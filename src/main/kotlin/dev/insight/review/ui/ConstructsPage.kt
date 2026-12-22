@@ -109,6 +109,7 @@ import dev.insight.review.constructs.rankCaseId
 import dev.insight.review.constructs.suggestedExportFileName
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
+import dev.insight.review.wall.releaseInactive
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.PreferenceKeys
 import dev.insight.settings.configuredChatBudget
@@ -162,7 +163,12 @@ internal data class ConstructsCard(
     val result: ConstructResult,
     val isDiff: Boolean,
     val revision: Int,
-)
+) {
+    /** First file per path, built on first lookup; not part of equality. */
+    val filesByPath: Map<String, ReviewSource> by lazy {
+        HashMap<String, ReviewSource>(files.size * 2).also { map -> for (file in files) map.putIfAbsent(file.path, file) }
+    }
+}
 
 internal enum class ConstructViewMode(
     val label: String,
@@ -581,7 +587,6 @@ internal class ConstructsPage(
     private var rankingNotice: String? = null
     private var rankingRun = 0
 
-
     /** Set when a ranking batch arrived while [rankingRefresh] held the tree rebuild back. */
     private var rankingRefreshPending = false
 
@@ -610,6 +615,7 @@ internal class ConstructsPage(
         rankingRefresh.stop()
         rankingRefreshPending = false
     }
+
     /**
      * Occurrences scored one at a time for the asked question: the requests in flight, and failures with their reason. Both
      * belong to [askedQuestion] only; [stopScoring] drops them when the question changes or is cleared.
@@ -1146,7 +1152,7 @@ internal class ConstructsPage(
         }
         if (questionField.text != normalized) questionField.text = normalized
         scoringFailures.remove(key)
-        val text = sourceText(content?.files?.firstOrNull { it.path == file.path }, range.side)
+        val text = sourceText(content?.filesByPath?.get(file.path), range.side)
         val case = buildRankCase(file, range, text)
         val batchWillRank = rankingJob?.isActive == true
         if (case.id in rankingCache.scores(normalized) || batchWillRank || key in scoringJobs) {
@@ -1428,7 +1434,7 @@ internal class ConstructsPage(
     private fun searchSourceText(
         path: String,
         side: ConstructSide,
-    ): String? = sourceText(content?.files?.firstOrNull { it.path == path }, side)
+    ): String? = sourceText(content?.filesByPath?.get(path), side)
 
     private fun appendIgnorePattern(pattern: String) {
         val current = ignorePatternsArea.text.trimEnd()
@@ -1461,7 +1467,7 @@ internal class ConstructsPage(
             file: FileConstructs,
             occurrence: ConstructRange? = null,
         ) {
-            val source = content?.files?.firstOrNull { it.path == file.path } ?: return
+            val source = content?.filesByPath?.get(file.path) ?: return
             addSummaryContextItem(
                 menu,
                 project,
@@ -1478,7 +1484,7 @@ internal class ConstructsPage(
         when (val obj = node.userObject) {
             is ConstructDirectoryNode -> {
                 if (obj.fullPath.isEmpty()) return null
-                val files = constructDirectoryFiles(obj).mapNotNull { error -> content?.files?.firstOrNull { it.path == error.path } }
+                val files = constructDirectoryFiles(obj).mapNotNull { error -> content?.filesByPath?.get(error.path) }
                 addSummaryContextItem(
                     menu,
                     project,
@@ -2099,6 +2105,7 @@ internal class ConstructsPage(
                 )
             }
         chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
+        chatPanels.releaseInactive { it == scope.key }
         chatDock.add(panel, BorderLayout.CENTER)
         shownChatKey = scope.key
         val text = constructChatText(scope)
@@ -2132,7 +2139,7 @@ internal class ConstructsPage(
                     withContext(Dispatchers.EDT) {
                         val scope = chatScopes[key] ?: return@withContext null
                         val cardContent = content
-                        val source = cardContent?.files?.firstOrNull { it.path == scope.file.path }
+                        val source = cardContent?.filesByPath?.get(scope.file.path)
                         ConstructChatTarget(scope, source, cardContent?.isDiff == true)
                     } ?: return "The selected construct context is no longer available."
                 val complete =

@@ -101,7 +101,7 @@ object CallSiteAnalyzer {
                     .orEmpty()
                     .flatMap { occurrence ->
                         occurrence.displayTargets.filter { it in callees && it != id }.map { callee ->
-                            CallSite(callee, occurrence.endOffset, occurrence.frames, occurrence.text, occurrence.startOffset)
+                            CallSite(callee, occurrence.endOffset, occurrence.frames, startOffset = occurrence.startOffset)
                         }
                     }.toMutableList<SourceSite>()
             result.element(id)?.let { function ->

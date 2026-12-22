@@ -194,6 +194,7 @@ private class SearchTextTool(
         search@ for ((file, path) in candidates) {
             context.ensureActive()
             val text = files.text(file) ?: continue
+            var registered = false
             for ((index, line) in text.lineSequence().withIndex()) {
                 context.ensureActive()
                 if (!matches(line)) continue
@@ -201,7 +202,8 @@ private class SearchTextTool(
                     more = true
                     break@search
                 }
-                trace?.register(listOf(TraceFile(path, project = text)))
+                if (!registered) trace?.register(listOf(TraceFile(path, project = text)))
+                registered = true
                 found += "$path:${index + 1}: ${line.trim().take(200)}"
             }
         }

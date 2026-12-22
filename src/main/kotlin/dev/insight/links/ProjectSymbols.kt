@@ -92,9 +92,9 @@ object ProjectSymbols {
     private fun collectNames(
         project: Project,
         filter: IdFilter?,
-    ): Set<String> {
+    ): NameHashes {
         val scope = GlobalSearchScope.projectScope(project)
-        val names = HashSet<String>()
+        val names = NameHashes.Builder()
         val seen = HashSet<ChooseByNameContributor>()
         for (point in contributorPoints) {
             point.processWithPluginDescriptor { contributor, plugin ->
@@ -108,11 +108,11 @@ object ProjectSymbols {
                         true
                     }, scope, contributorFilter)
                 } else {
-                    names += contributor.getNames(project, false)
+                    for (name in contributor.getNames(project, false)) names += name
                 }
             }
         }
-        return names
+        return names.build()
     }
 
     private val contributorPoints = listOf(ChooseByNameContributor.CLASS_EP_NAME, ChooseByNameContributor.SYMBOL_EP_NAME)
@@ -162,17 +162,69 @@ object ProjectSymbols {
     private const val MAX_CANDIDATES = 2_000
 }
 
-/** Keeps name identity across PSI invalidations for the lifetime of the plugin in this project. */
+/**
+ * Keeps name identity across PSI invalidations for the lifetime of the plugin in this project. Only 64-bit hashes of the
+ * names are held, 8 bytes per name instead of a `HashSet<String>`; a collision only makes a mention link to nothing.
+ */
 @Service(Service.Level.PROJECT)
 internal class ProjectSymbolNames {
-    private var lastNames: Pair<Set<String>, SymbolNames>? = null
+    private var lastNames: Pair<NameHashes, SymbolNames>? = null
 
     @Synchronized
-    fun stableNames(names: Set<String>): SymbolNames {
+    fun stableNames(names: NameHashes): SymbolNames {
         lastNames?.takeIf { it.first == names }?.let { return it.second }
         val next = if (names.isEmpty()) SymbolNames.NONE else SymbolNames { it in names }
         lastNames = names to next
         return next
+    }
+}
+
+/** A compact set of names as sorted, distinct 64-bit hashes; membership is a binary search. */
+internal class NameHashes private constructor(
+    private val hashes: LongArray,
+) {
+    val size: Int get() = hashes.size
+
+    fun isEmpty(): Boolean = hashes.isEmpty()
+
+    operator fun contains(name: String): Boolean = hashes.binarySearch(hash(name)) >= 0
+
+    override fun equals(other: Any?): Boolean = other is NameHashes && hashes.contentEquals(other.hashes)
+
+    override fun hashCode(): Int = hashes.contentHashCode()
+
+    /** Collects hashes into a growing array; [build] sorts them and drops duplicates. */
+    class Builder {
+        private var hashes = LongArray(1024)
+        private var count = 0
+
+        operator fun plusAssign(name: String) {
+            if (count == hashes.size) hashes = hashes.copyOf(count * 2)
+            hashes[count++] = hash(name)
+        }
+
+        fun build(): NameHashes {
+            if (count == 0) return NameHashes(LongArray(0))
+            val sorted = hashes.copyOf(count)
+            sorted.sort()
+            var distinct = 1
+            for (i in 1 until sorted.size) if (sorted[i] != sorted[distinct - 1]) sorted[distinct++] = sorted[i]
+            return NameHashes(if (distinct == sorted.size) sorted else sorted.copyOf(distinct))
+        }
+    }
+
+    companion object {
+        fun of(names: Iterable<String>): NameHashes = Builder().also { b -> names.forEach { b += it } }.build()
+
+        /** 64-bit FNV-1a over both bytes of each UTF-16 code unit. */
+        internal fun hash(name: String): Long {
+            var h = -0x340d631b7bdddcdbL
+            for (c in name) {
+                h = (h xor (c.code.toLong() and 0xFF)) * 0x100000001b3L
+                h = (h xor (c.code.toLong() ushr 8)) * 0x100000001b3L
+            }
+            return h
+        }
     }
 }
 

@@ -1,6 +1,5 @@
 package dev.insight.context
 
-import com.intellij.openapi.util.text.StringUtil
 import dev.insight.agent.SourceSide
 import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewCodeLocation
@@ -24,22 +23,13 @@ internal fun embeddedPickerEvidence(
                     if (captured != null) {
                         file.path == captured.path && file.fingerprint == captured.fingerprint
                     } else {
-                        path == location.path && sameCapturedText(if (before) file.before else file.after, location.text)
+                        path == location.path && location.isIn(file) { if (before) file.before else file.after }
                     }
                 }
-                else -> file.path == location.path && sameCapturedText(file.text, location.text)
+                else -> file.path == location.path && location.isIn(file)
             }
         } ?: return data
     if (file is ReviewFile) data.put(ContextKeys.REVIEW_FILE, file)
     summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
     return data
 }
-
-private fun sameCapturedText(
-    text: String?,
-    captured: String,
-): Boolean =
-    text != null &&
-        normalizeCapturedText(text) == normalizeCapturedText(captured)
-
-private fun normalizeCapturedText(text: String) = StringUtil.convertLineSeparators(text)

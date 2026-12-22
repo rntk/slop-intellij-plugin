@@ -16,4 +16,22 @@ class GitContextLogicTest {
         assertEquals("", notificationBody(emptyList()))
         assertEquals("a &lt;b&gt; &amp; c<br>d", notificationBody(listOf("a <b> & c", "d")))
     }
+
+    @Test
+    fun `parseBatchCheckSizes parses valid entries, omits missing and ambiguous, rejects mismatched count`() {
+        val specs = listOf("HEAD:a.kt", "HEAD:with space.kt", "HEAD:missing file.kt", "HEAD:ambig.kt", "HEAD:empty.kt")
+        val output =
+            listOf(
+                "blob 1234",
+                "blob 56",
+                "HEAD:missing file.kt missing",
+                "HEAD:ambig.kt ambiguous",
+                "blob 0",
+            )
+        assertEquals(
+            mapOf("HEAD:a.kt" to 1234L, "HEAD:with space.kt" to 56L, "HEAD:empty.kt" to 0L),
+            parseBatchCheckSizes(specs, output),
+        )
+        assertEquals(emptyMap<String, Long>(), parseBatchCheckSizes(specs, output.dropLast(1)))
+    }
 }

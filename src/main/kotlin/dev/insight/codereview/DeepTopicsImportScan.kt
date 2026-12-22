@@ -32,14 +32,15 @@ internal fun scanDeepTopicImports(
     project: Project,
     file: CodeFile,
     type: FileType,
+    text: String = file.text,
 ): List<DeepTopicImport> {
     val physical =
         findSourceFile(project, file.path, file.absolutePath)
             ?.let { PsiManager.getInstance(project).findFile(it) }
-            ?.takeIf { it.textLength == file.text.length && it.text == file.text }
+            ?.takeIf { it.textLength == text.length && it.text == text }
     val psi =
         physical ?: (type as? LanguageFileType)?.let {
-            PsiFileFactory.getInstance(project).createFileFromText(file.path.substringAfterLast('/'), type, file.text)
+            PsiFileFactory.getInstance(project).createFileFromText(file.path.substringAfterLast('/'), type, text)
         } ?: return emptyList()
     val supports = psi.callGraphSupports()
     if (supports.isEmpty()) return emptyList()
@@ -50,7 +51,7 @@ internal fun scanDeepTopicImports(
     // Grouped imports such as Go's import block hold one spec per imported package.
     val statements = all.filter { element -> all.none { it !== element && PsiTreeUtil.isAncestor(it, element, true) } }
     val leaves = all.filter { element -> all.none { it !== element && PsiTreeUtil.isAncestor(element, it, true) } }
-    val lines = LineStarts(file.text)
+    val lines = LineStarts(text)
     val targets =
         if (physical != null &&
             !DumbService.isDumb(project)

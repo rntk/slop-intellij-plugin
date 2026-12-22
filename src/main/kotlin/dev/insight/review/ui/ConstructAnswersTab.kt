@@ -46,6 +46,8 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.projectContextTools
 import dev.insight.chat.ChatBusyRow
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.DeferredBody
+import dev.insight.chat.ViewportBodies
 import dev.insight.chat.WidthPropagatingStackLayout
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
@@ -84,6 +86,7 @@ import dev.insight.review.constructs.formatConstructLineSpan
 import dev.insight.review.constructs.normalizeRankQuestion
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
+import dev.insight.review.wall.releaseInactive
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.ui.keyboardReachable
@@ -316,6 +319,10 @@ internal class ConstructAnswersTab(
             horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
         }
 
+    /** Builds the answers of cards near the viewport only, as a scan can list thousands of occurrences. */
+    private val answerBodies =
+        ViewportBodies(listScroll, listPanel, followEnd = false, active = { !disposed }) { (it as? ResultCard)?.answerBody }
+
     private val listHost =
         JPanel(BorderLayout()).apply {
             add(listScroll, BorderLayout.CENTER)
@@ -323,8 +330,11 @@ internal class ConstructAnswersTab(
 
     private val cardViews = LinkedHashMap<String, ResultCard>()
 
-    /** Cards the filter or grouping hides now, kept so showing them again re-adds them instead of rendering their answers anew. */
-    private val parkedCards = HashMap<String, ResultCard>()
+    /**
+     * Cards the filter or grouping hides now, kept so showing them again re-adds them instead of rendering their answers anew.
+     * Oldest parked first; at most [MAX_PARKED_CARDS] are kept, since a parked card is cheap to rebuild from the answer cache.
+     */
+    private val parkedCards = LinkedHashMap<String, ResultCard>()
     private val groupHeaders = HashMap<String, FileGroupHeader>()
     internal var onVisibleCasesChanged: () -> Unit = {}
 
@@ -816,6 +826,7 @@ internal class ConstructAnswersTab(
                 )
             }
         chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
+        chatPanels.releaseInactive { it == threadKey }
         chatDock.add(panel, BorderLayout.CENTER)
         val previousCaseId = shownChatCaseId
         shownChatKey = threadKey
@@ -979,7 +990,9 @@ internal class ConstructAnswersTab(
         for ((id, card) in previous) {
             if (cardViews[id] === card) continue
             if (casesById[id] == card.case) {
-                parkedCards.put(id, card)?.takeIf { it !== card }?.dispose()
+                // Re-insert so the most recently parked card is evicted last.
+                parkedCards.remove(id)?.takeIf { it !== card }?.dispose()
+                parkedCards[id] = card
                 card.park()
             } else {
                 card.dispose()
@@ -989,6 +1002,11 @@ internal class ConstructAnswersTab(
         stale.forEach { (id, card) ->
             parkedCards.remove(id)
             card.dispose()
+        }
+        val oldest = parkedCards.values.iterator()
+        repeat((parkedCards.size - MAX_PARKED_CARDS).coerceAtLeast(0)) {
+            oldest.next().dispose()
+            oldest.remove()
         }
     }
 
@@ -1009,7 +1027,6 @@ internal class ConstructAnswersTab(
     }
 
     private fun buildCardList(previous: Map<String, ResultCard>) {
-
         val question = activeQuestion
         val report = filteredReport
         if (report == null) {
@@ -1097,6 +1114,7 @@ internal class ConstructAnswersTab(
         }
         if (card == null) return
         refresh(card)
+        relayoutList()
         groupHeaders[case.file.path]?.let { header ->
             val fileCases = visibleCases().filter { it.file.path == case.file.path }
             header.updateAnswered(fileCases.count { it.id in cached }, fileCases.size)
@@ -1105,18 +1123,20 @@ internal class ConstructAnswersTab(
 
     private fun refreshAllCards() {
         cardViews.values.forEach { it.refreshState() }
+        relayoutList()
     }
 
-    private fun relayoutList() {
+    private fun relayoutList(keepPosition: Boolean = true) {
         listPanel.revalidate()
         listScroll.revalidate()
         listPanel.repaint()
+        answerBodies.update(keepPosition = keepPosition)
     }
 
     private fun refreshListHost() {
         listHost.revalidate()
         listHost.repaint()
-        relayoutList()
+        relayoutList(keepPosition = false)
         onVisibleCasesChanged()
     }
 
@@ -1331,7 +1351,9 @@ internal class ConstructAnswersTab(
                 border = JBUI.Borders.empty(8, 12, 10, 12)
             }
 
-        private var linkedPane: LinkedTextPane? = null
+        /** The shown answer; null while the card shows something else. */
+        var answerBody: DeferredBody? = null
+            private set
         private var busyRow: ChatBusyRow? = null
         private var sourceEditor: EditorEx? = null
         private var sourceEditorFullFile: Boolean = false
@@ -1647,7 +1669,7 @@ internal class ConstructAnswersTab(
             repaint()
         }
 
-        fun renderedLinks(): List<ReportLink> = linkedPane?.renderedLinks.orEmpty()
+        fun renderedLinks(): List<ReportLink> = (answerBody?.content as? LinkedTextPane)?.renderedLinks.orEmpty()
 
         fun updateBusyLabel(text: String) {
             busyRow?.let {
@@ -1670,6 +1692,8 @@ internal class ConstructAnswersTab(
         ) {
             bodyPanel.removeAll()
             busyRow = null
+            val previousBody = answerBody
+            answerBody = null
             syncTabButtons()
             val collapsed = case.id in collapsedIds
             renderedState =
@@ -1688,7 +1712,6 @@ internal class ConstructAnswersTab(
 
             if (collapsed) {
                 releaseSourceEditor()
-                linkedPane = null
                 val preview =
                     when {
                         currentAnswer != null -> batchChatPreviewLine(currentAnswer.markdown).ifEmpty { "(Empty reply)" }
@@ -1709,7 +1732,6 @@ internal class ConstructAnswersTab(
             }
 
             if (activeTab() == CardTab.SOURCE) {
-                linkedPane = null
                 renderSourceBody()
                 return
             }
@@ -1717,31 +1739,12 @@ internal class ConstructAnswersTab(
             releaseSourceEditor()
             when {
                 currentAnswer != null -> {
-                    val bodyComponent: JComponent =
-                        if (project != null) {
-                            LinkedTextPane(project, scope.value)
-                                .apply {
-                                    border = JBUI.Borders.empty()
-                                    navigator = linkNavigatorFor(case)
-                                    onRendered = {
-                                        revalidate()
-                                        repaint()
-                                        relayoutList()
-                                    }
-                                    markdown = currentAnswer.markdown
-                                }.also { linkedPane = it }
-                        } else {
-                            linkedPane = null
-                            JBTextArea(currentAnswer.markdown).apply {
-                                isEditable = false
-                                lineWrap = true
-                                wrapStyleWord = true
-                                isOpaque = false
-                                font = UIUtil.getLabelFont()
-                                border = JBUI.Borders.empty()
-                            }
-                        }
-                    bodyPanel.add(bodyComponent)
+                    // The same answer keeps its body, so a state change neither renders it again nor loses its height.
+                    val body =
+                        previousBody?.takeIf { it.text == currentAnswer.markdown }
+                            ?: DeferredBody(currentAnswer.markdown) { answerComponent(currentAnswer.markdown) }
+                    answerBody = body
+                    bodyPanel.add(body)
                     val footer =
                         JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                             isOpaque = false
@@ -1768,12 +1771,10 @@ internal class ConstructAnswersTab(
                     bodyPanel.add(footer)
                 }
                 isRunningCase -> {
-                    linkedPane = null
                     val label = runningToolNote[case.id] ?: "Asking LLM about this occurrence…"
                     bodyPanel.add(ChatBusyRow(label).also { busyRow = it })
                 }
                 isPendingCase -> {
-                    linkedPane = null
                     bodyPanel.add(
                         JBLabel("Waiting in queue…").apply {
                             foreground = UIUtil.getContextHelpForeground()
@@ -1782,7 +1783,6 @@ internal class ConstructAnswersTab(
                     )
                 }
                 error != null -> {
-                    linkedPane = null
                     val constructRow =
                         JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                             isOpaque = false
@@ -1805,7 +1805,6 @@ internal class ConstructAnswersTab(
                     bodyPanel.add(constructRow)
                 }
                 else -> {
-                    linkedPane = null
                     val askRow =
                         JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                             isOpaque = false
@@ -1831,6 +1830,29 @@ internal class ConstructAnswersTab(
                 }
             }
         }
+
+        private fun answerComponent(text: String): JComponent =
+            if (project != null) {
+                LinkedTextPane(project, scope.value).apply {
+                    border = JBUI.Borders.empty()
+                    navigator = linkNavigatorFor(case)
+                    onRendered = {
+                        revalidate()
+                        repaint()
+                        relayoutList()
+                    }
+                    markdown = text
+                }
+            } else {
+                JBTextArea(text).apply {
+                    isEditable = false
+                    lineWrap = true
+                    wrapStyleWord = true
+                    isOpaque = false
+                    font = UIUtil.getLabelFont()
+                    border = JBUI.Borders.empty()
+                }
+            }
 
         private fun renderSourceBody() {
             val liveSource = sources.firstOrNull { it.path == case.file.path } ?: case.source
@@ -2173,6 +2195,9 @@ internal class ConstructAnswersTab(
     private companion object {
         /** How long typing in the filter pauses before the cards are rebuilt. */
         const val FILTER_DEBOUNCE_MS = 250
+
+        /** Hidden cards kept for reuse; older ones are disposed and rebuilt from the answer cache when shown again. */
+        const val MAX_PARKED_CARDS = 50
 
         const val SOURCE_SNIPPET_CONTEXT_LINES = 8
         val CARD_BG = JBColor(Color(0xFA, 0xFB, 0xFD), Color(0x2B, 0x2E, 0x33))

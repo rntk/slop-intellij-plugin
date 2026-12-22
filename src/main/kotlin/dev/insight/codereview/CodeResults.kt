@@ -5,12 +5,14 @@ import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.review.ReviewNote
+import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.SummaryKind
 import dev.insight.review.reviewJson
 import dev.insight.review.reviewSummariesJson
+import kotlinx.coroutines.CancellationException
 import java.nio.file.FileSystems
 import java.nio.file.InvalidPathException
 import java.nio.file.PathMatcher
@@ -373,7 +375,7 @@ internal fun codeSearchResult(
         )
     search@ for (file in snapshot.files) {
         if (!inDirectory(file.path, folder) || !matches(matcher, glob, file.path)) continue
-        val text = file.text
+        val text = file.scanText
         var start = 0
         var line = 1
         while (start <= text.length) {
@@ -476,7 +478,28 @@ internal fun resolveCodeSource(
     if (range.endLine > file.lineCount) throw ToolInputException("Range exceeds the ${file.lineCount} lines of ${range.path}.")
     val text = file.lines(range.startLine..range.endLine)
     if (text.length > CODE_SOURCE_CHARS) throw ToolInputException("Source block exceeds $CODE_SOURCE_CHARS characters. Select fewer lines.")
-    return ReviewSourceBlock(range.copy(side = SourceSide.CURRENT), text, file.text, file.absolutePath)
+    return ReviewSourceBlock(range.copy(side = SourceSide.CURRENT), text, CodeFileFullText(file), file.absolutePath)
+}
+
+/** Reads [file] (spilled text or a deferred disk read) when the user navigates, instead of pinning it with the block; equal per file version. */
+internal data class CodeFileFullText(
+    val file: CodeFile,
+) : dev.insight.review.SourceFullText {
+    override fun isOf(source: ReviewSource): Boolean? = (source as? CodeFile)?.let { it == file }
+
+    override fun read(): String? =
+        try {
+            file.text
+        } catch (e: CancellationException) {
+            // Also an IllegalStateException, but an interrupted read says nothing about the file.
+            throw e
+        } catch (e: IllegalStateException) {
+            null
+        } catch (e: java.io.IOException) {
+            null
+        } catch (e: java.io.UncheckedIOException) {
+            null
+        }
 }
 
 /**

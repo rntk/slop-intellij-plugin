@@ -4,6 +4,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
@@ -20,7 +21,9 @@ import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatToolRow
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.DeferredBody
 import dev.insight.chat.TranscriptRows
+import dev.insight.chat.ViewportBodies
 import dev.insight.chat.absorbWheel
 import dev.insight.chat.containWheel
 import dev.insight.chat.isScrollAtBottom
@@ -307,6 +310,9 @@ internal class WallChatPanel(
 
     private val rows = TranscriptRows<ChatMessage>(transcript)
     private val busyRow = ChatBusyRow("Answering…")
+    private var disposed = false
+    private val bodies =
+        ViewportBodies(scroll, transcript, followEnd = true, active = { !disposed }) { (it as? ChatMessageCard)?.deferredBody }
 
     /** The model the shown conversation answers with; switching keeps the conversation. */
     private val modelPicker =
@@ -520,6 +526,7 @@ internal class WallChatPanel(
             transcript.revalidate()
             scroll.revalidate()
             transcript.repaint()
+            bodies.update(toEnd = shouldScroll)
         }
         if (shouldScroll) SwingUtilities.invokeLater { scroll.verticalScrollBar.let { it.value = it.maximum } }
     }
@@ -540,16 +547,18 @@ internal class WallChatPanel(
                 )
             else -> {
                 val pane =
-                    LinkedTextPane(chats.project, chats.scope).apply {
-                        border = JBUI.Borders.empty(2, 0)
-                        navigator = this@WallChatPanel.navigator
-                        onRendered = { onMessageRendered() }
-                        addMouseListener(
-                            object : MouseAdapter() {
-                                override fun mousePressed(e: MouseEvent) = onRaise()
-                            },
-                        )
-                        markdown = message.text
+                    DeferredBody(message.text) {
+                        LinkedTextPane(chats.project, chats.scope).apply {
+                            border = JBUI.Borders.empty(2, 0)
+                            navigator = this@WallChatPanel.navigator
+                            onRendered = { onMessageRendered() }
+                            addMouseListener(
+                                object : MouseAdapter() {
+                                    override fun mousePressed(e: MouseEvent) = onRaise()
+                                },
+                            )
+                            markdown = message.text
+                        }
                     }
                 ChatMessageCard(
                     role = message.role,
@@ -579,6 +588,7 @@ internal class WallChatPanel(
         transcript.revalidate()
         scroll.revalidate()
         transcript.repaint()
+        bodies.update()
         if (atBottom) SwingUtilities.invokeLater { scroll.verticalScrollBar.let { it.value = it.maximum } }
     }
 
@@ -593,8 +603,23 @@ internal class WallChatPanel(
         }
 
     override fun dispose() {
+        disposed = true
         subscription.dispose()
         rows.clear()
+    }
+}
+
+/**
+ * Disposes and drops the windows whose key [keep] rejects, except those holding unsent text. Conversations live in [WallChats],
+ * so a dropped window is made again with its transcript when next shown.
+ */
+internal fun MutableMap<String, WallChatPanel>.releaseInactive(keep: (String) -> Boolean) {
+    val windows = entries.iterator()
+    while (windows.hasNext()) {
+        val (key, window) = windows.next()
+        if (keep(key) || window.hasDrafts()) continue
+        windows.remove()
+        Disposer.dispose(window)
     }
 }
 

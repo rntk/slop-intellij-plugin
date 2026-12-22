@@ -100,19 +100,27 @@ internal class FileStructurePanel(
         val index: Int,
         val block: FileBlock,
         val file: ReviewSource,
-        override val text: String,
+        private val lineStarts: IntArray,
     ) : ReviewSource {
         override val path: String = "${file.path}#L${block.lines.first}-${block.lines.last}"
         override val absolutePath: String get() = file.absolutePath
         override val fingerprint: String get() = file.fingerprint
         override val facts: List<String> get() = listOf("Lines ${block.lines.first}–${block.lines.last}")
+
+        /** Lines `[from, to)` of the file, zero-based and clamped like `split('\n').subList`. */
+        private val from = (block.lines.first - 1).coerceIn(0, lineStarts.size)
+        private val to = block.lines.last.coerceIn(0, lineStarts.size)
+
+        override val lineCount: Int get() = maxOf(1, to - from)
+
+        /** Sliced from the file on each read, so the file text keeps a single owner ([file]). */
+        override val text: String
+            get() = sliceFileLines(file.text.orEmpty(), lineStarts, from, to)
     }
 
-    private val lines =
-        card.file.text
-            .orEmpty()
-            .split('\n')
-    private val digits = lines.size.toString().length
+    /** Start offset of each `\n`-separated line; a few bytes per line instead of a per-line `String` copy. */
+    private val lineStarts = fileLineStarts(card.file.text.orEmpty())
+    private val digits = lineStarts.size.toString().length
     private val sourceViews = mutableMapOf<Int, SourceTextView>()
     private val summaryPaths = mutableMapOf<String, List<String>>()
     private val summaryLines = mutableMapOf<String, Set<Int>>()
@@ -126,12 +134,7 @@ internal class FileStructurePanel(
                     index,
                     block,
                     card.file,
-                    lines
-                        .subList(
-                            (block.lines.first - 1).coerceIn(0, lines.size),
-                            block.lines.last.coerceIn(0, lines.size),
-                        ).joinToString("\n") +
-                        "\n",
+                    lineStarts,
                 )
             }
         val depth = railDepth(card)
@@ -370,4 +373,30 @@ internal class FileStructurePanel(
 
         fun railDepth(card: FileViewCard) = card.structure?.blocks?.maxOfOrNull { groups(card, it).size } ?: 0
     }
+}
+
+/** Start offset of every line of `text.split('\n')`, so an empty or newline-terminated text counts its final empty line. */
+internal fun fileLineStarts(text: String): IntArray {
+    var count = 1
+    for (c in text) if (c == '\n') count++
+    val starts = IntArray(count)
+    var line = 1
+    for (i in text.indices) if (text[i] == '\n') starts[line++] = i + 1
+    return starts
+}
+
+/**
+ * Lines `[from, to)` of [text] (indices into [lineStarts]), each followed by `\n`; equal to
+ * `text.split('\n').subList(from, to).joinToString("\n") + "\n"` without splitting the whole file.
+ */
+internal fun sliceFileLines(
+    text: String,
+    lineStarts: IntArray,
+    from: Int,
+    to: Int,
+): String {
+    if (from >= to || from >= lineStarts.size) return "\n"
+    val start = lineStarts[from].coerceAtMost(text.length)
+    val end = (if (to < lineStarts.size) lineStarts[to] - 1 else text.length).coerceIn(start, text.length)
+    return text.substring(start, end) + "\n"
 }

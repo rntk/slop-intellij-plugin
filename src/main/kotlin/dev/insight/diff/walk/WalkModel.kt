@@ -49,13 +49,64 @@ fun walkHunks(files: List<ReviewFile>): List<WalkHunk> = files.flatMap(::walkHun
  * such as a missing final newline, stay with it. A patch without headers becomes one whole-file hunk.
  */
 fun walkHunks(file: ReviewFile): List<WalkHunk> {
-    val rows =
-        file.patch
-            .replace("\r\n", "\n")
-            .split('\n')
-            .let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
-    val starts = rows.indices.filter { HUNK_HEADER.containsMatchIn(rows[it]) }
-    if (starts.isEmpty()) {
+    // One pass by line offsets: each hunk keeps one substring of the patch, with no per-row strings or joined copies.
+    val text = if (file.patch.indexOf('\r') >= 0) file.patch.replace("\r\n", "\n") else file.patch
+    val hunks = mutableListOf<WalkHunk>()
+    var open: OpenHunk? = null
+
+    fun close(end: Int) {
+        val hunk = open ?: return
+        val body = text.substring(hunk.start, end)
+        val match = hunk.match
+
+        fun group(
+            index: Int,
+            default: Int,
+        ) = match.groups[index]?.value?.toIntOrNull() ?: default
+        hunks +=
+            WalkHunk(
+                id = "${file.path}#${hunks.size + 1}",
+                path = file.path,
+                index = hunks.size + 1,
+                header = hunk.header,
+                patch = if (body.endsWith('\n')) body else body + "\n",
+                oldStart = group(1, 0),
+                oldCount = group(2, 1),
+                newStart = group(3, 0),
+                newCount = group(4, 1),
+                added = hunk.added,
+                removed = hunk.removed,
+                fileStatus = file.status,
+                previousPath = file.previousPath,
+                patchRow = hunk.row,
+            )
+        open = null
+    }
+    var row = 0
+    var lineStart = 0
+    while (lineStart < text.length) {
+        val newline = text.indexOf('\n', lineStart)
+        val lineEnd = if (newline < 0) text.length else newline
+        val first = text[lineStart]
+        val line = if (text.startsWith("@@ -", lineStart)) text.substring(lineStart, lineEnd) else null
+        val match = line?.let(HUNK_HEADER::find)
+        if (match != null) {
+            close(lineStart)
+            open = OpenHunk(lineStart, row + 1, line!!, match)
+        } else {
+            open?.let { hunk ->
+                if (first == '+') {
+                    hunk.added++
+                } else if (first == '-') {
+                    hunk.removed++
+                }
+            }
+        }
+        row++
+        lineStart = lineEnd + 1
+    }
+    close(text.length)
+    if (hunks.isEmpty()) {
         val added = if (file.status == "added" || file.status == "untracked") file.after?.let(::lineCount) ?: 0 else 0
         val removed = if (file.status == "deleted") file.before?.let(::lineCount) ?: 0 else 0
         return listOf(
@@ -77,32 +128,18 @@ fun walkHunks(file: ReviewFile): List<WalkHunk> {
             ),
         )
     }
-    return starts.mapIndexed { position, start ->
-        val end = starts.getOrNull(position + 1) ?: rows.size
-        val body = rows.subList(start, end)
-        val match = HUNK_HEADER.find(body[0])!!
+    return hunks
+}
 
-        fun group(
-            index: Int,
-            default: Int,
-        ) = match.groups[index]?.value?.toIntOrNull() ?: default
-        WalkHunk(
-            id = "${file.path}#${position + 1}",
-            path = file.path,
-            index = position + 1,
-            header = body[0],
-            patch = body.joinToString("\n", postfix = "\n"),
-            oldStart = group(1, 0),
-            oldCount = group(2, 1),
-            newStart = group(3, 0),
-            newCount = group(4, 1),
-            added = body.drop(1).count { it.startsWith("+") },
-            removed = body.drop(1).count { it.startsWith("-") },
-            fileStatus = file.status,
-            previousPath = file.previousPath,
-            patchRow = start + 1,
-        )
-    }
+/** A hunk [walkHunks] is scanning: where its text starts in the patch, its one-based row, header match and marker counts. */
+private class OpenHunk(
+    val start: Int,
+    val row: Int,
+    val header: String,
+    val match: MatchResult,
+) {
+    var added = 0
+    var removed = 0
 }
 
 private fun lineCount(text: String): Int = if (text.isEmpty()) 0 else text.removeSuffix("\n").count { it == '\n' } + 1

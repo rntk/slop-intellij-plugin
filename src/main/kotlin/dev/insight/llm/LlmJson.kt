@@ -75,6 +75,12 @@ internal object LlmJson {
     }
 
     /**
+     * Encoded length of [messages] inside a request's `messages` array, with one separator each. Lets callers
+     * update a known request size after removing messages without encoding the whole request again.
+     */
+    internal fun messagesChars(messages: List<LlmMessage>): Long = messages.sumOf { message(it, true).toString().length + 1L }
+
+    /**
      * Joins consecutive text-only system messages with a blank line. Several chat templates accept only one system
      * message, and the server sees the same prompt text whether a caller splits its system prompt or not.
      */

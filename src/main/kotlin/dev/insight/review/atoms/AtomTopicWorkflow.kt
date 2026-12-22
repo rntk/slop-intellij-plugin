@@ -71,7 +71,7 @@ internal class AtomTopicWorkflow(
                             mapOf("kind" to atom.kind.wire, "label" to atom.label, "excerpt" to atom.text.take(charsPerAtom))
                         },
                 ),
-                cut = unit.atoms.any { it.text.length > charsPerAtom },
+                cut = unit.atoms.any { it.textLength > charsPerAtom },
             )
         }
     }

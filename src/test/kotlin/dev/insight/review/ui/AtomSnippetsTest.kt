@@ -153,6 +153,26 @@ class AtomSnippetsTest {
     }
 
     @Test
+    fun `files that left the snapshot are dropped`() {
+        val a = CodeFile("src/A.kt", "/repo/src/A.kt", "fun a() {}\n")
+        val b = CodeFile("src/B.kt", "/repo/src/B.kt", "fun b() {}\n")
+        val unitA = AtomUnit.of(listOf(ReviewAtom("src/A.kt#a", a.path, AtomKind.FILE, "A", 1..1, "fun a() {}")))
+        val unitB = AtomUnit.of(listOf(ReviewAtom("src/B.kt#b", b.path, AtomKind.FILE, "B", 1..1, "fun b() {}")))
+        val atoms = ReviewAtoms()
+        val store = AtomSummaries(listOf(unitA, unitB))
+        atoms.save(store, mapOf(a.path to a.fingerprint, b.path to b.fingerprint))
+
+        atoms.retainPaths(setOf(a.path, b.path, "src/New.kt"))
+        assertSame(store, atoms.summaries)
+        atoms.retainPaths(setOf(a.path))
+        assertEquals(listOf(unitA), atoms.summaries!!.units)
+        assertEquals(setOf(a.path), atoms.fingerprints.keys)
+        atoms.retainPaths(emptySet())
+        assertNull(atoms.summaries)
+        assertTrue(atoms.fingerprints.isEmpty())
+    }
+
+    @Test
     fun `interleaved shownFor calls keep reference stability per file list until save`() {
         val a = CodeFile("src/A.kt", "/repo/src/A.kt", "fun a() {}\n")
         val b = CodeFile("lib/B.kt", "/repo/lib/B.kt", "fun b() {}\n")

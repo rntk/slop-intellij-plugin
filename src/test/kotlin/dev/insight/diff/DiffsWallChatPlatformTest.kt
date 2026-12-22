@@ -274,9 +274,9 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             tab.openDiffsWall(listOf(files[0]), "Subset")
             assertTrue(panels().isEmpty())
             chatTabs().single().doClick()
-            assertSame(panel, panels().single())
-            assertEquals(2, history.itemCount)
-            assertTrue(texts(panel).contains("Reply 1."))
+            val reopened = panels().single()
+            assertEquals(2, descendants(reopened).filterIsInstance<ComboBox<*>>().single().itemCount)
+            assertTrue(texts(reopened).contains("Reply 1."))
         } finally {
             Disposer.dispose(tab)
         }

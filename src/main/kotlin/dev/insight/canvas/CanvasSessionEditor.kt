@@ -4,6 +4,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
@@ -106,26 +107,68 @@ internal class CanvasSessionServices(
 /**
  * A canvas session of [source] in an editor tab: its graph [exploration] with FILE symbol [root], and the [session] shown.
  * [diffs] holds unified patches by absolute file path, for files opened from a diff whose new side is the shown source.
+ * All three are dropped once the last editor of the tab closes; see [release].
  * Assign a neutral file type so the source extension in the tab title does not activate another editor provider.
  */
 internal class CanvasSessionFile(
     val source: VirtualFile,
     val rootPath: String,
-    val exploration: ProgressiveSchematic,
+    exploration: ProgressiveSchematic,
     val root: Int?,
     session: CanvasSession,
-    val diffs: Map<String, String> = emptyMap(),
+    diffs: Map<String, String> = emptyMap(),
 ) : LightVirtualFile("Canvas: ${source.name}", PlainTextFileType.INSTANCE, "") {
-    @Volatile var session: CanvasSession = session
+    private class Content(
+        val exploration: ProgressiveSchematic,
+        @Volatile var session: CanvasSession,
+        val diffs: Map<String, String>,
+        /** Each diff file's stamp while its source still matched the diff's new side. */
+        val diffStamps: Map<String, Long?>,
+    )
+
+    /**
+     * What this tab shows; null once its last editor closed. The IDE's recent-file and navigation history keeps closed
+     * files alive, so a closed tab must not keep its graph, chats and patches with it.
+     */
+    @Volatile private var content: Content? = Content(exploration, session, diffs, diffs.keys.associateWith(::diffStamp))
+
+    private val shown: Content get() = checkNotNull(content) { "Canvas tab was already released" }
+
+    val exploration: ProgressiveSchematic get() = shown.exploration
+    val diffs: Map<String, String> get() = shown.diffs
+    var session: CanvasSession
+        get() = shown.session
+        set(value) {
+            shown.session = value
+        }
+
+    internal val isReleased: Boolean get() = content == null
+
+    /** Editors showing this file; EDT only. */
+    private var editors = 0
+
+    internal fun acquire() {
+        check(!isReleased) { "Canvas tab was already released" }
+        editors++
+    }
+
+    internal fun release(project: Project) {
+        if (--editors > 0) return
+        // Moving a tab to another window disposes its editor before reopening it; release only a tab that stays closed.
+        ApplicationManager.getApplication().invokeLater {
+            if (editors == 0 && (project.isDisposed || !FileEditorManager.getInstance(project).isFileOpen(this))) {
+                content = null
+                setValid(false)
+            }
+        }
+    }
 
     /** Optional 0-based line to reveal on the root card when the session opens or is focused. */
     @Volatile var initialLine: Int? = null
 
-    /** Each diff file's stamp while its source still matched the diff's new side. */
-    private val diffStamps = diffs.keys.associateWith(::diffStamp)
-
-    /** [diffs] of the files not edited since; an edited file's patch no longer numbers its current lines. */
-    val currentDiffs: Map<String, String> get() = diffs.filterKeys { diffStamps[it] == diffStamp(it) }
+    /** [diffs] of the files not edited since; an edited file's patch no longer numbers its current lines. Empty once released. */
+    val currentDiffs: Map<String, String>
+        get() = content?.let { shown -> shown.diffs.filterKeys { shown.diffStamps[it] == diffStamp(it) } }.orEmpty()
 
     private fun diffStamp(path: String): Long? =
         (
@@ -335,7 +378,7 @@ class CanvasSessionEditorProvider :
     override fun accept(
         project: Project,
         file: VirtualFile,
-    ) = file is CanvasSessionFile
+    ) = file is CanvasSessionFile && !file.isReleased
 
     override fun createEditor(
         project: Project,
@@ -380,7 +423,13 @@ private class CanvasSessionEditor(
     FileEditor {
     private val holder = JPanel(BorderLayout())
     private var panel = create(file.session)
+    private var tabSelected = true
     private var disposed = false
+
+    init {
+        // Last, so an editor that failed to build its panel does not count as showing the file.
+        file.acquire()
+    }
 
     internal val activePanel: CanvasSessionPanel get() = panel
     internal val isDisposed: Boolean get() = disposed
@@ -405,8 +454,19 @@ private class CanvasSessionEditor(
         holder.remove(panel)
         file.session = session
         panel = create(session)
+        if (!tabSelected) panel.setTabSelected(false)
         holder.revalidate()
         holder.repaint()
+    }
+
+    override fun selectNotify() {
+        tabSelected = true
+        if (!disposed) panel.setTabSelected(true)
+    }
+
+    override fun deselectNotify() {
+        tabSelected = false
+        if (!disposed) panel.setTabSelected(false)
     }
 
     override fun getComponent(): JComponent = holder
@@ -428,7 +488,12 @@ private class CanvasSessionEditor(
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
 
     override fun dispose() {
+        if (disposed) return
         disposed = true
-        Disposer.dispose(panel)
+        try {
+            Disposer.dispose(panel)
+        } finally {
+            file.release(project)
+        }
     }
 }

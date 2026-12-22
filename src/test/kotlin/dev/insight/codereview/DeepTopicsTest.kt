@@ -12,6 +12,7 @@ import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
+import dev.insight.review.reviewFingerprint
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +22,41 @@ import org.junit.Test
 
 class DeepTopicsTest {
     private val sampleText = (1..80).joinToString("\n") { "line $it" }
+
+    @Test
+    fun `units of a code file read their text from it instead of keeping a copy`() {
+        var disk: String? = "import a.B\n\nfun one() {\n}\n\nfun two() = 2\n"
+        val text = disk!!
+        val file =
+            CodeFile.deferred(
+                path = "A.kt",
+                absolutePath = "/p/A.kt",
+                fingerprint = reviewFingerprint("code", "A.kt", text),
+                chunks = emptyList(),
+                stamp = 1L,
+                length = text.length.toLong(),
+                fileTypeName = "Kotlin",
+                lineCount = 6,
+                textLength = text.length,
+                utf8Size = text.length,
+                store = null,
+            ) { disk }
+        val outline = SourceOutline(listOf(decl(RadarSymbolKind.FUNCTION, "one", 3..4), decl(RadarSymbolKind.FUNCTION, "two", 6..6)))
+        val extraction = deepTopicExtraction(file, outline, null, null, listOf(DeepTopicImport("a.B", 1..1)))
+        val (one, two) = extraction.units.filter { it.symbolKind == RadarSymbolKind.FUNCTION }
+        val held = extractDeepTopicUnitsFromOutline("A.kt", "/p/A.kt", text, outline).filter { it.symbolKind == RadarSymbolKind.FUNCTION }
+
+        assertEquals(listOf("fun one() {\n}", "fun two() = 2"), listOf(one.text, two.text))
+        assertEquals(held.map { it.fingerprint to it.indexHash }, listOf(one, two).map { it.fingerprint to it.indexHash })
+        assertEquals("import a.B", extraction.imports.single().text)
+        assertEquals(text, one.fileText)
+        assertTrue(one.textNeedsMaterialization)
+
+        disk = null
+        file.dropText()
+        val shown = deepTopicDocument(extraction.units, emptyMap(), 1).files.single()
+        assertTrue(shown.text, shown.text.startsWith("A.kt changed or became unavailable"))
+    }
 
     private fun decl(
         kind: RadarSymbolKind,

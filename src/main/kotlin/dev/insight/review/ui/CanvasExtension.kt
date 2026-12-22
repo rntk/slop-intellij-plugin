@@ -30,8 +30,11 @@ internal interface CanvasExtension : Disposable {
     /** Pages placed after Topics and before the summaries, in order. */
     fun leadingCards(): Map<CanvasTabKey, JPanel>
 
-    /** Pages placed after the source cards, in order; [snapshots] draws their card frame. */
-    fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel>
+    /**
+     * Builders for the pages placed after the source cards, in order; [snapshots] draws their card frame. The canvas
+     * builds a page once it is shown and rebuilds it later through [card].
+     */
+    fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, () -> JPanel>
 
     /** A fresh card for one of this extension's pages; null when [key] is not one of them. */
     fun card(

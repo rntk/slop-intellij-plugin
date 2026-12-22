@@ -2,7 +2,9 @@ package dev.insight.review
 
 import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.editor.Document
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootModificationTracker
@@ -38,7 +40,7 @@ internal data class CodeSnippet(
     val lines: List<String>,
 )
 
-/** One resolved code connection occurrence between two files, with short snippets from both sides. */
+/** One resolved code connection occurrence between two files; see [TreeConnectionSite.withSnippets] for its snippets. */
 internal data class TreeConnectionOccurrence(
     val kind: RelationKind,
     val fromLine: Int?,
@@ -65,7 +67,49 @@ internal data class TreeConnectionSite(
 
     /** Completed one-line briefs of single [occurrences] by index, shown beside their snippets. Accessed on the EDT. */
     val occurrenceBriefs: MutableMap<Int, String> = HashMap()
+
+    /** Reads snippets for the indexed source version; null when [occurrences] already hold theirs. */
+    var snippets: (suspend (List<TreeConnectionOccurrence>) -> List<TreeConnectionOccurrence>)? = null
+
+    /** Reads snippets on demand so the index does not retain source text for every link. */
+    suspend fun withSnippets(entries: List<TreeConnectionOccurrence> = occurrences): List<TreeConnectionOccurrence> =
+        if (entries.isEmpty()) entries else snippets?.invoke(entries) ?: entries
 }
+
+/** Holds only the file and its version at the point where occurrence lines were computed. */
+private class SnippetSource(
+    private val file: VirtualFile,
+    private val documentStamp: Long,
+) {
+    fun document(): Document? {
+        if (!file.isValid) return null
+        val manager = FileDocumentManager.getInstance()
+        val cached = manager.getCachedDocument(file)
+        // A document loaded from disk starts with its file's modification stamp.
+        val document = cached ?: file.takeIf { it.modificationStamp == documentStamp }?.let(manager::getDocument)
+        return document?.takeIf { it.modificationStamp == documentStamp }
+    }
+}
+
+private fun snippetReader(
+    from: SnippetSource?,
+    to: SnippetSource?,
+): suspend (List<TreeConnectionOccurrence>) -> List<TreeConnectionOccurrence> =
+    { occurrences ->
+        withContext(Dispatchers.IO) {
+            readAction {
+                val fromDocument = from?.document()
+                val toDocument = to?.document()
+                occurrences.map { occurrence ->
+                    ProgressManager.checkCanceled()
+                    occurrence.copy(
+                        fromSnippet = occurrence.fromLine?.let { line -> fromDocument?.let { extractCodeSnippet(it, line) } },
+                        toSnippet = occurrence.toLine?.let { line -> toDocument?.let { extractCodeSnippet(it, line) } },
+                    )
+                }
+            }
+        }
+    }
 
 internal data class TreeFileConnections(
     val incoming: Map<String, TreeConnectionSite>,
@@ -155,12 +199,6 @@ private fun buildCodeSnippet(
             if (maxLineChars > 1 && trimmed.length > maxLineChars) trimmed.take(maxLineChars - 1) + "…" else trimmed
         }
     return CodeSnippet(firstLine, highlightLine, dedented)
-}
-
-private fun PsiElement.sourceLine(): Int? {
-    val document = containingFile?.viewProvider?.document ?: return null
-    val offset = textOffset.takeIf { it in 0..document.textLength } ?: return null
-    return document.getLineNumber(offset) + 1
 }
 
 /** Direct file links in one review scope, resolved against the IDE's current source. */
@@ -266,7 +304,7 @@ internal class TreeFileConnectionIndex(
                                     val file =
                                         virtualFile.takeIf { it.isValid }?.let(PsiManager.getInstance(project)::findFile)
                                             ?: return@readSources emptyMap()
-                                    resolveFileLinks(from, file, resolved.paths, resolved.packageMembers)
+                                    resolveFileLinks(from, file, resolved)
                                 }
                             if (fileOutgoing == null) {
                                 stale = true
@@ -318,13 +356,23 @@ internal class TreeFileConnectionIndex(
     private fun resolveFileLinks(
         from: String,
         file: PsiFile,
-        paths: Map<VirtualFile, String>,
-        packageMembers: Map<VirtualFile?, List<String>>,
+        resolved: ResolvedScope,
     ): Map<String, TreeConnectionSite> {
         ProgressManager.checkCanceled()
         val priorities = mutableMapOf<String, Int>()
         val primaries = mutableMapOf<String, Pair<Int?, Int?>>()
         val collected = mutableMapOf<String, MutableList<RawOccurrence>>()
+        val snippetSources = mutableMapOf<VirtualFile, SnippetSource>()
+
+        fun sourceLine(element: PsiElement): Int? {
+            val provider = element.containingFile?.viewProvider ?: return null
+            val document = provider.document ?: return null
+            val offset = element.textOffset.takeIf { it in 0..document.textLength } ?: return null
+            val virtual = provider.virtualFile
+            snippetSources.getOrPut(virtual) { SnippetSource(virtual, document.modificationStamp) }
+            return document.getLineNumber(offset) + 1
+        }
+
         // Name-only matches (for example `x.render()` with `x` untyped) are guesses, not links between files.
         ProjectGraphAnalyzer.relationsWithSites(file, inferredOnly = true) { _, target, kind, site ->
             if (kind == RelationKind.CONTAINS) return@relationsWithSites
@@ -338,8 +386,8 @@ internal class TreeFileConnectionIndex(
 
             fun connect(to: String) {
                 if (from == to) return
-                val fromLine = site.sourceLine()
-                val toLine = if (target is PsiDirectory || target is PsiFile) null else target.sourceLine()
+                val fromLine = sourceLine(site)
+                val toLine = if (target is PsiDirectory || target is PsiFile) null else sourceLine(target)
                 if (priorities.getOrDefault(to, -1) < priority) {
                     priorities[to] = priority
                     primaries[to] = fromLine to toLine
@@ -348,30 +396,23 @@ internal class TreeFileConnectionIndex(
             }
             if (target is PsiDirectory) {
                 // A package import can resolve to a directory rather than a declaration.
-                if (kind == RelationKind.IMPORT) packageMembers[target.virtualFile]?.forEach(::connect)
+                if (kind == RelationKind.IMPORT) resolved.packageMembers[target.virtualFile]?.forEach(::connect)
             } else {
                 target.containingFile
                     ?.virtualFile
-                    ?.let(paths::get)
+                    ?.let(resolved.paths::get)
                     ?.let(::connect)
             }
         }
-        val fromDocument = file.viewProvider.document
         val result = LinkedHashMap<String, TreeConnectionSite>(collected.size)
         for ((to, rawList) in collected) {
             val finalized = finalizeOccurrences(rawList)
-            val occurrences =
-                finalized.take(MAX_OCCURRENCES).map { occ ->
-                    val fromSnippet = fromDocument?.let { doc -> occ.fromLine?.let { extractCodeSnippet(doc, it) } }
-                    val toDoc =
-                        occ.target.containingFile
-                            ?.viewProvider
-                            ?.document
-                    val toSnippet = toDoc?.let { doc -> occ.toLine?.let { extractCodeSnippet(doc, it) } }
-                    TreeConnectionOccurrence(occ.kind, occ.fromLine, occ.toLine, fromSnippet, toSnippet)
-                }
+            val occurrences = finalized.take(MAX_OCCURRENCES).map { TreeConnectionOccurrence(it.kind, it.fromLine, it.toLine) }
             val (primaryFrom, primaryTo) = primaries.getValue(to)
-            result[to] = TreeConnectionSite(primaryFrom, primaryTo, occurrences, finalized.size)
+            result[to] =
+                TreeConnectionSite(primaryFrom, primaryTo, occurrences, finalized.size).apply {
+                    snippets = snippetReader(snippetSources[file.virtualFile], snippetSources[resolved.files[to]])
+                }
         }
         return result
     }

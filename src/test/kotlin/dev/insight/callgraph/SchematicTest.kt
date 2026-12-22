@@ -1,5 +1,7 @@
 package dev.insight.callgraph
 
+import dev.insight.graph.CallOccurrence
+import dev.insight.graph.CallOperation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -141,6 +143,25 @@ class SchematicTest {
         assertEquals(line.indexOf("load").let { it until it + 4 }, columns("store.save(a).load<Int>(b)", "store.save(a).load<Int>"))
         assertNull(columns("store.save(a)", "missing"))
         assertNull("A name past the line is unknown", calleeColumns(lineStart, "f(\n  g)", "g", lineStart, lineStart + 2))
+    }
+
+    @Test
+    fun `a callee continuing past its first line keeps the columns of its name`() {
+        val text = "class A {\n  Object m = new HashMap<\n    String,\n    Integer\n  >();\n  Object n = a\n    .save();\n}\n"
+
+        fun columns(
+            site: String,
+            callee: String,
+        ): IntRange? {
+            val start = text.indexOf(site)
+            val occurrence =
+                CallOccurrence(0, 0, "A.java", start, start + site.length, callee, CallOperation.INVOKE, targets = listOf(1))
+            return occurrenceCalleeColumns(occurrence, text, text.lastIndexOf('\n', start) + 1, text.indexOf('\n', start))
+        }
+        val callee = "HashMap<\n    String,\n    Integer\n  >"
+        val name = "  Object m = new ".length
+        assertEquals(name until name + "HashMap".length, columns("new $callee()", callee))
+        assertNull("A name on a later line is unknown", columns("a\n    .save()", "a\n    .save"))
     }
 
     @Test

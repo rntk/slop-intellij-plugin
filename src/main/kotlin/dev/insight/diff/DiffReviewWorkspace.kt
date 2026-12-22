@@ -4,12 +4,15 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.ex.EditorEx
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
@@ -267,7 +270,7 @@ internal class DiffReviewWorkspace(
                 tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, rawComplete)
             createSummarizer(complete, context)
         }
-    private val fullFileSnapshots = java.util.IdentityHashMap<ReviewFile, com.intellij.openapi.vfs.VirtualFile>()
+    private val fullFileSnapshots = java.util.IdentityHashMap<ReviewFile, VirtualFile>()
     override val canvas: NoteCanvas =
         NoteCanvas(
             showDiff,
@@ -792,6 +795,18 @@ internal class DiffReviewWorkspace(
         Disposer.register(this, walkChats)
         Disposer.register(this, sourcePoints)
         Disposer.register(this, followSession(updateControls = ::updateControls))
+        // A snapshot tab holds the whole file text; drop it once its last editor closes so reopening builds a fresh one.
+        project.messageBus.connect(this).subscribe(
+            FileEditorManagerListener.FILE_EDITOR_MANAGER,
+            object : FileEditorManagerListener {
+                override fun fileClosed(
+                    source: FileEditorManager,
+                    file: VirtualFile,
+                ) {
+                    if (!source.isFileOpen(file)) fullFileSnapshots.values.removeIf { it == file }
+                }
+            },
+        )
         updateControls()
     }
 
@@ -969,7 +984,7 @@ internal class DiffReviewWorkspace(
         val title = "Walkthrough of this part"
         if (state.refreshing) return notifyWorkbench(project, title, "The diff is refreshing. Retry after refresh completes.")
         val current =
-            state.snapshot.files.firstOrNull { it.path == file.path && it.fingerprint == file.fingerprint }
+            state.snapshot.files.firstOrNull { isSameChange(it, file) }
                 ?: return notifyWorkbench(project, title, "${file.path} is no longer part of this review's diff.")
         val before = context.side == SourceSide.BEFORE
         val hunks = walkScopeHunks(walkHunks(current), current.path, context.lines, before)
@@ -1008,7 +1023,7 @@ internal class DiffReviewWorkspace(
                             ),
                     )
             derived = fromWhole != null
-            state.setScopedWalkthrough(state.revision, fromWhole ?: Walkthrough.pending(walkHunks(state.snapshot.files)).scopedTo(scope))
+            state.setScopedWalkthrough(state.revision, fromWhole ?: Walkthrough.pending(state.walkthroughOrPending.hunks).scopedTo(scope))
         }
         state.walkSelection = scope.key
         if (walkRunKey == scope.key && walkJob?.isActive != true) walkMessage = null
@@ -1077,6 +1092,7 @@ internal class DiffReviewWorkspace(
         val snapshot = state.snapshot
         val files = snapshot.files
         val revision = state.revision
+        val hunks = state.walkthroughOrPending.hunks
 
         fun keep(walk: Walkthrough) =
             if (walkScope ==
@@ -1107,7 +1123,7 @@ internal class DiffReviewWorkspace(
                             if (current()) {
                                 walkMessage = "No assistant is configured (${e.message}). Every change is listed as not linked; " +
                                     "set up a model in Settings, then build the walkthrough."
-                                keep(Walkthrough.unlinked(files).let { walk -> walkScope?.let(walk::scopedTo) ?: walk })
+                                keep(Walkthrough(hunks).ensureEveryHunkShown().let { walk -> walkScope?.let(walk::scopedTo) ?: walk })
                             }
                             return@launch
                         }
@@ -1133,6 +1149,7 @@ internal class DiffReviewWorkspace(
                                     snapshot,
                                     focus,
                                     walkScope,
+                                    splitHunks = hunks,
                                     onUpdate = { walkthrough ->
                                         withContext(Dispatchers.EDT) {
                                             if (current() && keep(walkthrough)) walkthroughChanged()
@@ -1228,7 +1245,7 @@ internal class DiffReviewWorkspace(
                     { file, line ->
                         if (!disposed &&
                             !state.refreshing &&
-                            state.snapshot.files.any { it.path == file.path && it.fingerprint == file.fingerprint }
+                            state.snapshot.files.any { isSameChange(it, file) }
                         ) {
                             open(file.path, line)
                         }
@@ -1515,30 +1532,31 @@ internal class DiffReviewWorkspace(
                 "$path has no diff in this snapshot. Use read_file or point_to_code for current project context.",
             )
         return object : CapturedReviewContext<ReviewFile>(live, capturedRevision, { disposed }, ::handleContextChange), DiffReviewContext {
-            override suspend fun pointToCode(point: SourcePoint): String =
-                withContext(Dispatchers.EDT) {
-                    current()
-                    val sourceFile =
-                        snapshot.files.firstOrNull { it.path == point.path }
-                            ?: return@withContext showProjectSource(project, sourcePoints, point)
-                    val source =
-                        when (point.side) {
-                            SourceSide.BEFORE -> sourceFile.before
-                            SourceSide.AFTER -> sourceFile.after
-                            else -> throw ToolInputException("side must be before or after")
-                        } ?: throw ToolInputException("The ${point.side?.label} source is unavailable for ${point.path}.")
-                    val side = requireNotNull(point.side)
+            override suspend fun pointToCode(point: SourcePoint): String {
+                withContext(Dispatchers.EDT) { current() }
+                val sourceFile =
+                    snapshot.files.firstOrNull { it.path == point.path }
+                        ?: return showProjectSource(project, sourcePoints, point, ::current)
+                val source =
+                    when (point.side) {
+                        SourceSide.BEFORE -> sourceFile.before
+                        SourceSide.AFTER -> sourceFile.after
+                        else -> throw ToolInputException("side must be before or after")
+                    } ?: throw ToolInputException("The ${point.side?.label} source is unavailable for ${point.path}.")
+                val side = requireNotNull(point.side)
+                return sourcePoints.show(point, { source }, ::current) { text ->
                     val location =
                         ReviewCodeLocation(
                             if (side == SourceSide.BEFORE) sourceFile.previousPath ?: sourceFile.path else sourceFile.path,
-                            source,
+                            text,
                             point.line,
                             0,
                             side = side,
                             reviewFile = sourceFile,
                         )
-                    sourcePoints.show(point, source) { embeddedReviewContext(location) }
+                    embeddedReviewContext(location)
                 }
+            }
 
             override suspend fun state(
                 offset: Int,

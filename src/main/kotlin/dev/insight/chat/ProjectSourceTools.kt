@@ -1,6 +1,5 @@
 package dev.insight.chat
 
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.project.Project
 import dev.insight.agent.ChatTool
@@ -42,6 +41,7 @@ internal suspend fun showProjectSource(
     project: Project,
     sourcePoints: SourcePoints,
     point: SourcePoint,
+    validate: () -> Unit = {},
 ): String {
     if (point.side == SourceSide.BEFORE) {
         throw ToolInputException(
@@ -56,8 +56,10 @@ internal suspend fun showProjectSource(
             file to files.display(file)
         }
     val text = files.text(file) ?: throw ToolInputException("${point.path} is binary or too large to read.")
-    currentCoroutineContext()[FileTraceContext]?.trace?.register(listOf(TraceFile(path, project = text)))
+    currentCoroutineContext()[FileTraceContext]?.trace?.let { trace ->
+        withContext(Dispatchers.IO) { trace.register(listOf(TraceFile(path, project = text))) }
+    }
     val location = point.copy(path = path, side = null)
-    val result = withContext(Dispatchers.EDT) { sourcePoints.show(location, text) }
+    val result = sourcePoints.show(location, { text }, validate)
     return "$result Current project content (including unsaved edits)."
 }

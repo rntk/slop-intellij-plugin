@@ -118,15 +118,15 @@ data class ConstructReport(
         val filteredFiles =
             files.mapNotNull { file ->
                 if (ignore.isIgnored(file.path)) return@mapNotNull null
-                val lines = HashMap<ConstructSide, List<String>?>()
+                val sources = HashMap<ConstructSide, SearchSource?>()
 
-                fun sourceLines(side: ConstructSide) =
-                    if (search.needsSource) lines.getOrPut(side) { searchSourceLines(sourceText(file.path, side)) } else null
+                fun source(side: ConstructSide) =
+                    if (search.needsSource) sources.getOrPut(side) { sourceText(file.path, side)?.let(::SearchSource) } else null
                 val matching =
                     file.ranges.filter { range ->
                         (kinds == null || range.kind in kinds) &&
                             (!changedOnly || range.inDiff) &&
-                            search.matches(file, range, sourceLines(range.side))
+                            search.matches(file, range, source(range.side))
                     }
                 if (matching.isEmpty()) null else file.copy(ranges = matching)
             }

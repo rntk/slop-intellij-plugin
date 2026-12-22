@@ -17,6 +17,7 @@ import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -159,6 +160,16 @@ class ApiTrafficLogTest {
         assertEquals(log.entries(), reloaded.entries())
         reloaded.begin(request, "next", 0)
         assertEquals(5L, reloaded.entries().last().id)
+    }
+
+    @Test fun `an exchange written twice does not displace an older one`() {
+        val file = folder.root.toPath().resolve("llm.jsonl")
+        val log = ApiTrafficLog("LLM", file, maxEntries = 3)
+        repeat(3) { log.begin(request, "n$it", 0).respond(response(200, "{}")) }
+        Files.writeString(file, Files.readAllLines(file).last() + "\n", StandardOpenOption.APPEND)
+
+        val reloaded = ApiTrafficLog("LLM", file, maxEntries = 3)
+        assertEquals(listOf("n0", "n1", "n2"), reloaded.entries().map { it.requestBody })
     }
 
     @Test fun `exports embed JSON bodies as JSON and keep other bodies as text`() {
@@ -351,5 +362,177 @@ class ApiTrafficLogTest {
         assertEquals(1, entries.size)
         assertEquals("""{"q":1}""", entries.single().requestBody)
         assertEquals("""{"a":1}""", entries.single().responseBody)
+    }
+
+    @Test fun `releases history when the last listener unsubscribes and reads it back on demand`() {
+        val file = folder.root.toPath().resolve("release.jsonl")
+        val log = ApiTrafficLog("LLM", file, maxEntries = 3, releaseExecutor = { it.run() }, recordingEnabled = { true })
+        repeat(2) { log.begin(request, "n$it", 0).respond(response(200, "{}")) }
+        val first = log.subscribe {}
+        val second = log.subscribe {}
+        assertEquals(listOf("n0", "n1"), log.entries().map { it.requestBody })
+
+        first()
+        val inFlight = log.begin(request, "in flight", 0)
+        second()
+        // Released: the in-flight call stays in memory until written, and the history is read back from disk.
+        inFlight.respond(response(200, "{}"))
+        assertEquals(listOf("n0", "n1", "in flight"), log.entries().map { it.requestBody })
+
+        log.subscribe {}()
+        repeat(6) { log.begin(request, "r$it", 0).respond(response(200, "{}")) }
+        // Compaction while released reads the history from disk.
+        assertTrue(Files.readAllLines(file).size <= 6)
+        assertEquals(listOf("r3", "r4", "r5"), log.entries().map { it.requestBody })
+        assertEquals(log.entries(), ApiTrafficLog("LLM", file, maxEntries = 3).entries())
+    }
+
+    @Test fun `released compaction keeps completed history with newer pending calls`() {
+        val file = folder.root.toPath().resolve("pending-compaction.jsonl")
+        val log = ApiTrafficLog("LLM", file, maxEntries = 3, releaseExecutor = { it.run() }, recordingEnabled = { true })
+        repeat(6) { log.begin(request, "done $it", 0).respond(response(200, "{}")) }
+        log.preload()
+        val older = log.begin(request, "older in-flight call", 0)
+        log.subscribe {}()
+        val pending = List(3) { log.begin(request, "pending $it", 0) }
+
+        older.respond(response(200, "{}"))
+
+        assertEquals(
+            listOf("done 4", "done 5", "older in-flight call"),
+            ApiTrafficLog("LLM", file, maxEntries = 3).entries().map { it.requestBody },
+        )
+        pending.forEach { it.respond(response(200, "{}")) }
+        assertEquals(
+            listOf("pending 0", "pending 1", "pending 2"),
+            ApiTrafficLog("LLM", file, maxEntries = 3).entries().map { it.requestBody },
+        )
+    }
+
+    @Test fun `recording without reading does not load history and keeps IDs increasing`() {
+        val file = folder.root.toPath().resolve("count.jsonl")
+        ApiTrafficLog("LLM", file).begin(request, "earlier", 0).respond(response(200, "{}"))
+
+        val log = ApiTrafficLog("LLM", file)
+        val pending = log.begin(request, "pending", 0)
+        log.begin(request, "done", 0).respond(response(200, "{}"))
+        assertEquals(listOf(1L, 2L, 3L), log.entries().map { it.id })
+        assertTrue(log.entries().first { it.id == 2L }.pending)
+        pending.respond(response(200, "{}"))
+        assertEquals(log.entries(), ApiTrafficLog("LLM", file).entries())
+    }
+
+    @Test fun `unsubscribing defers the release, which a new listener cancels`() {
+        val file = folder.root.toPath().resolve("deferred.jsonl")
+        val releases = mutableListOf<Runnable>()
+        val log = ApiTrafficLog("LLM", file, releaseExecutor = { releases += it }, recordingEnabled = { true })
+        log.begin(request, "kept", 0).respond(response(200, "{}"))
+        log.preload()
+        // Without the file, only history still in memory can be returned.
+        Files.delete(file)
+
+        log.subscribe {}()
+        assertEquals(1, releases.size)
+        val unsubscribe = log.subscribe {}
+        releases.removeFirst().run()
+        assertEquals(listOf("kept"), log.entries().map { it.requestBody })
+
+        unsubscribe()
+        releases.removeFirst().run()
+        assertTrue(log.entries().isEmpty())
+    }
+
+    @Test fun `calls that could not be written stay in memory until compaction writes them`() {
+        val directory = folder.root.toPath().resolve("logs")
+        // A regular file in place of the log directory makes every write fail.
+        Files.writeString(directory, "")
+        val file = directory.resolve("llm.jsonl")
+        val log = ApiTrafficLog("LLM", file, maxEntries = 3, releaseExecutor = { it.run() }, recordingEnabled = { true })
+        log.begin(request, "never loaded", 0).respond(response(200, "{}"))
+        assertEquals(listOf("never loaded"), log.entries().map { it.requestBody })
+        log.begin(request, "loaded", 0).respond(response(200, "{}"))
+        log.subscribe {}()
+        assertEquals(listOf("never loaded", "loaded"), log.entries().map { it.requestBody })
+
+        Files.delete(directory)
+        log.subscribe {}()
+        log.begin(request, "written", 0).respond(response(200, "{}"))
+        assertEquals(1, Files.readAllLines(file).size)
+        assertEquals(listOf("never loaded", "loaded", "written"), log.entries().map { it.requestBody })
+
+        log.subscribe {}()
+        repeat(6) { log.begin(request, "n$it", 0).respond(response(200, "{}")) }
+        assertEquals(listOf("n3", "n4", "n5"), log.entries().map { it.requestBody })
+        assertEquals(log.entries(), ApiTrafficLog("LLM", file, maxEntries = 3).entries())
+    }
+
+    @Test fun `clear without listeners keeps a file-backed log unloaded so subsequent calls evict from memory`() {
+        val file = folder.root.toPath().resolve("clear-unloaded.jsonl")
+        val log = ApiTrafficLog("LLM", file, releaseExecutor = { it.run() }, recordingEnabled = { true })
+        log.begin(request, "before", 0).respond(response(200, "{}"))
+        log.clear()
+
+        log.begin(request, "after clear", 0).respond(response(200, "{}"))
+        Files.delete(file)
+        assertTrue(log.entries().isEmpty())
+
+        val unsub = log.subscribe {}
+        log.clear()
+        log.begin(request, "while subscribed", 0).respond(response(200, "{}"))
+        Files.delete(file)
+        assertEquals(listOf("while subscribed"), log.entries().map { it.requestBody })
+
+        unsub()
+        assertTrue(log.entries().isEmpty())
+    }
+
+    @Test fun `concurrent entries reads never observe an empty snapshot while history is released`() {
+        val file = folder.root.toPath().resolve("concurrent-release.jsonl")
+        val writer = ApiTrafficLog("LLM", file)
+        repeat(3) { writer.begin(request, "n$it", 0).respond(response(200, "{}")) }
+
+        val releasePool = Executors.newSingleThreadExecutor()
+        val readersPool = Executors.newFixedThreadPool(4)
+        try {
+            val log = ApiTrafficLog("LLM", file, maxEntries = 3, releaseExecutor = releasePool, recordingEnabled = { true })
+            val stop = CountDownLatch(1)
+            val readers =
+                (1..4).map {
+                    readersPool.submit {
+                        while (stop.count > 0) {
+                            val result = log.entries()
+                            assertEquals(listOf("n0", "n1", "n2"), result.map { it.requestBody })
+                        }
+                    }
+                }
+            repeat(200) {
+                log.preload()
+                log.subscribe {}()
+            }
+            stop.countDown()
+            readers.forEach { it.get(5, TimeUnit.SECONDS) }
+        } finally {
+            releasePool.shutdown()
+            releasePool.awaitTermination(5, TimeUnit.SECONDS)
+            readersPool.shutdownNow()
+        }
+    }
+
+    @Test fun `compaction while unloaded evicts aged failed-append exchanges from memory`() {
+        val directory = folder.root.toPath().resolve("logs")
+        Files.writeString(directory, "")
+        val file = directory.resolve("llm.jsonl")
+        val log = ApiTrafficLog("LLM", file, maxEntries = 2, releaseExecutor = { it.run() }, recordingEnabled = { true })
+        log.begin(request, "failed", 0).respond(response(200, "{}"))
+
+        Files.delete(directory)
+        repeat(5) { log.begin(request, "n$it", 0).respond(response(200, "{}")) }
+
+        assertEquals(
+            listOf("n3", "n4"),
+            ApiTrafficLog("LLM", file, maxEntries = 2).entries().map { it.requestBody },
+        )
+        Files.delete(file)
+        assertTrue(log.entries().isEmpty())
     }
 }

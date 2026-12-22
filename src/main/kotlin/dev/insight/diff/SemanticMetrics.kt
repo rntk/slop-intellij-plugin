@@ -57,6 +57,7 @@ internal class SemanticMetrics(
         fun skipped(reason: String) = FileMetrics(file.path, file.status, null, null, emptyList(), reason)
         val before = file.before
         val after = file.after
+        if (file.textOmitted) return skipped("Not analyzed: the change is too large to keep full files")
         if (before == null || after == null) return skipped("Content unavailable (binary, unreadable or too large)")
         if (before.length > MAX_TEXT || after.length > MAX_TEXT) return skipped("Not analyzed: over the 1 MB size limit")
         if (before.isEmpty() && after.isEmpty()) {

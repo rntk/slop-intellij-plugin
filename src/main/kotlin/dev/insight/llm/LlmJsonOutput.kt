@@ -11,6 +11,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
 
+private val JSON_FENCE = Regex("```[A-Za-z]*")
+
 /** Bump when output handling changes. Prompt text and schemas are already hashed into each answer cache key. */
 internal const val GENERATIVE_VERSION = 2
 
@@ -94,7 +96,7 @@ suspend fun completeJson(
 
 /** The outermost `{...}` in [text], ignoring code fences and surrounding prose; null if it is not a JSON object. */
 fun parseJsonObjectLeniently(text: String): JsonObject? {
-    val stripped = text.replace(Regex("```[A-Za-z]*"), "")
+    val stripped = text.replace(JSON_FENCE, "")
     val start = stripped.indexOf('{')
     val end = stripped.lastIndexOf('}')
     if (start < 0 || end <= start) return null

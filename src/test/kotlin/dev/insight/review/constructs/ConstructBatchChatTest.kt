@@ -268,6 +268,32 @@ class ConstructBatchChatTest {
     }
 
     @Test
+    fun `cache evicts least recently used questions over the char budget but keeps the current one`() {
+        val cache = ConstructBatchChatCache(maxQuestions = 20, maxChars = 10)
+        cache.record("Old?", BatchChatAnswer("c1", "1234"))
+        cache.record("Mid?", BatchChatAnswer("c1", "1234"))
+        assertEquals(8L, cache.cachedChars())
+
+        // Touching "Old?" makes "Mid?" the least recently used question.
+        cache.answers("Old?")
+        cache.record("New?", BatchChatAnswer("c1", "1234"))
+        assertEquals(listOf("New?", "Old?"), cache.questions())
+        assertEquals(8L, cache.cachedChars())
+
+        // Replacing an answer re-weights it instead of double counting.
+        cache.record("New?", BatchChatAnswer("c1", "12"))
+        assertEquals(6L, cache.cachedChars())
+
+        // A single oversized question evicts everything else but is itself kept.
+        cache.record("Big?", BatchChatAnswer("c1", "x".repeat(50)))
+        assertEquals(listOf("Big?"), cache.questions())
+        assertEquals(50L, cache.cachedChars())
+
+        cache.remove("Big?", "c1")
+        assertEquals(0L, cache.cachedChars())
+    }
+
+    @Test
     fun `preview line strips markdown formatting and truncates cleanly`() {
         val md =
             """

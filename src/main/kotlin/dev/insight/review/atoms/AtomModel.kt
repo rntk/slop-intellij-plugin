@@ -25,10 +25,10 @@ enum class AtomKind(
 
 /**
  * The smallest summarized piece of a review: one diff hunk or one declaration. [rows] are 1-based inclusive rows of its
- * evidence, patch rows for [AtomKind.HUNK] and file lines otherwise; [text] holds exactly those rows, one per line.
- * [key] hashes the content but not the position, so the same code moved by edits above it keeps its key.
+ * evidence, patch rows for [AtomKind.HUNK] and file lines otherwise; [text] is exactly those rows, one per line. With a
+ * [source] the text is read from there each time and not kept.
  */
-data class ReviewAtom(
+class ReviewAtom internal constructor(
     /** Unique within one extraction, such as `src/A.kt#3` for a hunk or `src/A.kt#Foo.bar:12` for a declaration. */
     val id: String,
     val path: String,
@@ -36,22 +36,48 @@ data class ReviewAtom(
     /** A short reader label: a qualified name, or a hunk's enclosing section. */
     val label: String,
     val rows: IntRange,
-    val text: String,
+    text: String,
     /** The `@@ … @@` header of a hunk; empty otherwise. */
     val header: String = "",
     /** Size used to find tiny atoms: changed rows for a hunk, non-blank lines otherwise. */
     val weight: Int = rows.count(),
     /** Content that needs no summary of its own, such as imports; merged with a neighbour without asking. */
     val trivial: Boolean = false,
+    private val source: AtomTextSource? = null,
 ) {
-    val key: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    private val held: String? = text.takeIf { source == null }
+
+    val text: String get() = held ?: checkNotNull(source).text(rows)
+
+    /** Length of [text], without reading it. */
+    val textLength: Int = text.length
+
+    /** Hashes the content but not the position, so the same code moved by edits above it keeps its key. */
+    val key: String =
         Hashing.sha256("atom", kind.name, path, label, positionFree(header), if (header.isEmpty()) text else text.removePrefix(header))
-    }
 
     /** The evidence lines with their row numbers, in order. */
     val lines: List<Pair<Int, String>> get() = text.split('\n').mapIndexed { index, line -> rows.first + index to line }
 
     private fun positionFree(header: String) = header.substringAfter("@@", "").substringAfter("@@", "").trim()
+
+    /** Compares the text through [key], which hashes it, so no source is read. */
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            other is ReviewAtom &&
+            id == other.id &&
+            path == other.path &&
+            kind == other.kind &&
+            label == other.label &&
+            rows == other.rows &&
+            header == other.header &&
+            weight == other.weight &&
+            trivial == other.trivial &&
+            key == other.key
+
+    override fun hashCode(): Int = 31 * id.hashCode() + key.hashCode()
+
+    override fun toString(): String = "ReviewAtom($id, $kind, $rows)"
 }
 
 /**
@@ -76,7 +102,7 @@ data class AtomUnit(
 
     val lineCount: Int get() = atoms.sumOf { it.rows.count() }
 
-    val chars: Int get() = atoms.sumOf { it.text.length }
+    val chars: Int get() = atoms.sumOf { it.textLength }
 
     /** Content key: the same atoms in the same file, wherever they now are. */
     val key: String by lazy(LazyThreadSafetyMode.PUBLICATION) { Hashing.sha256("unit", path, *atoms.map { it.key }.toTypedArray()) }
@@ -99,7 +125,12 @@ data class AtomUnit(
     fun text(
         first: Int,
         last: Int,
-    ): String = atoms.flatMap { it.lines }.filter { it.first in first..last }.joinToString("\n") { it.second }
+    ): String =
+        atoms
+            .filter { it.rows.first <= last && it.rows.last >= first }
+            .flatMap { it.lines }
+            .filter { it.first in first..last }
+            .joinToString("\n") { it.second }
 
     companion object {
         fun of(atoms: List<ReviewAtom>): AtomUnit = AtomUnit(atoms.first().id, atoms.first().path, atoms)

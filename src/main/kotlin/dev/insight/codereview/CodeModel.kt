@@ -169,7 +169,7 @@ class CodeFile private constructor(
     @Volatile internal var invalidated: Boolean = false
         private set
 
-    private fun content(): Content {
+    private fun content(cache: Boolean = true): Content {
         held?.let { return it }
         checkAvailable()
         TEXT_CACHE.get(cacheKey)?.let { return it }
@@ -180,7 +180,7 @@ class CodeFile private constructor(
                 Content(inflated.decodeToString(throwOnInvalidSequence = true), lineCount)
             }
         checkAvailable()
-        TEXT_CACHE.put(cacheKey, fresh)
+        if (cache) TEXT_CACHE.put(cacheKey, fresh)
         return fresh
     }
 
@@ -203,6 +203,9 @@ class CodeFile private constructor(
         throw IllegalStateException("$path changed or became unavailable. Reload the code review to use it.")
 
     override val text: String get() = content().text
+
+    /** The text for a pass over many files: an uncached text is read without entering the shared cache, so a whole-scope scan does not evict the texts the review views use. */
+    internal val scanText: String get() = content(cache = false).text
 
     override val textNeedsMaterialization: Boolean get() = held == null
 
@@ -335,7 +338,7 @@ class CodeFile private constructor(
                 Captured(lineCount, textLength, utf8Size, store = store, reader = read, onInvalidated = onInvalidated),
             )
 
-        private val TEXT_CACHE = TextCache(budgetBytes = (Runtime.getRuntime().maxMemory() / 32).coerceIn(8L shl 20, 128L shl 20))
+        private val TEXT_CACHE = TextCache(budgetBytes = (Runtime.getRuntime().maxMemory() / 128).coerceIn(8L shl 20, 32L shl 20))
 
         /** Drops the cached text of every file stored in [store], which is closing; the cache is shared by all projects. */
         fun forgetCachedCodeText(store: CodeTextStore) = TEXT_CACHE.removeAll(store)

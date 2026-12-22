@@ -284,6 +284,9 @@ internal class SemanticSlot(
         result: SemanticResult,
     ): Boolean = counted.set(files, result)
 
+    /** Forgets a count of an older snapshot. */
+    fun dropStale() = counted.dropStale()
+
     /** Forgets a failed count, so the card that shows it next counts again. */
     fun retryFailed() {
         if (result is SemanticResult.Failed) counted.clear()

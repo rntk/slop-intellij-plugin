@@ -125,7 +125,9 @@ internal class CanvasImagePreview(
 
     /** [Done] with null for an unreadable image; [Retry] when memory ran out, so a later paint may try again. */
     private sealed interface DecodeResult {
-        class Done(val image: BufferedImage?) : DecodeResult
+        class Done(
+            val image: BufferedImage?,
+        ) : DecodeResult
 
         data object Retry : DecodeResult
     }

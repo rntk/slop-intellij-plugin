@@ -63,6 +63,8 @@ internal interface CanvasCardHost {
     /** The card's size may have changed: lay out the canvas again. */
     fun cardResized()
 
+    fun showPausedSource(cardId: String)
+
     fun close(cardId: String)
 
     fun expandToFile(cardId: String)
@@ -238,7 +240,7 @@ internal class CanvasCardView(
             source!!.text.isNotEmpty() &&
             !(initial.kind == CardKind.ATTACHMENT && initial.attachment?.imageBase64 != null)
 
-    /** Whether this card's heavy `EditorEx` viewer is currently paused off-screen. */
+    /** Whether this card's heavy `EditorEx` viewer is currently paused. */
     var hibernated: Boolean = initialHibernated
         private set
     private var hibernatedBaseHeight: Int = if (initialHibernated) estimateBaseSourceHeight(source!!.text) else 0
@@ -599,9 +601,8 @@ internal class CanvasCardView(
             if (!hibernated) {
                 showDiff(next)
             } else {
-                diffPane?.let(Disposer::dispose)
-                diffPane = null
-                sourceSection.setDiff(null, "")
+                disposeDiffPane()
+                sourceSection.setDiff("", null)
             }
         }
         if ((sourceChanged || !rendered) && next.kind == CardKind.ATTACHMENT && next.attachment?.imageBase64 != null) {
@@ -647,23 +648,46 @@ internal class CanvasCardView(
         host.cardResized()
     }
 
-    /** Offers the changed hunks within the card's source in a Diff tab, with no tab for a file not opened from a diff. */
+    /** Offers the changed hunks within the card's source in a lazy Diff tab, with no tab for a file not opened from a diff. */
     private fun showDiff(card: CanvasCard) {
-        diffPane?.let(Disposer::dispose)
+        disposeDiffPane()
         val rows = canvasSourceDiff(host.diffs, source, card.wholeFile)
-        diffPane =
-            rows.takeIf { it.isNotEmpty() }?.let {
-                CanvasDiffPane(
-                    host.project,
-                    card.filePath,
-                    it,
-                    openContext = { line, at -> host.openFileContext(id, this, at, line = line?.minus(1)) },
-                    searchSelection = { text, at -> host.searchDiffSelection(id, text, at) },
-                    wheel = host.sourceListener::wheel,
-                )
+        if (rows.isEmpty()) {
+            sourceSection.setDiff("", null)
+        } else {
+            sourceSection.setDiff(
+                canvasDiffTitle(rows),
+                createDiff = { createDiffPane(card, rows) },
+                onHide = ::disposeDiffPane,
+            )
+        }
+    }
+
+    private fun createDiffPane(
+        card: CanvasCard,
+        rows: List<CanvasDiffRow>,
+    ): CanvasDiffPane {
+        disposeDiffPane()
+        return CanvasDiffPane(
+            host.project,
+            card.filePath,
+            rows,
+            openContext = { line, at -> host.openFileContext(id, this, at, line = line?.minus(1)) },
+            searchSelection = { text, at -> host.searchDiffSelection(id, text, at) },
+            wheel = host.sourceListener::wheel,
+        ).also { pane ->
+            pane.applyZoom(host.zoom)
+            sourcePane?.let {
+                pane.maxWidth = it.maxWidth
+                pane.maxHeight = it.maxHeight
             }
-        diffPane?.applyZoom(host.zoom)
-        sourceSection.setDiff(diffPane, canvasDiffTitle(rows))
+            diffPane = pane
+        }
+    }
+
+    private fun disposeDiffPane() {
+        diffPane?.let(Disposer::dispose)
+        diffPane = null
     }
 
     /** Asks for the summary, only on request and never when a card opens; the result is saved in the model. */
@@ -681,7 +705,7 @@ internal class CanvasCardView(
     /** Whether any background work or active drag prevents safely hibernating this card's editor. */
     val busy: Boolean get() = chatBusy || workflows.summarizing || workflows.searchingUsages || resizing
 
-    /** Whether this card can release its heavy `EditorEx` viewer when off-screen. */
+    /** Whether this card can release its heavy `EditorEx` viewer. */
     val canHibernate: Boolean
         get() =
             !isRoot &&
@@ -714,10 +738,9 @@ internal class CanvasCardView(
         }
         pane?.let(Disposer::dispose)
         sourcePane = null
-        diffPane?.let(Disposer::dispose)
-        diffPane = null
+        disposeDiffPane()
         hibernated = true
-        sourceSection.setDiff(null, "")
+        sourceSection.setDiff("", null)
         clearSourceBody()
         sourceBody.add(hibernatedPlaceholder)
         hibernatedPlaceholder.isVisible = CardSection.SOURCE !in card.folded
@@ -747,7 +770,7 @@ internal class CanvasCardView(
             pane.isVisible = CardSection.SOURCE !in card.folded
         }
         showDiff(card)
-        if (restoreDiff && diffPane != null) sourceSection.restoreDiff()
+        if (restoreDiff && sourceSection.hasDiff) sourceSection.restoreDiff()
         val pendingLine = pendingScrollLine
         pendingScrollLine = null
         val pendingOffset = pendingScrollOffset
@@ -869,7 +892,7 @@ internal class CanvasCardView(
             accessibleAs("Paused source", "Press Enter or Space to load source")
             add(
                 host.zoomFont(
-                    JLabel("Source paused off-screen — click to view", SwingConstants.CENTER).apply {
+                    JLabel("Source paused — click to view", SwingConstants.CENTER).apply {
                         foreground = UIUtil.getContextHelpForeground()
                     },
                 ),
@@ -878,7 +901,7 @@ internal class CanvasCardView(
             addMouseListener(
                 object : MouseAdapter() {
                     override fun mouseClicked(e: MouseEvent) {
-                        if (SwingUtilities.isLeftMouseButton(e)) materializeSource()
+                        if (SwingUtilities.isLeftMouseButton(e)) host.showPausedSource(this@CanvasCardView.id)
                     }
                 },
             )
@@ -888,7 +911,7 @@ internal class CanvasCardView(
                 actionMap.put(
                     id,
                     object : javax.swing.AbstractAction() {
-                        override fun actionPerformed(e: java.awt.event.ActionEvent) = materializeSource()
+                        override fun actionPerformed(e: java.awt.event.ActionEvent) = host.showPausedSource(this@CanvasCardView.id)
                     },
                 )
             }

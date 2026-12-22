@@ -168,6 +168,46 @@ class CanvasSessionStoreTest {
             ),
             card,
         )
+        assertEquals(listOf(CanvasSessionEntry("lean", "src/A.kt", "A.kt", 0, 1)), CanvasSessionStore(directory).list())
+    }
+
+    @Test
+    fun `listing counts the same cards loading keeps and skips damaged sessions`() {
+        Files.createDirectories(directory)
+        Files.writeString(
+            directory.resolve("mixed.json"),
+            """
+            {"session":{"title":null,"cards":[
+              {"id":"root","kind":"ROOT","text":"skipped"},
+              {"id":"s1","kind":"SYMBOL","symbol":{"filePath":"a.kt","name":"f"},"chats":[{"id":"x","messages":[]}]},
+              {"id":"s2","parentId":"s1","kind":"SELECTION","text":"long text"},
+              {"id":"s3","parentId":"s2","kind":"SYMBOL","symbol":{"filePath":"a.kt"}},
+              {"id":"s4","parentId":"s3","kind":"SELECTION"},
+              null
+            ],"id":"mixed","rootPath":"src/B.kt","created":7},"version":2}
+            """.trimIndent(),
+        )
+        Files.writeString(directory.resolve("noroot.json"), """{"version":2,"session":{"id":"noroot","cards":[]}}""")
+        Files.writeString(directory.resolve("nullsession.json"), """{"version":2,"session":null}""")
+        val store = CanvasSessionStore(directory)
+        val loaded = store.load("mixed")!!
+        assertEquals(listOf("root", "s1", "s2"), loaded.cards.map { it.id })
+        assertEquals(listOf(CanvasSessionEntry("mixed", "src/B.kt", "B.kt", 7, 2)), store.list())
+    }
+
+    @Test
+    fun `only the most recently saved session keeps cached card encodings`() {
+        val store = CanvasSessionStore(directory)
+        val first = session("first", "src/Main.kt", 10)
+        val second = session("second", "src/Main.kt", 20)
+        assertTrue(store.save(first))
+        assertTrue(store.save(second))
+        assertEquals(first.cards.size + second.cards.size, store.cardEncodeCount)
+        assertTrue(store.save(second.copy(updated = 21)))
+        assertEquals(first.cards.size + second.cards.size, store.cardEncodeCount)
+        // Switching back re-encodes the first session: its cards were released when the second one was saved.
+        assertTrue(store.save(first.copy(updated = 11)))
+        assertEquals(first.cards.size * 2 + second.cards.size, store.cardEncodeCount)
     }
 
     @Test
@@ -677,7 +717,15 @@ class CanvasSessionStoreTest {
         // Only the picture card is encoded again; the others come from the cache.
         assertTrue(store.save(withPicture.copy(updated = 20)))
         assertEquals(withPicture.cards.size + 1, store.cardEncodeCount)
-        assertEquals(picture, store.load("large")!!.cards.last().attachment!!.imageBase64)
+        assertEquals(
+            picture,
+            store
+                .load("large")!!
+                .cards
+                .last()
+                .attachment!!
+                .imageBase64,
+        )
     }
 
     @Test

@@ -37,10 +37,23 @@ internal interface ReviewCanvasOwner {
     val preferredFocusedComponent: JComponent? get() = null
 }
 
-/** The review owns its canvas; closing this editor only detaches the view. */
+/**
+ * The review owns its canvas; closing this editor only detaches the view. Its owner invalidates the file when it is disposed,
+ * and the file then drops the owner: the IDE's recent-file and navigation history keeps closed files alive, so a released
+ * file must not keep the whole review workspace with it.
+ */
 class ReviewCanvasFile internal constructor(
-    internal val review: ReviewCanvasOwner,
+    review: ReviewCanvasOwner,
 ) : LightVirtualFile(review.canvasTitle) {
+    /** The owning review; a disposed stand-in with the same title once the file was invalidated. */
+    @Volatile internal var review: ReviewCanvasOwner = review
+        private set
+
+    override fun setValid(valid: Boolean) {
+        super.setValid(valid)
+        if (!valid && review !is ReleasedReviewCanvas) review = ReleasedReviewCanvas(review.canvasTitle)
+    }
+
     init {
         isWritable = false
         putUserData(FileEditorManagerKeys.FORBID_PREVIEW_TAB, true)
@@ -56,6 +69,16 @@ class ReviewCanvasFile internal constructor(
             isWritable = false
         }
     }
+}
+
+/** Stands in for the owner of an invalidated [ReviewCanvasFile]: disposed, with an empty canvas. */
+private class ReleasedReviewCanvas(
+    override val canvasTitle: String,
+) : ReviewCanvasOwner {
+    override val canvas: JComponent get() = JPanel()
+    override val isDisposed: Boolean get() = true
+
+    override fun canvasSelected() = Unit
 }
 
 class ReviewCanvasEditorProvider :

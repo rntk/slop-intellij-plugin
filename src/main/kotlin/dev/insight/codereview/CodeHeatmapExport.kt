@@ -86,14 +86,15 @@ private fun formatMarkdown(
         val kind = block.kind?.let { " (${it.unit})" }.orEmpty()
         lines += "## ${index + 1}. `${formatHeatLineRef(block)}` — ${percent(entry.score)}%"
         lines += "${block.name}$kind"
-        val fence = "`".repeat(maxOf(3, longestBacktickRun(block.code) + 1))
+        val code = block.code
+        val fence = "`".repeat(maxOf(3, longestBacktickRun(code) + 1))
         lines += ""
         lines += fence +
             block.filePath
                 .substringAfterLast('.', "")
                 .takeIf { '/' !in it }
                 .orEmpty()
-        lines += block.code
+        lines += code
         lines += fence
     }
     return lines.joinToString("\n")

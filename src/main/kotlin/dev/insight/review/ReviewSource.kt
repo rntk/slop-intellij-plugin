@@ -24,6 +24,13 @@ interface ReviewSource {
     /** Equal while the evidence for this file is unchanged, so its summary or topic can be kept. */
     val fingerprint: String
 
+    /**
+     * Equal while the reviewed content is unchanged, even when [fingerprint] differs because the snapshot stopped or resumed
+     * keeping the full text. Identifies what the user attached to the file: notes, open tabs and reviewed marks. Results that
+     * may have read the full text are keyed by [fingerprint].
+     */
+    val contentFingerprint: String get() = fingerprint
+
     /** Short dimmed facts for a reader, such as `modified` and `renamed from x`. */
     val facts: List<String>
 }

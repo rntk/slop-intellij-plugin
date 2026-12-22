@@ -4,7 +4,10 @@ import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.changes.Change
+import com.intellij.openapi.vcs.changes.ContentRevision
+import com.intellij.openapi.vcs.changes.CurrentContentRevision
 import java.nio.file.Path
+import java.util.IdentityHashMap
 
 enum class ReviewDiffMode(
     val title: String,
@@ -156,7 +159,78 @@ interface ReviewDiffProvider {
         path: String,
     ): String? = null
 
+    /**
+     * Size in bytes of [revision]'s content, found without reading it (for Git, `cat-file -s`); null when this provider does
+     * not own the revision or cannot tell. Lets callers skip a revision over their text cap before loading it onto the heap.
+     */
+    fun revisionSize(
+        project: Project,
+        revision: ContentRevision,
+    ): Long? = null
+
+    /**
+     * Sizes in bytes of [revisions]' contents, found without reading them (for Git, one `cat-file --batch-check` per
+     * repository). Keys are the exact [ContentRevision] instances this provider could measure.
+     */
+    fun revisionSizes(
+        project: Project,
+        revisions: Collection<ContentRevision>,
+    ): Map<ContentRevision, Long> =
+        IdentityHashMap<ContentRevision, Long>().apply {
+            for (revision in revisions) {
+                revisionSize(project, revision)?.let { put(revision, it) }
+            }
+        }
+
     companion object {
         val EP_NAME = ExtensionPointName.create<ReviewDiffProvider>("dev.insight.reviewDiffProvider")
     }
+}
+
+/**
+ * Sizes in bytes of non-working-tree [revisions], queried in batches across [ReviewDiffProvider] extensions.
+ * Keys are exact [ContentRevision] instances that a provider could measure.
+ */
+internal fun revisionSizes(
+    project: Project,
+    revisions: Collection<ContentRevision>,
+): Map<ContentRevision, Long> {
+    val pending = revisions.filter { it !is CurrentContentRevision }
+    if (pending.isEmpty()) return emptyMap()
+    val result = IdentityHashMap<ContentRevision, Long>()
+    for (provider in ReviewDiffProvider.EP_NAME.extensionList) {
+        val unresolved = pending.filter { it !in result }
+        if (unresolved.isEmpty()) break
+        result.putAll(provider.revisionSizes(project, unresolved))
+    }
+    return result
+}
+
+/**
+ * The size in bytes above which content is skipped unread when at most [chars] characters are kept: no supported encoding
+ * needs more than four bytes per character. Smaller content is decoded and checked against [chars] itself.
+ */
+internal fun maxBytes(chars: Int): Long = chars * 4L
+
+/**
+ * Whether [revision] is known to exceed [limit] bytes, checked without reading it: the VFS length of a working-tree revision,
+ * otherwise the size from [sizes] (when provided) or the first [ReviewDiffProvider] that knows it. False when no size is
+ * available, so callers still read the content and apply their own cap.
+ */
+internal fun revisionExceeds(
+    project: Project,
+    revision: ContentRevision,
+    limit: Long,
+    sizes: Map<ContentRevision, Long>? = null,
+): Boolean {
+    if (revision is CurrentContentRevision) {
+        revision.file.virtualFile?.let { return it.length > limit }
+    }
+    val size =
+        if (sizes != null) {
+            sizes[revision]
+        } else {
+            ReviewDiffProvider.EP_NAME.extensionList.firstNotNullOfOrNull { it.revisionSize(project, revision) }
+        } ?: return false
+    return size > limit
 }

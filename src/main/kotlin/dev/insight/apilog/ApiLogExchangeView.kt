@@ -2,9 +2,11 @@ package dev.insight.apilog
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import dev.insight.core.ApiExchange
 import dev.insight.core.ApiTrafficLog
+import java.io.StringReader
 
 internal enum class ApiLogPart(
     val title: String,
@@ -60,22 +62,88 @@ internal fun requestCountLabel(
     failed: Int,
 ) = "$total requests" + if (failed > 0) ", $failed failed" else ""
 
-/** A one-line hint of what was asked, so related requests are easy to spot in a long list. */
+/**
+ * A one-line hint of what was asked, so related requests are easy to spot in a long list. Streams the body and skips
+ * everything but message roles and contents and question names, so tool schemas and other large parts of a request
+ * are never built into a JSON tree.
+ */
 internal fun exchangeSummary(exchange: ApiExchange): String {
-    val request = runCatching { JsonParser.parseString(exchange.requestBody).asJsonObject }.getOrNull() ?: return ""
-    val messages = request.getAsJsonArray("messages")
-    val questions = request.getAsJsonObject("questions")
-    val text =
-        when {
-            messages != null -> {
-                val last = messages.lastOrNull { it.isJsonObject }?.asJsonObject
-                "${messages.size()} msgs" + (last?.let { " · ${it.string("role")}: ${it.string("content")}" } ?: "")
-            }
-            questions != null -> "questions: ${questions.keySet().joinToString(", ")}"
-            else -> ""
-        }
+    val text = runCatching { requestSummary(exchange.requestBody) }.getOrNull() ?: return ""
     return text.replace(WHITESPACE, " ").let { if (it.length > 120) it.take(119) + "…" else it }
 }
+
+private fun requestSummary(body: String): String {
+    JsonReader(StringReader(body)).use { reader ->
+        reader.isLenient = true
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) return ""
+        var messages: String? = null
+        var questions: String? = null
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "messages" -> messages = reader.messagesSummary()
+                "questions" -> questions = reader.questionNames()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        if (reader.peek() != JsonToken.END_DOCUMENT) return ""
+        return when {
+            messages != null -> messages
+            questions != null -> "questions: $questions"
+            else -> ""
+        }
+    }
+}
+
+/** "N msgs · role: content" of the last object message, or null when the value is not an array. */
+private fun JsonReader.messagesSummary(): String? {
+    if (peek() != JsonToken.BEGIN_ARRAY) return null.also { skipValue() }
+    var count = 0
+    var last: Pair<String, String>? = null
+    beginArray()
+    while (hasNext()) {
+        count++
+        if (peek() != JsonToken.BEGIN_OBJECT) {
+            skipValue()
+            continue
+        }
+        var role = ""
+        var content = ""
+        beginObject()
+        while (hasNext()) {
+            when (nextName()) {
+                "role" -> role = primitiveOrEmpty()
+                "content" -> content = primitiveOrEmpty()
+                else -> skipValue()
+            }
+        }
+        endObject()
+        last = role to content
+    }
+    endArray()
+    return "$count msgs" + (last?.let { (role, content) -> " · $role: $content" } ?: "")
+}
+
+/** The comma-separated keys of an object value, or null when the value is not an object. */
+private fun JsonReader.questionNames(): String? {
+    if (peek() != JsonToken.BEGIN_OBJECT) return null.also { skipValue() }
+    val names = mutableListOf<String>()
+    beginObject()
+    while (hasNext()) {
+        names += nextName()
+        skipValue()
+    }
+    endObject()
+    return names.joinToString(", ")
+}
+
+private fun JsonReader.primitiveOrEmpty(): String =
+    when (peek()) {
+        JsonToken.STRING, JsonToken.NUMBER -> nextString()
+        JsonToken.BOOLEAN -> nextBoolean().toString()
+        else -> "".also { skipValue() }
+    }
 
 private val WHITESPACE = Regex("\\s+")
 
@@ -102,8 +170,6 @@ internal class ExchangeSummaryCache(
         entries.keys.retainAll(ids)
     }
 }
-
-private fun JsonObject.string(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
 
 /** Builds both the structured JSON subtree and pretty-printed raw text for a selected log node off the EDT. */
 internal fun prepareExchangeView(

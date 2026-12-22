@@ -41,19 +41,28 @@ internal fun reviewFilesOfChanges(
 ): List<ReviewFile> {
     val roots = ProjectPaths.rootPaths(project)
     val denial = sandbox.pathLocationDenials()
-    return changes
-        .asSequence()
-        .filter { change ->
-            val revision = change.afterRevision ?: change.beforeRevision
-            revision != null &&
-                !revision.file.isDirectory &&
-                !ProjectDataPaths.isInternal(revision.file.path) &&
-                !withholdsChange(denial, change.beforeRevision, change.afterRevision, change.afterRevision is CurrentContentRevision)
-        }.take(MAX_IDE_CHANGES)
-        .map { change ->
-            ProgressManager.checkCanceled()
-            ideChangeFile(project, change, roots)
-        }.toList()
+    val selected =
+        changes
+            .asSequence()
+            .filter { change ->
+                val revision = change.afterRevision ?: change.beforeRevision
+                revision != null &&
+                    !revision.file.isDirectory &&
+                    !ProjectDataPaths.isInternal(revision.file.path) &&
+                    !withholdsChange(denial, change.beforeRevision, change.afterRevision, change.afterRevision is CurrentContentRevision)
+            }.take(MAX_IDE_CHANGES)
+            .toList()
+    ProgressManager.checkCanceled()
+    val committed =
+        selected.flatMap { change ->
+            listOfNotNull(change.beforeRevision, change.afterRevision)
+                .filter { it !is CurrentContentRevision && it !is BinaryContentRevision && !it.file.fileType.isBinary }
+        }
+    val sizes = revisionSizes(project, committed)
+    return selected.map { change ->
+        ProgressManager.checkCanceled()
+        ideChangeFile(project, change, roots, sizes)
+    }
 }
 
 /**
@@ -76,6 +85,7 @@ private fun ideChangeFile(
     project: Project,
     change: Change,
     roots: List<String>,
+    sizes: Map<ContentRevision, Long>,
 ): ReviewFile {
     val before = change.beforeRevision
     val after = change.afterRevision
@@ -90,14 +100,14 @@ private fun ideChangeFile(
         }
     // A deletion has no after revision whether it is local or a commit's; only the local change list tells them apart.
     val workingTree = after is CurrentContentRevision || (after == null && isLocalDeletion(project, before!!))
-    val old = if (before == null) "" else revisionText(before)
+    val old = if (before == null) "" else revisionText(project, before, sizes)
     val fresh =
         if (after == null) {
             ""
         } else if (after is CurrentContentRevision) {
-            currentText(after)
+            currentText(project, after, sizes)
         } else {
-            revisionText(after)
+            revisionText(project, after, sizes)
         }
     val readable = old != null && fresh != null && old.length <= MAX_IDE_CHANGE_TEXT && fresh.length <= MAX_IDE_CHANGE_TEXT
     val patch =
@@ -116,7 +126,16 @@ private fun ideChangeFile(
         previousPath,
         status,
         patch,
-        reviewFingerprint(relativePath, previousPath.orEmpty(), status, old ?: "[unavailable]", fresh ?: "[unavailable]", beforeLabel),
+        reviewFingerprint(
+            relativePath,
+            previousPath.orEmpty(),
+            status,
+            old ?: "[unavailable]",
+            fresh ?: "[unavailable]",
+            beforeLabel,
+            // A side skipped by the size check has no text to hash, so its version stands in for it.
+            *if (readable) emptyArray() else arrayOf(unavailableVersion(before, after)),
+        ),
         old.takeIf { readable },
         fresh.takeIf { readable },
         beforeLabel,
@@ -135,27 +154,51 @@ private fun isLocalDeletion(
 }
 
 /** The working copy as the user sees it, unsaved edits included. */
-private fun currentText(revision: ContentRevision): String? {
+private fun currentText(
+    project: Project,
+    revision: ContentRevision,
+    sizes: Map<ContentRevision, Long>,
+): String? {
     val virtual = revision.file.virtualFile
     if (virtual != null) {
         if (virtual.fileType.isBinary) return null
+        // Unsaved edits may have shortened a file that is large on disk, so revisionText checks the disk size only without a document.
         readSynchronously {
             FileDocumentManager
                 .getInstance()
                 .getCachedDocument(virtual)
                 ?.immutableCharSequence
-                ?.toString()
-        }?.let { return StringUtil.convertLineSeparators(it) }
+        }?.let { return if (it.length > MAX_IDE_CHANGE_TEXT) null else StringUtil.convertLineSeparators(it.toString()) }
     }
-    return revisionText(revision)
+    return revisionText(project, revision, sizes)
 }
 
-private fun revisionText(revision: ContentRevision): String? {
+/** Text of [revision]; null when binary, unreadable, or known to be over [maxBytes] of [MAX_IDE_CHANGE_TEXT] before reading it. */
+private fun revisionText(
+    project: Project,
+    revision: ContentRevision,
+    sizes: Map<ContentRevision, Long>,
+): String? {
     if (revision is BinaryContentRevision || revision.file.fileType.isBinary) return null
+    if (revisionExceeds(project, revision, maxBytes(MAX_IDE_CHANGE_TEXT), sizes)) return null
     return try {
         revision.content?.let(StringUtil::convertLineSeparators)
     } catch (e: VcsException) {
         LOG.warn("Could not read revision content of ${revision.file.path}", e)
         null
     }
+}
+
+/** Identifies unreadable sides by revision, plus [unreadableVersion] for the working tree, whose revision number is fixed. */
+private fun unavailableVersion(
+    before: ContentRevision?,
+    after: ContentRevision?,
+): String {
+    val disk =
+        (after as? CurrentContentRevision)
+            ?.file
+            ?.virtualFile
+            ?.let { file -> ":" + readSynchronously { unreadableVersion(file) } }
+            .orEmpty()
+    return "${before?.revisionNumber?.asString()}:${after?.revisionNumber?.asString()}$disk"
 }

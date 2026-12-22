@@ -1,12 +1,14 @@
 package dev.insight.codereview
 
 import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.constructs.RankBatchResult
+import dev.insight.review.reviewFingerprint
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -147,4 +149,79 @@ class CodeHeatmapTest {
             assertTrue(results.single().scores.isEmpty())
             assertEquals(blocks.map { it.id }.toSet(), results.single().failures.keys)
         }
+
+    @Test
+    fun `lazy heat blocks isolate a changed source in both rankers`() {
+        val sample = (1..20).joinToString("\n") { "line $it" }
+        var diskText = sample
+        var reads = 0
+        val codeFile =
+            CodeFile.deferred(
+                path = "Lazy.kt",
+                absolutePath = "/root/Lazy.kt",
+                fingerprint = reviewFingerprint("code", "Lazy.kt", sample),
+                chunks = emptyList(),
+                stamp = 1L,
+                length = sample.length.toLong(),
+                fileTypeName = "Kotlin",
+                lineCount = 20,
+                textLength = sample.length,
+                utf8Size = sample.length,
+                store = null,
+            ) {
+                reads++
+                diskText
+            }
+        val unit =
+            DeepTopicSource(
+                path = "Lazy.kt#fn:5",
+                filePath = "Lazy.kt",
+                absolutePath = "/root/Lazy.kt",
+                qualifiedName = "fn",
+                symbolKind = RadarSymbolKind.FUNCTION,
+                lines = 5..10,
+                fileText = sample,
+                text = "",
+                symbolCounts = null,
+                fingerprint = codeFile.fingerprint,
+                sourceFile = codeFile,
+            )
+        val file = heatFiles(listOf(unit)).single()
+        val eager = HeatBlock("Lazy.kt", "/root/Lazy.kt", "fn", RadarSymbolKind.FUNCTION, 5..10, (5..10).joinToString("\n") { "line $it" })
+        val lazyBlock = file.blocks.first { it.name == "fn" }
+
+        assertEquals(0, reads)
+        assertEquals(eager.id, lazyBlock.id)
+        assertEquals(codeFile.fingerprint, file.fingerprint)
+
+        assertEquals(eager.code, lazyBlock.code)
+        assertEquals(1, reads)
+
+        codeFile.dropText()
+        assertEquals(sample, file.text)
+        assertEquals(2, reads)
+
+        codeFile.dropText()
+        assertEquals(eager.code, lazyBlock.code)
+        assertEquals(3, reads)
+
+        diskText += "\nnew line"
+        codeFile.dropText()
+        val blocks = listOf(lazyBlock, HeatBlock("Other.kt", "/root/Other.kt", "other", null, 1..1, "val count = 1"))
+        val decide: DecisionFn = { request ->
+            assertEquals(setOf("block_2"), request.questions.keys)
+            DecisionResponse("jev", mapOf("block_2" to DecisionAnswer.Noul(0.7)), DecisionUsage(1, 1))
+        }
+        val expected =
+            RankBatchResult(
+                mapOf(blocks[1].id to 0.7),
+                mapOf(lazyBlock.id to "Lazy.kt changed or became unavailable. Reload the code review to use it."),
+            )
+        runBlocking {
+            val results = mutableListOf<RankBatchResult>()
+            CodeHeatmapRanker(decide).rank("q", blocks) { results += it }
+            CodeMatchRanker(decide).rank(CodeMatchReference("val count = 2"), "q", blocks) { results += it }
+            assertEquals(listOf(expected, expected), results)
+        }
+    }
 }

@@ -150,6 +150,7 @@ internal class DeepTopicsView(
 
     /** Import blocks of the shown files: shown beside [allUnits], with topics derived from their labels, never classified. */
     private var importUnits: List<DeepTopicSource> = emptyList()
+    private var importGroups: List<List<DeepTopicSource>> = emptyList()
 
     /** Saved `(qualified name, topic)` entries of imported project files outside the view, by absolute path. */
     private var importedTopics: Map<String, List<Pair<String, String>>> = emptyMap()
@@ -196,7 +197,11 @@ internal class DeepTopicsView(
             iterator.remove()
             presentation.dispose()
         }
-        if (pages.isEmpty()) stop()
+        if (pages.isEmpty()) {
+            stop()
+            // No page shows the units any more: release them instead of keeping ~2x the scope's text for the review's lifetime.
+            if (presentations.isEmpty()) clearUnits()
+        }
     }
 
     private inner class Presentation(
@@ -257,6 +262,16 @@ internal class DeepTopicsView(
     }
 
     fun setError(message: String) {
+        clearUnits()
+        placeholderMessage = message
+        render()
+    }
+
+    /**
+     * Cancels every job and drops the extracted units, topics and sources, so a view no page shows keeps no copy of the
+     * scope's text. The next [updateFiles] extracts again; saved topics and summaries come back from the index and disk cache.
+     */
+    private fun clearUnits() {
         extractRun++
         extractJob?.cancel()
         extractJob = null
@@ -268,6 +283,7 @@ internal class DeepTopicsView(
         fileUnits = emptyMap()
         outlinedFiles = emptySet()
         importUnits = emptyList()
+        importGroups = emptyList()
         importedTopics = emptyMap()
         wholeFiles = emptySet()
         reasonTree = null
@@ -276,8 +292,6 @@ internal class DeepTopicsView(
         topics = null
         reasons.clear()
         card = null
-        placeholderMessage = message
-        render()
     }
 
     /**
@@ -344,6 +358,7 @@ internal class DeepTopicsView(
             fileUnits = emptyMap()
             outlinedFiles = emptySet()
             importUnits = emptyList()
+            importGroups = emptyList()
             importedTopics = emptyMap()
             wholeFiles = emptySet()
             reasonTree = null
@@ -437,6 +452,7 @@ internal class DeepTopicsView(
         fileUnits = extraction.fileUnits
         outlinedFiles = extraction.outlinedFiles
         importUnits = extraction.imports
+        importGroups = deepTopicImportGroups(importUnits)
         importedTopics = imported
         wholeFiles = if (wholeFileScope) fileUnits.keys else emptySet()
         reasonTree = null
@@ -460,7 +476,7 @@ internal class DeepTopicsView(
         card?.takeIf { it.canRun == canRun }?.let { return it }
         val tree = reasonTree ?: deepTopicReasonTree(allUnits + importUnits).also { reasonTree = it }
         // Derived after every change of labels, so import blocks follow the code they import as it is classified.
-        val derived = deriveImportTopics(importUnits, allUnits, current.labels, importedTopics)
+        val derived = deriveGroupedImportTopics(importGroups, allUnits, current.labels, importedTopics)
         val (shown, shownReasons) = withDerivedTopics(current, allUnits + importUnits, reasons, derived)
         val summaries = shownTopicSummaries(shown)
         return TopicsCard(shown, deepTopicReasons(tree, shownReasons), canRun = canRun, topicSummaries = summaries).also { card = it }

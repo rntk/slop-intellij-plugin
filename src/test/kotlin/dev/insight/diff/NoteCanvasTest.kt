@@ -105,6 +105,30 @@ class NoteCanvasTest : BasePlatformTestCase() {
     }
 
     // Tree renders claim occurrences; its branch and diff interactions are covered by SummaryTreeViewTest.
+    fun testDiffCardsKeepABoundedNumberOfLiveViewersAndBuildHiddenPagesOnDemand() {
+        val files =
+            (1..12).map { index ->
+                ReviewFile("src/f$index.kt", "/repo/src/f$index.kt", null, "modified", "@@ -1 +1 @@\n-old$index\n+new$index\n", "1")
+            }
+        val cards = DiffCanvasCards({})
+        val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
+        try {
+            canvas.isPageVisible = { false }
+            canvas.showNotes(cards, DiffCanvasContent(diffs = files))
+            assertTrue("Hidden diff pages build no viewer", descendants(canvas).none { it is DiffFileEditor })
+
+            canvas.isPageVisible = { true }
+            canvas.showNotes(cards, DiffCanvasContent(diffs = files.reversed()))
+            val live = descendants(canvas).filterIsInstance<DiffFileEditor>()
+            assertTrue("At most 8 live viewers, got ${live.size}", live.size in 1..8)
+            assertTrue(live.none { it.isDisposed })
+            assertTrue("The last built card keeps its viewer", live.any { it.file == files.first() })
+            assertTrue("Released viewers leave their cards", live.none { it.file == files.last() })
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
     fun testPartialCardUpdatesPreserveMetricsAndTheirScopeInputs() {
         val files =
             listOf("src/a.kt", "other/b.kt").map { path ->

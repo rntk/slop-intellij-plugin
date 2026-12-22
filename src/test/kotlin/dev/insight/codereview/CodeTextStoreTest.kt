@@ -68,6 +68,20 @@ class CodeTextStoreTest {
     }
 
     @Test
+    fun `a scan read does not enter the shared text cache`() {
+        CodeTextStore(directory).use { store ->
+            val text = "fun a() = 1\n".repeat(50)
+            val file = spilled("src/scan.kt", text, store)
+            file.dropText()
+            val base = CodeFile.cachedTextCount()
+            assertEquals(text, file.scanText)
+            assertEquals(base, CodeFile.cachedTextCount())
+            assertEquals(text, file.text)
+            assertEquals(base + 1, CodeFile.cachedTextCount())
+        }
+    }
+
+    @Test
     fun `a closed store leaves files on the heap`() {
         val store = CodeTextStore(directory).apply { close() }
         val file = spilled("src/a.kt", "fun a() = 1\n", store)

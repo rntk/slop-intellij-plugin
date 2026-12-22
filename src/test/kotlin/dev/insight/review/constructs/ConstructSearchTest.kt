@@ -32,7 +32,7 @@ class ConstructSearchTest {
         assertTrue("Letters in order", ConstructSearch("illst").matches(file, throwRange))
         assertTrue("Path", ConstructSearch("loader main").matches(file, throwRange))
         assertFalse("Every word must match", ConstructSearch("throw ioexception").matches(file, throwRange))
-        assertFalse("Source is opt-in", ConstructSearch("log").matches(file, catchRange, source.lines()))
+        assertFalse("Source is opt-in", ConstructSearch("log").matches(file, catchRange, SearchSource(source)))
     }
 
     @Test
@@ -42,8 +42,8 @@ class ConstructSearchTest {
         assertFalse(ConstructSearch("catch", pathOnly).matches(file, catchRange))
 
         val sourceOnly = setOf(ConstructSearchField.SOURCE)
-        assertTrue(ConstructSearch("read log", sourceOnly).matches(file, catchRange, source.lines()))
-        assertFalse("Lines outside the range", ConstructSearch("illegal", sourceOnly).matches(file, catchRange, source.lines()))
+        assertTrue(ConstructSearch("read log", sourceOnly).matches(file, catchRange, SearchSource(source)))
+        assertFalse("Lines outside the range", ConstructSearch("illegal", sourceOnly).matches(file, catchRange, SearchSource(source)))
         assertFalse("No source text", ConstructSearch("read", sourceOnly).matches(file, catchRange, null))
     }
 
@@ -76,5 +76,17 @@ class ConstructSearchTest {
             )
         assertEquals(listOf(catchRange), bySource.files.single().ranges)
         assertEquals("Source read once per file side", listOf(file.path, testFile.path), requested)
+    }
+
+    @Test
+    fun `search source slices trimmed lines across line separators`() {
+        val mixed = SearchSource("  a  \r\nb\rc\n\n  d")
+        assertEquals(5, mixed.lineCount)
+        assertEquals("a\nb\nc\n\nd", StringBuilder().also { mixed.appendTrimmedLines(it, 0, 5) }.toString())
+        assertEquals("b\nc", StringBuilder().also { mixed.appendTrimmedLines(it, 1, 3) }.toString())
+        assertEquals("Clamped", "d", StringBuilder().also { mixed.appendTrimmedLines(it, 4, 99) }.toString())
+        assertEquals("", StringBuilder().also { mixed.appendTrimmedLines(it, 7, 9) }.toString())
+        assertEquals(1, SearchSource("").lineCount)
+        assertEquals(2, SearchSource("x\n").lineCount)
     }
 }

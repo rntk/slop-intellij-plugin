@@ -33,6 +33,7 @@ import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChatText
 import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.WallLine
+import dev.insight.review.wall.releaseInactive
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.paintFocusRing
@@ -179,7 +180,7 @@ internal class WalkthroughPage(
             ),
         )
 
-    /** The chat windows made so far, by key; one shows in the dock beside the canvas at a time. */
+    /** The chat window last shown in the dock beside the canvas, and earlier ones holding unsent text, by key. */
     private val chatPanels = HashMap<String, WallChatPanel>()
 
     /** The key of the chat the dock shows, or null while it is folded. */
@@ -571,6 +572,7 @@ internal class WalkthroughPage(
                 )
             }
         chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
+        chatPanels.releaseInactive { it == key }
         chatDock.add(panel, BorderLayout.CENTER)
         shownChat = key
         chatTitle.text = chatText(key).title
@@ -595,7 +597,7 @@ internal class WalkthroughPage(
     /** The key of the chat shown beside the canvas, or null while none is; for tests. */
     internal fun shownChat(): String? = shownChat
 
-    /** The chat window under [key], once it has been shown. */
+    /** The chat window under [key], while it is the last one shown or holds unsent text. */
     internal fun chatWindow(key: String): WallChatPanel? = chatPanels[key]
 
     /** The hunk cards and step notes the canvas shows, in board order, and the focused card's hunk: what its own chat is about. */

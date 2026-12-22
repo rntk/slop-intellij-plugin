@@ -242,15 +242,17 @@ internal class ConstructBatchChatRunner(
 /**
  * LRU cache of successful batch-chat answers keyed by normalized question, so switching filters or revisiting
  * earlier questions avoids re-sending answered cases. Failures are not cached so re-asking retries them.
+ *
+ * Bounded by question count and by the total markdown characters across all questions: one question over
+ * thousands of occurrences can hold thousands of answers, so least-recently-used questions are evicted until the
+ * total fits [maxChars]. The question being recorded is never evicted, so an in-progress run keeps its answers.
  */
 internal class ConstructBatchChatCache(
     private val maxQuestions: Int = 20,
+    private val maxChars: Long = DEFAULT_MAX_CHARS,
 ) {
-    private val byQuestion =
-        object : LinkedHashMap<String, MutableMap<String, BatchChatAnswer>>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableMap<String, BatchChatAnswer>>) =
-                size > maxQuestions
-        }
+    private val byQuestion = LinkedHashMap<String, MutableMap<String, BatchChatAnswer>>(16, 0.75f, true)
+    private var totalChars = 0L
 
     fun answers(question: String): Map<String, BatchChatAnswer> = byQuestion[normalizeRankQuestion(question)].orEmpty()
 
@@ -260,16 +262,39 @@ internal class ConstructBatchChatCache(
     ) {
         val normalized = normalizeRankQuestion(question)
         if (normalized.isEmpty()) return
-        byQuestion.getOrPut(normalized) { LinkedHashMap() }[answer.caseId] = answer
+        val previous = byQuestion.getOrPut(normalized) { LinkedHashMap() }.put(answer.caseId, answer)
+        totalChars += weight(answer) - (previous?.let(::weight) ?: 0L)
+        evict(keep = normalized)
     }
 
     fun remove(
         question: String,
         caseId: String,
     ) {
-        byQuestion[normalizeRankQuestion(question)]?.remove(caseId)
+        val removed = byQuestion[normalizeRankQuestion(question)]?.remove(caseId) ?: return
+        totalChars -= weight(removed)
     }
 
     /** Questions asked so far, most recent first. */
     fun questions(): List<String> = byQuestion.keys.reversed()
+
+    /** Total markdown characters held, for tests and diagnostics. */
+    internal fun cachedChars(): Long = totalChars
+
+    private fun evict(keep: String) {
+        val iterator = byQuestion.entries.iterator()
+        while ((byQuestion.size > maxQuestions || totalChars > maxChars) && iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key == keep) continue
+            totalChars -= entry.value.values.sumOf(::weight)
+            iterator.remove()
+        }
+    }
+
+    private fun weight(answer: BatchChatAnswer): Long = answer.markdown.length.toLong() + (answer.model?.length ?: 0)
+
+    companion object {
+        /** About 8 MB of UTF-16 markdown in total, enough for several thousand answers. */
+        const val DEFAULT_MAX_CHARS = 4_000_000L
+    }
 }

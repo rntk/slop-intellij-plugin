@@ -72,7 +72,13 @@ internal suspend fun searchHeatBoard(
     ) {
         for (file in files) {
             context.ensureActive()
-            for ((index, line) in file.text.splitToSequence('\n').withIndex()) {
+            val text =
+                try {
+                    file.text
+                } catch (_: IllegalStateException) {
+                    continue
+                }
+            for ((index, line) in text.splitToSequence('\n').withIndex()) {
                 if (index % 64 == 0) context.ensureActive()
                 val literal = line.indexOf(pattern, ignoreCase = true)
                 if (literal >= 0) {

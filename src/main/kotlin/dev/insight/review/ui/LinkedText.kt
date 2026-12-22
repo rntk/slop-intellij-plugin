@@ -85,6 +85,8 @@ private val LOG = logger<LinkedTextLinks>()
 internal data class LinkedText(
     val rendered: RenderedReport,
     val index: ReportProjectIndex,
+    val revision: Long,
+    val colors: ReportThemeColors,
 )
 
 /** The links of plain text shown as is, as spans of the text, and the [index] they were resolved against. */
@@ -108,6 +110,12 @@ internal class ExtendedReportIndexes(
         object : LinkedHashMap<List<String>, ReportProjectIndex>(16, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<List<String>, ReportProjectIndex>) = size > maxEntries
         }
+
+    /** Drops the base and every overlay, so none of them is kept alive. */
+    fun clear() {
+        base = null
+        extended.clear()
+    }
 
     fun setBase(index: ReportProjectIndex) {
         if (base !== index) {
@@ -143,24 +151,35 @@ internal class LinkedTextLinks(
         val colors: ReportThemeColors,
         val defaultFile: String?,
         val missingExtras: List<String>,
-    )
+    ) {
+        val bytes: Long get() = 128L + 2L * markdown.length + missingExtras.sumOf { 64L + 2L * it.length }
+    }
 
     private var index = ReportProjectIndex()
+
+    /** The shared snapshot [index] is from; held so report viewers find it instead of building their own. */
+    private var projectFiles: ProjectReportSnapshot? = null
     private var symbols: SymbolNames = SymbolNames.NONE
-    private var indexedAt = -1L
+    private var revision = 0L
     private var checkedAt = 0L
     private var job: Job? = null
+
+    /** Releases [index], [symbols] and the caches once no pane has listened for a while; EDT. */
+    private var release: Job? = null
+    internal var idleReleaseMs: Long = IDLE_RELEASE_MS
+    internal val hasLoadedData: Boolean
+        get() = projectFiles != null || symbols !== SymbolNames.NONE || cache.size > 0 || plainCache.size > 0
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val cache =
-        object : LinkedHashMap<RenderKey, LinkedText>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RenderKey, LinkedText>) = size > MAX_CACHED
+        ByteBudgetCache<RenderKey, LinkedText>(MAX_CACHED_BYTES, MAX_CACHED) { key, text ->
+            key.bytes + 2L * text.rendered.html.length + LINK_BYTES * text.rendered.links.size
         }
 
     /** Renderings under way, shared by panes showing the same text; all against the current [index] and [symbols]. */
     private val pending = HashMap<RenderKey, Deferred<LinkedText>>()
     private val plainCache =
-        object : LinkedHashMap<RenderKey, PlainTextLinks>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RenderKey, PlainTextLinks>) = size > MAX_CACHED_PLAIN
+        ByteBudgetCache<RenderKey, PlainTextLinks>(MAX_CACHED_PLAIN_BYTES, MAX_CACHED_PLAIN) { key, links ->
+            key.bytes + LINK_BYTES * links.matches.size
         }
     private val plainPending = HashMap<RenderKey, Deferred<PlainTextLinks>>()
 
@@ -212,6 +231,12 @@ internal class LinkedTextLinks(
         return pending.getOrPut(key) { startRendering(key) }.await()
     }
 
+    /** Whether the project links and theme used by [text] are still current. Call on the EDT. */
+    fun isCurrent(text: LinkedText): Boolean {
+        refresh()
+        return text.revision == revision && text.colors == reportThemeColors()
+    }
+
     /** The links of plain [text] if they were found already, else null; on the EDT. */
     fun cachedPlain(
         text: String,
@@ -245,7 +270,14 @@ internal class LinkedTextLinks(
                                         withContext(Dispatchers.Default) {
                                             findReportTextLinks(key.markdown, linkedIndex, names, key.defaultFile)
                                         }
-                                    PlainTextLinks(matches, linkedIndex).also { if (plainPending[key] === finding) plainCache[key] = it }
+                                    PlainTextLinks(matches, linkedIndex).also {
+                                        if (plainPending[key] === finding) {
+                                            plainCache[key] = it
+                                            if (!disposed && listeners.isEmpty() && watching == null && release?.isActive != true) {
+                                                scheduleRelease()
+                                            }
+                                        }
+                                    }
                                 } finally {
                                     if (plainPending[key] === finding) plainPending.remove(key)
                                 }
@@ -261,6 +293,7 @@ internal class LinkedTextLinks(
     private fun startRendering(key: RenderKey): Deferred<LinkedText> {
         val linkedIndex = extendedIndexes.of(index, key.missingExtras)
         val names = symbols
+        val renderRevision = revision
         lateinit var rendering: Deferred<LinkedText>
         rendering =
             scope.async(Dispatchers.EDT, start = CoroutineStart.LAZY) {
@@ -277,7 +310,14 @@ internal class LinkedTextLinks(
                                 defaultFile = key.defaultFile,
                             )
                         }
-                    LinkedText(html, linkedIndex).also { if (pending[key] === rendering) cache[key] = it }
+                    LinkedText(html, linkedIndex, renderRevision, key.colors).also {
+                        if (pending[key] === rendering) {
+                            cache[key] = it
+                            if (!disposed && listeners.isEmpty() && watching == null && release?.isActive != true) {
+                                scheduleRelease()
+                            }
+                        }
+                    }
                 } finally {
                     if (pending[key] === rendering) pending.remove(key)
                 }
@@ -289,6 +329,8 @@ internal class LinkedTextLinks(
     fun addListener(listener: () -> Unit) {
         if (disposed || project.isDisposed) return
         listeners += listener
+        release?.cancel()
+        release = null
         if (watching == null) {
             watch()
             // Changes made while no view was listening may have invalidated the last snapshot.
@@ -301,11 +343,45 @@ internal class LinkedTextLinks(
         if (listeners.isEmpty()) {
             watching?.disconnect()
             watching = null
+            scheduleRelease()
         }
+    }
+
+    /**
+     * Frees the project index, names and rendered texts once no pane has been shown for [IDLE_RELEASE_MS], so a project
+     * that showed linked text once does not keep its whole file index for its lifetime. A pane shown again rebuilds them.
+     */
+    private fun scheduleRelease() {
+        if (disposed || project.isDisposed) return
+        release?.cancel()
+        release =
+            scope.launch(Dispatchers.EDT) {
+                delay(idleReleaseMs)
+                if (listeners.isEmpty() && watching == null) releaseData()
+            }
+    }
+
+    private fun releaseData() {
+        job?.cancel()
+        job = null
+        index = ReportProjectIndex()
+        projectFiles = null
+        symbols = SymbolNames.NONE
+        revision++
+        checkedAt = 0L
+        extendedIndexes.clear()
+        cache.clear()
+        plainCache.clear()
+        pending.values.forEach { it.cancel() }
+        pending.clear()
+        plainPending.values.forEach { it.cancel() }
+        plainPending.clear()
     }
 
     override fun dispose() {
         disposed = true
+        release?.cancel()
+        release = null
         watching = null
         listeners.clear()
     }
@@ -385,21 +461,20 @@ internal class LinkedTextLinks(
         job =
             scope.launch(Dispatchers.EDT) {
                 try {
-                    val stamp = VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS.modificationCount
-                    if (stamp != indexedAt) {
-                        val loaded = collectProjectReportSnapshot(project, emptyList()).index
-                        indexedAt = stamp
-                        // Most structure changes (temporary files, a rename and back) leave the indexed paths as they were.
-                        val current = index
-                        val same = withContext(Dispatchers.Default) { loaded.sameEntries(current) }
-                        if (!same) publish(loaded, symbols)
-                    }
+                    val loaded = project.service<ProjectReportFiles>().snapshot()
+                    projectFiles = loaded
+                    if (loaded.index !== index) publish(loaded.index, symbols)
                     // Declared names wait for indexing, so files link before names do.
                     val names = ProjectSymbols.names(project)
                     if (names !== symbols) publish(index, names)
                 } catch (e: Throwable) {
                     if (e is CancellationException || e is ControlFlowException) throw e
                     LOG.warn("Could not collect the project files and names that text links to", e)
+                } finally {
+                    if (job === coroutineContext[Job]) {
+                        job = null
+                        if (!disposed && listeners.isEmpty() && watching == null) scheduleRelease()
+                    }
                 }
             }
     }
@@ -412,6 +487,7 @@ internal class LinkedTextLinks(
         extendedIndexes.setBase(nextIndex)
         index = nextIndex
         symbols = nextSymbols
+        revision++
         cache.clear()
         plainCache.clear()
         // Renderings under way link the old way; panes waiting for them render again through their listeners.
@@ -424,11 +500,19 @@ internal class LinkedTextLinks(
 
     private companion object {
         const val MAX_CACHED = 128
+        const val MAX_CACHED_BYTES = 16L * 1024 * 1024
 
         /** Plain texts are short and many: every summary of a hierarchy is one. */
         const val MAX_CACHED_PLAIN = 2048
+        const val MAX_CACHED_PLAIN_BYTES = 8L * 1024 * 1024
+
+        /** Rough size of one link with its text and candidates; the index is shared and not counted. */
+        const val LINK_BYTES = 256L
         const val REFRESH_INTERVAL_MS = 3_000L
         const val QUIET_MS = 1_000L
+
+        /** How long the index outlives the last shown pane, so switching tabs does not rebuild it. */
+        const val IDLE_RELEASE_MS = 60_000L
     }
 }
 
@@ -522,6 +606,7 @@ internal open class LinkedTextPane(
 ) : JEditorPane() {
     private val links = project.service<LinkedTextLinks>()
     private var shown: LinkedText? = null
+    internal val hasRenderedMarkdown: Boolean get() = shown != null
     private var rendering: Job? = null
     private val linksChanged: () -> Unit = { showMarkdown(notify = true) }
     var onRendered: (() -> Unit)? = null
@@ -752,7 +837,7 @@ internal open class LinkedTextPane(
                     if (wanted == markdown &&
                         wantedDefault == latestDefault &&
                         wantedExtras == latestExtras &&
-                        links.cached(wanted, wantedDefault, wantedExtras) === next
+                        links.isCurrent(next)
                     ) {
                         break
                     }

@@ -4,6 +4,7 @@ import com.intellij.xml.util.XmlStringUtil
 import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.SummaryNode
+import dev.insight.review.linesBetween
 import java.awt.Dimension
 import java.awt.Font
 import javax.swing.JTextPane
@@ -50,13 +51,7 @@ internal class SummaryWordWeights(
         val file = node.file ?: return ""
         file.text?.let { text ->
             val range = node.lines ?: return text
-            val lines =
-                text
-                    .replace("\r\n", "\n")
-                    .replace('\r', '\n')
-                    .removeSuffix("\n")
-                    .split('\n')
-            return range.filter { it - 1 in lines.indices }.joinToString("\n") { lines[it - 1] }
+            return linesBetween(text, range.first, range.last).joinToString("\n")
         }
         val diff = file as? PatchSource ?: return ""
         return patchLines(diff.patch).joinToString("\n") { it.text }

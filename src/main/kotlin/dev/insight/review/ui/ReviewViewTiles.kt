@@ -6,6 +6,9 @@ import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import java.util.Locale
 
+private val TILE_WORD_BOUNDARY = Regex("([a-z0-9])([A-Z])")
+private val TILE_SEPARATOR = Regex("[^a-z0-9]+")
+
 /**
  * One view of a review, shown as a tile of the review's [ReviewTileGrid]: the canvas page it opens, its [label], what the
  * page shows, and the [stats] on its tile. [stats] runs on the EDT and reads only values already in memory; see
@@ -46,9 +49,9 @@ internal fun viewTileId(key: CanvasTabKey): String {
     val name = if (key is Enum<*>) "${key.javaClass.simpleName}-${key.name}" else key.toString()
     return "view-" +
         name
-            .replace(Regex("([a-z0-9])([A-Z])"), "\$1-\$2")
+            .replace(TILE_WORD_BOUNDARY, "\$1-\$2")
             .lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9]+"), "-")
+            .replace(TILE_SEPARATOR, "-")
             .trim('-')
 }
 

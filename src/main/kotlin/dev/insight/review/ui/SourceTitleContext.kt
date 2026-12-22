@@ -1,7 +1,6 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.project.Project
-import dev.insight.agent.SourceSide
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
@@ -52,7 +51,7 @@ internal fun sourceRangeContextPick(
                     ContextOrigin.OTHER,
                     file,
                     line,
-                    if (file.after == null) SourceSide.BEFORE else SourceSide.AFTER,
+                    file.defaultSide,
                     listOf(file),
                     data,
                     lines,

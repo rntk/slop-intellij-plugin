@@ -36,6 +36,37 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun testClosedTabReleasesItsContentAndTheSourceOpensInANewTab() {
+        val source = myFixture.configureByText("Release.java", "class Release {}").virtualFile
+        val session = CanvasSession.new(relativePath(project, source.path))
+        val manager = FileEditorManager.getInstance(project)
+        val provider = CanvasSessionEditorProvider()
+
+        fun open(): CanvasSessionFile {
+            assertTrue(runInCanvasBackground { withContext(Dispatchers.EDT) { showSavedCanvasSession(project, source, session) } })
+            return manager.openFiles.filterIsInstance<CanvasSessionFile>().single()
+        }
+        try {
+            val closed = open()
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            assertFalse(closed.isReleased)
+            assertTrue(provider.accept(project, closed))
+            manager.closeFile(closed)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            assertTrue(closed.isReleased)
+            assertFalse(provider.accept(project, closed))
+            assertFalse(closed.isValid)
+            assertTrue(closed.currentDiffs.isEmpty())
+
+            val reopened = open()
+            assertNotSame(closed, reopened)
+            assertFalse(reopened.isReleased)
+            assertEquals(session.id, reopened.session.id)
+        } finally {
+            manager.openFiles.filterIsInstance<CanvasSessionFile>().forEach(manager::closeFile)
+        }
+    }
+
     fun testOpeningSavedSessionsUsesTheSelectedSessionAndReusesTheFileTab() {
         val source = myFixture.configureByText("Flow.java", "class Flow { void entry() {} }").virtualFile
         val first = CanvasSession.new(relativePath(project, source.path))

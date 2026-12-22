@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.util.concurrency.AppExecutorUtil
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.net.URI
@@ -16,8 +17,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Instant
-import java.util.PriorityQueue
+import java.util.TreeMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -45,7 +47,8 @@ data class ApiExchange(
 /**
  * Records raw API traffic for debugging: request and response bodies, paired per HTTP attempt.
  * Keeps the newest [maxEntries] in memory and appends completed exchanges to [file] as JSON lines,
- * reloading them on first use (reading [entries] or recording a call), so a log that never records stays unread.
+ * reading them back on first use of [entries], so a log that is never shown stays unread. Recording a call only counts the
+ * file, and once the last listener goes, [releaseExecutor] drops the history again.
  * Sensitive request and response headers (credentials, API keys, cookies) and URL query strings or user-info are
  * never recorded.
  * Thread-safe; listeners run on the recording thread.
@@ -54,17 +57,22 @@ class ApiTrafficLog(
     val api: String,
     val file: Path? = null,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val releaseExecutor: Executor = Executor { AppExecutorUtil.getAppExecutorService().execute(it) },
     private val recordingEnabled: () -> Boolean,
 ) {
     constructor(api: String, file: Path? = null, maxEntries: Int = DEFAULT_MAX_ENTRIES) :
-        this(api, file, maxEntries, { true })
+        this(api, file, maxEntries, recordingEnabled = { true })
 
     // Lock ordering: ioLock may acquire stateLock, never the reverse.
     private val stateLock = Any()
     private val ioLock = Any()
     private val entries = ArrayList<ApiExchange>()
 
-    @Volatile private var snapshot: List<ApiExchange> = emptyList()
+    /** IDs of completed [entries] not written to [file], which must stay in memory; guarded by [stateLock]. */
+    private val unsaved = HashSet<Long>()
+
+    /** Immutable snapshot of [entries] while [loaded]; empty while unloaded; guarded by [stateLock]. */
+    private var snapshot: List<ApiExchange> = emptyList()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val ids = AtomicLong()
     private var persisted = 0
@@ -73,8 +81,14 @@ class ApiTrafficLog(
     /** Whether the last write failed, so an unwritable log is reported once rather than on every exchange. */
     private var writeFailed = false
 
-    /** Whether [file] was read into memory; written under [ioLock]. */
+    /**
+     * Whether [entries] holds the history. Otherwise [file] is the history, and [entries] holds only calls not yet written to it.
+     * Written under both [ioLock] and [stateLock].
+     */
     @Volatile private var loaded = file == null
+
+    /** Whether [ids] and [persisted] reflect [file], so calls can be recorded without loading the history; written under [ioLock]. */
+    @Volatile private var counted = file == null
 
     init {
         require(maxEntries > 0) { "maxEntries must be positive" }
@@ -82,22 +96,88 @@ class ApiTrafficLog(
 
     /** Loads persisted history from disk if not already loaded; call off the EDT before reading [entries] on the UI thread. */
     fun preload() {
+        synchronized(stateLock) {
+            if (loaded) return
+        }
         ensureLoaded()
     }
 
     fun entries(): List<ApiExchange> {
-        ensureLoaded()
-        return snapshot
+        synchronized(stateLock) {
+            if (loaded) return snapshot
+        }
+        return ensureLoaded()
     }
 
-    private fun ensureLoaded() {
-        if (loaded) return
+    private fun ensureLoaded(): List<ApiExchange> {
         synchronized(ioLock) {
-            if (loaded) return
-            file?.let { path -> synchronized(stateLock) { load(path) } }
-            loaded = true
+            synchronized(stateLock) {
+                if (loaded) return snapshot
+            }
+            // Appends hold ioLock, so the file is stable while it is read; recording threads only wait for stateLock below.
+            val history = file?.let { read(it, maxEntries) }
+            return synchronized(stateLock) {
+                if (history != null) {
+                    // Calls not yet written (pending, or completed but not appended) win over the file.
+                    val merged = newest(history.newest + entries)
+                    entries.clear()
+                    entries += merged
+                    unsaved.retainAll(merged.mapTo(HashSet()) { it.id })
+                    persisted = history.lines
+                    ids.updateAndGet { maxOf(it, history.maxId) }
+                }
+                snapshot = entries.toList()
+                loaded = true
+                counted = true
+                snapshot
+            }
         }
     }
+
+    /** Reads the IDs and line count of [file] without keeping its history, so recording a call does not load it. */
+    private fun ensureCounted() {
+        if (loaded || counted) return
+        synchronized(ioLock) {
+            if (loaded || counted) return
+            file?.let { path ->
+                val history = read(path, keep = 0)
+                synchronized(stateLock) {
+                    persisted = history.lines
+                    ids.updateAndGet { maxOf(it, history.maxId) }
+                }
+            }
+            counted = true
+        }
+    }
+
+    /**
+     * Drops the in-memory history of a file-backed log; [entries] reads it again from [file]. Calls not yet
+     * written, whether in flight or because writing failed, stay in memory. Does nothing if a listener has subscribed again.
+     * Waits for disk operations, so call it off the EDT.
+     */
+    private fun releaseIfUnused() {
+        if (file == null || !loaded) return
+        synchronized(ioLock) {
+            if (!loaded) return
+            synchronized(stateLock) {
+                // subscribe also holds stateLock, so a new listener never loses the history it is about to show.
+                if (listeners.isNotEmpty()) return
+                entries.retainAll { it.pending || it.id in unsaved }
+                snapshot = emptyList()
+                loaded = false
+            }
+            // persisted and ids stayed current while loaded.
+            counted = true
+        }
+    }
+
+    /** The [maxEntries] highest IDs of [exchanges], the last occurrence of an ID winning, in ID order. */
+    private fun newest(exchanges: List<ApiExchange>): List<ApiExchange> =
+        exchanges
+            .associateBy { it.id }
+            .values
+            .sortedBy { it.id }
+            .takeLast(maxEntries)
 
     internal fun beginIfEnabled(
         request: HttpRequest,
@@ -111,7 +191,7 @@ class ApiTrafficLog(
         body: String,
         attempt: Int,
     ): ApiCall {
-        ensureLoaded()
+        ensureCounted()
         val exchange =
             synchronized(stateLock) {
                 val exchange =
@@ -126,8 +206,12 @@ class ApiTrafficLog(
                         body,
                     )
                 entries += exchange
-                if (entries.size > maxEntries) entries.subList(0, entries.size - maxEntries).clear()
-                snapshot = entries.toList()
+                if (entries.size > maxEntries) {
+                    val evicted = entries.subList(0, entries.size - maxEntries)
+                    evicted.forEach { unsaved -= it.id }
+                    evicted.clear()
+                }
+                if (loaded) snapshot = entries.toList()
                 exchange
             }
         notifyListeners()
@@ -141,22 +225,28 @@ class ApiTrafficLog(
     fun clear() {
         synchronized(ioLock) {
             file?.let { Files.deleteIfExists(it) }
-            // Nothing is left to load, and IDs may restart because the old file is gone.
-            loaded = true
-            persisted = 0
             writeFailed = false
             synchronized(stateLock) {
+                // Keep history unloaded when backed by a file with no listeners so later calls still evict after append.
+                loaded = file == null || listeners.isNotEmpty()
+                counted = true
+                persisted = 0
                 clearedThroughId = ids.get()
                 entries.clear()
+                unsaved.clear()
                 snapshot = emptyList()
             }
         }
         notifyListeners()
     }
 
+    /** Adds [listener]; the returned function removes it, and removing the last listener releases the history in the background. */
     fun subscribe(listener: () -> Unit): () -> Unit {
-        listeners += listener
-        return { listeners -= listener }
+        synchronized(stateLock) { listeners += listener }
+        return {
+            val release = synchronized(stateLock) { listeners.remove(listener) && listeners.isEmpty() }
+            if (release) releaseExecutor.execute(::releaseIfUnused)
+        }
     }
 
     internal fun complete(exchange: ApiExchange) {
@@ -166,17 +256,46 @@ class ApiTrafficLog(
             val index = entries.indexOfFirst { it.id == exchange.id }
             if (index >= 0) {
                 entries[index] = exchange
-                snapshot = entries.toList()
+                if (file != null) unsaved += exchange.id
+                if (loaded) snapshot = entries.toList()
             }
         }
         file?.let { path ->
             synchronized(ioLock) {
+                val compact: Boolean
+                val completedInMemory: List<ApiExchange>
+                synchronized(stateLock) {
+                    if (exchange.id <= clearedThroughId) return
+                    compact = persisted >= maxEntries * 2
+                    completedInMemory = if (compact) entries.filterNot { it.pending } else emptyList()
+                }
                 val compactionSnapshot =
-                    synchronized(stateLock) {
-                        if (exchange.id <= clearedThroughId) return
-                        if (persisted >= maxEntries * 2) entries.filterNot { it.pending } else null
+                    when {
+                        !compact -> null
+                        loaded -> completedInMemory
+                        // Released: the history is on disk. If it cannot be read, append rather than lose it.
+                        else ->
+                            read(
+                                path,
+                                maxEntries,
+                            ).takeIf { it.complete }?.let { newest(it.newest + completedInMemory + exchange) }
                     }
-                append(path, exchange, compactionSnapshot)
+                if (append(path, exchange, compactionSnapshot)) {
+                    // Compaction either writes every completed in-memory call or supersedes older ones with maxEntries newer calls.
+                    val settled =
+                        if (compactionSnapshot != null) {
+                            completedInMemory.mapTo(hashSetOf(exchange.id)) { it.id }.apply {
+                                compactionSnapshot.forEach { add(it.id) }
+                            }
+                        } else {
+                            hashSetOf(exchange.id)
+                        }
+                    synchronized(stateLock) {
+                        unsaved -= settled
+                        // Once written or superseded by compaction, a released log reads the calls back from disk.
+                        if (!loaded) entries.removeIf { it.id in settled }
+                    }
+                }
             }
         }
         notifyListeners()
@@ -184,11 +303,12 @@ class ApiTrafficLog(
 
     private fun notifyListeners() = listeners.forEach { it() }
 
+    /** Writes [exchange], or all of [compactionSnapshot] in place of the file; false if that failed. */
     private fun append(
         path: Path,
         exchange: ApiExchange,
         compactionSnapshot: List<ApiExchange>?,
-    ) {
+    ): Boolean {
         try {
             Files.createDirectories(path.toAbsolutePath().parent)
             // Compact the file once it holds twice the retained history, so it never grows without bound.
@@ -200,6 +320,7 @@ class ApiTrafficLog(
                 persisted++
             }
             writeFailed = false
+            return true
         } catch (e: IOException) {
             // Debug logging must never break an API call.
             if (writeFailed) {
@@ -208,6 +329,7 @@ class ApiTrafficLog(
                 LOG.warn("Could not write API traffic log $path; further failures are logged at debug level", e)
             }
             writeFailed = true
+            return false
         }
     }
 
@@ -235,12 +357,24 @@ class ApiTrafficLog(
         }
     }
 
-    /** Streams [path] line by line, keeping only the [maxEntries] highest IDs rather than the whole file. */
-    private fun load(path: Path) {
-        if (!Files.isRegularFile(path)) return
-        val newest = PriorityQueue<ApiExchange>(compareBy { it.id })
+    /** What [read] found in the log file: its [keep] highest IDs, its line count, and whether every line could be read from disk. */
+    private class History(
+        val newest: List<ApiExchange>,
+        val lines: Int,
+        val maxId: Long,
+        val complete: Boolean,
+    )
+
+    /** Streams [path] line by line, keeping only the [keep] highest IDs rather than the whole file. */
+    private fun read(
+        path: Path,
+        keep: Int,
+    ): History {
+        if (!Files.isRegularFile(path)) return History(emptyList(), 0, 0, complete = true)
+        val newest = TreeMap<Long, ApiExchange>()
         var lines = 0
         var maxId = 0L
+        var complete = true
         try {
             Files.newBufferedReader(path).useLines { sequence ->
                 for (line in sequence) {
@@ -253,19 +387,21 @@ class ApiTrafficLog(
                             continue
                         }
                     maxId = maxOf(maxId, exchange.id)
-                    newest += exchange
-                    if (newest.size > maxEntries) newest.poll()
+                    if (keep > 0) {
+                        // Compaction can write a call whose own append follows, so an ID may repeat; it must take one slot only.
+                        newest[exchange.id] = exchange
+                        if (newest.size > keep) newest.pollFirstEntry()
+                    }
                 }
             }
         } catch (e: IOException) {
             LOG.warn("Could not read API traffic log $path", e)
+            complete = false
         } catch (e: UncheckedIOException) {
             LOG.warn("Could not read API traffic log $path", e)
+            complete = false
         }
-        entries += newest.sortedBy { it.id }
-        snapshot = entries.toList()
-        persisted = lines
-        ids.set(maxId)
+        return History(newest.values.toList(), lines, maxId, complete)
     }
 
     companion object {

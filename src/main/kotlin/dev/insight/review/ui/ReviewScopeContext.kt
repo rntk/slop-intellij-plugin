@@ -3,7 +3,6 @@ package dev.insight.review.ui
 import com.intellij.openapi.project.Project
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.InsightBundle
-import dev.insight.agent.SourceSide
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
@@ -48,7 +47,7 @@ internal fun captureReviewScopePick(
                         ContextOrigin.OTHER,
                         first,
                         null,
-                        if (first.after == null) SourceSide.BEFORE else SourceSide.AFTER,
+                        first.defaultSide,
                         files.filterIsInstance<ReviewFile>(),
                         data,
                     )

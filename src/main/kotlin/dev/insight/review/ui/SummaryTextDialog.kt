@@ -191,7 +191,9 @@ internal fun sourceViewer(
         ReviewSourceBlock(
             ReviewSourceRange(file.path, first, last, SourceSide.CURRENT),
             part,
-            fullText = text,
+            fullText =
+                dev.insight.review.SourceFullText
+                    .of(text),
             absolutePath = file.absolutePath,
         ),
         project,

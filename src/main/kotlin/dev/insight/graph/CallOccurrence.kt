@@ -13,7 +13,6 @@ data class CallOccurrence(
     val startOffset: Int,
     val endOffset: Int,
     val expression: String,
-    val text: String,
     val operation: CallOperation,
     val targets: List<Int>,
     /** A location-specific boundary node when no target declaration is available. */

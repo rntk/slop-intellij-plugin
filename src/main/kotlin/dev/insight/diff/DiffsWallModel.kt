@@ -24,27 +24,40 @@ internal data class DiffsWallContent(
 private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@""")
 
 /** The rows of unified [patch]: hunk headers, changed and context lines numbered on their sides, and notes such as missing newlines. */
-internal fun wallLines(patch: String): List<WallLine> {
-    val raw = patch.replace("\r\n", "\n").split('\n').let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
+internal fun wallLines(patch: String): List<WallLine> = wallLineRows(patch).map { it.second }.toList()
+
+/** Each row of [patch] as written, with its [WallLine]; rows are read one at a time, so a search never holds the split patch. */
+internal fun wallLineRows(patch: String): Sequence<Pair<String, WallLine>> {
+    val raw =
+        generateSequence(0) { start -> patch.indexOf('\n', start).takeIf { it >= 0 }?.plus(1) }
+            .takeWhile { it < patch.length }
+            .map { start ->
+                val end = patch.indexOf('\n', start)
+                if (end < 0) patch.substring(start) else patch.substring(start, end).removeSuffix("\r")
+            }
+            // The numbering below carries over from row to row.
+            .constrainOnce()
     var old = 0
     var new = 0
     var inHunk = false
     return raw.map { line ->
         val text = line.replace("\t", "    ")
         val hunk = HUNK.find(line)
-        when {
-            hunk != null -> {
-                old = hunk.groupValues[1].toInt()
-                new = hunk.groupValues[2].toInt()
-                inHunk = true
-                WallLine(WallLine.Kind.HUNK, text)
+        val row =
+            when {
+                hunk != null -> {
+                    old = hunk.groupValues[1].toInt()
+                    new = hunk.groupValues[2].toInt()
+                    inHunk = true
+                    WallLine(WallLine.Kind.HUNK, text)
+                }
+                // Text before the first hunk and the loader's bracketed notes are not file lines.
+                !inHunk || line.startsWith("[") || line.startsWith("\\") -> WallLine(WallLine.Kind.NOTE, text)
+                line.startsWith("+") -> WallLine(WallLine.Kind.ADDED, text, new = new++)
+                line.startsWith("-") -> WallLine(WallLine.Kind.REMOVED, text, old = old++)
+                else -> WallLine(WallLine.Kind.CONTEXT, if (line.isEmpty()) " " else text, old++, new++)
             }
-            // Text before the first hunk and the loader's bracketed notes are not file lines.
-            !inHunk || line.startsWith("[") || line.startsWith("\\") -> WallLine(WallLine.Kind.NOTE, text)
-            line.startsWith("+") -> WallLine(WallLine.Kind.ADDED, text, new = new++)
-            line.startsWith("-") -> WallLine(WallLine.Kind.REMOVED, text, old = old++)
-            else -> WallLine(WallLine.Kind.CONTEXT, if (line.isEmpty()) " " else text, old++, new++)
-        }
+        line to row
     }
 }
 

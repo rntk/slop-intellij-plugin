@@ -29,10 +29,11 @@ internal fun buildDiffFileTree(
 internal fun isSameChange(
     candidate: ReviewFile,
     file: ReviewFile,
-): Boolean = candidate.path == file.path && candidate.fingerprint == file.fingerprint
+): Boolean = candidate.path == file.path && candidate.contentFingerprint == file.contentFingerprint
 
 /** The path and content of each of [files], to compare whole changes regardless of order. */
-internal fun changeIdentity(files: List<ReviewFile>): Set<Pair<String, String>> = files.mapTo(HashSet()) { it.path to it.fingerprint }
+internal fun changeIdentity(files: List<ReviewFile>): Set<Pair<String, String>> =
+    files.mapTo(HashSet()) { it.path to it.contentFingerprint }
 
 /** Whether [files], when not empty, are exactly the change [target] names. */
 internal fun coversChange(

@@ -150,7 +150,8 @@ class AtomsPanelTest {
 
     @Test
     fun `a long page creates checkboxes only for the files near the screen`() {
-        val many = List(40) { ReviewFile("src/F$it.kt", "/repo/src/F$it.kt", null, "modified", "@@ -1,1 +1,1 @@ fun f$it\n-a\n+b\n", "h$it") }
+        val many =
+            List(40) { ReviewFile("src/F$it.kt", "/repo/src/F$it.kt", null, "modified", "@@ -1,1 +1,1 @@ fun f$it\n-a\n+b\n", "h$it") }
         val manyUnits = diffAtoms(many).map { AtomUnit.of(listOf(it)) }
         val manySummaries =
             AtomSummaries(manyUnits, manyUnits.associate { it.id to Summary(listOf(SummarySegment("Changes ${it.path}.", emptyList()))) })
@@ -174,8 +175,20 @@ class AtomsPanelTest {
             try {
                 assertTrue(top.wall(first)!!.marks.componentCount > 0)
                 assertEquals(0, top.wall(last)!!.marks.componentCount)
-                assertTrue(top.wall(first)!!.blocks.flatMap { it.items }.all { it.textCreated })
-                assertTrue(top.wall(last)!!.blocks.flatMap { it.items }.none { it.textCreated })
+                assertTrue(
+                    top
+                        .wall(first)!!
+                        .blocks
+                        .flatMap { it.items }
+                        .all { it.textCreated },
+                )
+                assertTrue(
+                    top
+                        .wall(last)!!
+                        .blocks
+                        .flatMap { it.items }
+                        .none { it.textCreated },
+                )
                 top.sectionBodyTop(index(top, last))!!.toDouble()
             } finally {
                 top.dispose()

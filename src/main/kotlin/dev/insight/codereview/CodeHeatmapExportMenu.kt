@@ -38,13 +38,34 @@ internal fun populateHeatmapExportMenu(
         val files = entries.map { it.block.filePath }.distinct().size
         return "$count ${if (count == 1) "block" else "blocks"} in $files ${if (files == 1) "file" else "files"}"
     }
+
+    fun export(
+        format: HeatmapExportFormat,
+        deliver: suspend (text: String, summary: String) -> String?,
+    ) {
+        val (entries, context) = exportProvider()
+        scope().launch(Dispatchers.EDT) {
+            runCatchingReported(EXPORT_LOG, "Could not export the code heatmap") {
+                val text = withContext(Dispatchers.IO) { formatHeatmapExport(entries, format, context) }
+                if (isDisposed()) null else deliver(text, summary(entries))
+            }.onSuccess { message ->
+                if (!isDisposed() && message != null) notifyWorkbench(project, EXPORT_TITLE, message)
+            }.onFailure {
+                if (!isDisposed()) {
+                    notifyWorkbench(project, EXPORT_TITLE, "Could not export the heatmap: ${describeFailure(it)}", NotificationType.ERROR)
+                }
+            }
+        }
+    }
+
     for (format in HeatmapExportFormat.entries) {
         menu.add(
             JMenuItem("Copy as ${format.label}", AllIcons.Actions.Copy).apply {
                 addActionListener {
-                    val (entries, context) = exportProvider()
-                    CopyPasteManager.getInstance().setContents(StringSelection(formatHeatmapExport(entries, format, context)))
-                    notifyWorkbench(project, EXPORT_TITLE, "Copied ${summary(entries)} as ${format.label}.")
+                    export(format) { text, summary ->
+                        CopyPasteManager.getInstance().setContents(StringSelection(text))
+                        "Copied $summary as ${format.label}."
+                    }
                 }
             },
         )
@@ -54,35 +75,21 @@ internal fun populateHeatmapExportMenu(
         menu.add(
             JMenuItem("Save as ${format.label}…", AllIcons.Actions.MenuSaveall).apply {
                 addActionListener {
-                    val (entries, context) = exportProvider()
-                    val descriptor = FileSaverDescriptor("Export Code Heatmap", "Save as ${format.label}", format.extension)
-                    val target =
-                        FileChooserFactory
-                            .getInstance()
-                            .createSaveFileDialog(descriptor, project)
-                            .save(suggestedHeatmapFileName(format)) ?: return@addActionListener
-                    val text = formatHeatmapExport(entries, format, context)
-
-                    suspend fun write() = withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
-                    scope().launch(Dispatchers.EDT) {
-                        runCatchingReported(EXPORT_LOG, "Could not export the code heatmap") {
-                            if (project == null) {
-                                write()
-                            } else {
-                                withBackgroundProgress(project, "Exporting the code heatmap", cancellable = false) { write() }
-                            }
-                        }.onSuccess {
-                            if (!isDisposed()) notifyWorkbench(project, EXPORT_TITLE, "Saved ${summary(entries)} to ${target.file.name}.")
-                        }.onFailure {
-                            if (!isDisposed()) {
-                                notifyWorkbench(
-                                    project,
-                                    EXPORT_TITLE,
-                                    "Could not export the heatmap: ${describeFailure(it)}",
-                                    NotificationType.ERROR,
-                                )
-                            }
+                    export(format) { text, summary ->
+                        val descriptor = FileSaverDescriptor("Export Code Heatmap", "Save as ${format.label}", format.extension)
+                        val target =
+                            FileChooserFactory
+                                .getInstance()
+                                .createSaveFileDialog(descriptor, project)
+                                .save(suggestedHeatmapFileName(format)) ?: return@export null
+                        if (isDisposed()) return@export null
+                        suspend fun write() = withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
+                        if (project == null) {
+                            write()
+                        } else {
+                            withBackgroundProgress(project, "Exporting the code heatmap", cancellable = false) { write() }
                         }
+                        "Saved $summary to ${target.file.name}."
                     }
                 }
             },

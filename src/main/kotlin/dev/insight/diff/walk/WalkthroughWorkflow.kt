@@ -133,13 +133,15 @@ class WalkthroughWorkflow(
         onUpdate: suspend (Walkthrough) -> Unit = {},
         onProgress: suspend (WalkProgress) -> Unit = {},
         onToolCall: suspend (ToolCallEvent) -> Unit = {},
-    ): Walkthrough = run(snapshot.files, snapshot.comparison.summary, focus, scope, onUpdate, onProgress, onToolCall)
+        splitHunks: List<WalkHunk>? = null,
+    ): Walkthrough = run(snapshot.files, snapshot.comparison.summary, focus, scope, onUpdate, onProgress, onToolCall, splitHunks)
 
     /**
      * Walks [files], compared as [comparison] describes (shown to the model), with an optional reviewer [focus].
      * [onUpdate] receives a snapshot after every change; the last one, also returned, is finalized and complete.
      * On cancellation a finalized snapshot with `complete = false` is sent to [onUpdate] before the exception propagates.
      * [onToolCall] reports every tool call, subagent ones named `ask_subagent/<tool>`.
+     * [splitHunks] are [files]' hunks when the caller already split them; null splits them here.
      *
      * With a [scope] the run is scoped: triage uses heuristics only, seeds are the picked hunks and then the hunks linked to
      * them, up to [WalkScope.hops] links away, and every snapshot holds only what the pick reaches (see [scopedTo]); hunks it
@@ -153,8 +155,9 @@ class WalkthroughWorkflow(
         onUpdate: suspend (Walkthrough) -> Unit = {},
         onProgress: suspend (WalkProgress) -> Unit = {},
         onToolCall: suspend (ToolCallEvent) -> Unit = {},
+        splitHunks: List<WalkHunk>? = null,
     ): Walkthrough {
-        val hunks = walkHunks(files)
+        val hunks = splitHunks ?: walkHunks(files)
         val known = hunks.mapTo(HashSet()) { it.id }
         val picked =
             scope?.let { s ->

@@ -16,6 +16,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.CodeFile
+import dev.insight.codereview.CodeFileFullText
 import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.CodeScope
 import dev.insight.codereview.CodeSnapshot
@@ -25,9 +26,13 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
+import dev.insight.context.embeddedPickerEvidence
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
+import dev.insight.review.ReviewSourceBlock
+import dev.insight.review.ReviewSourceRange
+import dev.insight.review.reviewFingerprint
 import dev.insight.review.ui.DiffSourceEditor
 import javax.swing.JPanel
 
@@ -135,6 +140,55 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
             } finally {
                 view.dispose()
             }
+        }
+    }
+
+    fun testCodeBlockLocationReadsTheBackingFileOnlyInTheBackground() {
+        val text = "fun a() = 1\nfun b() = 2\n"
+        var reads = 0
+        var available = true
+
+        fun deferred() =
+            CodeFile.deferred(
+                path = "src/a.kt",
+                absolutePath = "/repo/src/a.kt",
+                fingerprint = reviewFingerprint("code", "src/a.kt", text),
+                chunks = emptyList(),
+                stamp = 1,
+                length = text.length.toLong(),
+                fileTypeName = null,
+                lineCount = 2,
+                textLength = text.length,
+                utf8Size = text.length,
+                store = null,
+            ) {
+                reads++
+                text.takeIf { available }
+            }
+        val file = deferred()
+        val range = ReviewSourceRange("src/a.kt", 2, 2, SourceSide.CURRENT)
+
+        fun block(file: CodeFile) = ReviewSourceBlock(range, "fun b() = 2", CodeFileFullText(file), file.absolutePath)
+        val view = DiffSourceEditor(block(file), project)
+        try {
+            val location = view.locationAt(0, 4)!!
+            // A reload replaces the file object, not its version.
+            assertTrue(location.isIn(deferred()))
+            assertFalse(location.isIn(CodeFile("src/a.kt", "/repo/src/a.kt", "changed\n")))
+            embeddedPickerEvidence(location, listOf(file), null)
+            assertEquals("Popup handlers must not read the file", 0, reads)
+            assertEquals(2, location.line)
+            assertEquals(text, location.text)
+            assertEquals(1, reads)
+        } finally {
+            view.dispose()
+        }
+        available = false
+        val gone = DiffSourceEditor(block(deferred()), project)
+        try {
+            assertNull(ReviewCodeNavigation.buildContextPick(project, gone.locationAt(0, 4)!!, ContextData()))
+        } finally {
+            gone.dispose()
         }
     }
 
@@ -253,7 +307,7 @@ class ReviewCodeNavigationTest : FileEditorManagerTestCase() {
         val patch = "@@ -1,3 +1,3 @@\n fun run() {\n-    val x = 1\n+    val x = 2\n }\n"
         val file = ReviewFile("src/Run.kt", "/repo/src/Run.kt", null, "modified", patch, "v1", before, after)
         val location = ReviewCodeLocation("src/Run.kt", after, 2, 4, file.absolutePath, SourceSide.AFTER, reviewFile = file)
-        val pick = ReviewCodeNavigation.buildContextPick(project, location, ContextData())
+        val pick = ReviewCodeNavigation.buildContextPick(project, location, ContextData())!!
         assertTrue(pick.candidates.any { it.kind == ContextScopeKind.HUNK })
         assertTrue(pick.candidates.any { it.kind == ContextScopeKind.FILE_DIFF })
         assertEquals(file, pick.data[ContextKeys.REVIEW_FILE])

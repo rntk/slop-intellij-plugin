@@ -45,6 +45,9 @@ internal const val UNKNOWN_GAP_UNIT = "unknown gap"
 /**
  * One PSI declaration (or file-level fallback) presented as a [ReviewSource], so the shared topic pipeline and topic
  * views classify and display granular code symbols instead of whole files.
+ *
+ * With a [CodeFile] as [sourceFile], pass null texts: both are then read from it on demand, which may read the disk and
+ * throws when the captured text is no longer available.
  */
 class DeepTopicSource internal constructor(
     override val path: String,
@@ -53,8 +56,8 @@ class DeepTopicSource internal constructor(
     val qualifiedName: String,
     val symbolKind: RadarSymbolKind?,
     val lines: IntRange,
-    val fileText: String?,
-    override val text: String?,
+    fileText: String?,
+    text: String?,
     override val symbolCounts: RadarSymbols?,
     override val fingerprint: String,
     val firstLine: Int = lines.first,
@@ -62,16 +65,27 @@ class DeepTopicSource internal constructor(
     /** The imports of an import block, whose topic is derived from them rather than classified. */
     internal val imports: List<DeepTopicImport> = emptyList(),
     val isGap: Boolean = false,
+    /** `lines.last` of the preceding import atom in the same file when only blank/comment/statement lines lie between them; 0 otherwise. */
+    internal val importNeighbourLine: Int = 0,
 ) : ReviewSource {
+    private val heldFileText: String? = fileText
+    private val heldText: String? = text
+
+    /** The whole file's text; null when unknown. */
+    val fileText: String? get() = heldFileText ?: sourceFile?.text
+
+    override val text: String? get() = heldText ?: (sourceFile as? CodeFile)?.lines(lines)
+
+    override val textNeedsMaterialization: Boolean get() = heldText == null && sourceFile?.textNeedsMaterialization == true
+
     /** Kind identifier stored in [DeepTopicsIndex] and hashed into [indexHash] and [fingerprint]. */
     internal val indexKind: String? get() = if (isGap) UNKNOWN_GAP_KIND else symbolKind?.name
 
     /** Human- and prompt-facing kind label: PSI unit, `"unknown gap"`, or `"file"`. */
     internal val kindLabel: String get() = if (isGap) UNKNOWN_GAP_UNIT else symbolKind?.unit ?: "file"
 
-    internal val indexHash by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        reviewFingerprint("deep-topic", qualifiedName, indexKind.orEmpty(), text.orEmpty())
-    }
+    /** Hashed while the text is at hand, so matching saved topics reads no source. */
+    internal val indexHash: String = reviewFingerprint("deep-topic", qualifiedName, indexKind.orEmpty(), this.text.orEmpty())
 
     override val facts: List<String>
         get() =
@@ -80,6 +94,16 @@ class DeepTopicSource internal constructor(
                 if (lines.first == lines.last) "line ${lines.first}" else "lines ${lines.first}-${lines.last}",
             )
 }
+
+/** The text of [read] for a view, or why it is unavailable when the file changed since it was loaded. */
+internal inline fun shownSourceText(read: () -> String?): String? =
+    try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalStateException) {
+        e.message
+    }
 
 /** Callable declarations: a function/method is the smallest classified unit. */
 internal val DEEP_TOPIC_CALLABLE_KINDS =
@@ -139,6 +163,7 @@ internal fun extractDeepTopicUnitsFromOutline(
                 isGap -> "$filePath#gap:${clampedRange.first}"
                 else -> "$filePath#$qualifiedName:${clampedRange.first}"
             }
+        val codeFile = sourceFile as? CodeFile
         val kindKey = (if (isGap) UNKNOWN_GAP_KIND else kind?.name).orEmpty()
         return DeepTopicSource(
             path = uniqueKey(baseKey),
@@ -147,8 +172,8 @@ internal fun extractDeepTopicUnitsFromOutline(
             qualifiedName = qualifiedName,
             symbolKind = kind,
             lines = clampedRange,
-            fileText = text,
-            text = snippet,
+            fileText = text.takeIf { codeFile == null },
+            text = snippet.takeIf { codeFile == null },
             symbolCounts = symbols,
             fingerprint = reviewFingerprint(filePath, qualifiedName, kindKey, snippet),
             firstLine = clampedRange.first,
@@ -296,13 +321,14 @@ internal fun deepTopicExtraction(
     targetLines: IntRange?,
     targetName: String?,
     imports: List<DeepTopicImport> = emptyList(),
+    text: String = file.text,
 ): DeepTopicExtraction {
     val importRanges = outline?.importRanges.orEmpty().ifEmpty { imports.map { it.statement } }
     val all =
         extractDeepTopicUnitsFromOutline(
             file.path,
             file.absolutePath,
-            file.text,
+            text,
             outline,
             sourceFile = file,
             importRanges = importRanges,
@@ -314,7 +340,7 @@ internal fun deepTopicExtraction(
             extractDeepTopicUnitsFromOutline(
                 file.path,
                 file.absolutePath,
-                file.text,
+                text,
                 outline,
                 sourceFile = file,
                 targetLines = targetLines,
@@ -328,7 +354,7 @@ internal fun deepTopicExtraction(
         if (targetLines != null || outline == null) {
             emptyList()
         } else {
-            deepTopicImportUnits(file, imports, all.map { it.lines })
+            deepTopicImportUnits(file, imports, all.map { it.lines }, text)
         }
     return DeepTopicExtraction(units, mapOf(file.absolutePath to all), outlinedFiles, importUnits)
 }
@@ -353,10 +379,11 @@ internal suspend fun extractDeepTopicUnits(
             currentCoroutineContext().ensureActive()
             val name = file.path.substringAfterLast('/')
             val type = fileTypeManager.getFileTypeByFileName(name)
+            val text = file.text
             val outline =
                 readAction {
                     try {
-                        codeStructure(project, name, type, file.text)?.outline
+                        codeStructure(project, name, type, text)?.outline
                     } catch (e: Throwable) {
                         if (e is ControlFlowException || e is CancellationException) throw e
                         LOG.warn("Could not parse PSI outline for ${file.path}", e)
@@ -369,7 +396,7 @@ internal suspend fun extractDeepTopicUnits(
                 } else {
                     readAction {
                         try {
-                            scanDeepTopicImports(project, file, type)
+                            scanDeepTopicImports(project, file, type, text)
                         } catch (e: Throwable) {
                             if (e is ControlFlowException || e is CancellationException) throw e
                             LOG.warn("Could not read the imports of ${file.path}", e)
@@ -377,7 +404,7 @@ internal suspend fun extractDeepTopicUnits(
                         }
                     }
                 }
-            val extraction = deepTopicExtraction(file, outline, targetLines, targetName, fileImports)
+            val extraction = deepTopicExtraction(file, outline, targetLines, targetName, fileImports, text)
             units += extraction.units
             fileUnits += extraction.fileUnits
             outlinedFiles += extraction.outlinedFiles

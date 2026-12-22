@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
@@ -121,7 +122,7 @@ internal fun selectionContext(
     val first = words.firstOrNull { it.meaningful } ?: return null
     val from = words.first().start
     val to = words.last().end
-    val query = summary.substring(from, to).replace(Regex("""\s+"""), " ").trim()
+    val query = summary.substring(from, to).replace(WHITESPACE_RUN, " ").trim()
     return SummaryContext(identity, summary, SummaryWord(first.index, from, to, query), words, query)
 }
 

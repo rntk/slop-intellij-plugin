@@ -3,6 +3,7 @@ package dev.insight.review.ui
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.impl.ApplicationImpl
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
@@ -33,6 +34,7 @@ import dev.insight.review.ReportTargetKind
 import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.SummaryNode
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
@@ -68,6 +70,34 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
           - Detail at `L5-L6`.
         - Directory `src/demo/`.
         """.trimIndent() + "\n"
+
+    fun `test report snapshots share one project index until files change`() {
+        myFixture.addFileToProject("src/demo/Widget.java", sampleJava)
+        myFixture.addFileToProject("reports/audit.md", reportMarkdown)
+        val files = project.service<ProjectReportFiles>()
+
+        fun load(block: suspend () -> ProjectReportSnapshot): ProjectReportSnapshot =
+            PlatformTestUtil.waitForFuture(
+                ApplicationManager.getApplication().executeOnPooledThread<ProjectReportSnapshot> { runBlocking { block() } },
+                10_000,
+            )
+
+        val base = load { files.snapshot() }
+        assertSame(base, load { files.snapshot() })
+        assertSame("An unchanged project keeps its index even when collected again", base, load { files.snapshot(fresh = true) })
+
+        val gone = codeFile("docs/Gone.md", "# Gone\n")
+        val scoped = load { files.snapshotFor(listOf(gone), "reports") }
+        assertSame(base, scoped.base)
+        assertEquals(setOf("docs/Gone.md"), scoped.index.reviewScopeFiles.toSet())
+        assertTrue("docs/Gone.md" in scoped.reportFiles && "reports/audit.md" in scoped.reportFiles)
+        assertFalse("docs/Gone.md" in base.reportFiles)
+
+        myFixture.addFileToProject("src/demo/Added.java", "class Added {}\n")
+        val changed = load { files.snapshot() }
+        assertNotSame(base, changed)
+        assertTrue(changed.index.hasExactFile("src/demo/Added.java"))
+    }
 
     fun `test report viewer opens on the tab canvas, indexes project reports, and jumps to exact line`() {
         val widgetFile = myFixture.addFileToProject("src/demo/Widget.java", sampleJava).virtualFile
@@ -741,6 +771,37 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
             delete("\n", after = "Findings")
             awaitReport(raw = true)
             assertEquals("New text\n# Findings\nKeep this excerpt here.\n", diskText())
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
+    fun `test text is deleted from a report longer than the read limit`() {
+        // Blank filler keeps rendering cheap while the file is longer than what the viewer reads.
+        val tail = " ".repeat(4_100_000) + "\nTail\n"
+        val file = myFixture.addFileToProject("reports/long.md", "Keep this excerpt here.\n$tail").virtualFile
+        val tab = CodeReviewWorkspace(project, { emptyList() }, { _, _ -> })
+        try {
+            tab.update(codeSnapshot(codeFile("src/demo/Widget.java", sampleJava)))
+            tab.openReportViewer()
+            val builder = tab.canvas.reportViewerBuilder
+
+            fun delete(excerpt: String) {
+                PlatformTestUtil.waitWithEventsDispatching("Report should render", {
+                    !builder.view.loading && builder.view.rendered != null
+                }, 20)
+                val pane = descendants(tab.canvas).filterIsInstance<JEditorPane>().single { it.name == REPORT_VIEWER_PANE_NAME }
+                val start = pane.document.getText(0, pane.document.length).indexOf(excerpt)
+                assertTrue(start >= 0)
+                pane.select(start, start + excerpt.length)
+                pane.actionMap.get("report-delete-selection").actionPerformed(ActionEvent(pane, ActionEvent.ACTION_PERFORMED, ""))
+                assertNull(builder.view.noticeMessage)
+            }
+
+            builder.openProjectFile("reports/long.md")
+            delete("this ")
+            delete("excerpt ")
+            assertTrue(file.contentsToByteArray().toString(Charsets.UTF_8) == "Keep here.\n$tail")
         } finally {
             Disposer.dispose(tab)
         }

@@ -4,6 +4,7 @@ import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarSymbolKind
 import dev.insight.review.RadarSymbols
 import dev.insight.review.SourceOutline
+import dev.insight.review.reviewFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -234,5 +235,60 @@ class DeepTopicsImportsTest {
                 ),
             )
         assertEquals(1, deepTopicExtraction(file, outline, null, null, imports).imports.size)
+    }
+
+    @Test
+    fun `grouping and deriving import topics do not read a deferred file again`() {
+        val sample =
+            listOf(
+                "package dev.example",
+                "",
+                "import com.google.gson.Gson",
+                "// still the same group",
+                "import com.google.gson.JsonObject",
+                "val separator = 1",
+                "import com.google.gson.JsonArray",
+            ).joinToString("\n")
+        var diskText = sample
+        var reads = 0
+        val deferred =
+            CodeFile.deferred(
+                path = "src/Deferred.kt",
+                absolutePath = "/p/src/Deferred.kt",
+                fingerprint = reviewFingerprint("code", "src/Deferred.kt", sample),
+                chunks = emptyList(),
+                stamp = 1L,
+                length = sample.length.toLong(),
+                fileTypeName = "Kotlin",
+                lineCount = 7,
+                textLength = sample.length,
+                utf8Size = sample.length,
+                store = null,
+            ) {
+                reads++
+                diskText
+            }
+        val imports =
+            listOf(
+                import("com.google.gson.Gson", 3),
+                import("com.google.gson.JsonObject", 5),
+                import("com.google.gson.JsonArray", 7),
+            )
+        val units = deepTopicImportUnits(deferred, imports, occupied = emptyList())
+        assertEquals(1, reads)
+
+        // Evict and invalidate the file on disk: any further read would throw IllegalStateException.
+        deferred.dropText()
+        diskText += "\n// modified"
+        reads = 0
+
+        val groups = deepTopicImportGroups(units)
+        assertEquals(listOf(units.take(2), units.drop(2)), groups)
+        val derived = deriveImportTopics(units, emptyList(), emptyMap(), emptyMap())
+        assertEquals(
+            listOf("Imports > com.google.gson.*", "Imports > com.google.gson.*", "Imports > com.google.gson.JsonArray"),
+            units.map { derived.getValue(it.path).label },
+        )
+        assertEquals(0, reads)
     }
 }

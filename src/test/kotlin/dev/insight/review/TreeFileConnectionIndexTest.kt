@@ -86,6 +86,12 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
                 document.setText("class A { void call() {} }")
                 PsiDocumentManager.getInstance(project).commitDocument(document)
             }
+            val oldSnippets = scope.async { before.getValue("A.java").outgoing.getValue("B.java").withSnippets() }
+            PlatformTestUtil.waitWithEventsDispatching("Old link snippets should resolve", { oldSnippets.isCompleted }, 20)
+            val oldOccurrence = runBlockingWithTimeout { oldSnippets.await() }.single()
+            assertNull("An edited source cannot supply a snippet for an old line", oldOccurrence.fromSnippet)
+            assertNotNull("The unchanged target can still supply a snippet", oldOccurrence.toSnippet)
+
             val changed = scope.async { index.links() }
             PlatformTestUtil.waitWithEventsDispatching("Updated sources should be indexed", { changed.isCompleted }, 20)
             val after = runBlockingWithTimeout { changed.await() }
@@ -140,7 +146,10 @@ class TreeFileConnectionIndexTest : LightJavaCodeInsightFixtureTestCase() {
             assertEquals(emptySet<String>(), links.getValue("loader.js").outgoing.keys)
             assertEquals(setOf("app.js"), links.getValue("view.js").incoming.keys)
             val site = links.getValue("app.js").outgoing.getValue("view.js")
-            assertTrue(site.occurrences.all { it.fromSnippet != null })
+            assertTrue(site.occurrences.all { it.fromSnippet == null && it.toSnippet == null })
+            val snippets = scope.async { site.withSnippets() }
+            PlatformTestUtil.waitWithEventsDispatching("Snippets should resolve", { snippets.isCompleted }, 20)
+            assertTrue(runBlockingWithTimeout { snippets.await() }.all { it.fromSnippet != null })
         } finally {
             index.cancel()
             scope.cancel()

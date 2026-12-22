@@ -10,8 +10,16 @@ internal class SnapshotBound<V : Any>(
     private var of: List<*>? = null
     private var value: V? = null
 
-    /** The value for the current files, else null. */
-    val current: V? get() = value?.takeIf { of === files() }
+    /** The value for the current files, else null; a value of an older snapshot is dropped so it can't pin that snapshot. */
+    val current: V? get() {
+        dropStale()
+        return value
+    }
+
+    /** Forgets the value once the snapshot moved on, releasing the old file list it was computed for. */
+    fun dropStale() {
+        if (of !== files()) clear()
+    }
 
     /** Keeps [value] for [files], unless the snapshot moved on since they were read. */
     fun set(

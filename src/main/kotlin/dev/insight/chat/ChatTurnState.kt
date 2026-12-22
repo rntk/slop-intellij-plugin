@@ -95,7 +95,7 @@ internal class ChatTurnState(
         if (!isCurrent(turn)) return false
         when (event) {
             is ChatTurnEvent.ToolCall ->
-                history += ChatMessage(ChatRole.TOOL, describeToolCall(event.event), toolCall = event.event)
+                history += ChatMessage(ChatRole.TOOL, describeToolCall(event.event), toolCall = storedToolCall(event.event))
             is ChatTurnEvent.Reply ->
                 history += ChatMessage(ChatRole.ASSISTANT, event.text, model = turn.model?.label)
             is ChatTurnEvent.Cancelled ->
@@ -138,6 +138,15 @@ internal class ChatTurnState(
     companion object {
         const val DEFAULT_WELCOME = "Welcome to Insight. Ask about this project."
     }
+}
+
+/** Characters of a tool result the transcript keeps for its detail pane; the model already received the whole result. */
+internal const val MAX_STORED_TOOL_RESULT_CHARS = 4_000
+
+private fun storedToolCall(event: ToolCallEvent): ToolCallEvent {
+    val hidden = event.result.length - MAX_STORED_TOOL_RESULT_CHARS
+    if (hidden <= 0) return event
+    return event.copy(result = event.result.take(MAX_STORED_TOOL_RESULT_CHARS) + "\n[$hidden more characters not kept in the transcript]")
 }
 
 internal fun describeToolCall(event: ToolCallEvent): String {

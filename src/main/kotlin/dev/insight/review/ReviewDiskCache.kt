@@ -685,7 +685,6 @@ internal class ReviewCacheSession(
                 }
             }
 
-        fun labels(value: ReviewTopics) = value.files.mapNotNull { file -> value.labels[file.path]?.let { topicKey(file) to it } }
         val changed =
             listOf(
                 ReviewDiskCache.SUMMARIES to summaries,
@@ -703,22 +702,50 @@ internal class ReviewCacheSession(
         }
     }
 
+    /**
+     * Saves the label [topics] gave [path] on top of [previous]. Only that label is merged when [previous] is what was last
+     * saved; otherwise all are, which also makes the labels restored from disk the newest entries.
+     */
+    fun saveAssignment(
+        name: String,
+        previous: ReviewTopics,
+        topics: ReviewTopics,
+        path: String,
+    ) {
+        if (disk == null || slot.isEmpty()) return
+        val file = topics.file(path)
+        val current =
+            if (file != null && lastSaved[name] === previous) {
+                listOf(topicKey(file) to topics.labels.getValue(path))
+            } else {
+                labels(topics)
+            }
+        disk.results(slot, save = true) { results -> merge(results.getValue(name), current, topics.labels.size) }
+        lastSaved[name] = topics
+    }
+
+    private fun labels(value: ReviewTopics) = value.files.mapNotNull { file -> value.labels[file.path]?.let { topicKey(file) to it } }
+
     private fun saved(name: String): Map<String, String>? {
         if (disk == null || slot.isEmpty()) return null
         return disk.results(slot) { HashMap(it.getValue(name)) }
     }
 
-    /** The current entries become the newest; the oldest entries of other snapshots go first once the slot is full. */
+    /**
+     * The [current] entries become the newest; the oldest entries of other snapshots go first once the slot is full.
+     * [keep] is how many entries the current snapshot has in all, when [current] is only part of them.
+     */
     private fun merge(
         saved: LinkedHashMap<String, String>,
         current: List<Pair<String, String>>,
+        keep: Int = current.size,
     ) {
         current.forEach { (key, text) ->
             saved.remove(key)
             saved[key] = text
         }
         val iterator = saved.entries.iterator()
-        var excess = saved.size - maxOf(MAX_ENTRIES, current.size)
+        var excess = saved.size - maxOf(MAX_ENTRIES, keep)
         while (excess-- > 0) {
             iterator.next()
             iterator.remove()

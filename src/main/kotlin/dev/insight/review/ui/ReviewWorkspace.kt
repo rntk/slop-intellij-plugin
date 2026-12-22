@@ -188,13 +188,14 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         ContextSummaryActions(
             ::canFillSummary,
             ::fillSummary,
-            matchesDiff = { file -> state.snapshotFiles.any { it.path == file.path && it.fingerprint == file.fingerprint } },
+            matchesDiff = { file -> state.snapshotFiles.any { it.path == file.path && it.contentFingerprint == file.contentFingerprint } },
             generateOwned = { path, kind -> scopedSummaryFill.requestOwned(path, kind) },
             summary = { path, kind -> state.summaries.textFor(path, kind)?.takeIf { it.isNotBlank() } },
             rootSummary = { files ->
                 if (!state.refreshing &&
                     files.isNotEmpty() &&
-                    state.snapshotFiles.map { it.path to it.fingerprint }.toSet() == files.map { it.path to it.fingerprint }.toSet()
+                    state.snapshotFiles.map { it.path to it.contentFingerprint }.toSet() ==
+                    files.map { it.path to it.contentFingerprint }.toSet()
                 ) {
                     state.summaries.textFor("", SummaryKind.ROOT)?.takeIf { it.isNotBlank() }
                 } else {

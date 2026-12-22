@@ -4,6 +4,8 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorFontType
@@ -103,8 +105,8 @@ internal class TreeConnectionPreviewPanel(
     /** The menu of a snippet column: its file, the snippet's line and the lines it shows; null leaves columns without one. */
     private val snippetMenu: ((path: String, snippet: CodeSnippet?, line: Int?) -> JPopupMenu?)? = null,
 ) : JPanel(BorderLayout()) {
-    /** Called when briefs appear or change, which can change the window's height. */
-    internal var onBriefsShown: () -> Unit = {}
+    /** Called when snippets or briefs change the window's size. */
+    internal var onContentChanged: () -> Unit = {}
 
     val pair: Pair<String, String> get() = fromPath to toPath
 
@@ -116,13 +118,14 @@ internal class TreeConnectionPreviewPanel(
 
     private val scope = project?.service<LinkedTextLinks>()?.coroutineScope
     private var request: Job? = null
+    private var snippetRequest: Job? = null
     private var briefs = TreeConnectionBriefs.stored(site, site.occurrences.size)
 
     private val linkBrief =
-        TreeConnectionBriefLine("charts-tree-connection-link-brief", project, scope, BRIEF_WRAP_WIDTH) { onBriefsShown() }
+        TreeConnectionBriefLine("charts-tree-connection-link-brief", project, scope, BRIEF_WRAP_WIDTH) { onContentChanged() }
     private val occurrenceBriefs =
         List(site.occurrences.size.takeIf { it > 1 } ?: 0) {
-            TreeConnectionBriefLine("charts-tree-connection-occurrence-brief", project, scope, BRIEF_WRAP_WIDTH - 24) { onBriefsShown() }
+            TreeConnectionBriefLine("charts-tree-connection-occurrence-brief", project, scope, BRIEF_WRAP_WIDTH - 24) { onContentChanged() }
         }
 
     // Asking for briefs pins the window, so they don't vanish when the pointer moves on.
@@ -168,8 +171,9 @@ internal class TreeConnectionPreviewPanel(
             revalidate()
         }
 
-    fun cancelBriefs() {
+    fun cancelRequests() {
         request?.cancel()
+        snippetRequest?.cancel()
     }
 
     /** Shows the briefs stored on the site now, such as a link brief the Tree just wrote. */
@@ -186,7 +190,7 @@ internal class TreeConnectionPreviewPanel(
         summarizeButton.isEnabled = !next.running
         revalidate()
         repaint()
-        onBriefsShown()
+        onContentChanged()
     }
 
     private fun requestBriefs() {
@@ -326,20 +330,6 @@ internal class TreeConnectionPreviewPanel(
                 add(actionsRow, BorderLayout.EAST)
             }
 
-        entries.forEachIndexed { index, occurrence ->
-            listPanel.add(occurrenceCard(occurrence, fromName, toName, occurrenceBriefs.getOrNull(index)))
-        }
-        if (total > entries.size) {
-            listPanel.add(
-                JLabel("+ ${total - entries.size} more occurrences").apply {
-                    name = "charts-tree-connection-overflow"
-                    font = JBFont.small()
-                    foreground = UIUtil.getContextHelpForeground()
-                    border = JBUI.Borders.empty(0, 2)
-                },
-            )
-        }
-
         linkBrief.border =
             JBUI.Borders.compound(
                 JBUI.Borders.customLineBottom(JBColor.border()),
@@ -357,6 +347,38 @@ internal class TreeConnectionPreviewPanel(
         add(scrollPane, BorderLayout.CENTER)
         updatePinned()
         showBriefs(briefs)
+        if (site.snippets == null || scope == null) {
+            showOccurrences(entries)
+        } else {
+            listPanel.add(JLabel("Loading source snippets…"))
+            snippetRequest =
+                scope.launch(Dispatchers.EDT + ModalityState.current().asContextElement()) {
+                    val loaded = site.withSnippets(entries)
+                    if (isActive && project?.isDisposed == false) showOccurrences(loaded)
+                }
+        }
+    }
+
+    private fun showOccurrences(occurrences: List<TreeConnectionOccurrence>) {
+        listPanel.removeAll()
+        val fromName = fileName(fromPath)
+        val toName = fileName(toPath)
+        occurrences.forEachIndexed { index, occurrence ->
+            listPanel.add(occurrenceCard(occurrence, fromName, toName, occurrenceBriefs.getOrNull(index)))
+        }
+        if (total > occurrences.size) {
+            listPanel.add(
+                JLabel("+ ${total - occurrences.size} more occurrences").apply {
+                    name = "charts-tree-connection-overflow"
+                    font = JBFont.small()
+                    foreground = UIUtil.getContextHelpForeground()
+                    border = JBUI.Borders.empty(0, 2)
+                },
+            )
+        }
+        revalidate()
+        repaint()
+        onContentChanged()
     }
 
     override fun getPreferredSize(): Dimension {
@@ -908,7 +930,7 @@ internal class TreeConnectionPreviewController(
 
     private fun close(notify: Boolean = true) {
         val panel = activePanel ?: return
-        panel.cancelBriefs()
+        panel.cancelRequests()
         host.remove(panel)
         activePanel = null
         target = null
@@ -942,7 +964,7 @@ internal class TreeConnectionPreviewController(
                 },
                 snippetMenu = snippetMenu,
             )
-        panel.onBriefsShown = { if (activePanel === panel) position() }
+        panel.onContentChanged = { if (activePanel === panel) position() }
         return panel
     }
 

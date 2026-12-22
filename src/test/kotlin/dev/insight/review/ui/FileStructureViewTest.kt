@@ -151,5 +151,20 @@ class FileStructureViewTest {
         assertNull(panel.shownNote())
     }
 
+    @Test
+    fun testSliceFileLinesMatchesSplitAndJoin() {
+        for (text in listOf("", "a", "a\n", "a\nb", "a\nbb\n\nccc\n", "\n\n")) {
+            val lines = text.split('\n')
+            val starts = fileLineStarts(text)
+            assertEquals(lines.size, starts.size)
+            for (from in 0..lines.size) {
+                for (to in 0..lines.size) {
+                    val expected = if (from < to) lines.subList(from, to).joinToString("\n") + "\n" else "\n"
+                    assertEquals("'$text' [$from, $to)", expected, sliceFileLines(text, starts, from, to))
+                }
+            }
+        }
+    }
+
     private fun texts(panel: Container) = allDescendants(panel).filterIsInstance<JTextArea>().map { it.text }
 }

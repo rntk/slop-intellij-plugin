@@ -141,6 +141,56 @@ object ApiLogs {
 }
 
 /**
+ * Coordinates off-EDT subscription and preload with disposal so early disposal releases any loaded history
+ * and another panel closing cannot release history between preload and UI attachment.
+ */
+internal class ApiLogAttachment(
+    private val onUpdate: () -> Unit,
+) {
+    private val lock = Any()
+    private var unsubscribe: (() -> Unit)? = null
+
+    @Volatile var isDisposed: Boolean = false
+        private set
+
+    fun attach(log: () -> ApiTrafficLog): ApiTrafficLog? {
+        if (isDisposed) return null
+        val resolved = log()
+        if (isDisposed) return null
+        val subscription = resolved.subscribe(onUpdate)
+        try {
+            resolved.preload()
+        } catch (e: Throwable) {
+            subscription()
+            throw e
+        }
+        val kept =
+            synchronized(lock) {
+                if (isDisposed) {
+                    false
+                } else {
+                    unsubscribe = subscription
+                    true
+                }
+            }
+        if (!kept) {
+            subscription()
+            return null
+        }
+        return resolved
+    }
+
+    fun dispose() {
+        val toUnsubscribe =
+            synchronized(lock) {
+                isDisposed = true
+                unsubscribe.also { unsubscribe = null }
+            }
+        toUnsubscribe?.invoke()
+    }
+}
+
+/**
  * One API's traffic: a foldable list of exchanges, each unfolding into its request and response,
  * next to the raw text of the selected node. [log] is resolved off the EDT because it loads history from disk.
  */
@@ -180,9 +230,8 @@ class ApiLogPanel(
     private val refreshPending = AtomicBoolean(false)
     private val count = JBLabel()
     private var traffic: ApiTrafficLog? = null
-    private var unsubscribe: (() -> Unit)? = null
-
-    @Volatile private var disposed = false
+    private val attachment = ApiLogAttachment(::scheduleRefresh)
+    private val disposed get() = attachment.isDisposed
 
     init {
         add(
@@ -260,21 +309,20 @@ class ApiLogPanel(
         )
         tree.addTreeSelectionListener { if (!refreshing) showSelection() }
         runLogTask("Loading API log", onSuccess = ::showLog) {
-            log().also(ApiTrafficLog::preload)
+            attachment.attach(log)
         }
     }
 
     override fun dispose() {
-        disposed = true
+        attachment.dispose()
         selectionJob = null
         scope.cancel()
-        unsubscribe?.invoke()
     }
 
-    private fun showLog(log: ApiTrafficLog) {
+    private fun showLog(log: ApiTrafficLog?) {
+        if (log == null) return
         traffic = log
         tree.emptyText.text = "No ${log.api} requests yet"
-        unsubscribe = log.subscribe { scheduleRefresh() }
         refresh()
     }
 
@@ -286,30 +334,40 @@ class ApiLogPanel(
         }
     }
 
-    /** Rebuilds the tree, newest first, keeping which exchanges are unfolded and the selection. */
+    /**
+     * Rebuilds the tree, newest first, keeping which exchanges are unfolded and the selection. Nodes of exchanges that did
+     * not change since the last refresh are reused, so a log event allocates nodes only for the exchanges it touched.
+     */
     private fun refresh() {
         val log = traffic ?: return
-        val expanded = exchangeNodes().filter { tree.isExpanded(TreePath(it.path)) }.map { (it.userObject as Row).exchange.id }.toSet()
+        val previousNodes = exchangeNodes()
+        val reusable = HashMap<Long, DefaultMutableTreeNode>(previousNodes.size)
+        val expanded = HashSet<Long>()
+        for (node in previousNodes) {
+            val id = (node.userObject as Row).exchange.id
+            reusable[id] = node
+            if (tree.isExpanded(TreePath(node.path))) expanded += id
+        }
         val selection = (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? Row
         val entries = log.entries()
         summaries.retain(entries)
         refreshing = true
         root.removeAllChildren()
+        val byId = HashMap<Long, DefaultMutableTreeNode>(entries.size)
         for (exchange in entries.asReversed()) {
-            root.add(
-                DefaultMutableTreeNode(Row(exchange, ApiLogPart.EXCHANGE)).apply {
-                    add(DefaultMutableTreeNode(Row(exchange, ApiLogPart.REQUEST), false))
-                    if (!exchange.pending) add(DefaultMutableTreeNode(Row(exchange, ApiLogPart.RESPONSE), false))
-                },
-            )
+            val node =
+                reusable[exchange.id]?.takeIf { (it.userObject as Row).exchange === exchange }
+                    ?: DefaultMutableTreeNode(Row(exchange, ApiLogPart.EXCHANGE)).apply {
+                        add(DefaultMutableTreeNode(Row(exchange, ApiLogPart.REQUEST), false))
+                        if (!exchange.pending) add(DefaultMutableTreeNode(Row(exchange, ApiLogPart.RESPONSE), false))
+                    }
+            root.add(node)
+            byId[exchange.id] = node
         }
         model.reload()
-        for (node in exchangeNodes()) {
-            val row = node.userObject as Row
-            if (row.exchange.id in expanded) tree.expandPath(TreePath(node.path))
-        }
+        for (id in expanded) byId[id]?.let { tree.expandPath(TreePath(it.path)) }
         selection?.let { previous ->
-            val node = exchangeNodes().firstOrNull { (it.userObject as Row).exchange.id == previous.exchange.id }
+            val node = byId[previous.exchange.id]
             val target =
                 if (previous.part == ApiLogPart.EXCHANGE) {
                     node

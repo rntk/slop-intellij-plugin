@@ -553,7 +553,7 @@ class ReviewVocabularyTest {
                 }, {}, {}, {}),
             )
         val rows = descendants(panel).count { it.name?.startsWith("summary:") == true }
-        assertEquals(HierarchyColumnsPanel.MAX_ROWS, rows)
+        assertEquals(SUMMARY_OUTLINE_ROWS, rows)
         assertEquals(1, panel.components.count { it.name?.startsWith("more") == true })
         val note = descendants(panel).filterIsInstance<JTextComponent>().single { it.name?.startsWith("more") == true }
         assertTrue(note.text, note.text.endsWith("more — fold or pick a level"))

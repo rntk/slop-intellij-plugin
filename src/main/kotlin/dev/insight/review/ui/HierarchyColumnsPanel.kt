@@ -37,7 +37,9 @@ import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
 import javax.accessibility.AccessibleStateSet
 import javax.swing.AbstractAction
+import javax.swing.ActionMap
 import javax.swing.Icon
+import javax.swing.InputMap
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -302,7 +304,7 @@ internal abstract class HierarchyColumnsPanel(
             installHeading(headingRow, title, active, tooltip)
             // The fold control is named after the card it folds, since its own tip is the same on every card.
             toggle?.accessibleContext?.let { context -> context.accessibleName = "${context.accessibleName ?: toggle.toolTipText}: $title" }
-            if (select != null) bind("SPACE", "hierarchy-select", select)
+            this.select = select
             installCardClick(this, select, tooltip)
         }
 
@@ -338,8 +340,13 @@ internal abstract class HierarchyColumnsPanel(
         private val column: Int,
         val fold: FoldGutter? = null,
         open: (() -> Unit)? = null,
-    ) : JPanel(stickyHeaders.layout()) {
+    ) : JPanel(stickyHeaders.layout()),
+        HierarchyKeyTarget {
         private lateinit var heading: JComponent
+
+        /** Enter folds a branch or opens a leaf; Space does too unless the card can be selected. */
+        private val activate: (() -> Unit)? = fold?.toggle ?: open
+        var select: (() -> Unit)? = null
 
         init {
             name = identity
@@ -356,29 +363,34 @@ internal abstract class HierarchyColumnsPanel(
                 }
             addFocusListener(focus)
             fold?.addFocusListener(focus)
-            for (prefix in listOf("", "KP_")) {
-                bind("${prefix}UP", "hierarchy-up") { moveVertical(-1) }
-                bind("${prefix}DOWN", "hierarchy-down") { moveVertical(1) }
-                bind("${prefix}LEFT", "hierarchy-left") {
-                    if (fold?.collapsed == false) fold.toggle?.invoke() else parentCard()?.requestFocusInWindow()
-                }
-                bind("${prefix}RIGHT", "hierarchy-right") {
+            // As parents, so a card can still have bindings of its own without changing the shared maps.
+            getInputMap(WHEN_FOCUSED).parent = HierarchyKeys.inputs
+            actionMap.parent = HierarchyKeys.actions
+        }
+
+        override fun handles(key: HierarchyKey): Boolean =
+            when (key) {
+                HierarchyKey.ACTIVATE -> activate != null
+                HierarchyKey.SELECT -> (select ?: activate) != null
+                else -> true
+            }
+
+        override fun handle(key: HierarchyKey) {
+            when (key) {
+                HierarchyKey.UP -> moveVertical(-1)
+                HierarchyKey.DOWN -> moveVertical(1)
+                HierarchyKey.LEFT -> if (fold?.collapsed == false) fold.toggle?.invoke() else parentCard()?.requestFocusInWindow()
+                HierarchyKey.RIGHT ->
                     if (fold?.collapsed == true) {
                         fold.toggle?.invoke()
                     } else {
                         columns[column + 1]?.firstOrNull { it.y in y until (y + height) }?.requestFocusInWindow()
                     }
-                }
-            }
-            bind("HOME", "hierarchy-home") { columns[column]?.firstOrNull()?.requestFocusInWindow() }
-            bind("END", "hierarchy-end") { columns[column]?.lastOrNull()?.requestFocusInWindow() }
-            val activate = fold?.toggle ?: open
-            if (activate != null) {
-                bind("ENTER", "hierarchy-activate", activate)
-                bind("SPACE", "hierarchy-activate", activate)
-            }
-            for (key in listOf("shift F10", "CONTEXT_MENU")) {
-                bind(key, "hierarchy-menu") { componentPopupMenu?.show(this, heading.x, heading.y + heading.height) }
+                HierarchyKey.HOME -> columns[column]?.firstOrNull()?.requestFocusInWindow()
+                HierarchyKey.END -> columns[column]?.lastOrNull()?.requestFocusInWindow()
+                HierarchyKey.ACTIVATE -> activate?.invoke()
+                HierarchyKey.SELECT -> (select ?: activate)?.invoke()
+                HierarchyKey.MENU -> componentPopupMenu?.show(this, heading.x, heading.y + heading.height)
             }
         }
 
@@ -388,20 +400,6 @@ internal abstract class HierarchyColumnsPanel(
         }
 
         fun parentCard() = columns[column - 1]?.firstOrNull { y in it.y until (it.y + it.height) }
-
-        fun bind(
-            key: String,
-            id: String,
-            action: () -> Unit,
-        ) {
-            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key), id)
-            actionMap.put(
-                id,
-                object : AbstractAction() {
-                    override fun actionPerformed(e: ActionEvent) = action()
-                },
-            )
-        }
 
         fun installHeading(
             heading: JComponent,
@@ -598,7 +596,7 @@ internal abstract class HierarchyColumnsPanel(
             }
             add(headingRow, BorderLayout.NORTH)
             installHeading(headingRow, title, active, tooltip)
-            if (select != null) bind("SPACE", "hierarchy-select", select)
+            this.select = select
             installCardClick(this, select)
         }
 
@@ -703,13 +701,57 @@ internal abstract class HierarchyColumnsPanel(
         const val NOTE_INSET = 4
         const val FOLDED_NAMES = 3
 
-        /** Most rows a hierarchy places; only a huge tree reaches it. */
+        /** The rows a hierarchy places before it offers to show more. */
         const val MAX_ROWS = HIERARCHY_PAGE_ROWS
 
         /** Unscaled width that fits [depth] branch columns, the leaf column and a readable summary. */
         fun defaultWidth(depth: Int): Int {
             val columns = maxOf(depth, 1) + 1
             return columns * (CARD_WIDTH + COLUMN_GAP) + SUMMARY_WIDTH
+        }
+    }
+}
+
+/** What a key does on a focused hierarchy card. */
+private enum class HierarchyKey(
+    vararg val strokes: String,
+) {
+    UP("UP", "KP_UP"),
+    DOWN("DOWN", "KP_DOWN"),
+    LEFT("LEFT", "KP_LEFT"),
+    RIGHT("RIGHT", "KP_RIGHT"),
+    HOME("HOME"),
+    END("END"),
+    ACTIVATE("ENTER"),
+    SELECT("SPACE"),
+    MENU("shift F10", "CONTEXT_MENU"),
+}
+
+private interface HierarchyKeyTarget {
+    /** Whether [key] does anything here; if not, the key stays unhandled and goes on to the card's ancestors. */
+    fun handles(key: HierarchyKey): Boolean
+
+    fun handle(key: HierarchyKey)
+}
+
+/** The key bindings of every hierarchy card: one set for all, which finds the card in the event. */
+private object HierarchyKeys {
+    val inputs = InputMap()
+    val actions = ActionMap()
+
+    init {
+        for (key in HierarchyKey.entries) {
+            for (stroke in key.strokes) inputs.put(KeyStroke.getKeyStroke(stroke), key)
+            actions.put(
+                key,
+                object : AbstractAction() {
+                    override fun accept(sender: Any?): Boolean = (sender as? HierarchyKeyTarget)?.handles(key) == true
+
+                    override fun actionPerformed(e: ActionEvent) {
+                        (e.source as? HierarchyKeyTarget)?.handle(key)
+                    }
+                },
+            )
         }
     }
 }

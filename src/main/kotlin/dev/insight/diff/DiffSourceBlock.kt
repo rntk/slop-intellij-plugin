@@ -27,7 +27,8 @@ internal fun resolveSourceBlock(
     return ReviewSourceBlock(
         range,
         text,
-        source,
+        dev.insight.review.SourceFullText
+            .of(source),
         if (sourcePath == file.path) file.absolutePath else null,
         sourcePath,
         reviewFile = file,

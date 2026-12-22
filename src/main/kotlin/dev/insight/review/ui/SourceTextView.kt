@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
  * file numbers its lines from [firstLine]; [digits] keeps the number gutter as wide as the whole file's.
  */
 internal class SourceTextView(
-    private val text: String?,
+    val text: String?,
     private val viewWidth: Int,
     private val zoom: Double,
     private val firstLine: Int = 1,

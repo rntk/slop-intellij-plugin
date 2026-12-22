@@ -355,7 +355,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 source.text,
                 view.source.points
                     .single()
-                    .text,
+                    .content.text,
             )
             assertEquals(
                 "Writes to stdout",

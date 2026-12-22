@@ -20,6 +20,7 @@ import dev.insight.chat.ChatBackendFactory
 import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.chat.ConversationModelTarget
 import dev.insight.chat.TranscriptRows
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
@@ -71,6 +72,13 @@ internal class CanvasChatView(
     private val pendingAsks = mutableMapOf<ChatSession, CompletableDeferred<List<ChatMessage>?>>()
     private var disposed = false
     private val chat: ChatSession get() = conversation(holder.activeChat)
+
+    /**
+     * The selected tab's session if it has been made. Sessions are made on first use (a send, an ask, a model switch), so
+     * a card nobody chats with holds no [ChatSession]; until then the transcript is drawn from the saved messages.
+     */
+    private val activeSession: ChatSession? get() = conversations[holder.activeChatId]?.first
+    private val busyNow: Boolean get() = activeSession?.busy == true
     private var syncing = false
 
     /** One underlined chip per chat, like the Source and Diff tabs; the selected chat's chip also offers ×. */
@@ -163,7 +171,7 @@ internal class CanvasChatView(
     /** Sends the draft, or stops the running reply. */
     private val sendOrStop =
         host.zoomFont(
-            ActionLink("Send") { if (chat.busy) chat.stop() else submit() }.apply {
+            ActionLink("Send") { if (busyNow) chat.stop() else submit() }.apply {
                 name = "canvas-send"
             },
         )
@@ -171,7 +179,7 @@ internal class CanvasChatView(
     /** The model the selected tab answers with; switching keeps the conversation. */
     private val modelPicker =
         host.zoomFont(
-            ChatModelPicker(host.project) { chat }.apply {
+            ChatModelPicker(host.project, ConversationModelTarget({ chat }, existing = { activeSession })).apply {
                 name = "canvas-chat-model"
                 horizontalAlignment = javax.swing.SwingConstants.LEFT
                 minimumSize = Dimension(0, preferredSize.height)
@@ -292,7 +300,7 @@ internal class CanvasChatView(
 
     private fun submit() {
         val text = input.text
-        if (text.isBlank() || chat.busy) return
+        if (text.isBlank() || busyNow) return
         input.text = ""
         send(text)
     }
@@ -311,7 +319,7 @@ internal class CanvasChatView(
                 session to
                     session.subscribe {
                         host.model.setMessages(cardId, savedMessages(session.messages), saved.id, streaming = session.busy)
-                        if (holder.activeChatId == saved.id) render()
+                        if (holder.activeChatId == saved.id) render() else if (!session.busy) host.cardResized()
                     }
             }.first
 
@@ -350,24 +358,34 @@ internal class CanvasChatView(
 
     private fun render() {
         // The welcome notice repeats what the card shows; the input's placeholder and tooltip say it instead.
-        val lines = canvasTranscript(chat.messages.drop(1))
+        val lines = canvasTranscript(shownMessages())
+        val busyNow = busyNow
         val key = holder.activeChatId to host.zoom
         rows.sync(lines, reset = rowsFor != key) { canvasChatLineComponent(it, look) }
         rowsFor = key
         val count = lines.count { it.kind == CanvasChatLineKind.USER || it.kind == CanvasChatLineKind.ASSISTANT }
         section.title.text = if (count == 0) "Chat" else "Chat · $count ${if (count == 1) "message" else "messages"}"
-        section.isVisible = lines.isNotEmpty() || chat.busy || holder.chats.size > 1
+        section.isVisible = lines.isNotEmpty() || busyNow || holder.chats.size > 1
         transcript.isVisible = lines.isNotEmpty()
         transcriptScroll.isVisible = lines.isNotEmpty()
-        busy.isVisible = chat.busy
+        busy.isVisible = busyNow
         modelPicker.sync()
-        sendOrStop.text = if (chat.busy) "Stop" else "Send"
-        sendOrStop.toolTipText = if (chat.busy) "Stop the reply" else "Send (Enter)"
+        sendOrStop.text = if (busyNow) "Stop" else "Send"
+        sendOrStop.toolTipText = if (busyNow) "Stop the reply" else "Send (Enter)"
         transcript.revalidate()
         transcriptScroll.revalidate()
         history.revalidate()
         history.repaint()
         host.cardResized()
+    }
+
+    /** The selected tab's messages after the welcome notice: the live session's, else the saved ones, without making a session. */
+    private fun shownMessages(): List<ChatMessage> {
+        activeSession?.let { return it.messages.drop(1) }
+        val saved = holder.activeChat.messages
+        if (saved.isEmpty()) return emptyList()
+        val welcome = welcome()
+        return saved.toChatMessages().dropWhile { it.role == ChatRole.NOTICE && it.text == welcome }
     }
 
     override fun dispose() {
@@ -570,6 +588,11 @@ internal class CanvasSourceSection(
             .zoomFont(JLabel().apply { isVisible = false }, JBUI.Fonts.smallFont().deriveFont(Font.BOLD))
             .onLeftClick { if (showsDiff) host.model.toggleFolded(cardId, section) else select(diff = true) }
     private var diff: JComponent? = null
+    private var diffFactory: (() -> JComponent?)? = null
+    private var onHideDiff: (() -> Unit)? = null
+
+    /** Whether a Diff tab is available (even before its viewer has been created). */
+    val hasDiff: Boolean get() = diffFactory != null || diff != null
 
     /** Whether the Diff tab is shown rather than the source. */
     var showsDiff = false
@@ -580,26 +603,21 @@ internal class CanvasSourceSection(
         showTab()
     }
 
-    /** Offers [component] in a Diff tab titled [tabTitle]; null removes the tab and shows the source. */
+    /** Offers a lazy Diff tab titled [tabTitle]; null removes the tab and shows the source. */
     fun setDiff(
-        component: JComponent?,
         tabTitle: String,
+        createDiff: (() -> JComponent?)?,
+        onHide: (() -> Unit)? = null,
     ) {
-        diff = component
+        diff = null
+        diffFactory = createDiff
+        onHideDiff = onHide
         diffTab.text = tabTitle
-        if (component == null) showsDiff = false
+        if (createDiff == null) showsDiff = false
         showTab()
     }
 
-    /** Shows [component] as the source from now on, with [diff] (titled [tabTitle]) in the Diff tab as [setDiff] does. */
-    fun setSource(
-        component: JComponent,
-        diff: JComponent?,
-        tabTitle: String,
-    ) {
-        source = component
-        setDiff(diff, tabTitle)
-    }
+    private fun ensureDiff(): JComponent? = diff ?: diffFactory?.invoke()?.also { diff = it }
 
     override fun titleClicked() = if (showsDiff) select(diff = false) else super.titleClicked()
 
@@ -610,14 +628,22 @@ internal class CanvasSourceSection(
 
     /** Selects the Diff tab when present without altering the section's folded state. */
     fun restoreDiff() {
-        if (!showsDiff && diff != null) {
+        if (!showsDiff && hasDiff) {
+            if (ensureDiff() == null) return
             showsDiff = true
             showTab()
         }
     }
 
     private fun select(diff: Boolean) {
-        showsDiff = diff
+        if (diff) {
+            if (ensureDiff() == null) return
+            showsDiff = true
+        } else {
+            showsDiff = false
+            this.diff = null
+            onHideDiff?.invoke()
+        }
         showTab()
         host.model.setFolded(cardId, section, false)
         revalidate()
@@ -626,12 +652,12 @@ internal class CanvasSourceSection(
     }
 
     private fun showTab() {
-        val shown = diff?.takeIf { showsDiff } ?: source
+        val shown = if (showsDiff) ensureDiff() ?: source else source
         if ((body as JPanel).components.singleOrNull() !== shown) {
             body.removeAll()
             body.add(shown)
         }
-        val tabbed = diff != null
+        val tabbed = hasDiff
         diffTab.isVisible = tabbed
         listOf(title to !showsDiff, diffTab to showsDiff).forEach { (tab, selected) ->
             tab.foreground = if (tabbed && selected) UIUtil.getLabelForeground() else UIUtil.getContextHelpForeground()

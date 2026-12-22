@@ -29,7 +29,7 @@ internal fun codeWords(
     var total = 0
     files.forEach { file ->
         checkCanceled()
-        reviewWordTokens(file.text).forEach { word ->
+        reviewWordTokens(file.scanText).forEach { word ->
             counts.getOrPut(word) { IntArray(1) }[0]++
             total++
         }
@@ -43,7 +43,7 @@ internal fun codeWords(
     val byFile = top.associateWithTo(hashMapOf()) { linkedMapOf<String, Int>() }
     files.forEach { file ->
         checkCanceled()
-        reviewWordTokens(file.text).forEach { word ->
+        reviewWordTokens(file.scanText).forEach { word ->
             if (word in wanted) byFile.getValue(word).merge(file.path, 1, Int::plus)
         }
     }

@@ -25,6 +25,11 @@ import dev.insight.review.TreeConnectionOccurrence
 import dev.insight.review.TreeConnectionSite
 import dev.insight.review.TreeFileConnections
 import dev.insight.review.buildSummaryTree
+import dev.insight.testing.runBlockingWithTimeout
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import java.awt.Component
 import java.awt.Container
 import java.awt.Cursor
@@ -40,6 +45,16 @@ import javax.swing.JLabel
 import javax.swing.KeyStroke
 
 class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
+    private fun snippets(site: TreeConnectionSite): List<TreeConnectionOccurrence> {
+        val request = CoroutineScope(Dispatchers.Default).async { site.withSnippets() }
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("Connection snippets should load", { request.isCompleted }, 10)
+            return runBlockingWithTimeout { request.await() }
+        } finally {
+            request.cancel()
+        }
+    }
+
     private fun clickRowAction(
         board: TreeBoardPanel,
         bounds: Rectangle,
@@ -51,16 +66,26 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testConnectionWindowShowsEachOccurrenceBriefBesideItsSnippets() {
+        val load = CompletableDeferred<Unit>()
         val target = CodeSnippet(1, 1, listOf("class B {}"))
         val site =
             TreeConnectionSite(
                 1,
                 1,
                 listOf(
-                    TreeConnectionOccurrence(RelationKind.CALL, 1, 1, CodeSnippet(1, 1, listOf("B.run();")), target),
-                    TreeConnectionOccurrence(RelationKind.REFERENCE, 2, 1, CodeSnippet(2, 2, listOf("B value;")), target),
+                    TreeConnectionOccurrence(RelationKind.CALL, 1, 1),
+                    TreeConnectionOccurrence(RelationKind.REFERENCE, 2, 1),
                 ),
-            )
+            ).apply {
+                snippets = { occurrences ->
+                    load.await()
+                    occurrences.map { occurrence ->
+                        val line = checkNotNull(occurrence.fromLine)
+                        val text = if (line == 1) "B.run();" else "B value;"
+                        occurrence.copy(fromSnippet = CodeSnippet(line, line, listOf(text)), toSnippet = target)
+                    }
+                }
+            }
         val briefs = listOf("calls `B.run`", "declares a `B` value")
         val panel =
             TreeConnectionPreviewPanel(
@@ -76,6 +101,11 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                     ),
             )
         try {
+            assertTrue(descendants(panel).none { it is SnippetCodeView })
+            load.complete(Unit)
+            PlatformTestUtil.waitWithEventsDispatching("Snippets appear after loading", {
+                descendants(panel).count { it is SnippetCodeView } == 4
+            }, 10)
             val cards = descendants(panel).filter { it.name == "charts-tree-connection-occurrence" }
             assertEquals(2, cards.size)
             val lines =
@@ -97,7 +127,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 assertEquals(briefs[index], children.filterIsInstance<LinkedTextPane>().single().markdown)
             }
         } finally {
-            panel.cancelBriefs()
+            panel.cancelRequests()
         }
     }
 
@@ -162,6 +192,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             )
             val connections = checkNotNull(initial.connectionSelection?.connections)
             val incomingClient = checkNotNull(connections.incoming[client])
+            val incomingClientSnippets = snippets(incomingClient)
             assertEquals(5, incomingClient.fromLine)
             assertEquals(5, incomingClient.toLine)
             assertEquals(3, incomingClient.totalOccurrences)
@@ -174,63 +205,61 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 incomingClient.occurrences.map { Triple(it.kind, it.fromLine, it.toLine) },
             )
             assertTrue(
-                incomingClient.occurrences[0]
+                incomingClientSnippets[0]
                     .fromSnippet
                     ?.lines
                     ?.any { it.contains("Api.run();") } == true,
             )
             assertTrue(
-                incomingClient.occurrences[0]
+                incomingClientSnippets[0]
                     .toSnippet
                     ?.lines
                     ?.any { it.contains("public static void run()") } == true,
             )
             assertTrue(
-                incomingClient.occurrences[2]
+                incomingClientSnippets[2]
                     .fromSnippet
                     ?.lines
                     ?.any { it.contains("import api.Api;") } == true,
             )
             assertTrue(
-                incomingClient.occurrences[2]
+                incomingClientSnippets[2]
                     .toSnippet
                     ?.lines
                     ?.any { it.contains("public class Api") } == true,
             )
 
             val outgoingModel = checkNotNull(connections.outgoing[model])
+            val outgoingModelSnippets = snippets(outgoingModel)
             assertEquals(5, outgoingModel.fromLine)
             assertEquals(1, outgoingModel.toLine)
             assertTrue(outgoingModel.occurrences.isNotEmpty())
             assertTrue(
-                outgoingModel.occurrences
-                    .first()
+                outgoingModelSnippets.first()
                     .fromSnippet
                     ?.lines
                     ?.any { it.contains("new model.Model()") } == true,
             )
             assertTrue(
-                outgoingModel.occurrences
-                    .first()
+                outgoingModelSnippets.first()
                     .toSnippet
                     ?.lines
                     ?.any { it.contains("public class Model") } == true,
             )
 
             val outgoingImported = checkNotNull(connections.outgoing[imported])
+            val outgoingImportedSnippets = snippets(outgoingImported)
             assertEquals(2, outgoingImported.fromLine)
             assertEquals(3, outgoingImported.toLine)
             assertEquals(RelationKind.IMPORT, outgoingImported.occurrences.single().kind)
             assertTrue(
-                outgoingImported.occurrences
-                    .single()
+                outgoingImportedSnippets.single()
                     .fromSnippet
                     ?.lines
                     ?.any { it.contains("import model.Imported;") } == true,
             )
             assertTrue(
-                outgoingImported.occurrences
-                    .single()
+                outgoingImportedSnippets.single()
                     .toSnippet
                     ?.lines
                     ?.any { it.contains("public class Imported") } == true,

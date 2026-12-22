@@ -96,10 +96,21 @@ class ChatUiComponentsTest {
     fun `tool row is collapsed by default and toggles detail visibility`() {
         val row = ChatToolRow("read_file(a.kt)", "read_file(path=a.kt)", "line1\nline2", compact = false)
         assertFalse(row.expanded)
+        assertEquals("the detail pane is built on first expand", 1, row.componentCount)
         row.toggle()
         assertTrue(row.expanded)
+        assertEquals(2, row.componentCount)
         row.toggle()
         assertFalse(row.expanded)
+        assertEquals(2, row.componentCount)
+    }
+
+    @Test
+    fun `compact tool row has no detail pane`() {
+        val row = ChatToolRow("read_file(a.kt)", null, "line1", compact = true)
+        row.toggle()
+        assertFalse(row.expanded)
+        assertEquals(1, row.componentCount)
     }
 
     @Test
@@ -108,9 +119,9 @@ class ChatUiComponentsTest {
         val scroll = JScrollPane(content).apply { setSize(200, 200) }
         layoutAll(scroll)
         val bar = scroll.verticalScrollBar
-        bar.value = 0
-        assertFalse(isScrollAtBottom(scroll, threshold = 24))
+        bar.value = bar.maximum - bar.visibleAmount - 1
+        assertFalse(isScrollAtBottom(scroll))
         bar.value = bar.maximum - bar.visibleAmount
-        assertTrue(isScrollAtBottom(scroll, threshold = 24))
+        assertTrue(isScrollAtBottom(scroll))
     }
 }

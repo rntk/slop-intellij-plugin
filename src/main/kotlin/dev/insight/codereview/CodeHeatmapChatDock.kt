@@ -13,6 +13,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
+import dev.insight.review.wall.releaseInactive
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Font
@@ -67,14 +68,7 @@ internal class CodeHeatmapChatDock(
             }
         if (previous !== window) {
             previous?.let(::remove)
-            val inactive = windows.entries.iterator()
-            while (inactive.hasNext()) {
-                val candidate = inactive.next().value
-                if (candidate !== window && !candidate.hasDrafts()) {
-                    inactive.remove()
-                    Disposer.dispose(candidate)
-                }
-            }
+            windows.releaseInactive { it == target.key }
             add(window, BorderLayout.CENTER)
         }
         showContext(target)
@@ -91,6 +85,19 @@ internal class CodeHeatmapChatDock(
         revalidate()
         repaint()
     }
+
+    /** Detaches the shown chat, drops its target reference, and disposes inactive windows without drafts. */
+    fun clear() {
+        currentKey?.let(windows::get)?.let(::remove)
+        currentKey = null
+        currentTarget = null
+        context.removeAll()
+        windows.releaseInactive { false }
+        revalidate()
+        repaint()
+    }
+
+    internal fun currentTarget(): HeatChatTarget? = currentTarget
 
     internal fun activeWindow(): WallChatPanel? = currentKey?.let(windows::get)
 
@@ -184,6 +191,7 @@ internal class CodeHeatmapChatDock(
     override fun dispose() {
         windows.values.forEach(Disposer::dispose)
         windows.clear()
+        currentKey = null
         currentTarget = null
         removeAll()
     }

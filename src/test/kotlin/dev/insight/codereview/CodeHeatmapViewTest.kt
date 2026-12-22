@@ -12,6 +12,7 @@ import dev.insight.decisions.DecisionUsage
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
+import dev.insight.review.reviewFingerprint
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores
 import java.awt.Component
@@ -306,6 +307,177 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
             val buttonRect = canvas.chatButtonBounds(block)!!
             click(canvas, buttonRect.centerX.toInt(), buttonRect.centerY.toInt())
             assertEquals(listOf(block), chatted)
+        } finally {
+            canvas.dispose()
+        }
+    }
+
+    fun `test chatTargets drops removed blocks and refreshes surviving entries on scope change`() {
+        val view = CodeHeatmapView(project, decisions = { error("No decisions") })
+        Disposer.register(testRootDisposable, view)
+        val fileA = codeFile("A.txt", "alpha\nbeta\ngamma\ndelta")
+        val fileB = codeFile("B.txt", "one\ntwo\nthree\nfour")
+        view.updateFiles(listOf(fileA, fileB), "Scope 1")
+        waitFor { view.files.size == 2 }
+
+        val blockA =
+            view.files
+                .first { it.filePath == "A.txt" }
+                .blocks
+                .first()
+        val blockB =
+            view.files
+                .first { it.filePath == "B.txt" }
+                .blocks
+                .first()
+        view.openChat(blockA)
+        view.openChat(blockB)
+        assertEquals(setOf(blockA.key, blockB.key), view.chatTargetKeys())
+        val oldFileA = view.chatTarget(blockA.key)!!.file
+
+        // Replace scope: B.txt is removed, A.txt has new content (and a new HeatFile instance).
+        val fileAUpdated = codeFile("A.txt", "alpha2\nbeta2\ngamma2\ndelta2")
+        view.updateFiles(listOf(fileAUpdated), "Scope 2")
+        waitFor { view.files.size == 1 && view.files.single().text == "alpha2\nbeta2\ngamma2\ndelta2" }
+
+        assertEquals(setOf(blockA.key), view.chatTargetKeys())
+        assertNotSame(oldFileA, view.chatTarget(blockA.key)!!.file)
+        assertEquals("alpha2\nbeta2\ngamma2\ndelta2", view.chatTarget(blockA.key)!!.file.text)
+    }
+
+    fun `test closeChat, scope change, and setError clear dockTarget and chatTargets`() {
+        val view =
+            CodeHeatmapView(
+                project = project,
+                decisions = { error("No decisions") },
+                completion = { { _ -> Completion("Reply") } },
+            )
+        Disposer.register(testRootDisposable, view)
+        view.updateFiles(listOf(codeFile("A.txt", "alpha\nbeta\ngamma\ndelta")), "Scope 1")
+        waitFor { view.files.size == 1 }
+
+        val blockA = view.files.single().blocks.first()
+        view.openChat(blockA)
+        assertEquals(blockA.key, view.dockTarget()?.block?.key)
+        view.chatWindow()!!.send("Hi")
+        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+
+        view.closeChat()
+        assertFalse(view.isChatOpen())
+        assertNull("closeChat should clear dock currentTarget", view.dockTarget())
+
+        view.openChat(blockA)
+        assertEquals(blockA.key, view.dockTarget()?.block?.key)
+        assertTrue(view.activeChatSession()!!.messages.any { it.role == ChatRole.ASSISTANT })
+
+        view.updateFiles(listOf(codeFile("B.txt", "one\ntwo\nthree\nfour")), "Scope 2")
+        waitFor { view.files.singleOrNull()?.filePath == "B.txt" }
+        assertFalse(view.isChatOpen())
+        assertNull("scope change removing docked block should clear dockTarget", view.dockTarget())
+        assertTrue(view.chatTargetKeys().isEmpty())
+
+        val blockB = view.files.single().blocks.first()
+        view.openChat(blockB)
+        assertEquals(setOf(blockB.key), view.chatTargetKeys())
+        assertNotNull(view.dockTarget())
+
+        view.setError("Load failed")
+        assertTrue("setError should clear chatTargets", view.chatTargetKeys().isEmpty())
+        assertNull("setError should clear dockTarget", view.dockTarget())
+    }
+
+    fun `test showing extracted files does not read their text again`() {
+        val sample = "alpha\nbeta\ngamma\ndelta"
+        var reads = 0
+        val file =
+            CodeFile.deferred(
+                path = "A.txt",
+                absolutePath = "/root/A.txt",
+                fingerprint = reviewFingerprint("code", "A.txt", sample),
+                chunks = emptyList(),
+                stamp = 1L,
+                length = sample.length.toLong(),
+                fileTypeName = null,
+                lineCount = 4,
+                textLength = sample.length,
+                utf8Size = sample.length,
+                store = null,
+            ) {
+                reads++
+                sample
+            }
+        val heatFile = heatFiles(deepTopicExtraction(file, null, null, null).units).single()
+        // Evicted from the text cache before the board is shown.
+        file.dropText()
+        val readsBefore = reads
+        val canvas = CodeHeatmapDocumentPanel(null, null) {}.apply { animated = false }
+        try {
+            canvas.setFiles(listOf(heatFile))
+            assertNotNull(canvas.blockBounds(heatFile.blocks.first()))
+            assertEquals(readsBefore, reads)
+            assertNull("The text is handed over only once", heatFile.takeExtractedText())
+        } finally {
+            canvas.dispose()
+        }
+    }
+
+    fun `test unavailable HeatFile does not throw on location lookup, setFiles, or search`() {
+        // 1. Succeeds during setFiles, then throws on any subsequent read.
+        var failA = false
+        val blockA = HeatBlock("A.kt", "/root/A.kt", "fn", null, 1..2, "fn-a")
+        val textA = "fun fn() { return 1234567890 }\n}"
+        val fileA =
+            HeatFile("A.kt", "/root/A.kt", listOf(blockA), "fp-a") {
+                if (failA) throw IllegalStateException("A.kt changed")
+                textA
+            }
+        val canvas = CodeHeatmapDocumentPanel(project, null, onChat = { error("Unavailable block was clicked") }) {}.apply { animated = false }
+        try {
+            canvas.setSize(600, 400)
+            canvas.setFiles(listOf(fileA))
+            failA = true
+            val bounds = canvas.blockBounds(blockA)!!
+            val loc =
+                (40..160 step 10).firstNotNullOfOrNull { dx ->
+                    val screen =
+                        canvas.camera.toScreen(
+                            java.awt.geom.Point2D
+                                .Double(bounds.x + dx.toDouble(), bounds.y + 8.0),
+                        )
+                    canvas.locationAt(java.awt.Point(screen.x.toInt(), screen.y.toInt()))
+                }
+            assertNotNull("Expected rendered text to satisfy locationAt without re-reading disk", loc)
+            assertEquals(textA, loc!!.text)
+
+            // 2. Already unavailable before setFiles.
+            val blockB = HeatBlock("B.kt", "/root/B.kt", "gone", null, 1..1, "fn-b")
+            val fileB =
+                HeatFile("B.kt", "/root/B.kt", listOf(blockB), "fp-b") {
+                    throw IllegalStateException("B.kt changed or became unavailable.")
+                }
+            canvas.setFiles(listOf(fileB))
+            assertNull(canvas.blockBounds(blockB))
+            val boundsB = canvas.fileBounds(fileB.absolutePath, 1..1)!!
+            canvas.applyScores(HeatScores(scores = mapOf(blockB.id to 0.85), current = blockB.key))
+            val graphics = BufferedImage(600, 400, BufferedImage.TYPE_INT_ARGB).createGraphics()
+            try {
+                canvas.paint(graphics)
+                assertNull(canvas.chatButtonBounds(blockB))
+            } finally {
+                graphics.dispose()
+            }
+            for (dx in 40..200 step 10) {
+                val screen =
+                    canvas.camera.toScreen(
+                        java.awt.geom.Point2D
+                            .Double(boundsB.x + dx.toDouble(), boundsB.y + 8.0),
+                    )
+                val pointB = java.awt.Point(screen.x.toInt(), screen.y.toInt())
+                assertNull("Unavailable file must not treat error message as source text", canvas.locationAt(pointB))
+            }
+
+            val results = kotlinx.coroutines.runBlocking { searchHeatBoard(listOf(fileB), "anything") }
+            assertTrue(results.isEmpty())
         } finally {
             canvas.dispose()
         }

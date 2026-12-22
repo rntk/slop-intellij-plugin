@@ -5,11 +5,12 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import dev.insight.agent.CapturedTextPool
 import dev.insight.agent.ChatConversation
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.FileTrace
 import dev.insight.agent.FileTraceContext
-import dev.insight.agent.TraceTextPool
+import dev.insight.codereview.projectTextSpill
 import dev.insight.settings.ChatModelSelection
 import dev.insight.settings.ChatSettings
 import kotlinx.coroutines.CancellationException
@@ -52,7 +53,9 @@ open class ChatSession(
     final override val busy: Boolean get() = state.busy
     final override val messages: List<ChatMessage> get() = state.messages
     internal val fileTraces = mutableListOf<FileTrace>()
-    private val traceTexts = TraceTextPool()
+
+    /** Replaced rather than cleared, so a cancelled turn still capturing files can only write into its old pool. */
+    private var traceTexts = CapturedTextPool(projectTextSpill(project))
 
     /**
      * The id of the model this conversation's next turns use; null follows the default model in settings, as does an id no longer
@@ -70,7 +73,7 @@ open class ChatSession(
 
     /** The name of the model the next turn uses, for the chat status line. */
     val backendLabel: String
-        get() = model?.label ?: "No LLM model configured"
+        get() = chatBackendLabel(modelId)
 
     /** Replies run on the default dispatcher. UI callers and notifications run on the EDT. */
     final override fun send(text: String) {
@@ -135,7 +138,7 @@ open class ChatSession(
         backendFactory.clear()
         onClear()
         fileTraces.clear()
-        traceTexts.clear()
+        traceTexts = CapturedTextPool(projectTextSpill(project))
         notifyViews()
     }
 
@@ -146,7 +149,7 @@ open class ChatSession(
         backendFactory.clear()
         onClear()
         fileTraces.clear()
-        traceTexts.clear()
+        traceTexts = CapturedTextPool(projectTextSpill(project))
         notifyViews()
     }
 
@@ -157,7 +160,7 @@ open class ChatSession(
         turn?.cancel()
         turn = null
         fileTraces.clear()
-        traceTexts.clear()
+        traceTexts = CapturedTextPool(projectTextSpill(project))
         listeners.clear()
     }
 

@@ -41,7 +41,14 @@ import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.WallReviewSupport
 import kotlinx.coroutines.CoroutineScope
+import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.Dimension
+import java.awt.event.HierarchyEvent
 import javax.swing.JPanel
+
+/** Diff card viewers kept live at once; off-screen cards beyond this show a placeholder until shown again. */
+private const val MAX_LIVE_DIFF_EDITORS = 8
 
 /** Page removal and Words controls supplied by the review hosting the canvas. */
 internal data class MetricCardActions(
@@ -160,7 +167,10 @@ internal class DiffCanvasCards(
     private var refresh: (CanvasTabKey) -> Unit = {}
     private var reviewed: ReviewedFiles? = null
     private var toggleReviewed: ((List<String>, Boolean) -> Unit)? = null
-    private val diffEditors = mutableMapOf<ReviewNoteKey, DiffFileEditor>()
+
+    // Access-ordered: the least recently shown viewers are released first once over MAX_LIVE_DIFF_EDITORS.
+    private val diffEditors = LinkedHashMap<ReviewNoteKey, DiffFileEditor>(16, 0.75f, true)
+    private var disposed = false
 
     // One view for the review session, so block positions survive canvas rebuilds.
     private val wallView =
@@ -321,8 +331,8 @@ internal class DiffCanvasCards(
             content.wordPages.mapValues { (_, page) -> metricsCards.wordsCard(page) } +
             content.deepTopics?.let { evidence -> content.deepTopicsPages.associateWith { deepTopicsCard(it, evidence) } }.orEmpty()
 
-    override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> =
-        content.diffs.associate { it.diffKey to diffCard(it, snapshots) }
+    override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, () -> JPanel> =
+        content.diffs.associate { file -> file.diffKey to { diffCard(file, snapshots) } }
 
     override fun card(
         key: CanvasTabKey,
@@ -455,13 +465,75 @@ internal class DiffCanvasCards(
     private fun diffCard(
         file: ReviewFile,
         snapshots: SnapshotCanvasCards,
-    ): JPanel =
-        snapshots.diffCard { width, zoom ->
-            diffEditors.getOrPut(file.diffKey) { DiffFileEditor(file, project, session = diffSession) }.also { it.resizeFor(width, zoom) }
+    ): JPanel = snapshots.diffCard { width, zoom -> DiffViewerHost(file, width, zoom) }
+
+    /**
+     * The live viewer for [file], created on demand; creating one releases the least recently shown viewers over budget.
+     * Viewers on screen are never released, so split tabs can hold more than the budget.
+     */
+    private fun liveDiffEditor(file: ReviewFile): DiffFileEditor {
+        val editor = diffEditors.getOrPut(file.diffKey) { DiffFileEditor(file, project, session = diffSession) }
+        val excess = diffEditors.size - MAX_LIVE_DIFF_EDITORS
+        if (excess > 0) {
+            // Reads entries only: a lookup would reorder the map while it is iterated.
+            diffEditors.entries
+                .filter { (key, shown) -> key != file.diffKey && !shown.isShowing }
+                .take(excess)
+                .map { it.key }
+                .forEach { key -> diffEditors.remove(key)?.let(::releaseDiffEditor) }
         }
+        return editor
+    }
+
+    private fun releaseDiffEditor(editor: DiffFileEditor) {
+        editor.parent?.remove(editor)
+        Disposer.dispose(editor)
+    }
+
+    /**
+     * Holds one diff card's viewer. When the viewer is released to stay within the budget, the host keeps its size as a
+     * placeholder and creates the viewer again the next time the card is shown.
+     */
+    private inner class DiffViewerHost(
+        private val file: ReviewFile,
+        private val width: Int,
+        private val zoom: Double,
+    ) : JPanel(BorderLayout()) {
+        private var placeholderSize: Dimension? = null
+
+        init {
+            isOpaque = false
+            attachViewer()
+            addHierarchyListener { event ->
+                if ((event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong()) != 0L && isShowing) {
+                    if (componentCount > 0) {
+                        // A lookup marks the viewer as the most recently shown.
+                        diffEditors[file.diffKey]
+                    } else if (!disposed && file in content.diffs) {
+                        attachViewer()
+                        revalidate()
+                        repaint()
+                    }
+                }
+            }
+        }
+
+        private fun attachViewer() {
+            add(liveDiffEditor(file).also { it.resizeFor(width, zoom) }, BorderLayout.CENTER)
+        }
+
+        override fun remove(comp: Component) {
+            placeholderSize = comp.preferredSize
+            super.remove(comp)
+        }
+
+        override fun getPreferredSize(): Dimension =
+            if (componentCount == 0) placeholderSize ?: super.getPreferredSize() else super.getPreferredSize()
+    }
 
     override fun dispose() {
         // The tab clears its canvas after disposing it; no viewer may be created again.
+        disposed = true
         content = DiffCanvasContent()
         diffEditors.values.forEach { Disposer.dispose(it) }
         diffEditors.clear()

@@ -6,8 +6,13 @@ import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.testFramework.FileEditorManagerTestCase
+import com.intellij.testFramework.PlatformTestUtil
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.ToolInputException
+import dev.insight.testing.runBlockingWithTimeout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import java.awt.Container
 import javax.swing.JTextArea
 
@@ -18,8 +23,8 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             val text = "first\nsecond\nthird\n"
-            points.show(SourcePoint("src/a.kt", 2, comment = "First comment"), text)
-            points.show(SourcePoint("src/a.kt", 2, 3, "Second comment"), text)
+            show(points, SourcePoint("src/a.kt", 2, comment = "First comment"), text)
+            show(points, SourcePoint("src/a.kt", 2, 3, "Second comment"), text)
             val fileEditor = manager.getEditors(points.file).single()
             val editors = viewers().filter { it.document.text == text }
             assertEquals(2, editors.size)
@@ -61,15 +66,15 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
         try {
             for (point in listOf(SourcePoint("a.kt", 0), SourcePoint("a.kt", 3), SourcePoint("a.kt", 2, 1))) {
                 try {
-                    points.show(point, "one\r\ntwo")
+                    show(points, point, "one\r\ntwo")
                     fail(point.toString())
                 } catch (_: ToolInputException) {
                 }
             }
             assertTrue(points.points.isEmpty())
             assertFalse(FileEditorManager.getInstance(project).isFileOpen(points.file))
-            points.show(SourcePoint("a.kt", 2), "one\r\ntwo")
-            assertEquals("one\ntwo", points.points.single().text)
+            show(points, SourcePoint("a.kt", 2), "one\r\ntwo")
+            assertEquals("one\ntwo", points.points.single().content.text)
             assertEquals("one\ntwo", viewers().single { it.document.text == "one\ntwo" }.document.text)
             assertTrue(
                 descendants(
@@ -88,7 +93,7 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
     fun `test end beyond EOF highlights available lines and reports the actual range`() {
         val points = SourcePoints(project, "Test")
         try {
-            val result = points.show(SourcePoint("flows/code-review.md", 1, 200), "one\ntwo")
+            val result = show(points, SourcePoint("flows/code-review.md", 1, 200), "one\ntwo")
             assertTrue(result, result.startsWith("Showing flows/code-review.md:1-2 "))
             assertEquals(
                 2,
@@ -107,6 +112,40 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
             )
         } finally {
             points.dispose()
+        }
+    }
+
+    fun `test a spilled snapshot loads when the columns are reopened`() {
+        val points = SourcePoints(project, "Test")
+        val manager = FileEditorManager.getInstance(project)
+        val text = "a line of captured source\n".repeat(200)
+        try {
+            show(points, SourcePoint("a.kt", 42), text)
+            assertTrue(points.points.single().content.spilled)
+            PlatformTestUtil.waitWithEventsDispatching("Spilled column should load", { viewers().any { it.document.text == text } }, 10)
+            val initial = viewers().single { it.document.text == text }
+            manager.closeFile(points.file)
+            assertTrue(initial.isDisposed)
+
+            manager.openFile(points.file, false)
+            PlatformTestUtil.waitWithEventsDispatching("Reopened column should load", { viewers().any { it.document.text == text } }, 10)
+            assertEquals(41, viewers().single { it.document.text == text }.caretModel.logicalPosition.line)
+        } finally {
+            points.dispose()
+        }
+    }
+
+    private fun show(
+        points: SourcePoints,
+        point: SourcePoint,
+        text: String,
+    ): String {
+        val request = CoroutineScope(Dispatchers.Default).async { points.show(point, { text }) }
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("Source point should open", { request.isCompleted }, 10)
+            return runBlockingWithTimeout { request.await() }
+        } finally {
+            request.cancel()
         }
     }
 

@@ -8,8 +8,8 @@ import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.llm.LlmContextLimitException
-import dev.insight.llm.packBatches
 import dev.insight.llm.forEachConcurrently
+import dev.insight.llm.packBatches
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -290,7 +290,7 @@ private fun deterministicGroups(
 private fun fitsGroups(
     atoms: List<ReviewAtom>,
     options: AtomMergeOptions,
-): Boolean = atoms.size <= 1 || (atoms.sumOf { it.rows.count() } <= options.maxLines && atoms.sumOf { it.text.length } <= options.maxChars)
+): Boolean = atoms.size <= 1 || (atoms.sumOf { it.rows.count() } <= options.maxLines && atoms.sumOf { it.textLength } <= options.maxChars)
 
 /** Candidates in order, cut so each request holds at most [AtomMergeOptions.pairsPerRequest] and about [AtomMergeOptions.stateChars]. */
 private fun mergeBatches(
@@ -298,6 +298,6 @@ private fun mergeBatches(
     options: AtomMergeOptions,
 ): List<List<MergeCandidate>> =
     packBatches(candidates, options.pairsPerRequest, options.stateChars) { candidate ->
-        minOf(candidate.left.sumOf { it.text.length }, options.pairChars) +
-            minOf(candidate.right.sumOf { it.text.length }, options.pairChars) + 200
+        minOf(candidate.left.sumOf { it.textLength }, options.pairChars) +
+            minOf(candidate.right.sumOf { it.textLength }, options.pairChars) + 200
     }

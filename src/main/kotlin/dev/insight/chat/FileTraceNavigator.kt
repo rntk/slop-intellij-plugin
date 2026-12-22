@@ -1,5 +1,11 @@
 package dev.insight.chat
 
+import com.intellij.notification.NotificationType
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -14,7 +20,15 @@ import com.intellij.testFramework.LightVirtualFile
 import dev.insight.agent.TraceDocument
 import dev.insight.agent.findSourceFile
 import dev.insight.core.openInTextEditor
+import dev.insight.ui.ProjectUiCoroutineScope
+import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.runOnEdtWithWriteIntent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.lang.ref.WeakReference
 
 /**
@@ -24,6 +38,8 @@ import java.lang.ref.WeakReference
 internal class FileTraceNavigator(
     private val project: Project,
 ) {
+    private var loading: Job? = null
+
     private fun openSnapshot(document: TraceDocument): VirtualFile? =
         FileEditorManager.getInstance(project).openFiles.firstOrNull { it.getUserData(SNAPSHOT_OF)?.refersTo(document) == true }
 
@@ -32,9 +48,48 @@ internal class FileTraceNavigator(
         lines: IntRange,
     ) {
         if (project.isDisposed || lines.isEmpty() || lines.first < 1 || lines.last > document.starts.size) return
+        // The latest click wins over one still loading.
+        loading?.cancel()
+        loading = null
+        if (!document.content.spilled) {
+            show(document, StringUtil.convertLineSeparators(document.text), lines)
+            return
+        }
+        loading =
+            project.service<ProjectUiCoroutineScope>().scope.launch(Dispatchers.EDT + ModalityState.current().asContextElement()) {
+                val text =
+                    try {
+                        withContext(Dispatchers.IO) { StringUtil.convertLineSeparators(document.text) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: IOException) {
+                        unavailable(document, e)
+                        return@launch
+                    } catch (e: IllegalStateException) {
+                        unavailable(document, e)
+                        return@launch
+                    }
+                if (!project.isDisposed) show(document, text, lines)
+            }
+    }
+
+    private fun unavailable(
+        document: TraceDocument,
+        cause: Exception,
+    ) {
+        // Closing the project closes the store the text was spilled to.
+        if (project.isDisposed) return
+        logger<FileTraceNavigator>().warn("Could not read the captured source", cause)
+        notifyWorkbench(project, "Captured source unavailable", document.key.path, NotificationType.WARNING)
+    }
+
+    private fun show(
+        document: TraceDocument,
+        text: String,
+        lines: IntRange,
+    ) {
         // Swing link callbacks can run on the EDT without implicit read access.
         runOnEdtWithWriteIntent {
-            val text = StringUtil.convertLineSeparators(document.text)
             val live =
                 if (document.key.kind in setOf("Source", "After") || document.key.kind.startsWith("Project")) {
                     findSourceFile(project, document.key.path, document.key.path)?.takeIf {

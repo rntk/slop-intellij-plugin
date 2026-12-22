@@ -45,10 +45,10 @@ data class ReviewTopics(
     }
 
     /** Built on first use and handed to the next value by [assign], which keeps the same files. */
-    @Volatile private var knownPaths: Set<String>? = null
-    private val paths: Set<String> get() = knownPaths ?: files.mapTo(HashSet()) { it.path }.also { knownPaths = it }
+    @Volatile private var knownFiles: Map<String, ReviewSource>? = null
+    private val byPath: Map<String, ReviewSource> get() = knownFiles ?: files.associateBy { it.path }.also { knownFiles = it }
 
-    /** [spellingKey] of a label to its first-assigned spelling; built on first use and extended by [assign] like [knownPaths]. */
+    /** [spellingKey] of a label to its first-assigned spelling; built on first use and extended by [assign] like [knownFiles]. */
     @Volatile private var knownSpellings: Map<String, String>? = null
     private val spellings: Map<String, String>
         get() =
@@ -60,10 +60,10 @@ data class ReviewTopics(
     private constructor(
         files: List<ReviewSource>,
         labels: Map<String, String>,
-        paths: Set<String>,
+        byPath: Map<String, ReviewSource>,
         spellings: Map<String, String>?,
     ) : this(files, labels) {
-        knownPaths = paths
+        knownFiles = byPath
         knownSpellings = spellings
     }
 
@@ -71,7 +71,7 @@ data class ReviewTopics(
         path: String,
         label: String,
     ): ReviewTopics {
-        if (path !in paths) throw ToolInputException("$path is not included in this review")
+        if (path !in byPath) throw ToolInputException("$path is not included in this review")
         val normalized =
             normalizeTopic(label) ?: throw ToolInputException("A topic needs 2–5 nonempty levels of at most 60 characters each")
         val index = spellings
@@ -84,8 +84,11 @@ data class ReviewTopics(
                 key in index -> index
                 else -> HashMap(index).apply { put(key, canonical) }
             }
-        return ReviewTopics(files, labels + (path to canonical), paths, next)
+        return ReviewTopics(files, labels + (path to canonical), byPath, next)
     }
+
+    /** The file at [path], or null; indexed once and handed on by [assign] like [knownFiles]. */
+    internal fun file(path: String): ReviewSource? = byPath[path]
 
     fun retainedIn(next: List<ReviewSource>): ReviewTopics {
         val old = files.associateBy { it.path }

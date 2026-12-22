@@ -9,6 +9,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.project.Project
+import dev.insight.core.Hashing
 import dev.insight.core.runCatchingReported
 import dev.insight.review.wall.WallSpan
 import dev.insight.review.wall.WallSyntax
@@ -29,22 +30,13 @@ import java.lang.ref.WeakReference
 internal class SourceSyntaxHighlights(
     private val project: Project?,
 ) : Disposable {
-    private data class Key(
-        val path: String,
-        val text: String,
-    )
-
     private class Entry(
-        val key: Key,
+        val key: SyntaxKey,
         val ref: WeakReference<SourceTextView>,
     )
 
-    /** Spans by file text, least recently used first; bounded since keys hold whole file texts. */
-    private val cached =
-        object : LinkedHashMap<Key, List<List<WallSpan>>?>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, List<List<WallSpan>>?>): Boolean = size > MAX_CACHED
-        }
-    private val pending = linkedMapOf<Key, Int>()
+    private val cached = SyntaxSpanCache()
+    private val pending = linkedSetOf<SyntaxKey>()
     private val attached = mutableListOf<Entry>()
     private var ownedScope: CoroutineScope? = null
     private var worker: Job? = null
@@ -54,15 +46,15 @@ internal class SourceSyntaxHighlights(
 
     fun attach(
         path: String,
-        text: String?,
         view: SourceTextView,
     ) {
+        val text = view.text
         if (disposed || text.isNullOrEmpty()) return
-        val key = Key(path, text)
+        val key = SyntaxKey(path, Hashing.sha256Of(text))
         attached.removeAll { it.ref.get() == null }
         attached += Entry(key, WeakReference(view))
-        if (key in cached) {
-            view.syntaxSpans = cached[key]
+        cached[key]?.let {
+            view.syntaxSpans = it.spans
             return
         }
         val app = ApplicationManager.getApplication() ?: return
@@ -76,7 +68,7 @@ internal class SourceSyntaxHighlights(
                 },
             )
         }
-        pending.putIfAbsent(key, view.lineCount)
+        pending += key
         startWorker()
     }
 
@@ -89,19 +81,23 @@ internal class SourceSyntaxHighlights(
                     ensureActive()
                     val gen = generation
                     val scheme = EditorColorsManager.getInstance().globalScheme
-                    val (key, lineCount) = pending.entries.first()
+                    val key = pending.first()
                     try {
-                        val spans =
+                        val view = attached.firstNotNullOfOrNull { if (it.key == key) it.ref.get() else null } ?: continue
+                        val text = view.text ?: continue
+                        val lineCount = view.lineCount
+                        val result =
                             runCatchingReported(LOG, "Could not highlight ${key.path}") {
                                 withContext(Dispatchers.Default) {
-                                    readAction { WallSyntax.side(project, key.path, key.text, lineCount, scheme)?.spans }
+                                    val spans = readAction { WallSyntax.side(project, key.path, text, lineCount, scheme)?.spans }
+                                    SyntaxSpans(spans)
                                 }
-                            }.getOrNull()
+                            }.getOrNull() ?: SyntaxSpans(null)
                         if (gen == generation && !disposed) {
-                            cached[key] = spans
+                            cached[key] = result
                             attached.removeAll { it.ref.get() == null }
                             for (entry in attached) {
-                                if (entry.key == key) entry.ref.get()?.syntaxSpans = spans
+                                if (entry.key == key) entry.ref.get()?.syntaxSpans = result.spans
                             }
                         }
                     } finally {
@@ -117,9 +113,9 @@ internal class SourceSyntaxHighlights(
         worker = null
         cached.clear()
         pending.clear()
-        val live = attached.mapNotNull { entry -> entry.ref.get()?.let { entry.key to it } }
-        attached.clear()
-        for ((key, view) in live) attach(key.path, key.text, view)
+        attached.removeAll { it.ref.get() == null }
+        attached.mapTo(pending) { it.key }
+        startWorker()
     }
 
     fun clear() {
@@ -140,8 +136,52 @@ internal class SourceSyntaxHighlights(
 
     private companion object {
         val LOG = logger<SourceSyntaxHighlights>()
-
-        /** Highlighted file texts kept; views showing more than this re-highlight the oldest when rebuilt. */
-        const val MAX_CACHED = 200
     }
+}
+
+internal data class SyntaxKey(
+    val path: String,
+    val fingerprint: String,
+)
+
+internal class SyntaxSpans(
+    val spans: List<List<WallSpan>>?,
+) {
+    // Estimate row lists, backing arrays, span objects and styles off the EDT.
+    val bytes = spans?.sumOf { 64L + 64L * it.size } ?: 0L
+}
+
+internal class SyntaxSpanCache(
+    private val maxBytes: Long = 16L * 1024 * 1024,
+) {
+    private val entries = LinkedHashMap<SyntaxKey, SyntaxSpans>(64, 0.75f, true)
+    private var bytes = 0L
+
+    operator fun get(key: SyntaxKey): SyntaxSpans? = entries[key]
+
+    operator fun set(
+        key: SyntaxKey,
+        value: SyntaxSpans,
+    ) {
+        entries.remove(key)?.let { bytes -= weight(key, it) }
+        val added = weight(key, value)
+        if (added > maxBytes) return
+        entries[key] = value
+        bytes += added
+        while (bytes > maxBytes || entries.size > 200) {
+            val oldest = entries.entries.first()
+            bytes -= weight(oldest.key, oldest.value)
+            entries.remove(oldest.key)
+        }
+    }
+
+    fun clear() {
+        entries.clear()
+        bytes = 0L
+    }
+
+    private fun weight(
+        key: SyntaxKey,
+        value: SyntaxSpans,
+    ) = 192L + 2L * (key.path.length + key.fingerprint.length) + value.bytes
 }

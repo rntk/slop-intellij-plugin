@@ -11,7 +11,7 @@ import dev.insight.context.capturedSourcePick
  * excerpts and files that could not be read hold no complete text to scope.
  */
 internal fun traceDocumentHasContext(document: TraceDocument): Boolean =
-    document.text.isNotEmpty() && (document.key.kind == "Source" || document.key.kind.startsWith("Project"))
+    document.length > 0 && (document.key.kind == "Source" || document.key.kind.startsWith("Project"))
 
 /** The picker's scopes for the file [document] holds, around [lines] (1-based, null for the whole file) when given; null when it has none. */
 internal fun traceContextPick(

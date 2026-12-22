@@ -32,7 +32,9 @@ internal object SourcePreviewViewers {
                 ReviewSourceBlock(
                     ReviewSourceRange(source.path, 1, maxOf(1, sourceLineCount(text)), SourceSide.CURRENT),
                     text,
-                    fullText = text,
+                    fullText =
+                        dev.insight.review.SourceFullText
+                            .of(text),
                     absolutePath = source.absolutePath,
                 ),
                 project,

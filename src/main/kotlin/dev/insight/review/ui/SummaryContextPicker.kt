@@ -526,7 +526,7 @@ internal fun singleFilePickerScopes(
                 ContextOrigin.OTHER,
                 file,
                 lines?.first,
-                if (file.after == null) SourceSide.BEFORE else SourceSide.AFTER,
+                file.defaultSide,
                 listOf(file),
                 data,
             ).candidates

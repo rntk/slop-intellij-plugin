@@ -15,8 +15,8 @@ import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
 import dev.insight.review.ui.ChangeSummarySplitPanel
-import dev.insight.review.ui.HierarchyColumnsPanel
 import dev.insight.review.ui.NoteCanvas
+import dev.insight.review.ui.SUMMARY_OUTLINE_ROWS
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.SummaryTextDialog
@@ -416,8 +416,8 @@ class SummarySplitViewTest : BasePlatformTestCase() {
     fun testEveryUnfoldedEntryHasASummaryBeyondTheOtherViewsRowLimit() {
         val tree =
             buildSummaryTree(
-                (1..HierarchyColumnsPanel.MAX_ROWS + 1).map { file("file$it.kt") },
-                maxChildren = HierarchyColumnsPanel.MAX_ROWS + 1,
+                (1..SUMMARY_OUTLINE_ROWS + 1).map { file("file$it.kt") },
+                maxChildren = SUMMARY_OUTLINE_ROWS + 1,
             )
         val state =
             ChangeSummariesViewState().apply {

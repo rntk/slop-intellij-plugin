@@ -398,8 +398,10 @@ internal class SummaryDiffBlockView(
 internal class DiffBlockHighlights(
     private val project: Project?,
 ) : Disposable {
+    /** [fingerprint] tells file versions apart, so spans of old content never colour new content of the same length. */
     private data class Key(
         val path: String,
+        val fingerprint: String,
         val lineCount: Int,
     )
 
@@ -408,7 +410,11 @@ internal class DiffBlockHighlights(
         val ref: WeakReference<SummaryDiffBlockView>,
     )
 
-    private val cached = mutableMapOf<Key, List<List<WallSpan>?>?>()
+    /** Least recently used first; bounded by [MAX_CACHED], and a path keeps only its latest version's entries. */
+    private val cached =
+        object : LinkedHashMap<Key, List<List<WallSpan>?>?>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, List<List<WallSpan>?>?>): Boolean = size > MAX_CACHED
+        }
     private val pending = linkedMapOf<Key, Pair<ReviewFile, List<WallLine>>>()
     private val attached = mutableListOf<Entry>()
     private var ownedScope: CoroutineScope? = null
@@ -420,13 +426,15 @@ internal class DiffBlockHighlights(
     fun attach(view: SummaryDiffBlockView) {
         if (disposed) return
         val block = view.block
-        val key = Key(view.file.path, block.lines.size)
+        val key = Key(view.file.path, view.file.fingerprint, block.lines.size)
         attached.removeAll { it.ref.get() == null }
         attached += Entry(key, WeakReference(view))
         if (key in cached) {
             view.rowSpans = cached[key]
             return
         }
+        cached.keys.removeAll { it.path == key.path && it.fingerprint != key.fingerprint }
+        pending.keys.removeAll { it.path == key.path && it.fingerprint != key.fingerprint }
         val app = ApplicationManager.getApplication() ?: return
         if (!subscribed) {
             subscribed = true
@@ -473,7 +481,7 @@ internal class DiffBlockHighlights(
                                     }
                                 }
                             }.getOrNull()
-                        if (gen == generation && !disposed) {
+                        if (gen == generation && !disposed && key in pending) {
                             cached[key] = spans
                             attached.removeAll { it.ref.get() == null }
                             for (item in attached) {
@@ -516,5 +524,6 @@ internal class DiffBlockHighlights(
 
     private companion object {
         val LOG = logger<DiffBlockHighlights>()
+        const val MAX_CACHED = 256
     }
 }

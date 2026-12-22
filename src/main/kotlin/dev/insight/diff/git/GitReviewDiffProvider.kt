@@ -3,6 +3,9 @@ package dev.insight.diff.git
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsException
+import com.intellij.openapi.vcs.changes.ContentRevision
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.vcsUtil.VcsFileUtil
 import dev.insight.diff.CommitRangeHistory
 import dev.insight.diff.ReviewChanges
 import dev.insight.diff.ReviewComparison
@@ -13,17 +16,20 @@ import dev.insight.diff.ReviewRepository
 import dev.insight.diff.SemanticMetrics
 import dev.insight.diff.parseCommitLogOutput
 import dev.insight.diff.validateCommitRange
+import git4idea.GitContentRevision
 import git4idea.GitVcs
 import git4idea.changes.GitChangeUtils
 import git4idea.commands.Git
 import git4idea.commands.GitBinaryHandler
 import git4idea.commands.GitCommand
+import git4idea.commands.GitHandlerInputProcessorUtil
 import git4idea.commands.GitLineHandler
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.IdentityHashMap
 
 internal suspend fun gitRepositories(project: Project): List<GitRepository> {
     // VCS mappings initialize asynchronously; wait for them and ensure each Git root's repository is created.
@@ -203,6 +209,9 @@ class GitReviewDiffProvider : ReviewDiffProvider {
                 .repositories
                 .firstOrNull { it.root.path == repository }
                 ?.root ?: return null
+        // Skip huge blobs (lockfiles, generated files) before `git show` loads them whole.
+        val size = blobSize(project, root, "$revision:$path") ?: return null
+        if (size > SemanticMetrics.MAX_TEXT) return null
         val handler =
             GitBinaryHandler(project, root, GitCommand.SHOW).apply {
                 setSilent(true)
@@ -222,7 +231,103 @@ class GitReviewDiffProvider : ReviewDiffProvider {
         return String(bytes, Charsets.UTF_8)
     }
 
+    override fun revisionSize(
+        project: Project,
+        revision: ContentRevision,
+    ): Long? {
+        if (revision !is GitContentRevision) return null
+        val repository = GitRepositoryManager.getInstance(project).getRepositoryForFileQuick(revision.file) ?: return null
+        val relative = VcsFileUtil.relativePath(repository.root, revision.file)
+        return blobSize(project, repository.root, "${revision.revisionNumber.asString()}:$relative")
+    }
+
+    override fun revisionSizes(
+        project: Project,
+        revisions: Collection<ContentRevision>,
+    ): Map<ContentRevision, Long> {
+        val manager = GitRepositoryManager.getInstance(project)
+        val byRoot = LinkedHashMap<VirtualFile, MutableList<Pair<ContentRevision, String>>>()
+        for (revision in revisions) {
+            if (revision !is GitContentRevision) continue
+            val repository = manager.getRepositoryForFileQuick(revision.file) ?: continue
+            val relative = VcsFileUtil.relativePath(repository.root, revision.file)
+            val spec = "${revision.revisionNumber.asString()}:$relative"
+            byRoot.getOrPut(repository.root) { mutableListOf() } += revision to spec
+        }
+        if (byRoot.isEmpty()) return emptyMap()
+        val result = IdentityHashMap<ContentRevision, Long>()
+        for ((root, entries) in byRoot) {
+            val (multiline, batchable) = entries.partition { '\n' in it.second || '\r' in it.second }
+            for ((revision, spec) in multiline) {
+                blobSize(project, root, spec)?.let { result[revision] = it }
+            }
+            if (batchable.isNotEmpty()) {
+                val sizes = blobSizes(project, root, batchable.map { it.second }.distinct())
+                for ((revision, spec) in batchable) {
+                    sizes[spec]?.let { result[revision] = it }
+                }
+            }
+        }
+        return result
+    }
+
+    /** Sizes in bytes of the blobs [specs] (`<revision>:<path>`), read in one `cat-file --batch-check` call. */
+    private fun blobSizes(
+        project: Project,
+        root: VirtualFile,
+        specs: List<String>,
+    ): Map<String, Long> {
+        if (specs.isEmpty()) return emptyMap()
+        val handler =
+            GitLineHandler(project, root, GitCommand.CAT_FILE).apply {
+                setSilent(true)
+                charset = Charsets.UTF_8
+                addParameters("--batch-check=%(objecttype) %(objectsize)")
+                setInputProcessor(GitHandlerInputProcessorUtil.writeLines(specs, "\n", Charsets.UTF_8, false))
+            }
+        val result = Git.getInstance().runCommand(handler)
+        if (!result.success()) return emptyMap()
+        return parseBatchCheckSizes(specs, result.output)
+    }
+
+    /** Size in bytes of the blob [spec] (`<revision>:<path>`), read with `cat-file -s`; null when it does not resolve. */
+    private fun blobSize(
+        project: Project,
+        root: VirtualFile,
+        spec: String,
+    ): Long? {
+        val handler =
+            GitLineHandler(project, root, GitCommand.CAT_FILE).apply {
+                setSilent(true)
+                addParameters("-s", spec)
+            }
+        val result = Git.getInstance().runCommand(handler)
+        if (!result.success()) return null
+        return result.outputAsJoinedString.trim().toLongOrNull()
+    }
+
     private companion object {
         const val BINARY_PROBE_BYTES = 8192
     }
+}
+
+private val BATCH_CHECK_TYPES = setOf("blob", "tree", "commit", "tag")
+
+/**
+ * Parses `git cat-file --batch-check='%(objecttype) %(objectsize)'` [output] lines paired with [specs].
+ * Returns an empty map if the line count does not match [specs]. Missing or ambiguous entries are omitted.
+ */
+internal fun parseBatchCheckSizes(
+    specs: List<String>,
+    output: List<String>,
+): Map<String, Long> {
+    if (output.size != specs.size) return emptyMap()
+    val result = HashMap<String, Long>(specs.size)
+    for (i in specs.indices) {
+        val parts = output[i].trim().split(' ')
+        if (parts.size == 2 && parts[0] in BATCH_CHECK_TYPES) {
+            parts[1].toLongOrNull()?.let { result[specs[i]] = it }
+        }
+    }
+    return result
 }

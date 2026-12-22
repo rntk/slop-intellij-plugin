@@ -707,8 +707,121 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
             assertNotNull("Far off-screen cards should hibernate", hibernatedView)
             assertNull(hibernatedView!!.sourcePane)
 
+            panel.showPausedSource(hibernatedView.id)
+            panel.reconcileActiveEditors()
+            assertFalse("Manually loaded source should survive reconciliation", hibernatedView.hibernated)
+            val anotherPaused = panel.cardViews.values.first { it.hibernated }
+            panel.showPausedSource(anotherPaused.id)
+            panel.reconcileActiveEditors()
+            assertFalse("Most recently loaded source should survive reconciliation", anotherPaused.hibernated)
+
             runInCanvasBackground { panel.actions.show(hibernatedView.id) }
             assertFalse("Showing a hibernated card must re-materialize its editor", hibernatedView.hibernated)
+            assertNotNull(hibernatedView.sourcePane)
+            assertEquals(panel.controller.source(hibernatedView.id)!!.text, hibernatedView.sourcePane!!.source.text)
+
+            // A hidden tab keeps the editor that holds the selection.
+            panel.setTabSelected(false)
+            val selectedPane = hibernatedView.sourcePane!!
+            selectedPane.editor.selectionModel.setSelection(0, 10)
+            panel.hibernateHiddenEditors()
+            assertSame(selectedPane, hibernatedView.sourcePane)
+            assertNotNull(selectedPane.selection())
+            selectedPane.clearSelection()
+
+            // Without a selection, it hibernates all non-root cards; re-selecting restores visible cards.
+            panel.hibernateHiddenEditors()
+            assertFalse("Root never hibernates", panel.cardViews.getValue(CANVAS_ROOT).hibernated)
+            assertTrue(
+                "All non-root cards should hibernate when hidden",
+                panel.cardViews
+                    .filterKeys { it != CANVAS_ROOT }
+                    .values
+                    .all { it.hibernated },
+            )
+            panel.setTabSelected(true)
+            assertTrue(
+                "Visible cards should re-materialize when the tab is re-selected",
+                panel.cardViews
+                    .filterKeys { it != CANVAS_ROOT }
+                    .values
+                    .any { !it.hibernated && it.sourcePane != null },
+            )
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
+    fun testScrollingUnderActiveEditorLimitRematerializesHibernatedCard() {
+        val code =
+            buildString {
+                append("class SmallCanvas {\n")
+                for (i in 1..6) {
+                    append("    void m$i() {\n")
+                    for (line in 1..25) append("        int x_${i}_$line = $line;\n")
+                    append("    }\n")
+                }
+                append("}\n")
+            }
+        val file = myFixture.configureByText("SmallCanvas.java", code)
+        val services = CanvasSessionServices(null, { error("No summary") }) { _, _ -> error("No chat") }
+        val session = CanvasSession.new("SmallCanvas.java")
+        val panel =
+            CanvasSessionPanel(
+                project,
+                sessionFile(file, session),
+                session,
+                services,
+                loadChunk = 20,
+                activeEditorLimit = 16,
+                activeEditorTarget = 12,
+            ) {}
+        try {
+            panel.setSize(600, 350)
+            PlatformTestUtil.waitWithEventsDispatching("Root should load", { panel.ready }, 30)
+            val rootSource = panel.controller.source(CANVAS_ROOT)!!
+            for (i in 1..6) {
+                val link =
+                    rootSource.links.first { l ->
+                        l.targets.any {
+                            panel.controller
+                                .node(it)
+                                ?.name
+                                ?.substringBefore('(') == "m$i"
+                        }
+                    }
+                val target =
+                    link.targets.first {
+                        panel.controller
+                            .node(it)
+                            ?.name
+                            ?.substringBefore('(') == "m$i"
+                    }
+                val job = panel.openSymbol(CANVAS_ROOT, link, target)
+                PlatformTestUtil.waitWithEventsDispatching("Card m$i should open", { job.isCompleted }, 30)
+            }
+            repeat(2) { relayout(panel) }
+            assertTrue("Card count (${panel.cardViews.size}) should be <= 16", panel.cardViews.size <= 16)
+
+            val viewport = panel.canvas.parent as JViewport
+            viewport.viewPosition = Point(0, 0)
+            // Simulate tab switch hibernation + return so distant cards start hibernated while nearby cards restore.
+            panel.setTabSelected(false)
+            panel.hibernateHiddenEditors()
+            panel.setTabSelected(true)
+
+            val hibernatedView = panel.cardViews.values.firstOrNull { it.hibernated && it.id != CANVAS_ROOT }
+            assertNotNull("Expected a distant card to hibernate even under activeEditorLimit", hibernatedView)
+            assertNull(hibernatedView!!.sourcePane)
+
+            // Scroll directly to the hibernated card without calling reconcileActiveEditors() manually.
+            viewport.viewPosition = Point(hibernatedView.x, hibernatedView.y)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Scrolled-to hibernated card should re-materialize via viewportSync",
+                { !hibernatedView.hibernated && hibernatedView.sourcePane != null },
+                10,
+            )
+            assertFalse(hibernatedView.hibernated)
             assertNotNull(hibernatedView.sourcePane)
             assertEquals(panel.controller.source(hibernatedView.id)!!.text, hibernatedView.sourcePane!!.source.text)
         } finally {
@@ -813,6 +926,61 @@ class CanvasDynamicLoadingTest : LightJavaCodeInsightFixtureTestCase() {
             }
         } finally {
             storePath.toFile().deleteRecursively()
+        }
+    }
+
+    fun testHiddenTabRearmsHibernationAfterLoadRefreshAndRematerialize() {
+        val code =
+            buildString {
+                append("class HiddenCanvas {\n")
+                for (i in 1..10) append("    int v$i = $i;\n")
+                append("}\n")
+            }
+        val root = myFixture.addFileToProject("HiddenRoot.java", code)
+        val child = myFixture.addFileToProject("HiddenChild.java", code)
+        val prepared =
+            runInCanvasBackground {
+                prepareLinkedFilesCanvas(
+                    project,
+                    listOf(CanvasLinkedFile(root.virtualFile), CanvasLinkedFile(child.virtualFile)),
+                    "Hidden hibernation",
+                    initialLimit = 2,
+                )
+            }!!
+        val services = CanvasSessionServices(null, { error("No summary") }) { _, _ -> error("No chat") }
+        val panel = CanvasSessionPanel(project, prepared.file, prepared.file.session, services) {}
+        try {
+            panel.setSize(1000, 600)
+            // Deselect while still loading and simulate the 5s timer firing early while !ready.
+            panel.setTabSelected(false)
+            panel.hibernateHiddenEditors()
+            assertFalse("Simulated timer fire should leave hiddenHibernate stopped", panel.hiddenHibernateScheduled)
+            PlatformTestUtil.waitWithEventsDispatching("Canvas should finish loading", { panel.ready }, 30)
+            assertTrue("Hidden tab must re-arm hibernation once ready", panel.hiddenHibernateScheduled)
+            panel.hibernateHiddenEditors()
+            val childView = panel.cardViews.values.single { it.id != CANVAS_ROOT }
+            assertTrue("Non-root card should hibernate after load completes while hidden", childView.hibernated)
+
+            // Re-materializing a card while hidden must re-arm hibernation again.
+            panel.showPausedSource(childView.id)
+            assertFalse(childView.hibernated)
+            assertTrue("Hidden tab must re-arm hibernation after card materializes", panel.hiddenHibernateScheduled)
+            panel.hibernateHiddenEditors()
+            assertTrue("Re-materialized card should hibernate again while hidden", childView.hibernated)
+
+            // Refreshing while hidden after an early timer fire must re-arm hibernation on completion.
+            panel.setTabSelected(true)
+            childView.materializeSource()
+            panel.setTabSelected(false)
+            val refreshJob = panel.refresh()!!
+            panel.hibernateHiddenEditors()
+            assertFalse(panel.hiddenHibernateScheduled)
+            PlatformTestUtil.waitWithEventsDispatching("Refresh should complete", { refreshJob.isCompleted && panel.ready }, 30)
+            assertTrue("Hidden tab must re-arm hibernation after refresh completes", panel.hiddenHibernateScheduled)
+            panel.hibernateHiddenEditors()
+            assertTrue("Non-root card should hibernate after refresh completes while hidden", childView.hibernated)
+        } finally {
+            Disposer.dispose(panel)
         }
     }
 }

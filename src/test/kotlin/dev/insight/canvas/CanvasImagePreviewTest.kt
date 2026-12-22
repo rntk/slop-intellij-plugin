@@ -18,7 +18,11 @@ class CanvasImagePreviewTest {
     private fun pngBytes(
         width: Int,
         height: Int,
-    ): ByteArray = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", it) }.toByteArray()
+    ): ByteArray =
+        ByteArrayOutputStream()
+            .also {
+                ImageIO.write(BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", it)
+            }.toByteArray()
 
     private fun png(
         width: Int,

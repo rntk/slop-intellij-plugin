@@ -5,8 +5,10 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -51,6 +53,7 @@ import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolHints
 import dev.insight.links.SymbolLinkNavigator
 import dev.insight.links.SymbolNames
+import dev.insight.review.MAX_REPORT_CHARS
 import dev.insight.review.ReferencedFile
 import dev.insight.review.RenderedReport
 import dev.insight.review.ReportIndexedEntry
@@ -219,6 +222,10 @@ internal class ReportViewerCanvasCard(
     private var hoveredLink: ReportLink? = null
     private var reportFile: VirtualFile? = null
 
+    /** Tile counts of a report released while its page is closed; cleared once a report renders or the source changes. */
+    private var releasedStats: List<ReviewTileStat> = emptyList()
+    private var reloadOnShow = false
+
     init {
         // Report HTML embeds theme colors as CSS, so re-render after a theme switch.
         onThemeChange(this) { rerenderForTheme() }
@@ -233,7 +240,7 @@ internal class ReportViewerCanvasCard(
     /** Tile stats: empty before a report has been rendered; link and file counts once loaded. */
     val stats: List<ReviewTileStat>
         get() {
-            val rendered = view.rendered ?: return emptyList()
+            val rendered = view.rendered ?: return releasedStats
             return listOf(
                 countStat(rendered.links.size, "link"),
                 countStat(rendered.referencedFiles.size, "file"),
@@ -257,6 +264,7 @@ internal class ReportViewerCanvasCard(
             pendingFilterCaret = null
             currentCard = null
             hoveredLink = null
+            releaseLoadedReport()
             return
         }
         if (snapshot != null && snapshotRevision != content.revision) {
@@ -264,12 +272,42 @@ internal class ReportViewerCanvasCard(
         }
     }
 
+    /**
+     * The page closed: drop the rendered HTML, the file text and the project index, which can be large, and keep only the
+     * source, scroll and tile counts. [card] loads the report again when the page reopens. Pasted text stays, as it is the source.
+     */
+    private fun releaseLoadedReport() {
+        if (view.rendered == null && !view.loading && snapshot == null && indexJob?.isActive != true) return
+        renderJob?.cancel()
+        indexJob?.cancel()
+        val counts = stats
+        view.rendered = null
+        view.loading = false
+        if (view.source !is ReportSource.PastedText) {
+            view.rawContent = null
+            view.rawContentSource = null
+        }
+        snapshot = null
+        snapshotRevision = -1
+        snapshotDir = null
+        view.reportFiles = emptyList()
+        view.indexLoaded = false
+        if (view.source != null && view.errorMessage == null) {
+            releasedStats = counts
+            reloadOnShow = true
+        }
+    }
+
     fun card(content: ReportViewerCard): JPanel {
         latestContent = content
         captureFocusIfNeeded()
+        val reload = reloadOnShow && view.source != null && view.rendered == null && !view.loading
+        reloadOnShow = false
         if (snapshot == null || snapshotRevision != content.revision || snapshotDir != view.source?.reportFileDir) {
             ensureProjectIndex(content, forceReload = false, rerender = view.source != null && view.rendered == null)
         }
+        // Pasted text re-renders once the index is ready; a file is read again. currentCard is not set yet, so no refresh runs here.
+        if (reload && view.rawContent == null) loadAndRenderCurrent(content)
 
         val card =
             JPanel(BorderLayout()).apply {
@@ -340,6 +378,7 @@ internal class ReportViewerCanvasCard(
         val clean = relativePath.trim().replace('\\', '/').trimStart('/')
         val abs = snapshot?.index?.absolutePathFor(clean)
         view.source = ReportSource.ProjectFile(clean, abs)
+        releasedStats = emptyList()
         view.rawTextOverride = null
         view.scroll = 0
         view.rendered = null
@@ -367,6 +406,7 @@ internal class ReportViewerCanvasCard(
                 null
             }
         view.source = if (rel != null) ReportSource.ProjectFile(rel, file.path) else ReportSource.ExternalFile(file)
+        releasedStats = emptyList()
         view.rawTextOverride = null
         view.scroll = 0
         view.rendered = null
@@ -387,6 +427,7 @@ internal class ReportViewerCanvasCard(
         textEdits.clear()
         val src = ReportSource.PastedText(label, text)
         view.source = src
+        releasedStats = emptyList()
         view.rawTextOverride = null
         view.scroll = 0
         view.rendered = null
@@ -770,6 +811,7 @@ internal class ReportViewerCanvasCard(
                     JButton("Back to file list").apply {
                         addActionListener {
                             view.source = null
+                            releasedStats = emptyList()
                             view.rendered = null
                             view.rawContent = null
                             view.rawContentSource = null
@@ -852,11 +894,14 @@ internal class ReportViewerCanvasCard(
                     return
                 }
                 val proj = project ?: return
+
+                // sourceText may be only the start of a long report; every deleted range lies within it.
+                fun showsSourceOf(document: Document) = sourceText != null && document.immutableCharSequence.startsWith(sourceText)
                 runOnEdtWithWriteIntent delete@{
                     val manager = FileDocumentManager.getInstance()
                     val file = sourceFile?.takeIf { it.isValid }
                     val fileDocument = file?.let(manager::getDocument)
-                    if (file == null || fileDocument == null || fileDocument.text != sourceText) {
+                    if (file == null || fileDocument == null || !showsSourceOf(fileDocument)) {
                         notice("report.delete.sourceChanged")
                         return@delete
                     }
@@ -868,7 +913,7 @@ internal class ReportViewerCanvasCard(
                         InsightBundle.message("context.action.report.delete"),
                         null,
                         Runnable {
-                            if (file.isValid && fileDocument.isWritable && fileDocument.text == sourceText) {
+                            if (file.isValid && fileDocument.isWritable && showsSourceOf(fileDocument)) {
                                 for (range in ranges.asReversed()) fileDocument.deleteString(range.first, range.last + 1)
                                 edited = true
                             }
@@ -879,7 +924,7 @@ internal class ReportViewerCanvasCard(
                         return@delete
                     }
                     manager.saveDocument(fileDocument)
-                    val updated = fileDocument.text
+                    val updated = fileDocument.text.take(REPORT_READ_CHARS)
                     view.noticeMessage = null
                     view.rawContent = updated
                     pendingFocusTarget = REPORT_VIEWER_PANE_NAME
@@ -1407,7 +1452,7 @@ internal class ReportViewerCanvasCard(
         indexJob =
             scope.launch {
                 try {
-                    val loaded = collectProjectReportSnapshot(proj, reviewFilesSnapshot, reportDir)
+                    val loaded = proj.service<ProjectReportFiles>().snapshotFor(reviewFilesSnapshot, reportDir, fresh = forceReload)
                     if (disposed || proj.isDisposed) return@launch
                     snapshot = loaded
                     snapshotRevision = revision
@@ -1477,7 +1522,8 @@ internal class ReportViewerCanvasCard(
                         when (src) {
                             is ReportSource.PastedText -> null to src.text
                             is ReportSource.ExternalFile -> {
-                                src.file to (readVirtualFileTextSuspending(src.file) ?: error("Cannot read ${src.label}"))
+                                src.file to
+                                    (readVirtualFileTextSuspending(src.file, REPORT_READ_CHARS) ?: error("Cannot read ${src.label}"))
                             }
                             is ReportSource.ProjectFile -> {
                                 val proj = project ?: error("No active project")
@@ -1485,7 +1531,7 @@ internal class ReportViewerCanvasCard(
                                 val file =
                                     findReportSourceFileSuspending(proj, src.path, abs)
                                         ?: error("Cannot find ${src.path} in the project")
-                                file to (readVirtualFileTextSuspending(file) ?: error("Cannot read ${src.path}"))
+                                file to (readVirtualFileTextSuspending(file, REPORT_READ_CHARS) ?: error("Cannot read ${src.path}"))
                             }
                         }
                     if (disposed || view.source !== src) return@launch
@@ -1504,6 +1550,7 @@ internal class ReportViewerCanvasCard(
                         view.rawContent = null
                         view.rawContentSource = null
                         view.errorMessage = e.message ?: "Could not load report"
+                        releasedStats = emptyList()
                         pendingFocusTarget = null
                         pendingFilterCaret = null
                         onStatsChanged()
@@ -1562,6 +1609,7 @@ internal class ReportViewerCanvasCard(
             }
             if (attempt == 0 && symbolNames !== usedSymbols) continue
             view.rendered = rendered
+            releasedStats = emptyList()
             view.loading = false
             view.errorMessage = null
             onStatsChanged()
@@ -1588,7 +1636,7 @@ internal class ReportViewerCanvasCard(
                 }
             return ReportProjectIndex(fileEntries = entries, reportFileDir = reportFileDir)
         }
-        val loaded = collectProjectReportSnapshot(proj, reviewFiles, reportFileDir)
+        val loaded = proj.service<ProjectReportFiles>().snapshotFor(reviewFiles, reportFileDir)
         if (!disposed) {
             snapshot = loaded
             snapshotRevision = rev
@@ -1692,3 +1740,9 @@ internal fun reportThemeColors(): ReportThemeColors {
         tableHeaderBg = "#${ColorUtil.toHex(tableHeaderBg)}",
     )
 }
+
+/**
+ * How many characters of a report file are read: enough that the text is still over [MAX_REPORT_CHARS] after CRLF line
+ * endings become LF, so the rendered report shows its truncation notice, without loading a huge log whole.
+ */
+private const val REPORT_READ_CHARS = MAX_REPORT_CHARS * 2 + 1

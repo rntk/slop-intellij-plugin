@@ -275,7 +275,7 @@ internal class TreeBriefer(
         toPath: String,
         site: TreeConnectionSite,
     ): String {
-        val input = connectionEvidence(fromPath, toPath, site)
+        val input = connectionEvidence(fromPath, toPath, site, site.withSnippets())
         val reply =
             ToolChatRunner(complete, tools, maxToolRounds = 2)
                 .run(listOf(LlmMessage.system(LINK_PROMPT), LlmMessage.user(input)))
@@ -290,7 +290,8 @@ internal class TreeBriefer(
         site: TreeConnectionSite,
         index: Int,
     ): String {
-        val input = occurrenceEvidence(fromPath, toPath, site, index)
+        val occurrences = site.withSnippets(listOfNotNull(site.occurrences.getOrNull(index)))
+        val input = occurrenceEvidence(fromPath, toPath, site, index, occurrences.singleOrNull())
         val reply =
             ToolChatRunner(complete, tools, maxToolRounds = 2)
                 .run(listOf(LlmMessage.system(OCCURRENCE_PROMPT), LlmMessage.user(input)))
@@ -335,6 +336,7 @@ internal fun connectionEvidence(
     fromPath: String,
     toPath: String,
     site: TreeConnectionSite,
+    occurrences: List<TreeConnectionOccurrence>,
 ): String =
     buildString {
         appendLine("Source file: $fromPath")
@@ -342,7 +344,7 @@ internal fun connectionEvidence(
         appendLine("Primary link: ${location(fromPath, site.fromLine)} → ${location(toPath, site.toLine)}")
         appendLine("Total resolved occurrences: ${site.totalOccurrences}")
         appendLine("Supplied occurrences: ${site.occurrences.size}")
-        for (occurrence in site.occurrences) appendOccurrence(fromPath, toPath, occurrence)
+        for (occurrence in occurrences) appendOccurrence(fromPath, toPath, occurrence)
     }
 
 /** The occurrence at [index] of [site] alone, noting how many the link has, as model input. */
@@ -351,12 +353,13 @@ internal fun occurrenceEvidence(
     toPath: String,
     site: TreeConnectionSite,
     index: Int,
+    occurrence: TreeConnectionOccurrence?,
 ): String =
     buildString {
         appendLine("Source file: $fromPath")
         appendLine("Target file: $toPath")
         appendLine("Occurrence ${index + 1} of ${maxOf(site.totalOccurrences, site.occurrences.size)} resolved for this link")
-        site.occurrences.getOrNull(index)?.let { appendOccurrence(fromPath, toPath, it) }
+        occurrence?.let { appendOccurrence(fromPath, toPath, it) }
     }
 
 private fun StringBuilder.appendOccurrence(

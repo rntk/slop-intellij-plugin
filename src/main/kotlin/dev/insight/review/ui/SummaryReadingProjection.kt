@@ -6,7 +6,8 @@ import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 
-internal const val HIERARCHY_PAGE_ROWS = 2000
+/** Cards a hierarchy places at first and adds per "show more"; each one is a live component tree. */
+internal const val HIERARCHY_PAGE_ROWS = 500
 
 /** The entries shared by the reading layouts, using the tree's display identities and aliases. */
 internal class SummaryReadingProjection(

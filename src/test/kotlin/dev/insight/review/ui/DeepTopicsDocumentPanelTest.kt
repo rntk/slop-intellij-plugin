@@ -6,6 +6,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.codereview.CodeFile
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicSpan
 import dev.insight.codereview.DeepTopicsKey
@@ -18,6 +19,7 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
+import dev.insight.review.reviewFingerprint
 import dev.insight.ui.layoutZoomContent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,9 +30,11 @@ import java.awt.Point
 import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
 import java.awt.image.BufferedImage
+import java.util.Collections
 import javax.swing.JPanel
 import javax.swing.JTextArea
 import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 
 class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
     private val text = (1..30).joinToString("\n") { "line $it" }
@@ -368,6 +372,84 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
         }
     }
 
+    fun testDeferredSourcesLoadInTheBackgroundAndRebuildsReadNothing() {
+        val reads = Collections.synchronizedList(mutableListOf<Boolean>())
+        val file =
+            CodeFile.deferred(
+                path = "src/D.kt",
+                absolutePath = "/repo/src/D.kt",
+                fingerprint = reviewFingerprint("code", "src/D.kt", text),
+                chunks = emptyList(),
+                stamp = 1,
+                length = text.length.toLong(),
+                fileTypeName = null,
+                lineCount = 30,
+                textLength = text.length,
+                utf8Size = text.length,
+                store = null,
+            ) {
+                reads += SwingUtilities.isEventDispatchThread()
+                text
+            }
+        val unit =
+            DeepTopicSource(
+                path = "src/D.kt#read:2",
+                filePath = file.path,
+                absolutePath = file.absolutePath,
+                qualifiedName = "read",
+                symbolKind = RadarSymbolKind.FUNCTION,
+                lines = 2..5,
+                fileText = null,
+                text = null,
+                symbolCounts = null,
+                fingerprint = "read",
+                sourceFile = file,
+            )
+        // Creating the atom hashes its text; forget that read and the cached text.
+        reads.clear()
+        file.dropText()
+        val topics = ReviewTopics(listOf(unit)).assign(unit.path, "Storage > Read")
+        val content = TopicsCard(topics, deepTopicReasons(listOf(unit), emptyMap()), canRun = false)
+        var card: JPanel? = null
+        lateinit var builder: TopicsCanvasCard
+
+        fun rebuild() {
+            card = builder.card(content, false, null, null)
+        }
+        builder =
+            TopicsCanvasCard(
+                ReviewVocabulary.CODE,
+                ReviewedFiles(),
+                SourceCanvasActions(),
+                SummaryCanvasActions(),
+                TopicCanvasActions(),
+                TopicsCanvasActions({}, {}, {}, { _, _ -> }, { _, _ -> }, ::rebuild),
+                project,
+            )
+        builder.view.mode = ChangeTopicsMode.DOCUMENT
+
+        fun document() = descendants(card!!).filterIsInstance<DeepTopicsDocumentPanel>().singleOrNull()
+        try {
+            rebuild()
+            assertNull(document())
+            assertTrue(descendants(card!!).any { it.name == "topics-loading-source" })
+            // A rebuild while loading replaces the load instead of losing it.
+            rebuild()
+            PlatformTestUtil.waitWithEventsDispatching("The document should appear", { document() != null }, 10)
+            assertEquals(text, document()!!.document.files.single().text)
+            assertTrue(reads.isNotEmpty())
+            assertFalse("Sources must not be read on the EDT", true in reads)
+
+            reads.clear()
+            file.dropText()
+            rebuild()
+            assertNotNull("A loaded document rebuilds at once", document())
+            assertTrue(reads.isEmpty())
+        } finally {
+            builder.dispose()
+        }
+    }
+
     fun testSyntaxHighlightingPopulatesAndIsSharedByRebuiltDocuments() {
         val javaText = "class A {\n\t/* note */\n    int x = 1;\n}\n"
         val unit = atom("A", 1..4, file = "src/A.java", source = javaText)
@@ -389,6 +471,12 @@ class DeepTopicsDocumentPanelTest : BasePlatformTestCase() {
 
             val second = DeepTopicsDocumentPanel(cardContent, state, outline, ChangeTopicActions({}, {}), project, highlights)
             assertEquals(spans, second.sourceView(0)!!.syntaxSpans)
+
+            val edited = SourceTextView("interface A {}", 0, 1.0)
+            highlights.attach(unit.filePath, edited)
+            PlatformTestUtil.waitWithEventsDispatching("Edited source should be highlighted", { edited.syntaxSpans != null }, 5)
+            assertTrue(edited.syntaxSpans!![0].any { it.from == 0 && it.to == 9 })
+            assertSame(spans, view.syntaxSpans)
         } finally {
             Disposer.dispose(highlights)
         }

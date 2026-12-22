@@ -118,6 +118,7 @@ internal class AtomSummaryCache(
             if (saved.units.isEmpty()) return FileAtoms.EMPTY
             val evidence = file.evidenceText ?: return null
             val lines = evidenceLines(evidence)
+            val source = AtomTextSource.of(file, evidence)
             val ids = HashSet<String>()
             val summaries = HashMap<String, Summary>()
             val units =
@@ -137,6 +138,7 @@ internal class AtomSummaryCache(
                                 atom.header,
                                 atom.weight,
                                 atom.trivial,
+                                source,
                             )
                         }
                     val unit = AtomUnit.of(atoms)

@@ -50,13 +50,24 @@ class FileTraceTest {
     ) = trace.snapshot().requests[index].evidence
 
     @Test fun `traces sharing a pool keep one copy of a file read again in a later turn`() {
-        val texts = TraceTextPool()
+        val texts = CapturedTextPool()
         val first = FileTrace("First", texts)
         val second = FileTrace("Second", texts)
         first.register(listOf(TraceFile("a.kt", project = StringBuilder("one\ntwo\n").toString())))
         second.register(listOf(TraceFile("a.kt", project = StringBuilder("one\ntwo\n").toString())))
         val key = TraceKey("a.kt", "Project")
-        assertSame(first.snapshot().documents.getValue(key).text, second.snapshot().documents.getValue(key).text)
+        assertSame(
+            first
+                .snapshot()
+                .documents
+                .getValue(key)
+                .text,
+            second
+                .snapshot()
+                .documents
+                .getValue(key)
+                .text,
+        )
     }
 
     @Test fun `real numbered reads deduplicate overlapping ranges and track clipped lines precisely`() =

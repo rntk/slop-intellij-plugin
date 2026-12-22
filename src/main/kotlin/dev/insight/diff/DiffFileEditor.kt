@@ -105,7 +105,7 @@ internal fun createDiffRequest(
                 factory.create(project, ""),
                 factory.create(project, file.patch),
                 "Before",
-                "Content unavailable",
+                if (file.textOmitted) "Patch only: the change is too large to keep full files" else "Content unavailable",
             )
         }
     request.putUserData(DiffUserDataKeys.FORCE_READ_ONLY, true)

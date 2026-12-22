@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.agent.SourceSide
 import dev.insight.callgraph.LineChange
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.walkHunks
@@ -33,12 +34,21 @@ data class ReviewFile(
     val afterLabel: String = "Working tree",
     /** Whether the after side is the current checkout; a comparison of two revisions is not, so Git actions must not touch it. */
     val workingTree: Boolean = true,
+    /** The sides were readable but left out to keep a large change within the text budget; [patch] is still complete. */
+    val textOmitted: Boolean = false,
+    /** The [fingerprint] this file has with its full text, when [textOmitted] makes that differ. */
+    private val fullTextFingerprint: String? = null,
 ) : PatchSource {
+    override val contentFingerprint: String get() = fullTextFingerprint ?: fingerprint
+
     override val facts: List<String> get() = listOfNotNull(status, previousPath?.let { "renamed from $it" })
 
     /** Deleted files have an empty after side; their complete source is on the before side. */
     override val fullFileText: String? get() = if (status == "deleted") before else after
     internal val diffKey get() = diffCardKey(path)
+
+    /** The side a pick of the whole file refers to: after, unless only the before side can exist. */
+    internal val defaultSide: SourceSide get() = if (after != null || textOmitted) SourceSide.AFTER else SourceSide.BEFORE
 
     /** Whether [fullFileText] is the file as it is now in the checkout, so a line of it can be opened there. */
     internal fun isCurrentCheckout(): Boolean = workingTree && status != "deleted"
@@ -210,14 +220,25 @@ class DiffReviewState(
             val old = snapshot.files.associateBy { it.path }
             val fresh = next.files.associateBy { it.path }
 
-            fun changed(path: String) = fresh[path] == null || fresh[path]?.fingerprint != old[path]?.fingerprint
+            fun changed(path: String) = fresh[path] == null || fresh[path]?.contentFingerprint != old[path]?.contentFingerprint
             diffCards.entries.removeIf { (path, _) -> requestChanged || changed(path) }
             diffCards.replaceAll { path, _ -> fresh.getValue(path) }
             applyRevision(next.files, next.comparison.request, reset = requestChanged, ::changed)
         }
         snapshot = next
+        dropStale()
         wordsModel.updateFiles(next.files)
         refreshing = false
+    }
+
+    /** Releases values of an older snapshot, so a changed diff doesn't keep the previous changeset's files reachable. */
+    private fun dropStale() {
+        found.dropStale()
+        deepTopicsInput.dropStale()
+        preview.dropStale()
+        semantic.dropStale()
+        if (walkedRevision != revision) walked = null
+        if (scopedRevision != revision) scoped.clear()
     }
 
     fun showDiff(path: String): ReviewFile? {

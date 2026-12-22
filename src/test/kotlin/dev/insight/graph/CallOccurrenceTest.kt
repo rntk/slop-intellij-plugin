@@ -19,7 +19,6 @@ class CallOccurrenceTest {
         startOffset = 0,
         endOffset = 1,
         expression = "f()",
-        text = "f()",
         operation = CallOperation.INVOKE,
         targets = targets,
         unresolvedTarget = unresolvedTarget,

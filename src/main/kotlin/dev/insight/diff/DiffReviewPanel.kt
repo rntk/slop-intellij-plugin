@@ -32,7 +32,6 @@ import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
-import dev.insight.agent.SourceSide
 import dev.insight.canvas.openCanvasSessionTab
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
@@ -155,8 +154,11 @@ internal class DiffReviewPanel(
     private var disposed = false
     private var refreshJob: Job? = null
 
-    /** The current snapshot's absolute paths, for the listeners; see [watches]. */
-    @Volatile private var watched: kotlin.Pair<ReviewSnapshot, Set<String>>? = null
+    /** Lets automatic refreshes skip reading unchanged files; an explicit refresh starts over and reads everything. */
+    private var readMemo = ReviewReadMemo()
+
+    /** The current snapshot's absolute paths, for the listeners; see [watches]. The snapshot is held weakly so it can't outlive a refresh. */
+    @Volatile private var watched: kotlin.Pair<java.lang.ref.WeakReference<ReviewSnapshot>, Set<String>>? = null
 
     /** Paths edited since the review last stopped and redrew; see [markStale]. */
     private val stalePaths = hashSetOf<String>()
@@ -357,7 +359,7 @@ internal class DiffReviewPanel(
                         }
                         prepareContextPicker(project, tree, tree.selectionAnchor()) {
                             if (file != null) {
-                                val side = if (file.after != null) SourceSide.AFTER else SourceSide.BEFORE
+                                val side = file.defaultSide
                                 reviewDiffPick(project, ContextOrigin.OTHER, file, null, side, snapshot.files, data)
                             } else {
                                 ContextPick(ContextOrigin.OTHER, listOf(directoryScope(path, folderFiles)), data)
@@ -448,6 +450,7 @@ internal class DiffReviewPanel(
         unpin()
         loadRepositories()
         invalidateDiff()
+        readMemo = ReviewReadMemo()
         if (request.mode.usesWorkingTree) {
             ChangeListManager.getInstance(project).invokeAfterUpdate(true) { if (!disposed) refresh() }
         } else {
@@ -497,8 +500,8 @@ internal class DiffReviewPanel(
         if (path in included) return true
         val snapshot = state.snapshot
         val paths =
-            watched?.takeIf { it.first === snapshot }?.second
-                ?: snapshot.files.mapTo(hashSetOf()) { it.absolutePath }.also { watched = snapshot to it }
+            watched?.takeIf { it.first.get() === snapshot }?.second
+                ?: snapshot.files.mapTo(hashSetOf()) { it.absolutePath }.also { watched = java.lang.ref.WeakReference(snapshot) to it }
         return path in paths
     }
 
@@ -557,6 +560,7 @@ internal class DiffReviewPanel(
         val selected = included.toSet()
         val selectedRequest = request
         val previousFiles = state.snapshot.files
+        val memo = readMemo
         showFileLoading(true)
         refreshJob =
             scope.launch(start = CoroutineStart.LAZY) {
@@ -564,7 +568,9 @@ internal class DiffReviewPanel(
                     runCatchingReported(LOG, "Could not load diff") {
                         val snapshot =
                             withBackgroundProgress(project, "Loading diff review: ${selectedRequest.mode.title}") {
-                                withContext(Dispatchers.IO) { DiffReviewLoader(project).load(selected, selectedRequest, previousFiles) }
+                                withContext(Dispatchers.IO) {
+                                    DiffReviewLoader(project).load(selected, selectedRequest, previousFiles, memo)
+                                }
                             }
                         state.preloadCache(snapshot.comparison.request)
                         val removed = review.update(snapshot)
@@ -578,6 +584,8 @@ internal class DiffReviewPanel(
                             } else {
                                 " · ${snapshot.comparison.summary}"
                             }
+                        val patchOnly = snapshot.files.count { it.textOmitted }
+                        if (patchOnly > 0) status.text += " · $patchOnly patch only (large change)"
                         if (removed > 0) status.text += " · $removed outdated notes removed"
                     }.onFailure {
                         status.text = "Could not load diff: ${describeFailure(it)}"
@@ -737,7 +745,7 @@ internal class DiffReviewPanel(
         }
         prepareContextPicker(project, tree, tree.selectionAnchor()) {
             val lead = files.first()
-            val side = if (lead.after != null) SourceSide.AFTER else SourceSide.BEFORE
+            val side = lead.defaultSide
             val pick = reviewDiffPick(project, ContextOrigin.OTHER, lead, null, side, files, data)
             // Several files were selected together, so their change is what the picker offers first.
             val change = pick.candidates.indexOfFirst { it.kind == ContextScopeKind.CHANGE }.takeIf { it >= 0 }

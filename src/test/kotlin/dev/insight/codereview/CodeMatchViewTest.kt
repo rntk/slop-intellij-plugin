@@ -36,6 +36,21 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         assertTrue(condition())
     }
 
+    fun `test picking a block whose file changed keeps the reference and says why`() {
+        val view = CodeMatchView(null, decisions = { null })
+        Disposer.register(testRootDisposable, view)
+        val reference = CodeMatchReference("retry()")
+        view.setReference(reference)
+
+        view.pickReference(
+            HeatBlock("A.kt", "/root/A.kt", "gone", null, 1..1, "id") { throw IllegalStateException("A.kt changed") },
+        )
+
+        assertEquals(reference, view.currentReference())
+        val status = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-match-status" }.text
+        assertTrue(status, "A.kt changed" in status)
+    }
+
     fun `test matching scores blocks, sorts files, shows scoped notice, caches and exports`() {
         var asked = 0
         val view =
@@ -269,5 +284,46 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         val status = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-match-status" }.text
         assertTrue(status, "C.txt is not in this Code match scope." in status)
         assertEquals(reference, view.currentReference())
+    }
+
+    fun `test closeChat, scope change, and setError clear dockTarget and chatTargets`() {
+        val view =
+            CodeMatchView(
+                project = project,
+                decisions = { error("No decisions") },
+                completion = { { _ -> Completion("Reply") } },
+            )
+        Disposer.register(testRootDisposable, view)
+        view.updateFiles(listOf(codeFile("A.txt", "alpha\nbeta\ngamma\ndelta")), "Scope 1")
+        waitFor { view.files.size == 1 }
+
+        val blockA = view.files.single().blocks.first()
+        view.openChat(blockA)
+        assertEquals(blockA.key, view.dockTarget()?.block?.key)
+        view.chatWindow()!!.send("Hi")
+        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+
+        view.closeChat()
+        assertFalse(view.isChatOpen())
+        assertNull("closeChat should clear dock currentTarget", view.dockTarget())
+
+        view.openChat(blockA)
+        assertEquals(blockA.key, view.dockTarget()?.block?.key)
+        assertTrue(view.activeChatSession()!!.messages.any { it.role == ChatRole.ASSISTANT })
+
+        view.updateFiles(listOf(codeFile("B.txt", "one\ntwo\nthree\nfour")), "Scope 2")
+        waitFor { view.files.singleOrNull()?.filePath == "B.txt" }
+        assertFalse(view.isChatOpen())
+        assertNull("scope change removing docked block should clear dockTarget", view.dockTarget())
+        assertTrue(view.chatTargetKeys().isEmpty())
+
+        val blockB = view.files.single().blocks.first()
+        view.openChat(blockB)
+        assertEquals(setOf(blockB.key), view.chatTargetKeys())
+        assertNotNull(view.dockTarget())
+
+        view.setError("Load failed")
+        assertTrue("setError should clear chatTargets", view.chatTargetKeys().isEmpty())
+        assertNull("setError should clear dockTarget", view.dockTarget())
     }
 }

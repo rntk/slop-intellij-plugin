@@ -20,6 +20,43 @@ internal class ReviewStateMessages(
 internal enum class ReviewSummaryTarget { ORDINARY, TOPICS, GROUPING }
 
 /**
+ * Summaries over the tree of a topic assignment. The tree covers the whole review, so [follow] only notes the new topics
+ * and the next read of [value] rebuilds it once, however many files were assigned in between. EDT only.
+ */
+internal class TopicTreeSummaries(
+    topics: ReviewTopics,
+    private val tree: (ReviewTopics) -> ReviewSummaryTree,
+) {
+    private var pending: ReviewTopics? = null
+
+    /** The last built value, possibly over the tree of earlier topics. */
+    var built = ReviewSummaries(tree(topics))
+        private set
+
+    var value: ReviewSummaries
+        get() {
+            build()
+            return built
+        }
+        set(next) {
+            built = next
+            pending = null
+        }
+
+    fun follow(topics: ReviewTopics) {
+        pending = topics
+    }
+
+    /** Moves to the followed topics now, as at the end of a run, so summaries passed up to new topics can be saved. */
+    fun build() {
+        pending?.let {
+            built = built.retainedIn(tree(it))
+            pending = null
+        }
+    }
+}
+
+/**
  * EDT-owned state of a review: canvas notes and source blocks, summaries, topics and their summaries, the
  * reviewed marks and generated result cache. Every tool is checked against the same [revision] as its evidence;
  * a subclass owns the snapshot and moves to a new revision with [applyRevision].
@@ -60,7 +97,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
     /** The grouping reading tree: a topic tree under its own root, so a focus can tell which of the two trees it came from. */
     private fun groupingTree(topics: ReviewTopics): ReviewSummaryTree = topicTree(topics).asGrouping()
 
-    private fun persist() = disk.save(summaries, topics, topicSummaries, grouping, groupingSummaries)
+    /** Saves the topic summaries as last built, so a save during a Topics run does not rebuild their trees. */
+    private fun persist() = disk.save(summaries, topics, topicTreeSummaries.built, grouping, groupingTreeSummaries.built)
 
     /** The files of the current snapshot. */
     abstract val snapshotFiles: List<S>
@@ -132,14 +170,16 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     var topics = ReviewTopics(emptyList())
         private set
-    var topicSummaries = ReviewSummaries(topicTree(topics))
+    private val topicTreeSummaries = TopicTreeSummaries(topics, topicTree)
+    var topicSummaries: ReviewSummaries by topicTreeSummaries::value
         private set
     var grouping = ReviewTopics(emptyList())
         private set
-    var groupingSummaries = ReviewSummaries(groupingTree(grouping))
+    private val groupingTreeSummaries = TopicTreeSummaries(grouping, ::groupingTree)
+    var groupingSummaries: ReviewSummaries by groupingTreeSummaries::value
         private set
 
-    /** The Atoms view's summaries, retained across snapshot changes. */
+    /** The Atoms view's summaries, retained across snapshot changes for files still in the snapshot. */
     val atoms = ReviewAtoms()
 
     /** The Atoms view's active outline grouping and scope filter. */
@@ -191,6 +231,10 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         topicSummaries = disk.restoreSummaries(ReviewDiskCache.FILLED, topicSummaries.retainedIn(topicTree(topics)))
         grouping = disk.restoreGrouping(grouping)
         groupingSummaries = disk.restoreSummaries(ReviewDiskCache.GROUPING_FILLED, groupingSummaries.retainedIn(groupingTree(grouping)))
+        // The Atoms memos are keyed by file-list identity; drop them so they don't keep the previous snapshot alive.
+        atoms.dropShown()
+        atoms.retainPaths(next.mapTo(hashSetOf()) { it.path })
+        atomsView.dropMemo()
         revision++
     }
 
@@ -301,10 +345,15 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         label: String,
     ): ReviewTopics {
         check(expected)
-        return topics.assign(path, label).also {
+        val previous = topics
+        return previous.assign(path, label).also {
             topics = it
-            topicSummaries = topicSummaries.retainedIn(topicTree(it))
-            persist()
+            topicTreeSummaries.follow(it)
+            disk.saveAssignment(ReviewDiskCache.TOPICS, previous, it, path)
+            if (it.complete) {
+                topicTreeSummaries.build()
+                persist()
+            }
         }
     }
 
@@ -340,10 +389,15 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         label: String,
     ): ReviewTopics {
         check(expected)
-        return grouping.assign(path, label).also {
+        val previous = grouping
+        return previous.assign(path, label).also {
             grouping = it
-            groupingSummaries = groupingSummaries.retainedIn(groupingTree(it))
-            persist()
+            groupingTreeSummaries.follow(it)
+            disk.saveAssignment(ReviewDiskCache.GROUPING, previous, it, path)
+            if (it.complete) {
+                groupingTreeSummaries.build()
+                persist()
+            }
         }
     }
 

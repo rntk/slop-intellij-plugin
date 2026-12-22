@@ -13,6 +13,8 @@ import dev.insight.diff.ReviewFile
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
+import dev.insight.review.linesBetween
+import dev.insight.review.splitLineCount
 import dev.insight.ui.FirstSizeSplitter
 import java.awt.BorderLayout
 import java.awt.Component
@@ -222,9 +224,11 @@ internal class HierarchyPreviewPanel(
             val text = file.text.orEmpty()
             DiffSourceEditor(
                 ReviewSourceBlock(
-                    ReviewSourceRange(file.path, 1, maxOf(1, text.lines().size), SourceSide.CURRENT),
+                    ReviewSourceRange(file.path, 1, splitLineCount(text), SourceSide.CURRENT),
                     text,
-                    fullText = text,
+                    fullText =
+                        dev.insight.review.SourceFullText
+                            .of(text),
                     absolutePath = file.absolutePath,
                 ),
                 project,
@@ -248,16 +252,18 @@ internal class HierarchyPreviewPanel(
         releaseLineEditors()
         blocks.removeAll()
         val text = file.text.orEmpty()
-        val all = text.lines()
-        val first = lines.first.coerceIn(1, maxOf(1, all.size))
-        val last = lines.last.coerceIn(first, maxOf(first, all.size))
-        val shown = all.subList(first - 1, minOf(last, all.size)).joinToString("\n")
+        val total = splitLineCount(text)
+        val first = lines.first.coerceIn(1, total)
+        val last = lines.last.coerceIn(first, total)
+        val shown = linesBetween(text, first, last).joinToString("\n")
         val viewer =
             DiffSourceEditor(
                 ReviewSourceBlock(
                     ReviewSourceRange(file.path, first, last, SourceSide.CURRENT),
                     shown,
-                    fullText = text,
+                    fullText =
+                        dev.insight.review.SourceFullText
+                            .of(text),
                     absolutePath = file.absolutePath,
                 ),
                 project,

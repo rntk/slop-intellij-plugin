@@ -26,6 +26,7 @@ import dev.insight.llm.LlmTool
 import dev.insight.llm.clipLine
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.wall.WallLine
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.PatternSyntaxException
 
 /** Names of the walkthrough tools. */
@@ -80,7 +81,11 @@ class WalkTools(
     private val filesByPath = files.associateBy { it.path }
     private val hunks = ledger.hunks
     private val rank = priority.withIndex().associate { it.value to it.index }
-    private val rows by lazy { hunks.associate { it.id to hunkRows(it) } }
+
+    // Formatted per hunk on first read; a run usually reads a handful of hunks, so most are never formatted.
+    private val rows = ConcurrentHashMap<String, List<String>>()
+
+    private fun rowsOf(id: String): List<String> = rows.computeIfAbsent(id) { hunkRows(ledger.hunk(it)!!) }
 
     init {
         require(resultChars >= 1_000) { "Tool results need at least 1000 characters" }
@@ -340,12 +345,12 @@ class WalkTools(
         val unknown = ids.filter { ledger.hunk(it) == null }
         if (unknown.isNotEmpty()) throw ToolInputException("Unknown hunk id${plural(unknown.size)}: ${unknown.joinToString()}")
         val walk = ledger.snapshot()
-        val first = rows.getValue(ids.first())
+        val first = rowsOf(ids.first())
         if (offset > 0 && offset >= first.size) throw ToolInputException("offset must be below ${first.size}, the rows of ${ids.first()}")
         return buildString {
             for ((position, id) in ids.withIndex()) {
                 val hunk = ledger.hunk(id)!!
-                val all = rows.getValue(id)
+                val all = rowsOf(id)
                 val start = if (position == 0) offset else 0
                 append(hunkLine(hunk, walk)).append(", rows ${start + 1}-")
                 val headerAt = length
@@ -427,7 +432,6 @@ class WalkTools(
             if (glob != null && !glob.matches(hunk.path)) continue
             if (status != null && walk.statusOf(hunk.id) != status) continue
             val lines = wallLines(hunk.patch)
-            val shown = rows.getValue(hunk.id)
             val matched =
                 lines.indices.filter { index ->
                     val line = lines[index]
@@ -435,7 +439,7 @@ class WalkTools(
                 }
             if (matched.isEmpty()) continue
             total += matched.size
-            hits += Hit(hunk, matched.take(SEARCH_SAMPLES).map { shown[it] }, matched.size)
+            hits += Hit(hunk, matched.take(SEARCH_SAMPLES).map { hunkRow(lines[it]) }, matched.size)
         }
         if (offset > hits.size) throw ToolInputException("offset is beyond the ${hits.size} matching hunks")
         val pending = hits.count { walk.statusOf(it.hunk.id) == HunkStatus.PENDING }

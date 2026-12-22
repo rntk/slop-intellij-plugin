@@ -14,6 +14,7 @@ import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomChatLevel
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChatText
+import dev.insight.review.wall.releaseInactive
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Graphics
@@ -77,14 +78,7 @@ internal class AtomChatDock(
             }
         if (previous !== window) {
             previous?.let(::remove)
-            val inactive = windows.entries.iterator()
-            while (inactive.hasNext()) {
-                val candidate = inactive.next().value
-                if (candidate !== window && !candidate.hasDrafts()) {
-                    inactive.remove()
-                    Disposer.dispose(candidate)
-                }
-            }
+            windows.releaseInactive { it == focus.key }
             add(window, BorderLayout.CENTER)
         }
         showContext(focus)

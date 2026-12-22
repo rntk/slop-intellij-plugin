@@ -5,6 +5,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.application.readAction
+import com.intellij.openapi.components.Service
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -12,9 +13,11 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.wm.StatusBar
 import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.ProjectSandbox
@@ -51,17 +54,96 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.storage.InsightPaths
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 
 private const val MAX_INDEXED_FILES = 100_000
 private val REPORT_FILE_EXTENSIONS = setOf("md", "markdown", "mdown", "mkd", "txt", "log")
 private val IGNORED_DIR_NAMES = setOf(".idea", ".git", InsightPaths.LEGACY_DOT_REVIEW_CACHE)
 
-/** Project-wide file/directory index plus sorted `.md`/`.txt`/`.log` report candidates. */
+/**
+ * Project-wide file/directory index plus sorted `.md`/`.txt`/`.log` report candidates. [base] is the project's shared
+ * snapshot whose tables [index] uses, kept so [ProjectReportFiles] can hand it to others for as long as this one lives.
+ */
 internal data class ProjectReportSnapshot(
     val index: ReportProjectIndex,
     val reportFiles: List<String>,
+    val base: ProjectReportSnapshot? = null,
 )
+
+/**
+ * The one index of the project's files, shared by the report viewers and [LinkedTextLinks]. It is held weakly: whoever
+ * uses a snapshot keeps it alive, and it goes with its last user.
+ */
+@Service(Service.Level.PROJECT)
+internal class ProjectReportFiles(
+    private val project: Project,
+) {
+    private val mutex = Mutex()
+    private var shared = WeakReference<ProjectReportSnapshot>(null)
+    private var sharedAt: Pair<Long, Long>? = null
+
+    /**
+     * The project's files without a review scope, collected again only if files or roots changed since, or if [fresh] asks
+     * for it (ignore rules may have changed). An unchanged project keeps the same instance.
+     */
+    suspend fun snapshot(fresh: Boolean = false): ProjectReportSnapshot =
+        mutex.withLock {
+            val current = shared.get()
+            val stamp =
+                VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS.modificationCount to
+                    ProjectRootManager.getInstance(project).modificationCount
+            if (current != null && !fresh && stamp == sharedAt) return@withLock current
+            val loaded = collectProjectReportSnapshot(project, emptyList())
+            val next =
+                withContext(Dispatchers.Default) {
+                    when {
+                        // Most structure changes (temporary files, a rename and back) leave the indexed paths as they were.
+                        current == null || !loaded.index.sameEntries(current.index) -> loaded
+                        loaded.reportFiles == current.reportFiles -> current
+                        else -> loaded.copy(index = current.index)
+                    }
+                }
+            shared = WeakReference(next)
+            sharedAt = stamp
+            next
+        }
+
+    /** [snapshot] as a report in [reportFileDir] of a review of [reviewFiles] links to it, sharing the project's tables. */
+    suspend fun snapshotFor(
+        reviewFiles: Collection<ReviewSource>,
+        reportFileDir: String?,
+        fresh: Boolean = false,
+    ): ProjectReportSnapshot {
+        val base = snapshot(fresh)
+        val scoped = withContext(Dispatchers.Default) { base.forReview(reviewFiles, reportFileDir) }
+        return scoped ?: collectProjectReportSnapshot(project, reviewFiles, reportFileDir)
+    }
+}
+
+/** This project snapshot extended by [reviewFiles], or null when their paths clash with other roots' entries. */
+internal fun ProjectReportSnapshot.forReview(
+    reviewFiles: Collection<ReviewSource>,
+    reportFileDir: String?,
+): ProjectReportSnapshot? {
+    val entries = reviewFiles.map { ReportIndexedEntry(it.path, it.absolutePath.takeIf(String::isNotBlank), inReviewScope = true) }
+    val scoped = index.withReviewFiles(entries, reportFileDir) ?: return null
+    val added = entries.filter { !index.hasExactFile(it.path) && isReportPath(it.path) }.map { scoped.reportKey(it) }
+    val reports = if (added.isEmpty()) reportFiles else (reportFiles + added).distinct().sortedWith(REPORT_ORDER)
+    return ProjectReportSnapshot(scoped, reports, base = this)
+}
+
+private val REPORT_ORDER = compareBy<String>({ it.count { c -> c == '/' } }, { it.lowercase() }, { it })
+
+private fun ReportProjectIndex.reportKey(entry: ReportIndexedEntry): String = entry.absolutePath?.let(::pathForAbsolute) ?: entry.path
+
+private fun isReportPath(path: String): Boolean =
+    path
+        .substringAfterLast('/')
+        .substringAfterLast('.', "")
+        .lowercase() in REPORT_FILE_EXTENSIONS
 
 /** Collects VFS paths in a read action that can restart when a write is pending. */
 internal suspend fun collectProjectReportSnapshot(
@@ -80,9 +162,8 @@ internal suspend fun collectProjectReportSnapshot(
             )
         val sortedReports =
             entries.reports
-                .mapTo(LinkedHashSet()) { entry ->
-                    entry.absolutePath?.let(index::pathForAbsolute) ?: entry.path
-                }.sortedWith(compareBy<String>({ it.count { c -> c == '/' } }, { it.lowercase() }, { it }))
+                .mapTo(LinkedHashSet()) { index.reportKey(it) }
+                .sortedWith(REPORT_ORDER)
         ProjectReportSnapshot(index, sortedReports)
     }
 
@@ -165,12 +246,7 @@ private fun collectProjectReportEntries(
         if (shouldAddEntry) {
             val entry = ReportIndexedEntry(rf.path, normAbs, inReviewScope = true)
             fileEntries += entry
-            val ext =
-                rf.path
-                    .substringAfterLast('/', "")
-                    .substringAfterLast('.', "")
-                    .lowercase()
-            if (ext in REPORT_FILE_EXTENSIONS) reportEntries += entry
+            if (isReportPath(rf.path)) reportEntries += entry
         }
     }
 
@@ -391,7 +467,7 @@ private fun buildFileContextPick(
     if (reviewDestinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, reviewDestinations)
 
     if (reviewSource is ReviewFile) {
-        val side = if (reviewSource.after != null) SourceSide.AFTER else SourceSide.BEFORE
+        val side = reviewSource.defaultSide
         val allDiffs = reviewFiles.filterIsInstance<ReviewFile>()
         val sideText = (if (side == SourceSide.BEFORE) reviewSource.before else reviewSource.after).orEmpty()
         val liveText = vf?.let(::readVirtualFileText).orEmpty()
@@ -563,22 +639,38 @@ internal fun readVirtualFileText(file: VirtualFile): String? {
     return StringUtil.convertLineSeparators(text)
 }
 
-/** Non-blocking suspending variant of [readVirtualFileText] for coroutine callers. */
-internal suspend fun readVirtualFileTextSuspending(file: VirtualFile): String? {
-    val (readable, cached) = readAction { readCachedDocumentText(file) }
+/**
+ * Non-blocking suspending variant of [readVirtualFileText] for coroutine callers. At most [maxChars] characters are read,
+ * so a huge file is never loaded whole only to be cut afterwards.
+ */
+internal suspend fun readVirtualFileTextSuspending(
+    file: VirtualFile,
+    maxChars: Int = Int.MAX_VALUE,
+): String? {
+    val (readable, cached) = readAction { readCachedDocumentText(file, maxChars) }
     if (!readable) return null
-    val text = cached ?: withContext(Dispatchers.IO) { runCatching { VfsUtilCore.loadText(file) }.getOrNull() } ?: return null
+    val text =
+        cached ?: withContext(Dispatchers.IO) {
+            runCatching {
+                // A character takes at least one byte, so a file no longer than the cap in bytes is read whole.
+                if (file.length <= maxChars) VfsUtilCore.loadText(file) else VfsUtilCore.loadText(file, maxChars)
+            }.getOrNull()
+        } ?: return null
     return StringUtil.convertLineSeparators(text)
 }
 
-private fun readCachedDocumentText(file: VirtualFile): Pair<Boolean, String?> {
+private fun readCachedDocumentText(
+    file: VirtualFile,
+    maxChars: Int = Int.MAX_VALUE,
+): Pair<Boolean, String?> {
     if (!file.isValid || file.isDirectory) return false to null
-    return true to
+    val text =
         FileDocumentManager
             .getInstance()
             .getCachedDocument(file)
             ?.immutableCharSequence
-            ?.toString()
+            ?: return true to null
+    return true to (if (text.length > maxChars) text.subSequence(0, maxChars) else text).toString()
 }
 
 private fun findDirectoryVirtualFile(

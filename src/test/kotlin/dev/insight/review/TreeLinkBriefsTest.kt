@@ -297,7 +297,7 @@ class TreeLinkBriefsTest {
                 ),
                 totalOccurrences = 7,
             )
-        val evidence = connectionEvidence("src/A.kt", "src/Service.kt", site)
+        val evidence = connectionEvidence("src/A.kt", "src/Service.kt", site, site.occurrences)
         assertTrue(evidence.contains("Target file: src/Service.kt"))
         assertTrue(evidence.contains("CALL: src/A.kt:12 → src/Service.kt:4"))
         assertTrue(evidence.contains("IMPORT: src/A.kt:2 → src/Service.kt"))

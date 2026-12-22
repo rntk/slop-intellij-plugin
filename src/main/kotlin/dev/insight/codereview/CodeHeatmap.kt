@@ -2,7 +2,10 @@ package dev.insight.codereview
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import com.intellij.openapi.diagnostic.ControlFlowException
+import dev.insight.core.describeFailure
 import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionContextLimitException
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
@@ -18,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
 
 /**
  * One block of a file the heatmap scores against a query: a declaration, a window of a long one, or a run of top-level
@@ -29,21 +33,62 @@ internal class HeatBlock(
     val name: String,
     val kind: RadarSymbolKind?,
     val lines: IntRange,
-    val code: String,
+    val id: String,
+    private val codeProvider: () -> String,
 ) {
-    val id: String = reviewFingerprint("heat", filePath, name, kind?.name.orEmpty(), code)
+    constructor(
+        filePath: String,
+        absolutePath: String,
+        name: String,
+        kind: RadarSymbolKind?,
+        lines: IntRange,
+        code: String,
+    ) : this(
+        filePath = filePath,
+        absolutePath = absolutePath,
+        name = name,
+        kind = kind,
+        lines = lines,
+        id = reviewFingerprint("heat", filePath, name, kind?.name.orEmpty(), code),
+        codeProvider = { code },
+    )
+
+    val code: String get() = codeProvider()
 
     /** Unique among the shown blocks, since two blocks never share a file and a first line. */
     val key: String = "$absolutePath:${lines.first}"
 }
 
-/** A shown file: its whole text and its blocks top to bottom. */
+/** A shown file: its blocks top to bottom, reading its text lazily when backed by a [CodeFile] or [dev.insight.review.ReviewSource]. */
 internal class HeatFile(
     val filePath: String,
     val absolutePath: String,
-    val text: String,
     val blocks: List<HeatBlock>,
+    val fingerprint: String,
+    private var extractedText: String? = null,
+    private val textProvider: () -> String,
 ) {
+    constructor(
+        filePath: String,
+        absolutePath: String,
+        text: String,
+        blocks: List<HeatBlock>,
+    ) : this(
+        filePath = filePath,
+        absolutePath = absolutePath,
+        blocks = blocks,
+        fingerprint = reviewFingerprint("heat-file", filePath, text),
+        textProvider = { text },
+    )
+
+    val text: String get() = textProvider()
+
+    /**
+     * The text the blocks were extracted from, handed over once so that showing the file needs no read on the EDT and
+     * this file does not keep it on the heap afterwards; null once taken.
+     */
+    fun takeExtractedText(): String? = extractedText.also { extractedText = null }
+
     fun blockAt(line: Int): HeatBlock? = blocks.firstOrNull { line in it.lines }
 }
 
@@ -65,6 +110,7 @@ internal fun heatFiles(
 ): List<HeatFile> =
     units.groupBy { it.absolutePath }.values.map { atoms ->
         val first = atoms.first()
+        val sourceFile = first.sourceFile
         val text = first.fileText ?: atoms.joinToString("\n") { it.text.orEmpty() }
         val lines = text.split('\n').let { if (it.size > 1 && it.last().isEmpty()) it.dropLast(1) else it }
 
@@ -79,7 +125,14 @@ internal fun heatFiles(
         ) {
             for (part in heatWindows(range, maxLines, window)) {
                 val label = if (part == range) name else "$name (lines ${part.first}-${part.last})"
-                blocks += HeatBlock(first.filePath, first.absolutePath, label, kind, part, slice(part))
+                val id = reviewFingerprint("heat", first.filePath, label, kind?.name.orEmpty(), slice(part))
+                val codeProvider: () -> String =
+                    when (sourceFile) {
+                        is CodeFile -> ({ sourceFile.lines(part) })
+                        null -> ({ sliceTextLines(text, part) })
+                        else -> ({ sliceTextLines(sourceFile.text.orEmpty(), part) })
+                    }
+                blocks += HeatBlock(first.filePath, first.absolutePath, label, kind, part, id, codeProvider)
             }
         }
         val sorted = atoms.distinctBy { it.lines.first }.sortedBy { it.lines.first }
@@ -101,8 +154,46 @@ internal fun heatFiles(
             next = atom.lines.last + 1
         }
         gap(lines.size)
-        HeatFile(first.filePath, first.absolutePath, text, blocks)
+        val fingerprint = sourceFile?.fingerprint ?: reviewFingerprint("heat-file", first.filePath, text)
+        val textProvider: () -> String = if (sourceFile != null) ({ sourceFile.text.orEmpty() }) else ({ text })
+        HeatFile(first.filePath, first.absolutePath, blocks, fingerprint, extractedText = text, textProvider = textProvider)
     }
+
+/** Slices 1-based inclusive [range] from [text] without allocating a full list of lines. */
+private fun sliceTextLines(
+    text: String,
+    range: IntRange,
+): String {
+    if (text.isEmpty() || range.isEmpty()) return ""
+    val firstLine = range.first.coerceAtLeast(1)
+    val lastLine = range.last
+    if (lastLine < firstLine) return ""
+    var line = 1
+    var pos = 0
+    var start = -1
+    var end = -1
+    val len = text.length
+    while (pos <= len) {
+        if (line == firstLine && start < 0) start = pos
+        val nl = text.indexOf('\n', pos)
+        if (nl < 0) {
+            if (start >= 0) end = len
+            break
+        }
+        if (line == lastLine) {
+            end = nl
+            break
+        }
+        line++
+        pos = nl + 1
+        if (pos == len) {
+            if (start >= 0) end = len - 1
+            break
+        }
+    }
+    if (start < 0 || start > end) return ""
+    return text.substring(start, end)
+}
 
 /** [range] in windows of about [window] lines once it is longer than [maxLines]; a short tail joins the window before it. */
 internal fun heatWindows(
@@ -201,26 +292,8 @@ internal class CodeHeatmapRanker(
         query: String,
         batch: List<HeatBlock>,
     ): RankBatchResult =
-        try {
-            val questions =
-                batch.withIndex().associate { (index, block) ->
-                    "block_${index + 1}" to DecisionQuestion.Noul(instructions(query, block), CRITERIA)
-                }
-            val response = decide(DecisionRequest(STATE, questions))
-            val scores = LinkedHashMap<String, Double>()
-            val failures = LinkedHashMap<String, String>()
-            batch.forEachIndexed { index, block ->
-                when (val answer = response.answers["block_${index + 1}"]) {
-                    is DecisionAnswer.Noul -> scores[block.id] = answer.noul.coerceIn(0.0, 1.0)
-                    else -> failures[block.id] = "No answer for this block"
-                }
-            }
-            RankBatchResult(scores, failures)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val message = e.message ?: e.javaClass.simpleName
-            RankBatchResult(emptyMap(), batch.associate { it.id to message })
+        evaluateHeatBatch(batch, STATE, decide) { block ->
+            DecisionQuestion.Noul(instructions(query, block), CRITERIA)
         }
 
     companion object {
@@ -267,6 +340,50 @@ internal class CodeHeatmapRanker(
 
         private fun numbered(block: HeatBlock): String = numberedCode(block.code, block.lines.first)
     }
+}
+
+/** Reads each block independently of the other blocks in the request. */
+internal suspend fun evaluateHeatBatch(
+    batch: List<HeatBlock>,
+    state: JsonObject,
+    decide: DecisionFn,
+    retryContextLimit: Boolean = false,
+    questionFor: (HeatBlock) -> DecisionQuestion.Noul,
+): RankBatchResult {
+    val failures = LinkedHashMap<String, String>()
+    val questions = LinkedHashMap<String, DecisionQuestion>()
+    val blockIds = LinkedHashMap<String, String>()
+    batch.forEachIndexed { index, block ->
+        val key = "block_${index + 1}"
+        try {
+            questions[key] = questionFor(block)
+            blockIds[key] = block.id
+        } catch (e: Exception) {
+            if (e is CancellationException || e is ControlFlowException) throw e
+            if (e !is IllegalStateException && e !is IOException) throw e
+            failures[block.id] = describeFailure(e)
+        }
+    }
+    if (questions.isEmpty()) return RankBatchResult(emptyMap(), failures)
+
+    val response =
+        try {
+            decide(DecisionRequest(state, questions))
+        } catch (e: Exception) {
+            if (e is CancellationException || e is ControlFlowException) throw e
+            if (retryContextLimit && questions.size > 1 && e is DecisionContextLimitException) throw e
+            val problem = describeFailure(e)
+            for (id in blockIds.values) failures[id] = problem
+            return RankBatchResult(emptyMap(), failures)
+        }
+    val scores = LinkedHashMap<String, Double>()
+    for ((key, id) in blockIds) {
+        when (val answer = response.answers[key]) {
+            is DecisionAnswer.Noul -> scores[id] = answer.noul.coerceIn(0.0, 1.0)
+            else -> failures[id] = "No answer for this block"
+        }
+    }
+    return RankBatchResult(scores, failures)
 }
 
 internal fun numberedCode(

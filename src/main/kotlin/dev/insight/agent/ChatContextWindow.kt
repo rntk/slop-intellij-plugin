@@ -1,5 +1,6 @@
 package dev.insight.agent
 
+import com.google.gson.JsonPrimitive
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmJson
@@ -49,11 +50,30 @@ internal class ChatContextWindow(
         rounds += messages.toList()
     }
 
+    /**
+     * Encodes the request once, then tracks its size through evictions by subtracting the encoded size
+     * of each evicted group and adding the encoded growth of the omission notice, instead of encoding
+     * the whole request after every step. The result is encoded again to confirm the estimate.
+     */
     fun fit(request: (List<LlmMessage>) -> CompletionRequest): CompletionRequest {
         var candidate = request(messages())
-        if (size(candidate) <= maxRequestChars) return candidate
+        var size = size(candidate)
+        if (size <= maxRequestChars) return candidate
         val target = (maxRequestChars * evictionTarget).toInt()
-        while (size(candidate) > target && dropOldest()) candidate = request(messages())
+        while (size > target) {
+            var estimate = size.toLong()
+            var dropped = false
+            while (estimate > target) {
+                val noticeBefore = encodedNoticeChars()
+                val removed = dropOldest() ?: break
+                dropped = true
+                estimate +=
+                    encodedNoticeChars() - noticeBefore - LlmJson.messagesChars(CompletionRequest(removed).forContextEstimate().messages)
+            }
+            if (!dropped) break
+            candidate = request(messages())
+            size = size(candidate)
+        }
         return candidate
     }
 
@@ -69,47 +89,40 @@ internal class ChatContextWindow(
     }
 
     private fun messages(): List<LlmMessage> {
-        val notice =
-            if (omittedTurns + omittedRounds == 0) {
-                ""
-            } else {
-                buildString {
-                    append(
-                        "\n\n[Context omitted to fit the window: $omittedTurns earlier conversation turns, $omittedRounds earlier tool rounds.",
-                    )
-                    if (omittedCalls.isNotEmpty()) {
-                        append(" Omitted tool calls (results unavailable): ")
-                        append(omittedCalls.joinToString("; "))
-                        append('.')
-                    }
-                    if (forgottenCalls > 0) append(" $forgottenCalls older call summaries omitted.")
-                    append(']')
-                }
-            }
         // Attach the single notice to the current user message: no extra system messages or orphan
         // tool messages, and templates requiring alternating user/assistant turns still work.
-        return system + history.flatten() + question.copy(content = question.content + notice) + rounds.flatten()
+        return system + history.flatten() + question.copy(content = question.content + notice()) + rounds.flatten()
     }
 
-    private fun dropOldest(): Boolean =
-        when {
-            history.size > 1 -> {
-                rememberCalls(history.removeAt(0))
-                omittedTurns++
-                true
+    /** Encoded length of the notice, escaped as [LlmJson] escapes the question it is appended to. */
+    private fun encodedNoticeChars(): Int = JsonPrimitive(notice()).toString().length
+
+    private fun notice(): String =
+        if (omittedTurns + omittedRounds == 0) {
+            ""
+        } else {
+            buildString {
+                append(
+                    "\n\n[Context omitted to fit the window: $omittedTurns earlier conversation turns, $omittedRounds earlier tool rounds.",
+                )
+                if (omittedCalls.isNotEmpty()) {
+                    append(" Omitted tool calls (results unavailable): ")
+                    append(omittedCalls.joinToString("; "))
+                    append('.')
+                }
+                if (forgottenCalls > 0) append(" $forgottenCalls older call summaries omitted.")
+                append(']')
             }
-            rounds.size > 1 -> {
-                rememberCalls(rounds.removeAt(0))
-                omittedRounds++
-                true
-            }
-            history.isNotEmpty() -> {
-                rememberCalls(history.removeAt(0))
-                omittedTurns++
-                true
-            }
-            else -> false
         }
+
+    /** Removes the oldest evictable group and returns it, or null if nothing can be evicted. */
+    private fun dropOldest(): List<LlmMessage>? =
+        when {
+            history.size > 1 -> history.removeAt(0).also { omittedTurns++ }
+            rounds.size > 1 -> rounds.removeAt(0).also { omittedRounds++ }
+            history.isNotEmpty() -> history.removeAt(0).also { omittedTurns++ }
+            else -> null
+        }?.also(::rememberCalls)
 
     private fun rememberCalls(messages: List<LlmMessage>) {
         for (call in messages.flatMap { it.toolCalls }) {

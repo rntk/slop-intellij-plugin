@@ -53,6 +53,17 @@ class ApiLogExchangeViewTest {
         assertEquals("", exchangeSummary(exchange("[1]")))
     }
 
+    @Test fun `summary skips other fields and non-text content`() {
+        val body =
+            """{"model":"m","tools":[{"name":"t","schema":{"type":"object"}}],""" +
+                """"messages":[{"role":"user","content":"hi"},{"role":"tool","content":[{"type":"text"}],"extra":{"a":[1]}}]}"""
+        assertEquals("2 msgs · tool: ", exchangeSummary(exchange(body)))
+        assertEquals("1 msgs · user: true", exchangeSummary(exchange("""{"messages":[{"role":"user","content":true}]}""")))
+        assertEquals("", exchangeSummary(exchange("""{"messages":"x"}""")))
+        assertEquals("", exchangeSummary(exchange("""{"messages":[]} trailing""")))
+        assertEquals("", exchangeSummary(exchange("""{"messages":[{"role":"user",""")))
+    }
+
     @Test fun `summary is truncated to 120 characters`() {
         val body = """{"messages":[{"role":"user","content":"${"x".repeat(300)}"}]}"""
         val summary = exchangeSummary(exchange(body))

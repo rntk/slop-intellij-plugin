@@ -15,6 +15,7 @@ import dev.insight.codereview.DeepTopicDocument
 import dev.insight.codereview.DeepTopicDocumentFile
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicSpan
+import dev.insight.codereview.DeepTopicTexts
 import dev.insight.codereview.deepTopicDocument
 import dev.insight.context.ContextData
 import dev.insight.context.ContextPick
@@ -60,9 +61,10 @@ internal class DeepTopicsDocumentPanel(
     private val project: Project? = null,
     private val syntaxHighlights: SourceSyntaxHighlights? = null,
     memory: CameraMemory = CameraMemory(),
+    texts: DeepTopicTexts? = null,
 ) : CameraCanvas(memory) {
     private val depth = maxOf(state.railDepth(outline), if (outline.pending != null) 1 else 0)
-    internal val document: DeepTopicDocument = deepTopicDocument(outline.files, card.topics.labels, depth)
+    internal val document: DeepTopicDocument = deepTopicDocument(outline.files, card.topics.labels, depth, texts)
     private val labels = card.topics.labels
     private val host get() = actions.contextHost
 
@@ -141,7 +143,7 @@ internal class DeepTopicsDocumentPanel(
                         file.atoms.map { atom ->
                             SourceTextView.LineBand(atom.lines, family(atom)?.let(DocumentColumnsPanel::accent) ?: JBColor.border())
                         }
-                    syntaxHighlights?.attach(file.filePath, file.text, this)
+                    syntaxHighlights?.attach(file.filePath, this)
                 }
             }
         codeWidth = (views.maxOfOrNull { it.width } ?: 0) + 2

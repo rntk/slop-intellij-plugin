@@ -276,7 +276,7 @@ internal class CodeMatchView(
         CodeHeatmapDocumentPanel(
             project,
             syntaxHighlights,
-            onUseAsReference = { block -> setReference(CodeMatchReference.fromBlock(block)) },
+            onUseAsReference = ::pickReference,
             onChat = if (project != null) ::openChat else null,
             openBlock = { block -> openAt(block.filePath, block.absolutePath, block.lines.first) },
         ).apply {
@@ -414,6 +414,7 @@ internal class CodeMatchView(
         extractJob?.cancel()
         extractJob = null
         stopRanking()
+        clearChatState()
         scopeModel.setError(message)
         updateScopeNotice()
         render()
@@ -447,6 +448,26 @@ internal class CodeMatchView(
 
         fun show(extracted: List<HeatFile>) {
             if (!scopeModel.complete(request, extracted)) return
+            val blocksByKey = extracted.asSequence().flatMap { it.blocks }.associateBy { it.key }
+            chatTargets.keys.retainAll(blocksByKey.keys)
+            for (key in chatTargets.keys.toList()) {
+                val fresh = blocksByKey[key]?.let(::buildChatTarget)
+                if (fresh != null) chatTargets[key] = fresh else chatTargets.remove(key)
+            }
+            chatDock?.let { dock ->
+                val fresh = shownChatKey()?.let(chatTargets::get)
+                if (fresh != null) {
+                    dock.refreshContext(fresh)
+                } else {
+                    if (isChatOpen()) {
+                        chatSplit?.let { split ->
+                            chatProportion = split.proportion
+                            split.secondComponent = null
+                        }
+                    }
+                    dock.clear()
+                }
+            }
             if (rankJob?.isActive == true) stopRanking()
             extractJob = null
             currentHit = null
@@ -481,12 +502,28 @@ internal class CodeMatchView(
                         if (scopeModel.fail(request, "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}")) {
                             extractJob = null
                             stopRanking()
+                            clearChatState()
                             updateScopeNotice()
                             render()
                         }
                     }
                 }
             }
+    }
+
+    /** Uses [block] as the reference, or says why its code is unavailable when the file changed since it was loaded. */
+    internal fun pickReference(block: HeatBlock) {
+        val reference =
+            try {
+                CodeMatchReference.fromBlock(block)
+            } catch (e: IllegalStateException) {
+                notice = e.message
+                updateStatus()
+                return
+            }
+        notice = null
+        setReference(reference)
+        updateStatus()
     }
 
     fun setReference(reference: CodeMatchReference?) {
@@ -577,7 +614,7 @@ internal class CodeMatchView(
                     text("${value.name} ($kindPrefix$loc)")
                 },
             ).setNamerForFiltering { "${it.name} ${it.filePath}" }
-            .setItemChosenCallback { setReference(CodeMatchReference.fromBlock(it)) }
+            .setItemChosenCallback { pickReference(it) }
             .createPopup()
             .showUnderneathOf(pickSymbolButton)
     }
@@ -658,17 +695,19 @@ internal class CodeMatchView(
                         return
                     }
                     var done = 0
-                    CodeMatchRanker(decide).rank(ref, normalizedQuery, pending) { result ->
-                        currentCoroutineContext().ensureActive()
-                        withContext(Dispatchers.EDT) {
-                            if (!current()) return@withContext
-                            cache.record(cacheKey, result.scores)
-                            failures.putAll(result.failures)
-                            done += result.scores.size + result.failures.size
-                            reporter?.fraction(done.toDouble() / pending.size)
-                            reporter?.text("$done of ${pending.size} blocks scored")
-                            progress = done to pending.size
-                            applyScores()
+                    withContext(Dispatchers.IO) {
+                        CodeMatchRanker(decide).rank(ref, normalizedQuery, pending) { result ->
+                            currentCoroutineContext().ensureActive()
+                            withContext(Dispatchers.EDT) publish@{
+                                if (!current()) return@publish
+                                cache.record(cacheKey, result.scores)
+                                failures.putAll(result.failures)
+                                done += result.scores.size + result.failures.size
+                                reporter?.fraction(done.toDouble() / pending.size)
+                                reporter?.text("$done of ${pending.size} blocks scored")
+                                progress = done to pending.size
+                                applyScores()
+                            }
                         }
                     }
                 }
@@ -986,6 +1025,11 @@ internal class CodeMatchView(
         applyScores()
     }
 
+    private fun clearChatState() {
+        chatTargets.clear()
+        chatDock?.clear()
+    }
+
     internal fun closeChat() {
         if (!isChatOpen()) return
         chatSplit?.let { split ->
@@ -994,6 +1038,7 @@ internal class CodeMatchView(
             split.revalidate()
             split.repaint()
         }
+        chatDock?.clear()
         applyScores()
     }
 
@@ -1019,7 +1064,14 @@ internal class CodeMatchView(
 
     internal fun activeChatSession(): ChatSession? = shownChatKey()?.let { wallChats?.active(it) }
 
+    internal fun chatTarget(key: String): HeatChatTarget? = chatTargets[key]
+
+    internal fun dockTarget(): HeatChatTarget? = chatDock?.currentTarget()
+
+    internal fun chatTargetKeys(): Set<String> = chatTargets.keys.toSet()
+
     override fun dispose() {
+        chatTargets.clear()
         disposed = true
         chatSplit?.secondComponent = null
         chatSplit = null

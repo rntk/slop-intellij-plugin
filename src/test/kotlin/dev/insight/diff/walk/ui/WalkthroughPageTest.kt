@@ -390,9 +390,17 @@ class WalkthroughPageTest : BasePlatformTestCase() {
 
             page.toggleChat(WALL_CANVAS_CHAT)
             assertEquals("One chat shows at a time", WALL_CANVAS_CHAT, page.shownChat())
-            assertNull(page.chatWindow(WalkedFixture.DECL)!!.parent)
+            assertNull("A window without unsent text is released", page.chatWindow(WalkedFixture.DECL))
             page.toggleChat(WALL_CANVAS_CHAT)
             assertNull(page.shownChat())
+
+            page.toggleChat(WalkedFixture.DECL)
+            val reopened = page.chatWindow(WalkedFixture.DECL)!!
+            assertTrue("The conversation outlives its window", chats.hasConversation(WalkedFixture.DECL))
+            reopened.input.text = "Unsent question"
+            page.toggleChat(WALL_CANVAS_CHAT)
+            page.toggleChat(WalkedFixture.DECL)
+            assertTrue("A window with unsent text is kept", page.chatWindow(WalkedFixture.DECL) === reopened)
         } finally {
             Disposer.dispose(page)
             Disposer.dispose(chats)

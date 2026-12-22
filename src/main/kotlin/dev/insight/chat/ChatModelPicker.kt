@@ -57,24 +57,35 @@ internal interface ChatModelTarget {
     fun choices(state: ChatSettings.State): List<ChatModelChoice> = chatModelChoices(state, selectedId)
 }
 
-/** The model of [conversation]'s next reply, shown after [prefix], such as "Orchestrator: ". */
+/** The name of the model that [modelId] picks (null or no longer configured: the default model), for the chat status line. */
+internal fun chatBackendLabel(modelId: String?): String =
+    ChatSettings
+        .getInstance()
+        .state
+        .model(modelId)
+        ?.label ?: "No LLM model configured"
+
+/**
+ * The model of [conversation]'s next reply, shown after [prefix], such as "Orchestrator: ". [existing] is the conversation
+ * once it has been made; while it is null the picker shows the default model, and only a switch calls [conversation].
+ */
 internal class ConversationModelTarget(
     private val conversation: () -> ChatSession,
     private val prefix: String = "",
+    private val existing: () -> ChatSession? = conversation,
 ) : ChatModelTarget {
-    override val selectedId: String? get() = conversation().modelId
+    override val selectedId: String? get() = existing()?.modelId
 
     override fun select(id: String?) {
         conversation().modelId = id
     }
 
-    override val text: String get() = prefix + conversation().backendLabel
+    private val label: String get() = existing()?.backendLabel ?: chatBackendLabel(null)
+
+    override val text: String get() = prefix + label
     override val toolTip: String
-        get() {
-            val label = conversation().backendLabel
-            return "Model for the next reply: $label. Switch to continue this conversation with another model."
-        }
-    override val accessibleName: String get() = "Model: ${conversation().backendLabel}"
+        get() = "Model for the next reply: $label. Switch to continue this conversation with another model."
+    override val accessibleName: String get() = "Model: $label"
 }
 
 /**

@@ -14,8 +14,11 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.vcsUtil.VcsUtil
 import dev.insight.agent.ProjectSandbox
 import dev.insight.diff.git.GitReviewDiffProvider
+import git4idea.GitContentRevision
+import git4idea.GitRevisionNumber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -197,6 +200,29 @@ class GitReviewDiffTest : BasePlatformTestCase() {
     fun `test unknown refs fail instead of falling back to local changes`() {
         Assert.assertThrows(VcsException::class.java) { load(request.copy(base = "missing-ref")) }
         assertEquals("main", git("symbolic-ref", "--short", "HEAD"))
+    }
+
+    fun `test revisionSizes resolves exact blob sizes in a batch including special filenames`() {
+        val provider = GitReviewDiffProvider()
+        val revision = GitRevisionNumber(baseId)
+        val present =
+            CLEAN_PATHS.map { rel ->
+                rel to GitContentRevision.createRevision(VcsUtil.getFilePath(directory.resolve(rel).toFile(), false), revision, project)
+            }
+        val missing =
+            GitContentRevision.createRevision(
+                VcsUtil.getFilePath(directory.resolve("does not exist.txt").toFile(), false),
+                revision,
+                project,
+            )
+        val sizes =
+            onEdt {
+                withContext(Dispatchers.IO) { provider.revisionSizes(project, present.map { it.second } + missing) }
+            }
+        for ((rel, contentRevision) in present) {
+            assertEquals(rel, Files.size(directory.resolve(rel)), sizes[contentRevision])
+        }
+        assertNull(sizes[missing])
     }
 
     private fun load(

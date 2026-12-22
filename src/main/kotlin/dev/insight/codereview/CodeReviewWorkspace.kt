@@ -11,7 +11,6 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.VcsException
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
@@ -1237,21 +1236,20 @@ internal class CodeReviewWorkspace(
                 findTool = "find_code_symbols",
             )
         return object : CapturedReviewContext<CodeFile>(live, capturedRevision, { disposed }, ::handleContextChange), CodeReviewContext {
-            override suspend fun pointToCode(point: dev.insight.agent.SourcePoint): String =
+            override suspend fun pointToCode(point: dev.insight.agent.SourcePoint): String {
                 withContext(Dispatchers.EDT) {
                     current()
                     if (point.side != null) throw ToolInputException("Code review has no diff sides")
-                    val sourceFile = captured.byPath[point.path]
-                    if (sourceFile == null) {
-                        dev.insight.chat.showProjectSource(project, sourcePoints, point)
-                    } else {
-                        sourcePoints.show(point, sourceFile.text) {
-                            embeddedReviewContext(
-                                ReviewCodeLocation(sourceFile.path, sourceFile.text, point.line, 0, sourceFile.absolutePath),
-                            )
-                        }
-                    }
                 }
+                val sourceFile =
+                    captured.byPath[point.path]
+                        ?: return dev.insight.chat.showProjectSource(project, sourcePoints, point, ::current)
+                return sourcePoints.show(point, { sourceFile.text }, ::current) { text ->
+                    embeddedReviewContext(
+                        ReviewCodeLocation(sourceFile.path, text, point.line, 0, sourceFile.absolutePath),
+                    )
+                }
+            }
 
             override val snapshot: CodeSnapshot get() = captured
 
@@ -1336,7 +1334,7 @@ internal class CodeReviewWorkspace(
         val data = super.embeddedReviewContext(location)
         if (disposed || state.refreshing) return data
         val file = state.snapshot.byPath[location.path] ?: return data
-        if (StringUtil.convertLineSeparators(file.text) != StringUtil.convertLineSeparators(location.text)) return data
+        if (!location.isIn(file)) return data
         val destinations = reviewDestinations()
         if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)
         data.put(ContextKeys.OPEN_ON_CODE_WALL) { context ->

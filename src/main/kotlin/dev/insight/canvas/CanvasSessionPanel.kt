@@ -183,6 +183,7 @@ internal class CanvasSessionPanel(
     /** Every card's view, the root card's first, once the root file is shown. */
     private val views = LinkedHashMap<String, CanvasCardView>()
     internal val cardViews: Map<String, CanvasCardView> get() = views
+    private var manuallyLoadedSourceId: String? = null
     private val presentation = CanvasSessionPresentation(model, loadChunk)
     private val loading = CanvasSessionLoading(model, controller, presentation, directory, loadChunk) { requestSave() }
 
@@ -190,7 +191,10 @@ internal class CanvasSessionPanel(
     private val moreViews = LinkedHashMap<String, CanvasMoreCard>()
     internal val moreCards: Map<String, CanvasMoreCard> get() = moreViews
     private var loadMoreJob: Job? = null
+    private var tabSelected = true
     private val viewportSync = Timer(120) { reconcileActiveEditors() }.apply { isRepeats = false }
+    private val hiddenHibernate = Timer(HIDDEN_HIBERNATE_DELAY_MS) { hibernateHiddenEditors() }.apply { isRepeats = false }
+    internal val hiddenHibernateScheduled: Boolean get() = hiddenHibernate.isRunning
     private val rootView: CanvasCardView? get() = views[CANVAS_ROOT]
 
     /** The root file's chat, once the root file is shown. */
@@ -216,7 +220,11 @@ internal class CanvasSessionPanel(
     private val zoomLevel = JLabel("100%")
     private var wheelZoom: Double? = null
     private var wheelAnchor: Point? = null
-    private val zoomFrame = Timer(16) { wheelZoom?.let { zoomLevelTo(it, wheelAnchor, deferOffscreenEditors = true) } }.apply { isRepeats = false }
+    private val zoomFrame =
+        Timer(16) { wheelZoom?.let { zoomLevelTo(it, wheelAnchor, deferOffscreenEditors = true) } }.apply {
+            isRepeats =
+                false
+        }
 
     /** While a wheel or glide zoom step runs, the area (content coordinates, before the step) whose editors re-font at once. */
     private var editorZoomArea: Rectangle? = null
@@ -457,7 +465,7 @@ internal class CanvasSessionPanel(
             content.reserve(view.x.toLong() + view.width, view.y.toLong() + view.height)
             if (ready) {
                 viewSave.restart()
-                if (views.size > activeEditorLimit) viewportSync.restart()
+                viewportSync.restart()
             }
             updateViewState()
         }
@@ -597,6 +605,7 @@ internal class CanvasSessionPanel(
                 content.revalidate()
                 content.repaint()
                 restoreView(model.session.view, initialLine)
+                if (!tabSelected) scheduleHiddenHibernate()
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) {
                     if (!disposed && currentActive()) showMessage("Loading cancelled.", retry = true)
@@ -652,6 +661,7 @@ internal class CanvasSessionPanel(
     private fun resyncViews() {
         presentation.reconcile()
         views.keys.filter { it !in presentation.loadedIds }.forEach { id ->
+            if (manuallyLoadedSourceId == id) manuallyLoadedSourceId = null
             views.remove(id)?.let { view ->
                 content.remove(view)
                 Disposer.dispose(view)
@@ -684,7 +694,7 @@ internal class CanvasSessionPanel(
                 addView(change.card, materialize = true)
                 showStatus("")
                 syncContinuationControls()
-                if (views.size > activeEditorLimit) viewportSync.restart()
+                viewportSync.restart()
             }
             is CanvasChange.CardsOpened -> {
                 mountLoadedCards(presentation.accept(change.cards))
@@ -696,6 +706,7 @@ internal class CanvasSessionPanel(
             is CanvasChange.CardsRemoved -> {
                 presentation.reconcile()
                 change.ids.forEach { id ->
+                    if (manuallyLoadedSourceId == id) manuallyLoadedSourceId = null
                     views.remove(id)?.let { view ->
                         content.remove(view)
                         Disposer.dispose(view)
@@ -733,7 +744,10 @@ internal class CanvasSessionPanel(
         return view
     }
 
-    private fun activeEditorCount(): Int = views.values.count { !it.hibernated && it.sourcePane != null }
+    private fun activeEditorCount(): Int =
+        views.values.sumOf {
+            (if (!it.hibernated && it.sourcePane != null) 1 else 0) + (if (it.diffPane != null) 1 else 0)
+        }
 
     /** Loads the next chunk of deferred cards or pending files (scoped to [branchParentId] when specified). */
     internal fun loadMore(branchParentId: String? = null): Job? {
@@ -869,11 +883,56 @@ internal class CanvasSessionPanel(
         revalidate()
     }
 
+    /** Updates whether this canvas editor tab is currently selected; hidden tabs hibernate non-pinned editors after a short delay. */
+    internal fun setTabSelected(selected: Boolean) {
+        if (disposed) return
+        tabSelected = selected
+        if (selected) {
+            hiddenHibernate.stop()
+            reconcileActiveEditors()
+        } else {
+            hiddenHibernate.restart()
+        }
+    }
+
+    private fun hasHibernatableHiddenEditor(): Boolean {
+        val selectionOwner = selectionPane?.owner
+        return views.values.any { !it.hibernated && it.canHibernate && !summarizingGaps(it.id) && it.id != selectionOwner }
+    }
+
+    private fun scheduleHiddenHibernate() {
+        if (disposed || !ready || tabSelected || hiddenHibernate.isRunning) return
+        if (hasHibernatableHiddenEditor()) hiddenHibernate.restart()
+    }
+
+    /** Hibernates editors while this canvas tab is hidden, except one holding a selection, which would be lost. */
+    internal fun hibernateHiddenEditors() {
+        hiddenHibernate.stop()
+        if (disposed || !ready || tabSelected) return
+        val selectionOwner = selectionPane?.owner
+        var changed = false
+        for (view in views.values) {
+            if (!view.hibernated && view.canHibernate && !summarizingGaps(view.id) && view.id != selectionOwner) {
+                view.hibernateSource()
+                changed = true
+            }
+        }
+        if (changed) {
+            content.revalidate()
+            content.repaint()
+        }
+    }
+
     /** Reconciles off-screen editor hibernation and near-viewport materialization. */
     internal fun reconcileActiveEditors() {
         if (disposed || !ready) return
+        if (!tabSelected) {
+            scheduleHiddenHibernate()
+            return
+        }
         val tracked = views.values.filter { it.hibernated || it.sourcePane != null }
-        if (tracked.size <= activeEditorLimit && views.values.none { it.hibernated }) return
+        val rect = scroll.viewport.viewRect
+        if (rect.width <= 0 || rect.height <= 0) return
         val origin = content.origin
         val bounds =
             tracked.map { view ->
@@ -882,13 +941,13 @@ internal class CanvasSessionPanel(
                 val y = at?.let { it.y + origin.y } ?: view.y
                 CanvasCardBounds(view.id, x, y, view.width.coerceAtLeast(1), view.height.coerceAtLeast(1))
             }
-        val rect = scroll.viewport.viewRect
         val viewport = CanvasViewportRect(rect.x, rect.y, rect.width, rect.height)
         val pinned =
             buildSet {
                 add(CANVAS_ROOT)
                 focusedId?.let(::add)
                 revealed?.let(::add)
+                manuallyLoadedSourceId?.let(::add)
                 selectionPane?.owner?.let(::add)
                 tracked.filter { it.busy || summarizingGaps(it.id) }.forEach { add(it.id) }
             }
@@ -1268,6 +1327,7 @@ internal class CanvasSessionPanel(
         selectionPane = null
         selectionButton.isVisible = false
         content.repaint()
+        if (!tabSelected) scheduleHiddenHibernate()
     }
 
     private fun showContextMenu(
@@ -1736,6 +1796,14 @@ internal class CanvasSessionPanel(
         if (!ready) return
         content.revalidate()
         content.repaint()
+        if (!tabSelected) scheduleHiddenHibernate()
+    }
+
+    override fun showPausedSource(cardId: String) {
+        val view = views[cardId]?.takeIf { it.hibernated } ?: return
+        manuallyLoadedSourceId = cardId
+        view.materializeSource()
+        viewportSync.restart()
     }
 
     private fun setCardFocus(
@@ -2056,6 +2124,7 @@ internal class CanvasSessionPanel(
                     showStatus("Could not summarize gaps of $name: ${e.message ?: e.javaClass.simpleName}")
                 } finally {
                     if (gapJobs[cardId] === coroutineContext[Job]) gapJobs.remove(cardId)
+                    if (!tabSelected) scheduleHiddenHibernate()
                 }
             }
     }
@@ -2413,7 +2482,7 @@ internal class CanvasSessionPanel(
         val destination = tracked.resolve(content, ratio)
         scrollTo(destination.x - point.x, destination.y - point.y)
         content.repaint()
-        if (ready && views.size > activeEditorLimit) viewportSync.restart()
+        if (ready) viewportSync.restart()
     }
 
     /** Glides the zoom by [factor] from where an ongoing zoom glide is heading, snapping to 100% when a step crosses it. */
@@ -2714,6 +2783,7 @@ internal class CanvasSessionPanel(
         loadMoreJob?.cancel()
         loadMoreJob = null
         viewportSync.stop()
+        hiddenHibernate.stop()
         zoomFrame.stop()
         editorZoomSync.stop()
         staleEditorZoom.clear()
@@ -3031,6 +3101,7 @@ internal class CanvasSessionPanel(
         const val MIN_TRAIL_WIDTH = 220
         const val KEY_SCROLL_STEP = 72
         const val WHEEL_ROWS = 3
+        const val HIDDEN_HIBERNATE_DELAY_MS = 5_000
 
         /** How long the view takes to glide to a card, line or zoom: long enough to follow, short enough not to wait. */
         const val VIEW_GLIDE_NANOS = 320_000_000L

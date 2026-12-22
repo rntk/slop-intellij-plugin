@@ -430,7 +430,7 @@ internal class WallView(
     private var chatTabs: Map<String, ChatTab> = emptyMap()
     private val chatOpen = linkedSetOf<String>()
 
-    /** Each file's chat window once opened, kept with its draft while folded or off the wall. */
+    /** The unfolded chat windows by file, the one toggled last, and folded ones holding unsent text. */
     private val chatPanels = mutableMapOf<String, WallChatPanel>()
     private val fileChatSizes = mutableMapOf<String, Dimension>()
     private val chatSubscription = chats?.subscribe { path -> chatTabs[path]?.repaint() }
@@ -1006,6 +1006,7 @@ internal class WallView(
                 }
             attached += chatTabs.values
             chatOpen.retainAll(chatTabs.keys)
+            chatPanels.releaseInactive { it in chatOpen }
             attached += chatOpen.map(::chatPanel)
             if (canvasChatOpen) attached += canvasChat()
         }
@@ -2384,6 +2385,7 @@ internal class WallView(
             surface.add(panel)
             raiseOverlays()
         }
+        chatPanels.releaseInactive { it == path || it in chatOpen }
         chatTabs[path]?.isSelected = chatShown(path)
         surface.revalidate()
         surface.repaint()
@@ -2400,7 +2402,7 @@ internal class WallView(
     /** Whether [path]'s chat window is unfolded. */
     internal fun chatShown(path: String): Boolean = path in chatOpen
 
-    /** [path]'s chat window, once it has been unfolded. */
+    /** [path]'s chat window, while it is unfolded, was toggled last or holds unsent text. */
     internal fun chatWindow(path: String): WallChatPanel? = chatPanels[path]
 
     override fun dispose() {

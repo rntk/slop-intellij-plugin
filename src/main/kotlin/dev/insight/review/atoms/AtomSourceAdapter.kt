@@ -61,12 +61,14 @@ internal fun outlineAtomSourceFile(
     path: String,
     text: String,
     outline: SourceOutline?,
+    source: CodeFile? = null,
 ): AtomSourceFile =
     AtomSourceFile(
         path = path,
         text = text,
         declarations = outline?.let(::outlineAtomDeclarations),
         containerHeaderLines = outline?.let(::outlineContainerHeaderLines).orEmpty(),
+        source = source,
     )
 
 /**
@@ -84,17 +86,18 @@ suspend fun atomSourceFiles(
             currentCoroutineContext().ensureActive()
             val name = file.path.substringAfterLast('/')
             val type = fileTypeManager.getFileTypeByFileName(name)
+            val text = file.text
             val outline =
                 readAction {
                     try {
-                        codeStructure(project, name, type, file.text)?.outline
+                        codeStructure(project, name, type, text)?.outline
                     } catch (e: Throwable) {
                         if (e is ControlFlowException || e is CancellationException) throw e
                         LOG.warn("Could not parse PSI outline for ${file.path}", e)
                         null
                     }
                 }
-            outlineAtomSourceFile(file.path, file.text, outline)
+            outlineAtomSourceFile(file.path, text, outline, file)
         }
     }
 

@@ -82,6 +82,8 @@ class ChatPanel(
     private var forceScrollToBottom = false
     private val rows = TranscriptRows<ChatMessage>(transcript)
     private val busyRow = ChatBusyRow("Preparing response…")
+    private val bodies =
+        ViewportBodies(scroll, transcript, followEnd = true, active = { !disposed }) { (it as? ChatMessageCard)?.deferredBody }
 
     init {
         border = JBUI.Borders.empty(12)
@@ -197,6 +199,7 @@ class ChatPanel(
             transcript.revalidate()
             scroll.revalidate()
             transcript.repaint()
+            bodies.update(toEnd = shouldScroll)
         }
         if (shouldScroll) {
             SwingUtilities.invokeLater {
@@ -222,15 +225,17 @@ class ChatPanel(
             )
         }
         val body =
-            if (message.role == ChatRole.ASSISTANT) {
-                LinkedTextPane(project, scope).apply {
-                    navigator = linkNavigator
-                    border = JBUI.Borders.empty(2, 0)
-                    onRendered = { onMessageRendered() }
-                    markdown = message.text
+            DeferredBody(message.text) {
+                if (message.role == ChatRole.ASSISTANT) {
+                    LinkedTextPane(project, scope).apply {
+                        navigator = linkNavigator
+                        border = JBUI.Borders.empty(2, 0)
+                        onRendered = { onMessageRendered() }
+                        markdown = message.text
+                    }
+                } else {
+                    plainTextArea(message.text).also(::linkUserText)
                 }
-            } else {
-                plainTextArea(message.text).also(::linkUserText)
             }
         return ChatMessageCard(
             role = message.role,
@@ -247,6 +252,7 @@ class ChatPanel(
         transcript.revalidate()
         scroll.revalidate()
         transcript.repaint()
+        bodies.update()
         if (atBottom) {
             SwingUtilities.invokeLater {
                 if (!disposed) scroll.verticalScrollBar.value = scroll.verticalScrollBar.maximum

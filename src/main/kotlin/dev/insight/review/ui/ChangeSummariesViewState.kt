@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import dev.insight.core.WHITESPACE_RUN
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
@@ -482,7 +483,7 @@ internal fun fuzzyMatches(
 ): Boolean {
     val haystack = text.lowercase()
     val words by lazy { SummaryWord.split(haystack).map { it.text } }
-    return query.lowercase().split(Regex("""\s+""")).filter { it.isNotEmpty() }.all { token ->
+    return query.lowercase().split(WHITESPACE_RUN).filter { it.isNotEmpty() }.all { token ->
         token in haystack || words.any { word -> abbreviates(token, word) || token.length >= 4 && nearlyStarts(token, word) }
     }
 }

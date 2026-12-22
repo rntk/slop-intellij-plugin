@@ -55,7 +55,7 @@ internal class ReviewDiffSession(
     /** Starts or shows a walkthrough scoped to a picked context of a file; null leaves the picker without it. */
     val walkScope: ((ReviewFile, CodeContext) -> Unit)? = null,
 ) {
-    fun contains(file: ReviewFile): Boolean = files.any { it.path == file.path && it.fingerprint == file.fingerprint }
+    fun contains(file: ReviewFile): Boolean = files.any { isSameChange(it, file) }
 
     fun summaryActionsFor(file: ReviewFile): ContextSummaryActions? = summaryActions?.takeIf { contains(file) }
 

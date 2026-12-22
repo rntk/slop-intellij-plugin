@@ -439,7 +439,7 @@ internal class NoteCanvas(
                 ).toMap() +
                 notes.associate { it.key to snapshotCards.noteCard(it) } +
                 sources.associate { it.key to snapshotCards.sourceCard(it) } +
-                extension?.trailingCards(snapshotCards).orEmpty()
+                extension?.trailingCards(snapshotCards).orEmpty().map { (key, build) -> deferredOrBuild(key, build) }
         pendingBodyScrolls.keys.retainAll(built.keys)
         built.forEach { (key, card) ->
             if (key in dirtyCards) bodyScrolls[key]?.let { pendingBodyScrolls.putIfAbsent(key, it) }

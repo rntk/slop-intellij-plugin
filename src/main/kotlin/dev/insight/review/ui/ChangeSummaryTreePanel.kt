@@ -15,18 +15,21 @@ import dev.insight.review.PatchSource
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
+import dev.insight.review.splitLineCount
 import dev.insight.ui.onThemeChange
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
@@ -76,7 +79,27 @@ internal class ChangeSummaryTreePanel(
     private val wordWeights = SummaryWordWeights(card.summaries)
     internal var zoom = state.treeZoom ?: zoom
         private set
+
+    /** Live native viewers, at most [MAX_LIVE_EDITORS]; the other opened files show a [placeholders] entry of the same bounds. */
     private val editors = mutableMapOf<String, EditorFrame>()
+
+    /** Every opened file leaf of the current layout, in tree order, with the bounds its viewer takes. */
+    private val editorSlots = LinkedHashMap<String, EditorSlot>()
+    private val placeholders = mutableMapOf<String, JComponent>()
+
+    private class EditorSlot(
+        val node: SummaryLinkNode,
+        val file: ReviewSource,
+        val bounds: Rectangle,
+    )
+
+    /** Swaps viewers and placeholders after scrolling, at most once per [DRAG_REBUILD_MS]. */
+    private val editorSync = Timer(DRAG_REBUILD_MS) { syncLiveEditors() }.apply { isRepeats = false }
+    private val viewportListener =
+        javax.swing.event.ChangeListener {
+            if (motion == null && !editorSync.isRunning) editorSync.start()
+        }
+    private var watchedViewport: JViewport? = null
 
     /** Coalesces the rebuilds a resize drag asks for; a full layout per mouse event recreates every part each time. */
     private val dragRebuild = Timer(DRAG_REBUILD_MS) { rebuild() }.apply { isRepeats = false }
@@ -97,6 +120,22 @@ internal class ChangeSummaryTreePanel(
         title: String,
         titleMenu: (() -> JPopupMenu?)? = null,
     ) : JPanel(BorderLayout()) {
+        private var dragging = false
+
+        fun inUse(focusOwner: Component?): Boolean =
+            dragging ||
+                (focusOwner != null && SwingUtilities.isDescendingFrom(focusOwner, this)) ||
+                when (editor) {
+                    is DiffFileEditor -> editor.editors.any { it.selectionModel.hasSelection() }
+                    is DiffSourceEditor -> editor.editor.selectionModel.hasSelection()
+                    else -> false
+                }
+
+        private fun endDrag() {
+            dragging = false
+            if (!editorSync.isRunning) editorSync.start()
+        }
+
         init {
             add(editor, BorderLayout.CENTER)
             add(
@@ -118,6 +157,7 @@ internal class ChangeSummaryTreePanel(
                             override fun mousePressed(e: MouseEvent) {
                                 raise(this@EditorFrame)
                                 if (!SwingUtilities.isLeftMouseButton(e)) return
+                                dragging = true
                                 pressed = e.locationOnScreen
                                 initial = this@EditorFrame.location
                                 e.consume()
@@ -136,7 +176,9 @@ internal class ChangeSummaryTreePanel(
                             }
 
                             override fun mouseReleased(e: MouseEvent) {
+                                if (!SwingUtilities.isLeftMouseButton(e) || pressed == null) return
                                 pressed = null
+                                endDrag()
                             }
 
                             override fun mouseClicked(e: MouseEvent) {
@@ -164,6 +206,7 @@ internal class ChangeSummaryTreePanel(
                                     override fun mousePressed(e: MouseEvent) {
                                         raise(this@EditorFrame)
                                         if (!SwingUtilities.isLeftMouseButton(e)) return
+                                        dragging = true
                                         pressed = e.locationOnScreen
                                         initial = Dimension(this@EditorFrame.size)
                                         e.consume()
@@ -183,8 +226,10 @@ internal class ChangeSummaryTreePanel(
                                     }
 
                                     override fun mouseReleased(e: MouseEvent) {
-                                        if (pressed != null) flushRebuild()
+                                        if (!SwingUtilities.isLeftMouseButton(e) || pressed == null) return
                                         pressed = null
+                                        flushRebuild()
+                                        endDrag()
                                     }
                                 }
                             addMouseListener(resize)
@@ -216,6 +261,7 @@ internal class ChangeSummaryTreePanel(
             return
         }
         frame.setSize(scaled(size.width), scaled(size.height))
+        editorSlots[key]?.bounds?.size = frame.size
         frame.revalidate()
         updateExtent()
         rebuildSoon()
@@ -243,6 +289,7 @@ internal class ChangeSummaryTreePanel(
             rebuild()
         } else {
             frame.location = location
+            editorSlots[key]?.bounds?.location = location
             updateExtent()
         }
     }
@@ -374,13 +421,13 @@ internal class ChangeSummaryTreePanel(
 
     private fun revealUnfolded(node: SummaryLinkNode) {
         val previous = layout.targets.keys
-        val opened = editors.keys.toSet()
+        val opened = editorSlots.keys.toSet()
 
         fun revealedBounds(
             branch: SummaryLinkNode,
             next: Layout,
         ): Rectangle? {
-            if (branch.file) return editors[branch.key]?.bounds?.takeIf { branch.key !in opened }
+            if (branch.file) return editorSlots[branch.key]?.bounds?.takeIf { branch.key !in opened }?.let(::Rectangle)
             val children = branch.children.mapNotNull { child -> next.targets[child.key]?.takeIf { child.key !in previous } }
             return children.reduceOrNull(Rectangle::union) ?: branch.children.firstNotNullOfOrNull { revealedBounds(it, next) }
         }
@@ -707,6 +754,19 @@ internal class ChangeSummaryTreePanel(
         var alpha = 1f
         var leaving = false
 
+        /**
+         * Makes this part's context menu when it is first asked for. Every resize or zoom tick makes the buttons again,
+         * so building each menu eagerly made (and dropped) one popup per node per tick.
+         */
+        var menuFactory: (() -> JPopupMenu)? = null
+        private var menu: JPopupMenu? = null
+
+        override fun getComponentPopupMenu(): JPopupMenu? =
+            menu ?: menuFactory?.invoke()?.also {
+                menu = it
+                menuFactory = null
+            } ?: super.getComponentPopupMenu()
+
         override fun paint(g: Graphics) {
             if (alpha >= 1f) return super.paint(g)
             val faded = g.create() as Graphics2D
@@ -928,7 +988,10 @@ internal class ChangeSummaryTreePanel(
         val viewBefore = if (reveal != null) viewport?.viewRect else null
         stopMotion()
         val unused = editors.keys.toMutableSet()
-        removeAll()
+        val unusedPlaceholders = placeholders.keys.toMutableSet()
+        editorSlots.clear()
+        // Keep native editor components attached so a layout preserves keyboard focus and active mouse gestures.
+        components.filterNot { it is EditorFrame }.forEach(::remove)
         entries.clear()
         val next = Layout()
         val branches = next.branches
@@ -971,7 +1034,7 @@ internal class ChangeSummaryTreePanel(
                 }
             entries += Entry(node, label, folded, depth)
             style(label, node, folded)
-            label.componentPopupMenu =
+            label.menuFactory = {
                 (
                     entryMenu?.invoke(node.owner)
                         ?: summaryEntryMenu(node.owner, card, state, actions, vocabulary, "summary-tree-action", canFold = false)
@@ -997,6 +1060,7 @@ internal class ChangeSummaryTreePanel(
                         2,
                     )
                 }
+            }
             val width =
                 if (node.text.isEmpty() &&
                     node.heading.isEmpty()
@@ -1020,43 +1084,22 @@ internal class ChangeSummaryTreePanel(
             if (node.file && !folded && node.key in state.treeOpenedFiles) {
                 val file = node.owner.file
                 if (file != null) {
-                    val editor =
-                        editors.getOrPut(node.key) {
-                            val content =
-                                if (file is ReviewFile) {
-                                    DiffFileEditor(file, project)
-                                } else {
-                                    val text = file.text.orEmpty()
-                                    DiffSourceEditor(
-                                        ReviewSourceBlock(
-                                            ReviewSourceRange(file.path, 1, maxOf(1, text.lines().size), SourceSide.CURRENT),
-                                            text,
-                                            fullText = text,
-                                            absolutePath = file.absolutePath,
-                                        ),
-                                        project,
-                                    )
-                                }
-                            EditorFrame(node.key, content, file.path) {
-                                entryMenu?.invoke(node.owner) ?: JPopupMenu().also { actions.addEntryItems(it, node.owner) }
-                            }
-                        }
-                    unused.remove(node.key)
-                    add(editor)
-                    // The box scales with the zoom, so its text must too, or a zoomed-out tree shows a few oversized lines.
-                    when (val content = editor.editor) {
-                        is DiffFileEditor -> content.zoomText(zoom)
-                        is DiffSourceEditor -> content.zoomText(zoom)
-                    }
                     val size = state.treeDiffSizes[node.key] ?: defaultEditorSize(file)
                     val moved = state.treeDiffPositions[node.key]
-                    editor.bounds =
+                    val bounds =
                         Rectangle(
                             moved?.let { scaled(it.x) } ?: (x + width + scaled(50)),
                             moved?.let { scaled(it.y) } ?: top,
                             scaled(size.width),
                             scaled(size.height),
                         )
+                    editorSlots[node.key] = EditorSlot(node, file, Rectangle(bounds))
+                    unused.remove(node.key)
+                    unusedPlaceholders.remove(node.key)
+                    // A live viewer keeps its place; [syncLiveEditors] decides below which files get one.
+                    val editor = editors[node.key]?.also(::zoomEditorText) ?: placeholder(node.key, file)
+                    if (editor.parent === this) setComponentZOrder(editor, componentCount - 1) else add(editor)
+                    editor.bounds = bounds
                     right = maxOf(right, editor.x + editor.width)
                     if (moved == null) {
                         end = maxOf(end, top + editor.height)
@@ -1083,7 +1126,14 @@ internal class ChangeSummaryTreePanel(
         } else {
             place(root, scaled(16), scaled(16), 0, null)
         }
-        unused.forEach { editors.remove(it)?.editor?.let { editor -> Disposer.dispose(editor as Disposable) } }
+        unused.forEach { key ->
+            editors.remove(key)?.let { frame ->
+                remove(frame)
+                Disposer.dispose(frame.editor as Disposable)
+            }
+        }
+        unusedPlaceholders.forEach { placeholders.remove(it) }
+        syncLiveEditors()
         placeBlocks()
         raised.retainAll { it.parent === this }
         raised.forEach { setComponentZOrder(it, 0) }
@@ -1110,6 +1160,130 @@ internal class ChangeSummaryTreePanel(
                 it.viewPosition = view.second
             }
         }
+    }
+
+    /** The box scales with the zoom, so its text must too, or a zoomed-out tree shows a few oversized lines. */
+    private fun zoomEditorText(frame: EditorFrame) {
+        when (val content = frame.editor) {
+            is DiffFileEditor -> content.zoomText(zoom)
+            is DiffSourceEditor -> content.zoomText(zoom)
+        }
+    }
+
+    private fun createFrame(slot: EditorSlot): EditorFrame {
+        val file = slot.file
+        val node = slot.node
+        val content =
+            if (file is ReviewFile) {
+                DiffFileEditor(file, project)
+            } else {
+                val text = file.text.orEmpty()
+                DiffSourceEditor(
+                    ReviewSourceBlock(
+                        ReviewSourceRange(file.path, 1, splitLineCount(text), SourceSide.CURRENT),
+                        text,
+                        fullText =
+                            dev.insight.review.SourceFullText
+                                .of(text),
+                        absolutePath = file.absolutePath,
+                    ),
+                    project,
+                )
+            }
+        return EditorFrame(node.key, content, file.path) {
+            entryMenu?.invoke(node.owner) ?: JPopupMenu().also { actions.addEntryItems(it, node.owner) }
+        }.also(::zoomEditorText)
+    }
+
+    /** Stands in for an opened file's viewer while it is beyond the editor budget; it opens when scrolled near. */
+    private fun placeholder(
+        key: String,
+        file: ReviewSource,
+    ): JComponent =
+        placeholders.getOrPut(key) {
+            JPanel(BorderLayout()).apply {
+                name = "summary-diff-placeholder:$key"
+                border = JBUI.Borders.customLine(JBUI.CurrentTheme.CustomFrameDecorations.separatorForeground())
+                add(
+                    JLabel("${file.path} — scroll here to open").apply {
+                        font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
+                        foreground = UIUtil.getContextHelpForeground()
+                        border = JBUI.Borders.empty(2, 6)
+                    },
+                    BorderLayout.NORTH,
+                )
+            }
+        }
+
+    /**
+     * Keeps viewers in use, then fills the remaining [MAX_LIVE_EDITORS] slots nearest the viewport center (or in tree
+     * order without a viewport). The other files show placeholders of the same bounds.
+     * Skipped while a layout transition is running; [endMotion] syncs once the viewport settles.
+     */
+    internal fun syncLiveEditors() {
+        editorSync.stop()
+        if (motion != null) return
+        val view = viewport?.viewRect?.takeUnless { it.isEmpty }
+        val wanted =
+            if (editorSlots.size <= MAX_LIVE_EDITORS) {
+                editorSlots.keys
+            } else {
+                val center = view?.let { Point(it.centerX.roundToInt(), it.centerY.roundToInt()) }
+                val focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+                val pinned = editors.keys.filterTo(LinkedHashSet()) { key -> key in editorSlots && editors.getValue(key).inUse(focusOwner) }
+                editorSlots.entries
+                    .filter { it.key !in pinned }
+                    .sortedBy { (_, slot) -> center?.let { distanceSq(slot.bounds, it) } ?: 0L }
+                    .take(MAX_LIVE_EDITORS - pinned.size)
+                    .mapTo(pinned) { it.key }
+            }
+        var changed = false
+        for (key in editors.keys.filter { it !in wanted }) {
+            val slot = editorSlots[key]
+            val frame = editors.remove(key) ?: continue
+            if (slot != null && frame.parent === this) swap(frame, placeholder(key, slot.file), slot.bounds)
+            Disposer.dispose(frame.editor as Disposable)
+            changed = true
+        }
+        for (key in wanted) {
+            if (key in editors) continue
+            val slot = editorSlots[key] ?: continue
+            val frame = createFrame(slot)
+            editors[key] = frame
+            val shown = placeholders.remove(key)
+            if (shown != null && shown.parent === this) swap(shown, frame, slot.bounds) else add(frame).also { frame.bounds = slot.bounds }
+            changed = true
+        }
+        if (changed) {
+            revalidate()
+            repaint()
+        }
+    }
+
+    private fun swap(
+        old: JComponent,
+        new: JComponent,
+        bounds: Rectangle,
+    ) {
+        val z = getComponentZOrder(old)
+        remove(old)
+        add(new, z)
+        new.bounds = Rectangle(bounds)
+        val raisedAt = raised.indexOf(old)
+        if (raisedAt >= 0) raised[raisedAt] = new
+    }
+
+    override fun addNotify() {
+        super.addNotify()
+        watchedViewport?.removeChangeListener(viewportListener)
+        watchedViewport = viewport?.also { it.addChangeListener(viewportListener) }
+    }
+
+    override fun removeNotify() {
+        watchedViewport?.removeChangeListener(viewportListener)
+        watchedViewport = null
+        editorSync.stop()
+        super.removeNotify()
     }
 
     /** The bounds of every shown part, and the viewport and extent they are seen in, as a transition's starting point. */
@@ -1224,6 +1398,7 @@ internal class ChangeSummaryTreePanel(
                 offset,
                 view,
             )
+        editorSync.stop()
         motion = next
         for (ghost in gone) {
             ghost.label.leaving = true
@@ -1283,6 +1458,7 @@ internal class ChangeSummaryTreePanel(
         }
         edges = layout.branches.map { Edge(it.first, it.second) }
         updateExtent()
+        syncLiveEditors()
     }
 
     /** Ends a running transition at once, leaving the parts of its target layout where they are going. */
@@ -1348,7 +1524,7 @@ internal class ChangeSummaryTreePanel(
     private fun updateExtent() {
         var right = treeExtent.width
         var bottom = treeExtent.height
-        (blocks.values + editors.values).filter { it.parent === this }.forEach {
+        (blocks.values + editors.values + placeholders.values).filter { it.parent === this }.forEach {
             right = maxOf(right, it.x + it.width)
             bottom =
                 maxOf(bottom, it.y + it.height)
@@ -1409,29 +1585,37 @@ internal class ChangeSummaryTreePanel(
     override fun dispose() {
         stopMotion()
         dragRebuild.stop()
+        editorSync.stop()
         zoomRebuild.stop()
         editors.values.forEach { Disposer.dispose(it.editor as Disposable) }
         editors.clear()
+        placeholders.clear()
+        editorSlots.clear()
     }
 
     private companion object {
         /** The least time between the tree layouts a resize drag triggers. */
         const val DRAG_REBUILD_MS = 100
 
+        /** Native viewers kept live at once; "Unfold all source/diff" on a large subtree shows placeholders beyond this. */
+        const val MAX_LIVE_EDITORS = 10
+
+        /** Squared distance from [point] to [rect], 0 inside it. */
+        fun distanceSq(
+            rect: Rectangle,
+            point: Point,
+        ): Long {
+            val dx = maxOf(rect.x - point.x, 0, point.x - (rect.x + rect.width)).toLong()
+            val dy = maxOf(rect.y - point.y, 0, point.y - (rect.y + rect.height)).toLong()
+            return dx * dx + dy * dy
+        }
+
         /** An editor's size in unzoomed pixels before the reader resizes it: wide enough for a side-by-side diff, tall enough for much of the file. */
         fun defaultEditorSize(file: ReviewSource): Dimension {
             val lines =
                 maxOf(
-                    file.text
-                        .orEmpty()
-                        .lines()
-                        .size,
-                    (file as? PatchSource)
-                        ?.patch
-                        .orEmpty()
-                        .lines()
-                        .size,
-                    1,
+                    splitLineCount(file.text.orEmpty()),
+                    splitLineCount((file as? PatchSource)?.patch.orEmpty()),
                 )
             val width = if (file is ReviewFile) DIFF_WIDTH else SOURCE_WIDTH
             return Dimension(width, (lines * LINE_HEIGHT + EDITOR_CHROME).coerceIn(MIN_EDITOR_HEIGHT, MAX_EDITOR_HEIGHT))

@@ -13,10 +13,13 @@ import dev.insight.review.ReviewCacheSession
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
+import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.Summary
 import dev.insight.review.SummaryKind
+import dev.insight.review.TopicTreeSummaries
+import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.chatFocus
 import dev.insight.review.current
 import dev.insight.review.reviewFingerprint
@@ -508,6 +511,43 @@ class ReviewDiskCacheTest {
         assertTrue(Files.exists(kept))
     }
 
+    @Test fun `assigned topics are saved one by one without dropping labels of a snapshot beyond the entry limit`() {
+        val files = List(ReviewCacheSession.MAX_ENTRIES + 3) { ReviewFile("f$it.kt", "/repo/f$it.kt", null, "modified", "patch", "1") }
+        val disk = cache()
+        val session = ReviewCacheSession(disk, "diff").apply { load("scope") }
+        var topics = ReviewTopics(files, files.dropLast(2).associate { it.path to "Core > Auth" })
+        for (file in files.takeLast(3)) {
+            val previous = topics
+            topics = previous.assign(file.path, "Docs > Guide")
+            session.saveAssignment(ReviewDiskCache.TOPICS, previous, topics, file.path)
+        }
+        val restored = ReviewCacheSession(cache(), "diff").apply { load("scope") }.restoreTopics(ReviewTopics(files))
+        assertEquals(topics.labels, restored.labels)
+    }
+
+    @Test fun `topic summary tree is built once for a burst of assignments`() {
+        val files = List(20) { ReviewFile("f$it.kt", "/repo/f$it.kt", null, "modified", "patch", "1") }
+        var topics = ReviewTopics(files)
+        var builds = 0
+        val summaries =
+            TopicTreeSummaries(topics) {
+                builds++
+                buildTopicSummaryTree(it)
+            }
+        for (file in files) {
+            topics = topics.assign(file.path, "Core > Auth")
+            summaries.follow(topics)
+        }
+        assertEquals(1, builds)
+        assertEquals(
+            buildTopicSummaryTree(topics).nodes.map { it.key },
+            summaries.value.tree.nodes
+                .map { it.key },
+        )
+        summaries.value
+        assertEquals(2, builds)
+    }
+
     @Test fun `one changed file misses only its own entries and those of every node above it`() {
         fun file(
             path: String,
@@ -590,7 +630,10 @@ class ReviewDiskCacheTest {
 
                 Files.delete(blocker)
                 disk.results("other", save = true) { it.getValue(ReviewDiskCache.SUMMARIES)["key"] = "other" }
-                awaitTrue { Files.exists(blocked) && ReviewDiskCache(blocked).results("saved") { it.getValue(ReviewDiskCache.SUMMARIES)["key"] } == "text" }
+                awaitTrue {
+                    Files.exists(blocked) &&
+                        ReviewDiskCache(blocked).results("saved") { it.getValue(ReviewDiskCache.SUMMARIES)["key"] } == "text"
+                }
             } finally {
                 job.cancelAndJoin()
             }
@@ -612,7 +655,11 @@ class ReviewDiskCacheTest {
                 assertTrue(sessions.withIndex().all { (i, session) -> session.isLoaded("scope $i") })
 
                 sessions.forEach { it.close() }
-                awaitTrue { sessions.withIndex().count { (i, session) -> session.isLoaded("scope $i") } <= ReviewDiskCache.MAX_LOADED_SLOTS }
+                awaitTrue {
+                    sessions.withIndex().count { (i, session) ->
+                        session.isLoaded("scope $i")
+                    } <= ReviewDiskCache.MAX_LOADED_SLOTS
+                }
                 assertFalse(sessions[0].isLoaded("scope 0"))
             } finally {
                 job.cancelAndJoin()

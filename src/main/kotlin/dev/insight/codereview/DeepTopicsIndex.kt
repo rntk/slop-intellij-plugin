@@ -52,7 +52,10 @@ internal data class DeepTopicEntry(
 internal data class DeepTopicFileEntries(
     val filePath: String,
     val entries: List<DeepTopicEntry>,
-)
+) {
+    // Evicted with the saved entries on clear, reclassification, and project close.
+    @Volatile var cachedLenses: CachedDeepTopicLenses? = null
+}
 
 /** Hash of the atom's own code, independent of the scope path it was classified under. */
 internal fun deepTopicHash(unit: DeepTopicSource): String = unit.indexHash

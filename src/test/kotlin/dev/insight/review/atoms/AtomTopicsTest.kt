@@ -19,11 +19,18 @@ class AtomTopicsTest {
     @Test fun `a moved hunk keeps its topic and a changed group sees it in the vocabulary`() =
         runBlockingWithTimeout {
             val file = ReviewFile("src/Cache.kt", "/repo/src/Cache.kt", null, "modified", "", "revision")
-            val read = ReviewAtom("one", file.path, AtomKind.HUNK, "read", 1..2, "@@ -1 +1 @@\n+read()", "@@ -1 +1 @@")
-            val moved = read.copy(id = "new-one", rows = 9..10, text = "@@ -9 +9 @@\n+read()", header = "@@ -9 +9 @@")
-            val oldWrite = read.copy(id = "two", rows = 11..12, label = "write", text = "@@ -1 +1 @@\n+oldWrite()")
-            val newWrite = oldWrite.copy(text = "@@ -1 +1 @@\n+newWrite()")
-            val flush = read.copy(id = "three", rows = 13..14, label = "flush", text = "@@ -1 +1 @@\n+flush()")
+
+            fun hunk(
+                id: String,
+                label: String,
+                rows: IntRange,
+                text: String,
+            ) = ReviewAtom(id, file.path, AtomKind.HUNK, label, rows, text, header = text.substringBefore('\n'))
+            val read = hunk("one", "read", 1..2, "@@ -1 +1 @@\n+read()")
+            val moved = hunk("new-one", "read", 9..10, "@@ -9 +9 @@\n+read()")
+            val oldWrite = hunk("two", "write", 11..12, "@@ -1 +1 @@\n+oldWrite()")
+            val newWrite = hunk("two", "write", 11..12, "@@ -1 +1 @@\n+newWrite()")
+            val flush = hunk("three", "flush", 13..14, "@@ -1 +1 @@\n+flush()")
             val unchanged = AtomUnit.of(listOf(moved))
             val oldGroup = AtomUnit.of(listOf(oldWrite, flush))
             val newGroup = AtomUnit.of(listOf(newWrite, flush))

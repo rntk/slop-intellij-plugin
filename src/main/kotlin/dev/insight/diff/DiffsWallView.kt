@@ -180,10 +180,10 @@ internal class DiffsWallView(
         prepareContextPicker(project, point.component, point) {
             if (files.size == 1) {
                 val file = files.first()
-                val side = if (file.after != null) SourceSide.AFTER else SourceSide.BEFORE
+                val side = file.defaultSide
                 reviewDiffPick(project, ContextOrigin.DIFFS_WALL, file, null, side, files, data)
             } else {
-                val side = if (files.any { it.after != null }) SourceSide.AFTER else SourceSide.BEFORE
+                val side = if (files.any { it.defaultSide == SourceSide.AFTER }) SourceSide.AFTER else SourceSide.BEFORE
                 data.put(REVIEW_CONTEXT_FILES, files)
                 ContextPick(ContextOrigin.DIFFS_WALL, listOf(changeScope(files, side)), data)
             }
@@ -246,7 +246,7 @@ internal class DiffsWallView(
         file: ReviewFile,
         context: CodeContext,
     ) {
-        if (store.scopeFileFor(file.path)?.fingerprint != file.fingerprint || !view.ensurePathLoaded(file.path)) return
+        if (store.scopeFileFor(file.path)?.contentFingerprint != file.contentFingerprint || !view.ensurePathLoaded(file.path)) return
         val block = store.blockForPath(file.path) ?: return
         if (context.lines != null && block.hiddenLines > 0) {
             wallExpandDiffBlock(file, block, context.lines.first, side = context.side)?.let { expanded ->

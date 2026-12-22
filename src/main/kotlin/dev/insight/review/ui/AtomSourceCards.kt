@@ -861,7 +861,7 @@ internal class AtomSourceCards(
             return SourceTextView(text, 0, scale, firstLine = 1, digits = 0).apply {
                 highlightedLines = highlighted
                 enableNavigation(project, file.path, text, file.absolutePath)
-                highlights?.attach(file.path, text, this)
+                highlights?.attach(file.path, this)
             }
         }
         val index = checkNotNull(textIndex)
@@ -869,7 +869,7 @@ internal class AtomSourceCards(
         return SourceTextView(slice, 0, scale, firstLine = window.first, digits = lineDigits(index.lineCount)).apply {
             highlightedLines = highlighted
             enableNavigation(project, file.path, text, file.absolutePath)
-            highlights?.attach(file.path, slice, this)
+            highlights?.attach(file.path, this)
         }
     }
 

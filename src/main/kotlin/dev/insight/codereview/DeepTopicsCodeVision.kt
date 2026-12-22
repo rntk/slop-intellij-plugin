@@ -8,6 +8,7 @@ import com.intellij.codeInsight.codeVision.ui.model.ClickableTextCodeVisionEntry
 import com.intellij.codeInsight.hints.codeVision.DaemonBoundCodeVisionProvider
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.util.text.StringUtil
@@ -15,6 +16,7 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.testFramework.LightVirtualFile
 import kotlinx.coroutines.CancellationException
+import java.lang.ref.WeakReference
 
 private val LOG = logger<DeepTopicsCodeVisionProvider>()
 
@@ -65,19 +67,29 @@ internal class DeepTopicsCodeVisionProvider : DaemonBoundCodeVisionProvider {
         val saved = DeepTopicsIndex.getInstance(project).core.entries(virtual.path) ?: return emptyList()
         val document = editor.document
         if (!PsiDocumentManager.getInstance(project).isCommitted(document)) return emptyList()
-        val text = document.immutableCharSequence.toString()
-        val outline =
-            try {
-                codeStructure(file, text)?.outline
-            } catch (e: Throwable) {
-                if (e is ControlFlowException || e is CancellationException) throw e
-                LOG.warn("Could not parse PSI outline for ${virtual.path}", e)
-                return emptyList()
-            }
         val filePath = saved.filePath.ifEmpty { virtual.name }
-        val units = extractDeepTopicUnitsFromOutline(filePath, virtual.path, text, outline)
+        val stamp = document.modificationStamp
+        val lenses =
+            saved.cachedLenses
+                ?.takeIf { it.stamp == stamp && it.document.get() === document && it.path == virtual.path }
+                ?.lenses
+                ?: run {
+                    val text = document.immutableCharSequence.toString()
+                    val outline =
+                        try {
+                            codeStructure(file, text)?.outline
+                        } catch (e: Throwable) {
+                            if (e is ControlFlowException || e is CancellationException) throw e
+                            LOG.warn("Could not parse PSI outline for ${virtual.path}", e)
+                            return emptyList()
+                        }
+                    val units = extractDeepTopicUnitsFromOutline(filePath, virtual.path, text, outline)
+                    deepTopicLenses(units, saved.entries).also {
+                        saved.cachedLenses = CachedDeepTopicLenses(WeakReference(document), stamp, virtual.path, it)
+                    }
+                }
         val target = DeepTopicsTarget.File(filePath, virtual.path, virtual.name)
-        return deepTopicLenses(units, saved.entries).mapNotNull { lens ->
+        return lenses.mapNotNull { lens ->
             val line = lens.line - 1
             if (line !in 0 until document.lineCount) return@mapNotNull null
             val range = TextRange(document.getLineStartOffset(line), document.getLineEndOffset(line))
@@ -98,6 +110,14 @@ internal class DeepTopicsCodeVisionProvider : DaemonBoundCodeVisionProvider {
         const val ID = "insight.deep.topics"
     }
 }
+
+/** Reuses computed lenses while the saved classification and document version are current. */
+internal class CachedDeepTopicLenses(
+    val document: WeakReference<Document>,
+    val stamp: Long,
+    val path: String,
+    val lenses: List<DeepTopicLens>,
+)
 
 internal class DeepTopicsCodeVisionSettings : CodeVisionGroupSettingProvider {
     override val groupId: String get() = DeepTopicsCodeVisionProvider.ID

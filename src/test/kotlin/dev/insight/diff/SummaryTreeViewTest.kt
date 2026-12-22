@@ -311,6 +311,109 @@ class SummaryTreeViewTest : BasePlatformTestCase() {
         }
     }
 
+    fun testUnfoldAllSourceKeepsAtMostTenLiveViewersAndPlaceholdersForTheRest() {
+        val summaries = deepSummaries((1..13).map { "pkg/F$it.kt" })
+        val state = ChangeSummariesViewState()
+        val panel =
+            ChangeSummaryTreePanel(
+                SummariesCard(summaries, false, false),
+                state,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+                project,
+            )
+        try {
+            // The root is the leftmost part.
+            treeButtons(panel)
+                .minBy { it.x }
+                .componentPopupMenu.components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Unfold all source/diff" }
+                .doClick()
+            assertEquals(13, state.treeOpenedFiles.size)
+            assertEquals(10, descendants(panel).filterIsInstance<DiffFileEditor>().size)
+            assertEquals(3, panel.components.count { it.name?.startsWith("summary-diff-placeholder:") == true })
+        } finally {
+            panel.dispose()
+        }
+    }
+
+    fun testLiveEditorSyncDefersUntilMotionEndsAndKeepsTheEditorBeingResized() {
+        val summaries = deepSummaries((1..13).map { "pkg/F%02d.kt".format(it) })
+        val state = ChangeSummariesViewState()
+        val panel =
+            ChangeSummaryTreePanel(
+                SummariesCard(summaries, false, false),
+                state,
+                1.0,
+                ChangeSummaryActions({}, {}, {}, {}),
+                project,
+            )
+        val scroll =
+            JScrollPane(panel).apply {
+                setSize(400, 300)
+                doLayout()
+                viewport.doLayout()
+            }
+        try {
+            panel.addNotify()
+            // The root is the leftmost part.
+            treeButtons(panel)
+                .minBy { it.x }
+                .componentPopupMenu.components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Unfold all source/diff" }
+                .doClick()
+            scroll.viewport.viewPosition = Point(0, 0)
+            panel.syncLiveEditors()
+
+            val editorsBefore = descendants(panel).filterIsInstance<DiffFileEditor>().toSet()
+            assertEquals(10, editorsBefore.size)
+            val first = editorsBefore.single { it.file.path.endsWith("F01.kt") }
+            val resize = descendants(first.parent).single { it.name?.startsWith("summary-diff-resize:") == true }
+
+            fun resizeEvent(id: Int) {
+                resize.dispatchEvent(
+                    java.awt.event.MouseEvent(resize, id, 0, 0, 2, 2, 100, 100, 1, false, java.awt.event.MouseEvent.BUTTON1),
+                )
+            }
+
+            val f13Key =
+                treeButtons(panel)
+                    .single { it.text.contains("F13.kt") }
+                    .name!!
+                    .removePrefix("summary-tree:")
+            assertTrue(panel.components.any { it.name == "summary-diff-placeholder:$f13Key" })
+
+            resizeEvent(java.awt.event.MouseEvent.MOUSE_PRESSED)
+            panel.animated = true
+            assertTrue(panel.navigate("pkg/F13.kt", false))
+            panel.motionFrame(0.5)
+            assertTrue("Viewport should have moved mid-animation", scroll.viewport.viewPosition.y > 0)
+
+            panel.syncLiveEditors()
+            assertEquals(editorsBefore, descendants(panel).filterIsInstance<DiffFileEditor>().toSet())
+            assertTrue(editorsBefore.all { editor -> editor.editors.none { it.isDisposed } })
+            assertTrue(panel.components.any { it.name == "summary-diff-placeholder:$f13Key" })
+
+            panel.motionFrame(1.0)
+            assertTrue(first in descendants(panel))
+            assertTrue(first.editors.none { it.isDisposed })
+            resizeEvent(java.awt.event.MouseEvent.MOUSE_RELEASED)
+            panel.syncLiveEditors()
+
+            val editorsAfter = descendants(panel).filterIsInstance<DiffFileEditor>().toSet()
+            assertEquals(10, editorsAfter.size)
+            assertEquals(3, panel.components.count { it.name?.startsWith("summary-diff-placeholder:") == true })
+            assertTrue(panel.components.none { it.name == "summary-diff-placeholder:$f13Key" })
+            assertTrue(editorsAfter != editorsBefore)
+            assertTrue((editorsBefore - editorsAfter).all { editor -> editor.editors.all { it.isDisposed } })
+        } finally {
+            if (panel.isDisplayable) panel.removeNotify()
+            panel.dispose()
+        }
+    }
+
     fun testContextMenuUnfoldsOnlyItsSubtreeAndOptionallyAllDiffs() {
         val summaries = deepSummaries()
         val state = ChangeSummariesViewState()

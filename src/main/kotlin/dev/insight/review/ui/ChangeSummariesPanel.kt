@@ -41,6 +41,9 @@ import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.border.Border
 
+/** Most rows the summary outline places; it has no "show more", so it shows more than one hierarchy page. */
+internal const val SUMMARY_OUTLINE_ROWS = 2000
+
 /**
  * The summary tree in two reading modes that share one entry style.
  *
@@ -76,7 +79,7 @@ internal class ChangeSummariesPanel(
     private val matches = trace?.related.orEmpty().associateBy { it.identity }
     private val best = trace?.best?.identity
 
-    /** Rows added so far; a huge tree stops at [HierarchyColumnsPanel.MAX_ROWS] and says how many entries it left out. */
+    /** Rows added so far; a huge tree stops at [SUMMARY_OUTLINE_ROWS] and says how many entries it left out. */
     private var rows = 0
     private var skipped = 0
 
@@ -181,7 +184,7 @@ internal class ChangeSummariesPanel(
         // Consecutive top-level files share one card; every top-level folder gets its own.
         var loose: JPanel? = null
         for ((index, child) in children.withIndex()) {
-            if (rows >= HierarchyColumnsPanel.MAX_ROWS) {
+            if (rows >= SUMMARY_OUTLINE_ROWS) {
                 skipped += children.size - index
                 return
             }
@@ -227,7 +230,7 @@ internal class ChangeSummariesPanel(
         val text = summaries.text(node.id)
         val children = tree.shownChildren(node).filter { state.shows(it, summaries) }
         for ((index, child) in children.withIndex()) {
-            if (rows >= HierarchyColumnsPanel.MAX_ROWS) {
+            if (rows >= SUMMARY_OUTLINE_ROWS) {
                 skipped += children.size - index
                 return
             }

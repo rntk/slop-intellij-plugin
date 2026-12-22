@@ -69,7 +69,7 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
                 assertFalse(snapshot, snapshot.contains("currentBehavior"))
                 val shown = call(tools, "point_to_code", """{"path":"app/Main.kt","line":1,"end_line":200}""")
                 assertTrue(shown, shown.contains("(after)"))
-                assertEquals("snapshotBehavior", sourceViews().last().text)
+                assertEquals("snapshotBehavior", sourceViews().last().content.text)
                 assertRejected(tools, "point_to_code", """{"path":"context/Helper.kt","line":1,"side":"before"}""")
                 assertRejected(tools, "read_diff_files", """{"paths":["context/Helper.kt"]}""")
                 assertRejected(tools, "add_diff_notes", """{"notes":[{"paths":["context/Helper.kt"],"text":"Outside scope"}]}""")
@@ -103,7 +103,7 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
                 assertTrue(snapshot, snapshot.contains("snapshotBehavior"))
                 assertFalse(snapshot, snapshot.contains("currentBehavior"))
                 call(tools, "point_to_code", """{"path":"app/Main.kt","line":1,"end_line":200}""")
-                assertEquals("fun main() = snapshotBehavior()", sourceViews().last().text)
+                assertEquals("fun main() = snapshotBehavior()", sourceViews().last().content.text)
                 assertRejected(tools, "read_code", """{"ranges":[{"path":"context/Helper.kt"}]}""")
                 assertRejected(tools, "add_code_notes", """{"notes":[{"paths":["context/Helper.kt"],"text":"Outside scope"}]}""")
             }
@@ -193,7 +193,7 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
         assertTrue(call(tools, "read_file", """{"path":"app/Main.kt"}""").contains("currentBehavior"))
         val shown = call(tools, "point_to_code", """{"path":"context/Helper.kt","line":1,"end_line":200}""")
         assertTrue(shown, shown.contains("Current project content"))
-        assertEquals("fun helper() = unsavedContext()", sourceViews().last().text)
+        assertEquals("fun helper() = unsavedContext()", sourceViews().last().content.text)
         assertRejected(tools, "read_file", """{"path":"../outside.kt"}""")
     }
 

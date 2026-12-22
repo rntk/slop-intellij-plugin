@@ -14,6 +14,8 @@ import dev.insight.agent.stringArg
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.clipLine
 import dev.insight.prompts.PromptTemplates
+import dev.insight.review.contentLineCount
+import dev.insight.review.linesBetween
 import dev.insight.review.numberedRows
 import dev.insight.review.pathListSchema
 import dev.insight.review.reviewJson
@@ -74,14 +76,10 @@ internal fun diffSearchResult(
     val all = mutableListOf<Map<String, Any>>()
     var capped = false
     scan@ for (file in scoped) {
-        val raw =
-            file.patch
-                .replace("\r\n", "\n")
-                .split('\n')
-                .let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
-        for ((index, line) in wallLines(file.patch).withIndex()) {
+        for ((index, row) in wallLineRows(file.patch).withIndex()) {
+            val (raw, line) = row
             if (!search.lines.accepts(line.kind)) continue
-            val content = raw.getOrElse(index) { "" }.drop(1)
+            val content = raw.drop(1)
             if (pattern?.containsMatchIn(content) ?: content.lowercase().contains(needle)) {
                 if (all.size == MAX_SEARCH_MATCHES) {
                     capped = true
@@ -155,10 +153,11 @@ internal fun diffSourceResult(
                     }
                 ),
         )
-    val lines = text.replace("\r\n", "\n").removeSuffix("\n").split('\n')
-    if (start < 1 || start > lines.size) throw ToolInputException("start_line must be between 1 and ${lines.size}")
+    val total = contentLineCount(text, bareCr = false)
+    if (start < 1 || start > total) throw ToolInputException("start_line must be between 1 and $total")
     if (end != null && end < start) throw ToolInputException("end_line must not be before start_line")
-    var last = minOf(end ?: (start + SOURCE_LINES - 1), start + MAX_SOURCE_LINES - 1, lines.size)
+    var last = minOf(end ?: (start + SOURCE_LINES - 1), start + MAX_SOURCE_LINES - 1, total)
+    val lines = linesBetween(text, start, last, bareCr = false)
 
     fun result(): String =
         reviewJson.toJson(
@@ -167,18 +166,18 @@ internal fun diffSourceResult(
                 put("side", side.label)
                 put("first_line", start)
                 put("last_line", last)
-                put("total_lines", lines.size)
+                put("total_lines", total)
                 put(
                     "source",
                     numberedRows(
-                        lines.subList(start - 1, last).joinToString("\n") {
+                        lines.subList(0, last - start + 1).joinToString("\n") {
                             // Indentation is kept; only an overlong line is cut.
                             if (it.length <= SOURCE_LINE_CHARS) it else it.take(SOURCE_LINE_CHARS - 1) + "…"
                         },
                         start,
                     ),
                 )
-                if (last < lines.size) put("next_start_line", last + 1)
+                if (last < total) put("next_start_line", last + 1)
             },
         )
     var serialized = result()

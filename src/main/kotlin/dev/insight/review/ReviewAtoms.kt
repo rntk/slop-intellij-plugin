@@ -99,6 +99,21 @@ class ReviewAtoms {
         save(old.merge(incoming, fingerprints.keys), this.fingerprints + fingerprints)
     }
 
+    /** Drops files that left the snapshot, whose atoms hold copies of their text; the disk cache restores them if they return. */
+    fun retainPaths(paths: Set<String>) {
+        val current = summaries ?: return
+        if (fingerprints.keys.all { it in paths }) return
+        val kept = fingerprints.filterKeys { it in paths }
+        summaries = if (kept.isEmpty()) null else current.forPaths(kept.keys)
+        fingerprints = kept
+        shown.clear()
+    }
+
+    /** Forgets the per-file-list memos so they don't pin earlier snapshots' file lists. Call when the snapshot changes. */
+    fun dropShown() {
+        shown.clear()
+    }
+
     /** The summaries of files unchanged in [files]; null before the first run. Changed files show as not summarized. */
     fun shownFor(files: List<ReviewSource>): AtomSummaries? {
         val summaries = summaries ?: return null
@@ -127,6 +142,11 @@ class AtomViewState<S : ReviewSource> {
     fun filesIn(files: List<S>): List<S> {
         val scope = scope ?: return files
         return scoped.get(scope, files) { current, list -> list.filter { current.contains(it.path) } }
+    }
+
+    /** Forgets the memoized scoped list so it doesn't pin the previous snapshot's files. Call when the snapshot changes. */
+    fun dropMemo() {
+        scoped.clear()
     }
 }
 

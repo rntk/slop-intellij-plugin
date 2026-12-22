@@ -898,12 +898,27 @@ internal abstract class DocumentColumnsPanel(
                     )
                 }
             }
-            is DeepTopicSource ->
-                SourceTextView(file.text, 0, 1.0, firstLine = file.firstLine).apply {
-                    enableNavigation(project, file.filePath, file.fileText ?: file.text, file.absolutePath, SourceSide.CURRENT, null)
-                }
+            is DeepTopicSource -> deepTopicBody(file)
             else -> SourceTextView(file.text, 0, 1.0).apply { enableNavigation(project, file) }
         }
+
+    private fun deepTopicBody(file: DeepTopicSource): SourceTextView {
+        val text =
+            try {
+                file.text
+            } catch (e: IllegalStateException) {
+                return SourceTextView(e.message, 0, 1.0, firstLine = file.firstLine)
+            }
+        val view = SourceTextView(text, 0, 1.0, firstLine = file.firstLine)
+        val fileText =
+            try {
+                file.fileText ?: text
+            } catch (_: IllegalStateException) {
+                return view
+            }
+        view.enableNavigation(project, file.filePath, fileText, file.absolutePath, SourceSide.CURRENT, null)
+        return view
+    }
 
     // Columns that keep a readable size
 

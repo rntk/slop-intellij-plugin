@@ -2,6 +2,8 @@ package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.ui.DocumentAdapter
@@ -15,6 +17,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.codereview.DeepTopicSource
+import dev.insight.codereview.DeepTopicTexts
 import dev.insight.context.prepareContextPicker
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarySnapshot
@@ -24,8 +27,15 @@ import dev.insight.review.SummaryNode
 import dev.insight.review.TopicOutline
 import dev.insight.review.topicRadar
 import dev.insight.ui.CardChrome
+import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
@@ -117,6 +127,39 @@ internal class TopicsCanvasCard(
         )
     private val syntaxHighlights = SourceSyntaxHighlights(project)
 
+    /** The file texts of the deep topics document, released when another view or no content is shown. */
+    private var sourceTexts = DeepTopicTexts()
+    private var sourceLoad: Job? = null
+    private val scope = lazy { uiCoroutineScope(project) }
+
+    private fun releaseSourceTexts() {
+        sourceLoad?.cancel()
+        sourceLoad = null
+        // A cancelled load can still finish the file it is reading, into the old instance.
+        sourceTexts = DeepTopicTexts()
+    }
+
+    /**
+     * Reads the texts of [missing] in the background, then rebuilds [card] if it is still shown. A rebuild meanwhile cancels
+     * this and reads only what is left, so frequent rebuilds cannot keep a large scope from loading.
+     */
+    private fun loadSourceTexts(
+        missing: List<DeepTopicSource>,
+        card: JPanel,
+    ) {
+        val texts = sourceTexts
+        sourceLoad =
+            scope.value.launch(ModalityState.current().asContextElement()) {
+                withContext(Dispatchers.IO) {
+                    for (atom in missing) {
+                        ensureActive()
+                        texts.load(atom)
+                    }
+                }
+                if (currentCard === card) refresh()
+            }
+    }
+
     /** One rebuild per pause in typing; the view takes the text at once so a rebuild never reverts a field. */
     private val searchRefresh = TypingDebounce { refresh() }
 
@@ -175,6 +218,7 @@ internal class TopicsCanvasCard(
             review.stop()
             trace.stop()
             syntaxHighlights.clear()
+            releaseSourceTexts()
         } else if (view.tracing != null) {
             trace.retain(content.reading)
         }
@@ -231,6 +275,11 @@ internal class TopicsCanvasCard(
         val radar = view.mode == ChangeTopicsMode.RADAR
         val document = view.mode == ChangeTopicsMode.DOCUMENT
         val tree = view.mode == ChangeTopicsMode.TREE
+        val deepDocument = document && topics.files.isNotEmpty() && topics.files.all { it is DeepTopicSource }
+        sourceLoad?.cancel()
+        sourceLoad = null
+        if (deepDocument) sourceTexts.retain(topics.files) else releaseSourceTexts()
+        val missingTexts = if (deepDocument) sourceTexts.missing(shown.files) else emptyList()
         val viewZoom = 1.0
         // A document brings its own zoom controls once it exists.
         val controlsSlot = JPanel(BorderLayout()).apply { isOpaque = false }
@@ -460,7 +509,7 @@ internal class TopicsCanvasCard(
         val inner = width - scaled(2 * PADDING + 4) - scaled(16)
         val linkTree = if (tree && !noMatches) topicTree(content, shown, entryMenu) else null
         val columns =
-            if (noMatches || radar || tree) {
+            if (noMatches || radar || tree || missingTexts.isNotEmpty()) {
                 null
             } else {
                 val panelActions =
@@ -479,9 +528,7 @@ internal class TopicsCanvasCard(
                 // Deep topics classify declarations, so their document shows each file whole with cards beside the declarations.
                 if (hierarchy) {
                     ChangeTopicHierarchyPanel(content, view, inner, viewZoom, panelActions, vocabulary)
-                } else if (topics.files.isNotEmpty() &&
-                    topics.files.all { it is DeepTopicSource }
-                ) {
+                } else if (deepDocument) {
                     DeepTopicsDocumentPanel(
                         content,
                         view,
@@ -490,6 +537,7 @@ internal class TopicsCanvasCard(
                         project,
                         syntaxHighlights,
                         camera?.memory ?: cameraMemory,
+                        sourceTexts,
                     )
                 } else {
                     ChangeTopicsPanel(content, view, panelActions, vocabulary, project, camera?.memory ?: cameraMemory)
@@ -509,6 +557,13 @@ internal class TopicsCanvasCard(
                         isOpaque = false
                         if (columns != null) {
                             add(columns)
+                        } else if (missingTexts.isNotEmpty()) {
+                            add(
+                                JLabel("Loading source…").apply {
+                                    name = "topics-loading-source"
+                                    foreground = UIUtil.getContextHelpForeground()
+                                },
+                            )
                         } else if (noMatches) {
                             val emptyMessage =
                                 if (view.showOnlyUnviewed && view.topicFilter.isBlank() && view.summaryFilter.isBlank()) {
@@ -653,7 +708,7 @@ internal class TopicsCanvasCard(
                     }
                 }
                 SwingUtilities.invokeLater {
-                    if (currentCard !== card) return@invokeLater
+                    if (currentCard !== card || missingTexts.isNotEmpty()) return@invokeLater
                     // A traced match scrolls into view once the rebuilt card is laid out; a newer rebuild owns the reveal.
                     val target = view.reveal ?: return@invokeLater
                     view.reveal = null
@@ -690,6 +745,7 @@ internal class TopicsCanvasCard(
             }
         card.add(readingArea, BorderLayout.CENTER)
         currentCard = card
+        if (missingTexts.isNotEmpty()) loadSourceTexts(missingTexts, card)
         return card
     }
 
@@ -809,6 +865,8 @@ internal class TopicsCanvasCard(
 
     override fun dispose() {
         searchRefresh.stop()
+        releaseSourceTexts()
+        if (scope.isInitialized()) scope.value.cancel()
         com.intellij.openapi.util.Disposer
             .dispose(syntaxHighlights)
         hierarchyPreview?.let(com.intellij.openapi.util.Disposer::dispose)

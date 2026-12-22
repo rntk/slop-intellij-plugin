@@ -262,6 +262,7 @@ internal class CodeHeatmapView(
         extractJob?.cancel()
         extractJob = null
         stopRanking()
+        clearChatState()
         scopeModel.setError(message)
         render()
     }
@@ -293,6 +294,26 @@ internal class CodeHeatmapView(
 
         fun show(extracted: List<HeatFile>) {
             if (!scopeModel.complete(request, extracted)) return
+            val blocksByKey = extracted.asSequence().flatMap { it.blocks }.associateBy { it.key }
+            chatTargets.keys.retainAll(blocksByKey.keys)
+            for (key in chatTargets.keys.toList()) {
+                val fresh = blocksByKey[key]?.let(::buildChatTarget)
+                if (fresh != null) chatTargets[key] = fresh else chatTargets.remove(key)
+            }
+            chatDock?.let { dock ->
+                val fresh = shownChatKey()?.let(chatTargets::get)
+                if (fresh != null) {
+                    dock.refreshContext(fresh)
+                } else {
+                    if (isChatOpen()) {
+                        chatSplit?.let { split ->
+                            chatProportion = split.proportion
+                            split.secondComponent = null
+                        }
+                    }
+                    dock.clear()
+                }
+            }
             if (rankJob?.isActive == true) stopRanking()
             extractJob = null
             currentHit = null
@@ -320,6 +341,7 @@ internal class CodeHeatmapView(
                         if (scopeModel.fail(request, "Could not extract symbols: ${e.message ?: e.javaClass.simpleName}")) {
                             extractJob = null
                             stopRanking()
+                            clearChatState()
                             render()
                         }
                     }
@@ -395,17 +417,19 @@ internal class CodeHeatmapView(
                         return
                     }
                     var done = 0
-                    CodeHeatmapRanker(decide).rank(normalized, pending) { result ->
-                        currentCoroutineContext().ensureActive()
-                        withContext(Dispatchers.EDT) {
-                            cache.record(normalized, result.scores)
-                            if (!current()) return@withContext
-                            failures.putAll(result.failures)
-                            done += result.scores.size + result.failures.size
-                            reporter?.fraction(done.toDouble() / pending.size)
-                            reporter?.text("$done of ${pending.size} blocks scored")
-                            progress = done to pending.size
-                            applyScores()
+                    withContext(Dispatchers.IO) {
+                        CodeHeatmapRanker(decide).rank(normalized, pending) { result ->
+                            currentCoroutineContext().ensureActive()
+                            withContext(Dispatchers.EDT) publish@{
+                                cache.record(normalized, result.scores)
+                                if (!current()) return@publish
+                                failures.putAll(result.failures)
+                                done += result.scores.size + result.failures.size
+                                reporter?.fraction(done.toDouble() / pending.size)
+                                reporter?.text("$done of ${pending.size} blocks scored")
+                                progress = done to pending.size
+                                applyScores()
+                            }
                         }
                     }
                 }
@@ -683,6 +707,11 @@ internal class CodeHeatmapView(
         applyScores()
     }
 
+    private fun clearChatState() {
+        chatTargets.clear()
+        chatDock?.clear()
+    }
+
     internal fun closeChat() {
         if (!isChatOpen()) return
         chatSplit?.let { split ->
@@ -691,6 +720,7 @@ internal class CodeHeatmapView(
             split.revalidate()
             split.repaint()
         }
+        chatDock?.clear()
         applyScores()
     }
 
@@ -716,7 +746,14 @@ internal class CodeHeatmapView(
 
     internal fun activeChatSession(): ChatSession? = shownChatKey()?.let { wallChats?.active(it) }
 
+    internal fun chatTarget(key: String): HeatChatTarget? = chatTargets[key]
+
+    internal fun dockTarget(): HeatChatTarget? = chatDock?.currentTarget()
+
+    internal fun chatTargetKeys(): Set<String> = chatTargets.keys.toSet()
+
     override fun dispose() {
+        chatTargets.clear()
         disposed = true
         chatSplit?.secondComponent = null
         chatSplit = null

@@ -14,9 +14,9 @@ class CanvasLoadingTest {
     ): CanvasCard = CanvasCard(id, parentId, CardKind.SELECTION, CardAnchor(0, 1, 0), null, "$title.kt", 0, "code($id)")
 
     @Test
-    fun `default thresholds are generous for normal graphs and safely ordered`() {
+    fun `default thresholds are bounded for memory and safely ordered`() {
         assertTrue(CANVAS_LOAD_CHUNK >= 50)
-        assertTrue(CANVAS_ACTIVE_EDITOR_LIMIT > CANVAS_LOAD_CHUNK)
+        assertTrue(CANVAS_ACTIVE_EDITOR_LIMIT in 12..16)
         assertTrue(CANVAS_ACTIVE_EDITOR_TARGET < CANVAS_ACTIVE_EDITOR_LIMIT)
     }
 
@@ -139,33 +139,41 @@ class CanvasLoadingTest {
     }
 
     @Test
-    fun `editor planner skips hibernation under limit, protects pinned cards, uses hysteresis, and caps zoom-out`() {
+    fun `editor planner hibernates offscreen cards even under limit, skips unsized viewport, protects pinned cards, and caps zoom-out`() {
         val bounds =
             (0 until 10).map { i ->
                 CanvasCardBounds("c$i", x = i * 500, y = 0, width = 300, height = 200)
             }
         val viewport = CanvasViewportRect(x = 0, y = 0, width = 600, height = 400)
 
-        // Under limit: everything materializes, nothing hibernates.
+        // Under limit: cards outside viewport + 1.5x prefetch (x >= 1500, i.e. c3..c9) hibernate; nearby cards materialize.
         val smallPlan =
-            selectActiveEditorCards(bounds.take(5), viewport, materialized = emptySet(), pinned = setOf("c0"), limit = 5, target = 3)
-        assertEquals(setOf("c0", "c1", "c2", "c3", "c4"), smallPlan.materialize)
-        assertTrue(smallPlan.hibernate.isEmpty())
-
-        // Hysteresis: currently 4 active (<= limit 6), 1 more visible/prefetch card -> total 5 <= 6 -> no eviction.
-        val hysteresisPlan =
             selectActiveEditorCards(
                 bounds,
                 viewport,
                 materialized = setOf("c0", "c7", "c8", "c9"),
                 pinned = setOf("c0"),
-                limit = 6,
-                target = 4,
+                limit = 16,
+                target = 12,
             )
-        assertTrue("c1" in hysteresisPlan.materialize)
-        assertTrue(hysteresisPlan.hibernate.isEmpty())
+        assertTrue("c1" in smallPlan.materialize)
+        assertTrue("c2" in smallPlan.materialize)
+        assertEquals(setOf("c7", "c8", "c9"), smallPlan.hibernate)
 
-        // Over limit: prunes farthest off-screen cards down to target while keeping pinned far card c9.
+        // Unsized viewport: never hibernate prematurely; materialize pinned cards only.
+        val unsizedPlan =
+            selectActiveEditorCards(
+                bounds,
+                CanvasViewportRect(0, 0, 0, 0),
+                materialized = setOf("c7", "c8"),
+                pinned = setOf("c0"),
+                limit = 16,
+                target = 12,
+            )
+        assertEquals(setOf("c0"), unsizedPlan.materialize)
+        assertTrue(unsizedPlan.hibernate.isEmpty())
+
+        // Pinned far card c9 is protected while unpinned far cards hibernate.
         val prunePlan =
             selectActiveEditorCards(
                 bounds,
@@ -194,6 +202,24 @@ class CanvasLoadingTest {
         val finalActive = (bounds.map { it.id }.toSet() - zoomOutPlan.hibernate) + zoomOutPlan.materialize
         assertEquals(4, finalActive.size)
         assertTrue("c9" in finalActive)
+    }
+
+    @Test
+    fun `editor planner retains prefetched viewers across the prefetch edge within budget`() {
+        val bounds =
+            listOf(
+                CanvasCardBounds("visible", x = 10, y = 0, width = 20, height = 20),
+                CanvasCardBounds("near", x = 245, y = 0, width = 20, height = 20),
+                CanvasCardBounds("other", x = 265, y = 0, width = 20, height = 20),
+            )
+        val viewport = CanvasViewportRect(0, 0, 100, 100)
+        val loaded = selectActiveEditorCards(bounds, viewport, setOf("visible"), emptySet(), limit = 3, target = 2)
+        assertEquals(setOf("near"), loaded.materialize)
+        val current = setOf("visible", "near")
+        val moved = selectActiveEditorCards(bounds, viewport.copy(x = -6), current, emptySet(), limit = 3, target = 2)
+        assertTrue(moved.hibernate.isEmpty())
+        val farther = selectActiveEditorCards(bounds, viewport.copy(x = -56), current, emptySet(), limit = 3, target = 2)
+        assertEquals(setOf("near"), farther.hibernate)
     }
 
     @Test

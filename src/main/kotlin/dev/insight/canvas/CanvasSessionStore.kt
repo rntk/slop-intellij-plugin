@@ -3,6 +3,8 @@ package dev.insight.canvas
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import com.google.gson.stream.JsonWriter
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -64,8 +66,10 @@ class CanvasSessionStore
         private val entries = ConcurrentHashMap<Path, Pair<FileStamp, CanvasSessionEntry?>>()
 
         /**
-         * Cached JSON encoding of each card instance per saved session id, keyed by identity so unchanged immutable
-         * cards are reused verbatim across autosaves without re-serializing their text, chats, or base64 images.
+         * Cached JSON encoding of each card instance of the most recently saved session, keyed by identity so unchanged
+         * immutable cards are reused verbatim across autosaves without re-serializing their text, chats, or base64 images.
+         * Only one session is kept: autosaves come from the session being edited, and keeping more would pin the cards
+         * (and a second copy of their text) of sessions that were switched away from or closed.
          */
         private val encodedCards =
             object : LinkedHashMap<String, IdentityHashMap<CanvasCard, String>>(16, 0.75f, true) {
@@ -129,7 +133,7 @@ class CanvasSessionStore
                             ?.takeIf { it.isRegularFile } ?: return@mapNotNull null
                     val stamp = FileStamp(attributes.fileKey(), attributes.lastModifiedTime().toMillis(), attributes.size())
                     val cached = entries[file]?.takeIf { it.first == stamp }
-                    file to (cached ?: (stamp to read(file)?.let(::entry)).also { entries[file] = it }).second
+                    file to (cached ?: (stamp to readEntry(file)).also { entries[file] = it }).second
                 }
             entries.keys.retainAll(listed.mapTo(HashSet()) { it.first })
             return listed
@@ -221,9 +225,156 @@ class CanvasSessionStore
                 }
             }.getOrNull()
 
-        private fun entry(stored: JsonObject): CanvasSessionEntry? =
-            decode(stored)?.let {
-                CanvasSessionEntry(it.id, it.rootPath, it.title, it.updated, it.cards.count { card -> card.kind != CardKind.ROOT })
+        /**
+         * The list entry of [file], streamed so card text, chats and images are skipped rather than parsed and decoded.
+         * Applies the same rules as [decode]: the session needs a valid id and a root path, and the count leaves out the
+         * root, cards of unknown kind, orphans, and symbol cards without a symbol.
+         */
+        private fun readEntry(file: Path): CanvasSessionEntry? =
+            runCatching {
+                Files.newBufferedReader(file, StandardCharsets.UTF_8).use { input ->
+                    val reader = JsonReader(input)
+                    var version: Int? = null
+                    var header: CanvasSessionEntry? = null
+                    var hasSession = false
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "version" -> version = reader.nullableInt()
+                            "session" -> {
+                                hasSession = true
+                                header = readEntryHeader(reader)
+                            }
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                    if (version == null || version !in 1..VERSION) {
+                        LOG.info("Skipping canvas session $file of version $version")
+                        null
+                    } else {
+                        if (hasSession && header == null) LOG.warn("Could not decode canvas session $file")
+                        header
+                    }
+                }
+            }.onFailure {
+                rethrowCancellation(it)
+                if (it is NoSuchFileException) {
+                    LOG.debug("No canvas session at $file")
+                } else {
+                    LOG.warn("Could not read canvas session $file", it)
+                }
+            }.getOrNull()
+
+        private fun readEntryHeader(reader: JsonReader): CanvasSessionEntry? {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                return null
+            }
+            var id: String? = null
+            var rootPath: String? = null
+            var title: String? = null
+            var created: Long? = null
+            var updated: Long? = null
+            var cards = 0
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "id" -> id = reader.nullableString()
+                    "rootPath" -> rootPath = reader.nullableString()
+                    "title" -> title = reader.nullableString()
+                    "created" -> created = reader.nullableLong()
+                    "updated" -> updated = reader.nullableLong()
+                    "cards" -> cards = countCards(reader)
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            if (id == null || !ID.matches(id) || rootPath == null) return null
+            val createdAt = created ?: 0L
+            return CanvasSessionEntry(id, rootPath, title ?: rootPath.substringAfterLast('/'), updated ?: createdAt, cards)
+        }
+
+        /** Counts the cards [decode] keeps apart from the root, reading only their ids, kinds, parents and symbols. */
+        private fun countCards(reader: JsonReader): Int {
+            if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+                reader.skipValue()
+                return 0
+            }
+            val kept = hashSetOf(CANVAS_ROOT)
+            reader.beginArray()
+            while (reader.hasNext()) {
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                    reader.skipValue()
+                    continue
+                }
+                var id: String? = null
+                var parentId: String? = null
+                var kind: String? = null
+                var hasSymbol = false
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "id" -> id = reader.nullableString()
+                        "parentId" -> parentId = reader.nullableString()
+                        "kind" -> kind = reader.nullableString()
+                        "symbol" -> hasSymbol = readHasSymbol(reader)
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+                val cardId = id?.takeIf { it != CANVAS_ROOT } ?: continue
+                val cardKind = enumOrNull<CardKind>(kind)?.takeIf { it != CardKind.ROOT } ?: continue
+                if ((parentId ?: CANVAS_ROOT) !in kept) continue
+                if (cardKind == CardKind.SYMBOL && !hasSymbol) continue
+                kept += cardId
+            }
+            reader.endArray()
+            return kept.size - 1
+        }
+
+        /** Whether the symbol at [reader] has the file path and name that [decodeSymbol] needs. */
+        private fun readHasSymbol(reader: JsonReader): Boolean {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                return false
+            }
+            var filePath = false
+            var name = false
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "filePath" -> filePath = reader.nullableString() != null
+                    "name" -> name = reader.nullableString() != null
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            return filePath && name
+        }
+
+        private fun JsonReader.nullableString(): String? =
+            if (peek() == JsonToken.NULL) {
+                nextNull()
+                null
+            } else {
+                nextString()
+            }
+
+        private fun JsonReader.nullableLong(): Long? =
+            if (peek() == JsonToken.NULL) {
+                nextNull()
+                null
+            } else {
+                nextLong()
+            }
+
+        private fun JsonReader.nullableInt(): Int? =
+            if (peek() == JsonToken.NULL) {
+                nextNull()
+                null
+            } else {
+                nextInt()
             }
 
         private fun encodeCard(card: CanvasCard): String {
@@ -614,7 +765,7 @@ class CanvasSessionStore
              * Optional fields added since (such as the assistant chat) need no bump: files without them still load.
              */
             private const val VERSION = 2
-            private const val MAX_CACHED_SESSIONS = 16
+            private const val MAX_CACHED_SESSIONS = 1
 
             /** Cards with a larger base64 image are re-encoded on each save instead of cached; see [writeSession]. */
             internal const val MAX_CACHED_IMAGE_CHARS = 64 * 1024

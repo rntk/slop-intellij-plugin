@@ -3,11 +3,11 @@ package dev.insight.canvas
 /** Default number of non-root cards or files loaded per chunk so large graphs stay responsive. */
 internal const val CANVAS_LOAD_CHUNK = 60
 
-/** Maximum cards with active `EditorEx` viewers before off-screen viewers begin hibernating. */
-internal const val CANVAS_ACTIVE_EDITOR_LIMIT = 80
+/** Maximum cards with active `EditorEx` viewers, except when more cards are pinned. */
+internal const val CANVAS_ACTIVE_EDITOR_LIMIT = 16
 
-/** Target number of active `EditorEx` viewers retained after pruning off-screen viewers. */
-internal const val CANVAS_ACTIVE_EDITOR_TARGET = 64
+/** Maximum active viewer count for speculative loading outside the viewport. */
+internal const val CANVAS_ACTIVE_EDITOR_TARGET = 12
 
 /** Synthetic layout id prefix for inline continuation cards (`more:<parentId>`). */
 internal const val CANVAS_MORE_PREFIX = "more:"
@@ -264,7 +264,8 @@ internal fun estimateBaseSourceHeight(
 
 /**
  * Decides which card viewers to materialize and which off-screen viewers to hibernate, keeping [pinned] cards active,
- * enforcing [limit] even on extreme zoom-out, and pruning with hysteresis down to [target].
+ * enforcing [limit] even on extreme zoom-out unless more cards are pinned. Prefetch fills up to [target].
+ * Existing viewers can use the remaining budget until they move beyond the prefetch area by another half viewport.
  */
 internal fun selectActiveEditorCards(
     cards: List<CanvasCardBounds>,
@@ -278,8 +279,8 @@ internal fun selectActiveEditorCards(
     val knownIds = cards.mapTo(hashSetOf()) { it.id }
     val activePinned = pinned.filterTo(linkedSetOf()) { it in knownIds }
     val current = materialized.filterTo(linkedSetOf()) { it in knownIds }
-    if (cards.size <= limit) {
-        return CanvasEditorPlan(materialize = knownIds - current, hibernate = emptySet())
+    if (viewport.width <= 0 || viewport.height <= 0) {
+        return CanvasEditorPlan(materialize = activePinned - current, hibernate = emptySet())
     }
 
     val cx = viewport.x + viewport.width / 2.0
@@ -330,36 +331,30 @@ internal fun selectActiveEditorCards(
             .sortedBy(::distSq)
             .toList()
 
-    val maxKeep = maxOf(limit, activePinned.size)
-    val desired = LinkedHashSet<String>()
-    desired.addAll(activePinned)
+    val desired = LinkedHashSet(activePinned)
     for (card in visible) {
-        if (desired.size >= maxKeep) break
-        desired.add(card.id)
-    }
-    for (card in prefetch) {
         if (desired.size >= limit) break
         desired.add(card.id)
     }
-
-    val toMaterialize = desired.filterNotTo(linkedSetOf()) { it in current }
-    val afterCount = current.size + toMaterialize.size
-    if (afterCount <= limit) {
-        return CanvasEditorPlan(materialize = toMaterialize, hibernate = emptySet())
+    val prefetchLimit = target.coerceAtMost(limit)
+    for (card in prefetch) {
+        if (desired.size >= prefetchLimit) break
+        desired.add(card.id)
     }
 
-    val keepLimit = maxOf(target.coerceAtMost(limit), desired.size).coerceAtMost(maxKeep)
-    val keep = LinkedHashSet(desired)
-    val byId = cards.associateBy { it.id }
-    current
+    val hysteresisX = viewport.width.toLong() / 2
+    val hysteresisY = viewport.height.toLong() / 2
+    cards
         .asSequence()
-        .filter { it !in keep }
-        .sortedBy { byId[it]?.let(::distSq) ?: Double.MAX_VALUE }
-        .forEach { id ->
-            if (keep.size < keepLimit) keep.add(id)
-        }
+        .filter {
+            it.id in current && it.id !in desired &&
+                intersects(it, pLeft - hysteresisX, pTop - hysteresisY, pRight + hysteresisX, pBottom + hysteresisY)
+        }.sortedBy(::distSq)
+        .take((limit - desired.size).coerceAtLeast(0))
+        .forEach { desired.add(it.id) }
 
-    val toHibernate = current.filterNotTo(linkedSetOf()) { it in keep || it in activePinned }
+    val toMaterialize = desired.filterNotTo(linkedSetOf()) { it in current }
+    val toHibernate = current.filterNotTo(linkedSetOf()) { it in desired }
     return CanvasEditorPlan(materialize = toMaterialize, hibernate = toHibernate)
 }
 

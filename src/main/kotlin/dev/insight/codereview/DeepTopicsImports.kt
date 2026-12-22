@@ -82,18 +82,31 @@ internal fun deepTopicImportUnits(
     file: CodeFile,
     imports: List<DeepTopicImport>,
     occupied: List<IntRange>,
+    fileText: String = file.text,
 ): List<DeepTopicSource> {
     val free = imports.filter { import -> occupied.none { it.first <= import.lines.last && it.last >= import.lines.first } }
     if (free.isEmpty()) return emptyList()
-    val lines = file.text.split('\n')
+    val lines = fileText.split('\n')
     val atoms = mutableListOf<MutableList<DeepTopicImport>>()
     for (import in free.sortedWith(compareBy({ it.lines.first }, { it.lines.last }))) {
         val last = atoms.lastOrNull()
         if (last != null && import.lines.first <= last.maxOf { it.lines.last }) last += import else atoms += mutableListOf(import)
     }
+    var previousLines: IntRange? = null
+    var previousImports: List<DeepTopicImport> = emptyList()
     return atoms.map { atom ->
         val first = atom.minOf { it.lines.first }.coerceIn(1, lines.size.coerceAtLeast(1))
         val last = atom.maxOf { it.lines.last }.coerceIn(first, lines.size.coerceAtLeast(first))
+        val range = first..last
+        val atomImports = atom.toList()
+        val neighbourLine =
+            if (previousLines != null && neighbours(previousLines, previousImports, range, atomImports, lines)) {
+                previousLines.last
+            } else {
+                0
+            }
+        previousLines = range
+        previousImports = atomImports
         val snippet = lines.subList(first - 1, last.coerceAtMost(lines.size)).joinToString("\n")
         DeepTopicSource(
             path = "${file.path}#$DEEP_TOPIC_IMPORT_NAME:$first",
@@ -101,13 +114,14 @@ internal fun deepTopicImportUnits(
             absolutePath = file.absolutePath,
             qualifiedName = atom.map { it.path }.distinct().joinToString(", "),
             symbolKind = RadarSymbolKind.IMPORT,
-            lines = first..last,
-            fileText = file.text,
-            text = snippet,
+            lines = range,
+            fileText = null,
+            text = null,
             symbolCounts = RadarSymbols(mapOf(RadarSymbolKind.IMPORT to atom.size)),
             fingerprint = reviewFingerprint(file.path, DEEP_TOPIC_IMPORT_NAME, RadarSymbolKind.IMPORT.name, snippet),
             sourceFile = file,
-            imports = atom.toList(),
+            imports = atomImports,
+            importNeighbourLine = neighbourLine,
         )
     }
 }
@@ -136,16 +150,12 @@ internal fun deepTopicImportGroups(importUnits: List<DeepTopicSource>): List<Lis
     val groups = mutableListOf<List<DeepTopicSource>>()
     for (atoms in importUnits.groupBy { it.absolutePath }.values) {
         val sorted = atoms.sortedBy { it.lines.first }
-        val lines =
-            sorted
-                .first()
-                .fileText
-                ?.split('\n')
-                .orEmpty()
         var group = mutableListOf<DeepTopicSource>()
         for (atom in sorted) {
             val previous = group.lastOrNull()
-            if (previous != null && (!neighbours(previous, atom, lines) || !similarImports((group + atom).flatMap { it.imports }))) {
+            if (previous != null &&
+                (atom.importNeighbourLine != previous.lines.last || !similarImports((group + atom).flatMap { it.imports }))
+            ) {
                 groups += group
                 group = mutableListOf()
             }
@@ -157,12 +167,14 @@ internal fun deepTopicImportGroups(importUnits: List<DeepTopicSource>): List<Lis
 }
 
 private fun neighbours(
-    above: DeepTopicSource,
-    below: DeepTopicSource,
+    aboveLines: IntRange,
+    aboveImports: List<DeepTopicImport>,
+    belowLines: IntRange,
+    belowImports: List<DeepTopicImport>,
     lines: List<String>,
 ): Boolean {
-    val statements = (above.imports + below.imports).map { it.statement }
-    return (above.lines.last + 1 until below.lines.first).all { line ->
+    val statements = (aboveImports + belowImports).map { it.statement }
+    return (aboveLines.last + 1 until belowLines.first).all { line ->
         val trimmed = lines.getOrNull(line - 1)?.trim().orEmpty()
         trimmed.isEmpty() || COMMENT_PREFIXES.any(trimmed::startsWith) || statements.any { line in it }
     }
@@ -243,6 +255,20 @@ internal fun deriveImportTopics(
     saved: Map<String, List<Pair<String, String>>>,
 ): Map<String, DeepTopicDerivation> {
     if (importUnits.isEmpty()) return emptyMap()
+    return deriveGroupedImportTopics(deepTopicImportGroups(importUnits), units, labels, saved)
+}
+
+/**
+ * Derived topics of pre-grouped [importGroups] by unit path. An imported file shown in [units] uses their current
+ * [labels]; other project files use their [saved] entries, `(qualified name, topic)` by absolute path.
+ */
+internal fun deriveGroupedImportTopics(
+    importGroups: List<List<DeepTopicSource>>,
+    units: List<DeepTopicSource>,
+    labels: Map<String, String>,
+    saved: Map<String, List<Pair<String, String>>>,
+): Map<String, DeepTopicDerivation> {
+    if (importGroups.isEmpty()) return emptyMap()
     val shown = units.groupBy { it.absolutePath }
     val entries = HashMap<String, List<Pair<String, String>>>()
 
@@ -251,9 +277,7 @@ internal fun deriveImportTopics(
             shown[absolutePath]?.mapNotNull { unit -> labels[unit.path]?.let { unit.qualifiedName to it } } ?: saved[absolutePath].orEmpty()
         }
     val topicOf = { target: DeepTopicImportTarget -> deepTopicOfTarget(target, entriesOf(target.absolutePath)) }
-    return deepTopicImportGroups(
-        importUnits,
-    ).fold(HashMap()) { all, group -> all.apply { putAll(deriveImportGroupTopics(group, topicOf)) } }
+    return importGroups.fold(HashMap()) { all, group -> all.apply { putAll(deriveImportGroupTopics(group, topicOf)) } }
 }
 
 /**

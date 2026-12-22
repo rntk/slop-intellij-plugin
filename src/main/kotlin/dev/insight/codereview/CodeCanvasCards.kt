@@ -218,7 +218,7 @@ internal class CodeCanvasCards(
             semantic?.let { result -> metricPages.associateWith { metricsCard.card(it, result, metricTrend) } }.orEmpty() +
             deepTopicsPages.associateWith(::deepTopicsCard)
 
-    override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, JPanel> = emptyMap()
+    override fun trailingCards(snapshots: SnapshotCanvasCards): Map<CanvasTabKey, () -> JPanel> = emptyMap()
 
     override fun card(
         key: CanvasTabKey,

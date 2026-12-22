@@ -86,6 +86,16 @@ class ChatTurnStateTest {
         assertEquals(listOf("Ask about run.", "Why?", "Because.", "And?"), turn.request.map { it.text })
     }
 
+    @Test fun `the transcript keeps only the start of a long tool result`() {
+        val state = ChatTurnState("Welcome")
+        val turn = state.beginTurn("Q")!!
+        val event = ToolCallEvent("read_file", JsonObject(), "x".repeat(MAX_STORED_TOOL_RESULT_CHARS + 10), false, listOf("extra"))
+        assertTrue(state.apply(turn, ChatTurnEvent.ToolCall(event)))
+        val stored = state.messages.last().toolCall!!
+        assertEquals("x".repeat(MAX_STORED_TOOL_RESULT_CHARS) + "\n[10 more characters not kept in the transcript]", stored.result)
+        assertEquals(listOf("extra"), stored.loaded)
+    }
+
     @Test fun `cancellation, failure, tool calls, and clear respect busy state`() {
         val state = ChatTurnState("Welcome")
         val first = state.beginTurn("Q1")!!

@@ -58,21 +58,42 @@ private class VerifiedText(
 /** Coordinates in captured source, never in a rendered patch or a unified diff document. */
 internal data class ReviewCodeLocation(
     val path: String,
-    val text: String,
+    val source: SourceFullText,
     val line: Int,
     val column: Int,
     val absolutePath: String? = null,
     val side: SourceSide = SourceSide.CURRENT,
     val reviewFile: ReviewFile? = null,
 ) {
-    private val normalizedText: String by lazy(LazyThreadSafetyMode.PUBLICATION) { StringUtil.convertLineSeparators(text) }
+    constructor(
+        path: String,
+        text: String,
+        line: Int,
+        column: Int,
+        absolutePath: String? = null,
+        side: SourceSide = SourceSide.CURRENT,
+        reviewFile: ReviewFile? = null,
+    ) : this(path, SourceFullText.of(text), line, column, absolutePath, side, reviewFile)
+
+    /** The whole file's captured text, or null when it is no longer available. May read from disk, so keep it off the EDT. */
+    val text: String? get() = source.read()
+
+    private val normalizedText: String? by lazy(LazyThreadSafetyMode.PUBLICATION) { text?.let(StringUtil::convertLineSeparators) }
+
+    /** Whether this points into the version of [file] whose text [fileText] reads; the texts are read only when they must be compared. */
+    fun isIn(
+        file: ReviewSource,
+        fileText: () -> String? = { file.text },
+    ): Boolean =
+        source.isOf(file) ?: fileText()?.let { StringUtil.convertLineSeparators(it) == normalizedText } ?: false
 
     @Volatile private var verified: VerifiedText? = null
 
     private fun matches(document: Document): Boolean {
         val stamp = document.modificationStamp
         verified?.takeIf { it.document === document && it.stamp == stamp }?.let { return it.matches }
-        val matches = document.textLength == normalizedText.length && document.immutableCharSequence.contentEquals(normalizedText)
+        val text = normalizedText
+        val matches = text != null && document.textLength == text.length && document.immutableCharSequence.contentEquals(text)
         verified = VerifiedText(document, stamp, matches)
         return matches
     }
@@ -137,12 +158,13 @@ internal object ReviewCodeNavigation {
             (it as? JComponent)?.getClientProperty(contextProvider) as? ((ReviewCodeLocation) -> ContextData)
         }
 
+    /** The picker's scopes at [location]; null when its captured text is no longer available. May read it from disk. */
     internal fun buildContextPick(
         project: Project,
         location: ReviewCodeLocation,
         data: ContextData,
         selection: IntRange? = null,
-    ): ContextPick {
+    ): ContextPick? {
         val reviewFile = data[ContextKeys.REVIEW_FILE] ?: location.reviewFile
         if (reviewFile != null) {
             return reviewDiffPick(
@@ -156,20 +178,21 @@ internal object ReviewCodeNavigation {
                 selection,
             )
         }
+        val text = location.text ?: return null
         val source =
             capturedSourcePick(
                 project,
                 ContextOrigin.OTHER,
                 location.path,
                 location.absolutePath,
-                location.text,
+                text,
                 location.line,
                 data,
             )
         val scopes = source.candidates.map { it.copy(side = location.side) }.toMutableList()
         selection?.let { lines ->
             val selectedText =
-                location.text
+                text
                     .lineSequence()
                     .drop(
                         lines.first - 1,

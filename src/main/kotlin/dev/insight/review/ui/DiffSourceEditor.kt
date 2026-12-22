@@ -53,6 +53,7 @@ internal class DiffSourceEditor(
         ReviewCodeNavigation.install(editor, project, ::locationAt)
     }
 
+    /** Runs in popup and key handlers, so the full text is left for background work to read. */
     internal fun locationAt(
         line: Int,
         column: Int,

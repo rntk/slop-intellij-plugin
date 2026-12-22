@@ -90,6 +90,7 @@ internal class CodeHeatmapDocumentPanel
         private class Laid(
             val file: HeatFile,
             val view: SourceTextView,
+            val available: Boolean,
             val section: Rectangle,
             val codeTop: Int,
             var scroll: Int = 0,
@@ -100,6 +101,8 @@ internal class CodeHeatmapDocumentPanel
             /** How far the code runs past the column, in document pixels: what the file's horizontal scrollbar covers. */
             val overflow: Int get() = (view.width - viewport).coerceAtLeast(0)
 
+            val blocks: List<HeatBlock> get() = if (available) file.blocks else emptyList()
+
             fun lineTop(line: Int) = codeTop + view.lineTop(line)
 
             fun blockTop(block: HeatBlock) = lineTop(block.lines.first)
@@ -107,10 +110,15 @@ internal class CodeHeatmapDocumentPanel
             fun blockBottom(block: HeatBlock) = lineTop(block.lines.last) + view.rowHeight
         }
 
+        private class FileView(
+            val view: SourceTextView,
+            val available: Boolean,
+        )
+
         var files: List<HeatFile> = emptyList()
             private set
         private var laid: List<Laid> = emptyList()
-        private val views = HashMap<Pair<String, String>, SourceTextView>()
+        private val views = HashMap<Pair<String, String>, FileView>()
         private var documentSize = Dimension(0, 0)
 
         /** Horizontal scroll per file path, kept across relayouts. */
@@ -243,11 +251,18 @@ internal class CodeHeatmapDocumentPanel
         ) {
             val project = project ?: return
             val group = DefaultActionGroup()
-            group.add(
-                object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
-                    override fun actionPerformed(e: AnActionEvent) = showPicker(target, at)
-                },
-            )
+            val hasText =
+                when (target) {
+                    is Target.File -> availableText(target.file) != null
+                    is Target.Block -> files.firstOrNull { it.absolutePath == target.block.absolutePath }?.let(::availableText) != null
+                }
+            if (hasText) {
+                group.add(
+                    object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
+                        override fun actionPerformed(e: AnActionEvent) = showPicker(target, at)
+                    },
+                )
+            }
             val first =
                 when (target) {
                     is Target.File -> target.file.blocks.firstOrNull()
@@ -290,6 +305,16 @@ internal class CodeHeatmapDocumentPanel
                 .show(at.component, at.originalPoint.x, at.originalPoint.y)
         }
 
+        /** Shown source text of [file] without re-reading disk on the EDT; null if the file is unavailable. */
+        private fun availableText(file: HeatFile): String? {
+            views[file.absolutePath to file.fingerprint]?.let { return if (it.available) it.view.text else null }
+            return try {
+                file.text
+            } catch (_: IllegalStateException) {
+                null
+            }
+        }
+
         /** Opens the picker for a whole file, or for a block's lines as a selection labelled by its name and kind. */
         private fun showPicker(
             target: Target,
@@ -299,23 +324,24 @@ internal class CodeHeatmapDocumentPanel
             when (target) {
                 is Target.File -> {
                     val file = target.file
+                    val text = availableText(file) ?: return
                     val data =
                         ReviewCodeNavigation.reviewContext(
                             this,
-                            ReviewCodeLocation(file.filePath, file.text, 1, 0, file.absolutePath),
+                            ReviewCodeLocation(file.filePath, text, 1, 0, file.absolutePath),
                         )
                     prepareContextPicker(project, this, at) {
-                        capturedSourcePick(project, ContextOrigin.OTHER, file.filePath, file.absolutePath, file.text, null, data)
+                        capturedSourcePick(project, ContextOrigin.OTHER, file.filePath, file.absolutePath, text, null, data)
                     }
                 }
                 is Target.Block -> {
                     val block = target.block
-                    val text = files.firstOrNull { it.absolutePath == block.absolutePath }?.text ?: return
+                    val text = files.firstOrNull { it.absolutePath == block.absolutePath }?.let(::availableText) ?: return
                     val location = ReviewCodeLocation(block.filePath, text, block.lines.first, 0, block.absolutePath)
                     val data = ReviewCodeNavigation.reviewContext(this, location)
                     val label = heatBlockPickLabel(block.name, block.kind?.unit, block.lines)
                     prepareContextPicker(project, this, at) {
-                        val pick = ReviewCodeNavigation.buildContextPick(project, location, data, block.lines)
+                        val pick = ReviewCodeNavigation.buildContextPick(project, location, data, block.lines) ?: return@prepareContextPicker null
                         ContextPick(
                             pick.origin,
                             pick.candidates.map {
@@ -333,30 +359,48 @@ internal class CodeHeatmapDocumentPanel
         fun setFiles(files: List<HeatFile>) {
             closeBoardSearch()
             this.files = files
+            chatButtons.clear()
             val pad = JBUI.scale(PAD)
-            val wanted = files.map { it.absolutePath to it.text }.toSet()
+            val wanted = files.map { it.absolutePath to it.fingerprint }.toSet()
             views.keys.retainAll(wanted)
             val sized =
                 files.map { file ->
+                    // Taken even when the view is reused, so the file does not keep its text.
+                    val extracted = file.takeExtractedText()
                     views
-                        .getOrPut(file.absolutePath to file.text) {
-                            SourceTextView(file.text, 0, 1.0).apply {
-                                onChange = ::repaint
-                                syntaxHighlights?.attach(file.filePath, file.text, this)
-                            }
-                        }.also { it.size = it.preferredSize }
+                        .getOrPut(file.absolutePath to file.fingerprint) {
+                            var available = true
+                            val text =
+                                try {
+                                    extracted ?: file.text
+                                } catch (e: IllegalStateException) {
+                                    available = false
+                                    e.message
+                                }
+                            val view =
+                                SourceTextView(text, 0, 1.0).apply {
+                                    onChange = ::repaint
+                                    if (available) syntaxHighlights?.attach(file.filePath, this)
+                                }
+                            FileView(view, available)
+                        }.also { it.view.size = it.view.preferredSize }
                 }
             // One outlier line must not set the width of every file: the column fits nearly all lines, up to a cap, and wider files scroll.
-            val fitted = sized.maxOfOrNull { minOf(it.width, it.widthForColumns(it.columnsAtPercentile(FIT_PERCENTILE))) } ?: 0
-            val cap = sized.maxOfOrNull { it.widthForColumns(MAX_COLUMNS) } ?: 0
+            val fitted =
+                sized.maxOfOrNull {
+                    val view = it.view
+                    minOf(view.width, view.widthForColumns(view.columnsAtPercentile(FIT_PERCENTILE)))
+                } ?: 0
+            val cap = sized.maxOfOrNull { it.view.widthForColumns(MAX_COLUMNS) } ?: 0
             val codeWidth = minOf(fitted, cap) + 2
             scrolls.keys.retainAll(files.map { it.absolutePath }.toSet())
             var y = pad
             laid =
-                files.zip(sized).map { (file, view) ->
+                files.zip(sized).map { (file, sizedView) ->
+                    val view = sizedView.view
                     val section = Rectangle(pad, y, codeWidth, headerHeight + view.height + 2)
                     y += section.height + JBUI.scale(SECTION_GAP)
-                    Laid(file, view, section, section.y + 1 + headerHeight).also {
+                    Laid(file, view, sizedView.available, section, section.y + 1 + headerHeight).also {
                         it.scroll = (scrolls[file.absolutePath] ?: 0).coerceIn(0, it.overflow)
                     }
                 }
@@ -372,14 +416,14 @@ internal class CodeHeatmapDocumentPanel
         fun applyScores(scores: HeatScores) {
             heat = scores
             for (item in laid) {
-                item.view.marks = item.file.blocks.map { SourceTextView.LineBand(it.lines, markColor(it)) }
+                item.view.marks = item.blocks.map { SourceTextView.LineBand(it.lines, markColor(it)) }
                 item.view.bands = bandsOf(item)
             }
             repaint()
         }
 
         private fun bandsOf(item: Laid): List<SourceTextView.LineBand> =
-            item.file.blocks.mapNotNull { block ->
+            item.blocks.mapNotNull { block ->
                 val score = heat.scores[block.id]
                 when {
                     block === hovered -> SourceTextView.LineBand(block.lines, HOVER)
@@ -404,7 +448,7 @@ internal class CodeHeatmapDocumentPanel
 
         /** The code of [block] in document pixels, across its file's code column and its lines. */
         fun blockBounds(block: HeatBlock): Rectangle? {
-            val item = laid.firstOrNull { it.file.absolutePath == block.absolutePath } ?: return null
+            val item = laid.firstOrNull { it.file.absolutePath == block.absolutePath && it.available } ?: return null
             return Rectangle(item.section.x, item.blockTop(block), item.section.width, item.blockBottom(block) - item.blockTop(block))
         }
 
@@ -538,7 +582,7 @@ internal class CodeHeatmapDocumentPanel
         internal fun chatButtonBounds(block: HeatBlock): Rectangle2D? = chatButtons.firstOrNull { it.second === block }?.first
 
         private fun blockAt(document: Point2D): HeatBlock? {
-            val item = laidAt(document.y) ?: return null
+            val item = laidAt(document.y)?.takeIf { it.available } ?: return null
             val inCode = document.x >= item.section.x && document.x < item.section.x + item.section.width
             // The chat button sits right of the rail; its zone belongs to the block so the pointer can reach it without losing the hover.
             val chatReach = if (onChat != null) JBUI.scale(CHAT_BUTTON_GAP + CHAT_BUTTON_SIZE) / camera.zoom else 0.0
@@ -548,13 +592,14 @@ internal class CodeHeatmapDocumentPanel
             return item.file.blockAt(line)
         }
 
-        private fun locationAt(screen: Point): ReviewCodeLocation? {
+        internal fun locationAt(screen: Point): ReviewCodeLocation? {
             if (headerAt(screen) != null) return null
             val document = camera.toDocument(screen)
             val item = laidAt(document.y)?.takeIf { document.y >= it.codeTop } ?: return null
             val row = item.view.lineAt((document.y - item.codeTop).toInt()) ?: return null
             val column = item.view.columnAt(row, (document.x - item.section.x - 1).toInt() + item.scroll) ?: return null
-            return ReviewCodeLocation(item.file.filePath, item.file.text, row, column, item.file.absolutePath, SourceSide.CURRENT, null)
+            val text = availableText(item.file) ?: return null
+            return ReviewCodeLocation(item.file.filePath, text, row, column, item.file.absolutePath, SourceSide.CURRENT, null)
         }
 
         override fun hover(
@@ -636,6 +681,7 @@ internal class CodeHeatmapDocumentPanel
             item: Laid,
             zoom: Double,
         ) {
+            if (!item.available) return
             val view = item.view
             val top = item.lineTop(1).toDouble()
             val bottom = item.lineTop(view.lineCount.coerceAtLeast(1)) + view.rowHeight.toDouble()
@@ -651,7 +697,7 @@ internal class CodeHeatmapDocumentPanel
             g.draw(Line2D.Double(thresholdX, top, thresholdX, bottom))
             g.stroke = hairline(zoom)
             val gap = 1 / zoom
-            for (block in item.file.blocks) {
+            for (block in item.blocks) {
                 val y = item.blockTop(block) + gap
                 val height = (item.blockBottom(block) - item.blockTop(block) - 2 * gap).coerceAtLeast(gap)
                 val score = heat.scores[block.id]
@@ -873,7 +919,7 @@ internal class CodeHeatmapDocumentPanel
             val axisStart = (scoreX(0.0) - camera.x) * zoom
             val axisEnd = (scoreX(1.0) - camera.x) * zoom
             val pad = JBUI.scale(4)
-            for (block in item.file.blocks) {
+            for (block in item.blocks) {
                 val score = heat.scores[block.id] ?: continue
                 val top = (item.blockTop(block) - camera.y) * zoom
                 val height = (item.blockBottom(block) - item.blockTop(block)) * zoom
@@ -898,7 +944,7 @@ internal class CodeHeatmapDocumentPanel
             val icon = AllIcons.Toolwindows.ToolWindowMessages
             val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
             val arc = JBUI.scale(6).toDouble()
-            for (block in item.file.blocks) {
+            for (block in item.blocks) {
                 val active = block.key == heat.activeChat
                 val chatted = block.key in heat.chatted
                 val isHovered = block === hovered

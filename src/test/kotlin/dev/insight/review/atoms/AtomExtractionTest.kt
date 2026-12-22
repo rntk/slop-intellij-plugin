@@ -1,5 +1,6 @@
 package dev.insight.review.atoms
 
+import dev.insight.codereview.CodeFile
 import dev.insight.diff.ReviewFile
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarSymbolKind
@@ -8,6 +9,7 @@ import dev.insight.review.SourceOutline
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
+import dev.insight.review.reviewFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -385,5 +387,104 @@ class AtomExtractionTest {
         val cleanAtoms = sourceAtoms(listOf(outlineAtomSourceFile("src/Clean.kt", clean, cleanOutline)))
         assertEquals(listOf(AtomKind.DECLARATION), cleanAtoms.map { it.kind })
         assertEquals(listOf(2..2), cleanAtoms.map { it.rows })
+    }
+
+    @Test fun `source atoms read their text from the file on demand and compare without it`() {
+        for (text in listOf("fun a() {\n}\nval x = 1\n\n", "fun a() {\n}\nval x = 1", "fun a() {\r\n}\r\nval x = 1\r\n")) {
+            var reads = 0
+            val file =
+                CodeFile.deferred(
+                    path = "A.kt",
+                    absolutePath = "/p/A.kt",
+                    fingerprint = reviewFingerprint("code", "A.kt", text),
+                    chunks = emptyList(),
+                    stamp = 1L,
+                    length = text.length.toLong(),
+                    fileTypeName = "Kotlin",
+                    lineCount = text.removeSuffix("\n").count { it == '\n' } + 1,
+                    textLength = text.length,
+                    utf8Size = text.length,
+                    store = null,
+                ) {
+                    reads++
+                    text
+                }
+            val declarations = listOf(AtomDeclaration("a", "function", 1..2))
+            val atoms = sourceAtoms(listOf(AtomSourceFile("A.kt", text, declarations, source = file)))
+            val held = sourceAtoms(listOf(AtomSourceFile("A.kt", text, declarations)))
+            // Building atoms from already-read text must not read the deferred file again.
+            assertEquals(0, reads)
+            file.dropText()
+            reads = 0
+
+            assertEquals(held, atoms)
+            assertEquals(held.map { it.key to it.textLength }, atoms.map { it.key to it.textLength })
+            assertEquals(0, reads)
+            assertEquals(held.map { it.text }, atoms.map { it.text })
+            // Rows of a file with CR separators cannot be sliced as atoms number them, so those atoms keep their text.
+            assertEquals(if ('\r' in text) 0 else 1, reads)
+        }
+    }
+
+    @Test fun `source atoms do not fail when a deferred file changes before sourceAtoms runs`() {
+        val text = "fun a() {\n}\nval x = 1\n"
+        var diskText = text
+        var reads = 0
+        val file =
+            CodeFile.deferred(
+                path = "A.kt",
+                absolutePath = "/p/A.kt",
+                fingerprint = reviewFingerprint("code", "A.kt", text),
+                chunks = emptyList(),
+                stamp = 1L,
+                length = text.length.toLong(),
+                fileTypeName = "Kotlin",
+                lineCount = 3,
+                textLength = text.length,
+                utf8Size = text.length,
+                store = null,
+            ) {
+                reads++
+                diskText
+            }
+        // Simulate eviction and disk edit between reading text and calling sourceAtoms.
+        file.dropText()
+        diskText += "// changed\n"
+        val declarations = listOf(AtomDeclaration("a", "function", 1..2))
+        val atoms = sourceAtoms(listOf(AtomSourceFile("A.kt", text, declarations, source = file)))
+        assertEquals(0, reads)
+        assertEquals(2, atoms.size)
+
+        // CRLF text keeps inline text and never reads the changed deferred file either.
+        val crlf = "fun a() {\r\n}\r\n"
+        val crlfFile =
+            CodeFile.deferred(
+                path = "B.kt",
+                absolutePath = "/p/B.kt",
+                fingerprint = reviewFingerprint("code", "B.kt", crlf),
+                chunks = emptyList(),
+                stamp = 1L,
+                length = crlf.length.toLong(),
+                fileTypeName = "Kotlin",
+                lineCount = 2,
+                textLength = crlf.length,
+                utf8Size = crlf.length,
+                store = null,
+            ) {
+                reads++
+                null
+            }
+        val crlfAtoms = sourceAtoms(listOf(AtomSourceFile("B.kt", crlf, declarations, source = crlfFile)))
+        assertEquals(0, reads)
+        assertEquals("fun a() {\n}", crlfAtoms.single().text)
+    }
+
+    @Test fun `diff atoms slice the last hunk with and without a trailing newline`() {
+        val rows = "@@ -1,2 +1,2 @@\n-a\n+b\n c"
+        for (text in listOf(rows, rows + "\n", rows + "\n\n")) {
+            val atom = diffAtoms(listOf(file("A.kt", text))).single()
+            assertEquals(evidenceLines(text).joinToString("\n"), atom.text)
+            assertEquals(atom.text.length, atom.textLength)
+        }
     }
 }

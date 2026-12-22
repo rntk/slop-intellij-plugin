@@ -2,6 +2,7 @@ package dev.insight.review
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -546,6 +547,52 @@ class ReportLinkParserTest {
                 overlay.resolveDirectory(query, explicitMarkdownLink = true, context = ReportLinkContext(), allowBareName = true),
             )
         }
+    }
+
+    @Test
+    fun withReviewFilesResolvesLikeAFullRebuild() {
+        val roots = listOf("/app", "/lib")
+        val project =
+            listOf(
+                ReportIndexedEntry("src/a/Util.kt", "/app/src/a/Util.kt"),
+                ReportIndexedEntry("src/b/Util.kt", "/app/src/b/Util.kt"),
+                ReportIndexedEntry("build.gradle", "/app/build.gradle"),
+                ReportIndexedEntry("build.gradle", "/lib/build.gradle"),
+            )
+        val base = ReportProjectIndex(contentRoots = roots, fileEntries = project)
+        val indexed = ReportIndexedEntry("src/b/Util.kt", "/app/src/b/Util.kt", inReviewScope = true)
+        val added =
+            listOf(
+                ReportIndexedEntry("src/gone/deep/Util.kt", "/app/src/gone/deep/Util.kt", inReviewScope = true),
+                ReportIndexedEntry("other/Out.kt", "/elsewhere/other/Out.kt", inReviewScope = true),
+                ReportIndexedEntry("plain/None.kt", inReviewScope = true),
+            )
+        val scoped = requireNotNull(base.withReviewFiles(listOf(indexed) + added, "src/a"))
+        val rebuilt =
+            ReportProjectIndex(
+                contentRoots = roots,
+                reportFileDir = "src/a",
+                fileEntries = project.map { if (it.path == indexed.path) indexed else it } + added,
+            )
+
+        assertTrue(scoped.sameEntries(rebuilt))
+        assertTrue(base.reviewScopeFiles.isEmpty())
+        val fileQueries =
+            listOf("Util.kt", "../b/Util.kt", "deep/util.kt", "/app/src/gone/deep/Util.kt", "/elsewhere/other/out.kt", "build.gradle")
+        for (query in fileQueries) {
+            assertEquals(query, rebuilt.resolveFile(query, ReportLinkContext()), scoped.resolveFile(query, ReportLinkContext()))
+        }
+        for (query in listOf("gone", "/app/src/gone", "other", "plain", "src")) {
+            assertEquals(
+                query,
+                rebuilt.resolveDirectory(query, explicitMarkdownLink = true, context = ReportLinkContext()),
+                scoped.resolveDirectory(query, explicitMarkdownLink = true, context = ReportLinkContext()),
+            )
+        }
+        assertEquals("src/gone/deep/Util.kt", scoped.pathForAbsolute("/app/src/gone/deep/Util.kt"))
+        // The same relative path under another root renames indexed keys, which only a rebuild can do.
+        assertNull(base.withReviewFiles(listOf(ReportIndexedEntry("src/a/Util.kt", "/lib/src/a/Util.kt")), null))
+        assertNull(base.withReviewFiles(listOf(ReportIndexedEntry("src/a/New.kt", "/lib/src/a/New.kt")), null))
     }
 
     @Test

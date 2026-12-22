@@ -54,6 +54,6 @@ class ReviewedFiles {
     }
 
     companion object {
-        internal fun key(file: ReviewSource): String = reviewFingerprint("reviewed", file.path, file.fingerprint)
+        internal fun key(file: ReviewSource): String = reviewFingerprint("reviewed", file.path, file.contentFingerprint)
     }
 }

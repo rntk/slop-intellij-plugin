@@ -235,6 +235,8 @@ class FileTracePanelTest : BasePlatformTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("Tool loop should finish", { !session.busy }, 10)
             val toolMessages = session.messages.filter { it.role == ChatRole.TOOL }
             assertEquals(2, toolMessages.size)
+            // Tool output panes are built on first expand.
+            controls(panel).filterIsInstance<ChatToolRow>().filter { !it.expanded }.forEach { it.toggle() }
             assertTrue(controls(panel).filterIsInstance<JTextArea>().any { it.text == toolMessages[0].toolCall!!.result })
             assertTrue(controls(panel).filterIsInstance<JTextArea>().any { it.text == toolMessages[1].toolCall!!.result })
             assertTrue(toolMessages[1].toolCall!!.failed)
