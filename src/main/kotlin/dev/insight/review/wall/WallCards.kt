@@ -122,7 +122,7 @@ internal class WallMoreView(
  */
 internal class WallChatTab(
     private val host: WallHost,
-    private val view: WallView.BlockView,
+    private val view: WallBlockView,
 ) : JToggleButton() {
     private val path = view.block.path
 

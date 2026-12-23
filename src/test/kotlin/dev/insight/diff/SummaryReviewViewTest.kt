@@ -31,6 +31,7 @@ import dev.insight.review.ui.SummaryReviewSession
 import dev.insight.review.ui.SummaryWord
 import dev.insight.review.ui.TopicsCard
 import dev.insight.review.ui.WrappedSummaryText
+import dev.insight.review.wall.WallBlockView
 import dev.insight.review.wall.WallScope
 import dev.insight.review.wall.WallView
 import dev.insight.testing.descendants
@@ -457,14 +458,14 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
 
             // Marking a file viewed from Summaries hides it on the filtered Diffs wall immediately.
             descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:file:docs/readme.md" }.doClick()
-            val wallBlocks = descendants(canvas).filterIsInstance<WallView.BlockView>()
+            val wallBlocks = descendants(canvas).filterIsInstance<WallBlockView>()
             assertEquals(listOf("src/a.kt", "src/b.kt"), wallBlocks.map { it.block.path })
 
             // Marking the active file viewed on the wall via V updates ReviewedFiles, the wall, and Summaries live.
             assertTrue(wallBlocks.first().active)
             surface.getActionForKeyStroke(KeyStroke.getKeyStroke("V"))!!.actionPerformed(ActionEvent(surface, 0, null))
             assertTrue(state.reviewed.isReviewed("src/a.kt"))
-            assertEquals(listOf("src/b.kt"), descendants(canvas).filterIsInstance<WallView.BlockView>().map { it.block.path })
+            assertEquals(listOf("src/b.kt"), descendants(canvas).filterIsInstance<WallBlockView>().map { it.block.path })
             assertTrue(descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "reviewed:file:src/a.kt" }.isSelected)
         } finally {
             Disposer.dispose(canvas)

@@ -12,9 +12,9 @@ import dev.insight.llm.LlmRole
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.shownView
+import dev.insight.review.wall.WallBlockView
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChatTab
-import dev.insight.review.wall.WallView
 import dev.insight.testing.pageDescendants
 import java.awt.Container
 import java.util.concurrent.CopyOnWriteArrayList
@@ -31,7 +31,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             codeFile(it, "fun ${it.substringAfterLast('/').first()}() = 1 // $it\n")
         }
 
-    private fun blocks(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<WallView.BlockView>()
+    private fun blocks(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<WallBlockView>()
 
     private fun links(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<ActionLink>()
 

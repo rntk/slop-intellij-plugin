@@ -15,9 +15,9 @@ import dev.insight.llm.LlmRole
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.chooseView
+import dev.insight.review.wall.WallBlockView
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChatTab
-import dev.insight.review.wall.WallView
 import dev.insight.review.wall.resetSavedWallModes
 import dev.insight.testing.pageDescendants
 import java.awt.Point
@@ -123,7 +123,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             val viewportTop = SwingUtilities.convertPoint(viewport, 0, 0, host).y
             assertTrue(viewportTop >= headerBottom)
             // Scroll just into a block, so that at least its header has to stick.
-            val blocks = pageDescendants(host).filterIsInstance<WallView.BlockView>()
+            val blocks = pageDescendants(host).filterIsInstance<WallBlockView>()
             val middle = blocks[blocks.size / 2]
             viewport.viewPosition = Point(0, SwingUtilities.convertPoint(middle, 0, 0, viewport.view).y + 1)
             val stuck = blocks.filter { !it.visibleRect.isEmpty && it.stickyTop > 0 && it.stickyTop == it.visibleRect.y }
@@ -193,7 +193,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             val files = listOf(file("src/a.kt"), file("src/b.kt"))
             tab.update(ReviewSnapshot(files, emptyList()))
             chooseView(tab, "Diffs wall")
-            val block = pageDescendants(tab.canvas).filterIsInstance<WallView.BlockView>().first()
+            val block = pageDescendants(tab.canvas).filterIsInstance<WallBlockView>().first()
             val surface = block.parent as JComponent
             surface.doLayout()
 

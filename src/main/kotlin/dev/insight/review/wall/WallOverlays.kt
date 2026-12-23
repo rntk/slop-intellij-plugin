@@ -56,7 +56,7 @@ internal class WallOverlays(
      * Drops what belongs to files no longer among the blocks and gives each block its Chat tab, reusing a tab whose block
      * [isKept]. Returns the tabs, windows and lists the surface should hold.
      */
-    fun sync(isKept: (WallView.BlockView) -> Boolean): List<JComponent> {
+    fun sync(isKept: (WallBlockView) -> Boolean): List<JComponent> {
         linkSitesPanels.keys.retainAll(host.views.map { it.block.path }.toSet())
         val attached = mutableListOf<JComponent>()
         attached += linkSitesPanels.values
@@ -87,7 +87,7 @@ internal class WallOverlays(
     }
 
     /** Puts [view]'s Chat tab on its edge and, on the cards canvas, its unfolded chat window beside the tab. */
-    fun placeChat(view: WallView.BlockView) {
+    fun placeChat(view: WallBlockView) {
         val path = view.block.path
         val tab = chatTabs[path] ?: return
         tab.bounds = chatTabBounds(view.bounds)
@@ -134,7 +134,7 @@ internal class WallOverlays(
     }
 
     fun showLinkSitesPopup(
-        view: WallView.BlockView,
+        view: WallBlockView,
         sites: WallLinkSites,
         fallbackAnchor: RelativePoint? = null,
     ) {

@@ -9,6 +9,8 @@ import dev.insight.review.ui.LinkedTextNavigator
 import kotlinx.coroutines.CoroutineScope
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.swing.JComponent
 
 /**
@@ -16,6 +18,9 @@ import javax.swing.JComponent
  * parts stay.
  */
 internal interface WallHost {
+    val project: Project?
+    val textScope: CoroutineScope?
+    val linkHost: WallLinkHost?
     val labels: WallLabels
     val chats: WallChats?
     val surface: JComponent
@@ -23,7 +28,7 @@ internal interface WallHost {
     val zoom: Double
 
     /** The blocks in the scope's file order. */
-    val views: List<WallView.BlockView>
+    val views: List<WallBlockView>
     val activePath: String?
     val cardMotion: AtomRowTransitions
     val loadChunk: Int
@@ -34,7 +39,7 @@ internal interface WallHost {
     /** Measures at 100%. */
     fun metrics(): WallMetrics
 
-    fun activate(view: WallView.BlockView)
+    fun activate(view: WallBlockView)
 
     /** Loads the next chunk of files onto the wall. */
     fun loadMore()
@@ -42,6 +47,12 @@ internal interface WallHost {
     fun chatShown(path: String): Boolean
 
     fun toggleChat(path: String)
+
+    /** Follows the links in a text of the file at [sourcePath], or of the whole wall. */
+    fun textNavigator(
+        sourcePath: String?,
+        fromChat: Boolean,
+    ): LinkedTextNavigator
 }
 
 /** Where to open a popup that has no better place: near the top of the part of the wall in view. */
@@ -57,11 +68,6 @@ internal interface WallOverlayHost : WallHost {
 
     /** Where the card at [path] sits at 100%. */
     fun position(path: String): Point?
-
-    fun textNavigator(
-        sourcePath: String?,
-        fromChat: Boolean,
-    ): LinkedTextNavigator
 
     /** Scrolls card [path] to its 1-based [lines]. */
     fun followLink(
@@ -81,10 +87,6 @@ internal interface WallOverlayHost : WallHost {
 
 /** What [WallNavigation] also needs of the wall: the files it holds and how to add and reveal their cards. */
 internal interface WallNavigationHost : WallHost {
-    val project: Project?
-    val textScope: CoroutineScope?
-    val linkHost: WallLinkHost?
-
     /** Every file of the scope, loaded onto the wall or not. */
     val allPaths: List<String>
 
@@ -115,5 +117,86 @@ internal interface WallNavigationHost : WallHost {
         candidates: List<SymbolCandidate>,
         point: RelativePoint,
         onChosen: (SymbolCandidate) -> Unit,
+    )
+}
+
+/** What a card, [WallBlockView], also needs of the wall: the state kept for it across rebuilds, and what its controls do. */
+internal interface WallBlockHost : WallHost {
+    /** Compact blocks by path, with the height (at 100%) each is capped at. */
+    val compact: Map<String, Int>
+
+    /** Blocks the skim column shows as their header alone. */
+    val folded: Set<String>
+
+    /** How far (at 100%) each compact block's body is scrolled. */
+    val scrolls: MutableMap<String, Int>
+
+    /** Horizontal body offsets at 100%, independent of the fixed headers. */
+    val horizontalScrolls: MutableMap<String, Int>
+    val summaryState: WallSummaryState
+    val summaryMotion: AtomRowTransitions
+
+    /** Paths of the open summaries shown as rich text rather than plain rows. */
+    val activeSummaryPaths: Set<String>
+    val viewportHeight: Int?
+    val onContext: ((WallBlock, WallLine?, RelativePoint) -> Unit)?
+    val openOnCanvas: ((String) -> Unit)?
+    val onRemoveBlock: ((String) -> Unit)?
+
+    /** The height (at 100%) a block turned compact now would be capped at, or null before the page has a viewport. */
+    fun compactCap(metrics: WallMetrics): Int?
+
+    /** Whether the file at [path] has a summary to show, or one the wall can ask for. */
+    fun hasSummary(path: String): Boolean
+
+    fun canReview(path: String): Boolean
+
+    fun isViewed(path: String): Boolean
+
+    fun highlightedRows(path: String): Set<Int>
+
+    /** [block]'s row colours, once worked out for it. */
+    fun rowSpans(block: WallBlock): List<List<WallSpan>?>?
+
+    fun openLine(
+        path: String,
+        line: WallLine?,
+    )
+
+    fun toggleCompact(view: WallBlockView)
+
+    fun toggleSummary(view: WallBlockView)
+
+    fun toggleViewed(view: WallBlockView)
+
+    fun loadMoreLines(path: String)
+
+    /** Records that the reader dragged [view] to [at] (at 100%), which makes the layout theirs. */
+    fun blockMoved(
+        view: WallBlockView,
+        at: Point,
+    )
+
+    /** Makes the layout follow [view]'s new height. */
+    fun blockResized(view: WallBlockView)
+
+    fun stopAnimation()
+
+    /** Zooms to the card at [path] unless a second click follows. */
+    fun focusOnClick(path: String)
+
+    /** A listener that pans the page while a mouse button [accepts] is dragged on [target]. */
+    fun panOn(
+        target: JComponent,
+        accepts: (MouseEvent) -> Boolean,
+    ): MouseAdapter
+
+    fun linkSitesPanel(path: String): WallLinkSitesPanel?
+
+    fun placeLinkSites()
+
+    fun showLinkSitesPopup(
+        view: WallBlockView,
+        sites: WallLinkSites,
     )
 }
