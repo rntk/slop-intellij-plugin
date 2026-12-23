@@ -14,6 +14,8 @@ import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import java.awt.Point
+import javax.swing.JScrollPane
 import javax.swing.JTextArea
 
 @Suppress("ktlint:standard:function-naming")
@@ -115,6 +117,36 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
                         .endOffset,
                 ),
             )
+        } finally {
+            points.dispose()
+        }
+    }
+
+    fun `test focus goes to a column in the viewport rather than a loaded neighbor`() {
+        val points = SourcePoints(project, "Test")
+        try {
+            val texts = List(3) { "source $it" }
+            texts.forEach { show(points, SourcePoint("a.kt", 1), it) }
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            val fileEditor = FileEditorManager.getInstance(project).getEditors(points.file).single()
+            val scroll = fileEditor.component as JScrollPane
+            val columns = scroll.viewport.view
+            val columnWidth = columns.preferredSize.width / texts.size
+            scroll.setSize(columnWidth + 40, 400)
+            scroll.doLayout()
+            columns.size = columns.preferredSize
+            columns.doLayout()
+
+            fun focusedAt(x: Int): String {
+                scroll.viewport.viewPosition = Point(x, 0)
+                assertEquals(x, scroll.viewport.viewPosition.x)
+                val focused = fileEditor.preferredFocusedComponent
+                return viewers().single { it.contentComponent === focused }.document.text
+            }
+            assertEquals("source 0", focusedAt(0))
+            assertEquals("Neighbors stay loaded", 3, viewers().count { it.document.text in texts })
+            assertEquals("source 1", focusedAt(columnWidth))
+            assertEquals("source 2", focusedAt(columns.width - scroll.viewport.width))
         } finally {
             points.dispose()
         }

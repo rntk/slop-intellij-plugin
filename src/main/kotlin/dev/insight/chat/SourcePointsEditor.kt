@@ -194,11 +194,13 @@ internal class SourcePointsEditor(
     private val scope = uiCoroutineScope(project)
     private val panes = mutableListOf<Column>()
     private var disposed = false
+
+    /** The latest location was added but not scrolled to yet. */
+    private var revealing = false
     private val changed: () -> Unit = { refresh() }
 
     init {
-        // The latest location is the one scrolled to; an older one takes over while it loads.
-        scroll.firstFocus { panes.lastOrNull { it.editor != null }?.editor?.contentComponent }
+        scroll.firstFocus { focusColumn()?.editor?.contentComponent }
         file.source.listeners += changed
         scroll.viewport.addChangeListener { updateVisible() }
         refresh()
@@ -213,13 +215,32 @@ internal class SourcePointsEditor(
         }
         columns.revalidate()
         columns.repaint()
+        revealing = panes.isNotEmpty()
         updateVisible()
         SwingUtilities.invokeLater {
             if (!disposed && panes.isNotEmpty()) {
                 columns.scrollRectToVisible(Rectangle((panes.size - 1) * columnWidth, 0, columnWidth, 1))
+                revealing = false
                 updateVisible()
             }
         }
+    }
+
+    /**
+     * The loaded column showing the most, the latest of equals; never a neighbor loaded outside the viewport. The latest
+     * location counts as shown while the scroll to it is pending.
+     */
+    private fun focusColumn(): Column? {
+        if (revealing) return panes.lastOrNull()?.takeIf { it.editor != null }
+        val left = scroll.viewport.viewPosition.x
+        val right = left + maxOf(scroll.viewport.width, columnWidth)
+
+        fun shownWidth(index: Int) = minOf((index + 1) * columnWidth, right) - maxOf(index * columnWidth, left)
+        return panes.indices
+            .reversed()
+            .filter { panes[it].editor != null && shownWidth(it) > 0 }
+            .maxByOrNull(::shownWidth)
+            ?.let(panes::get)
     }
 
     /** Bound native editor resources to the visible columns and one neighbor on either side. */

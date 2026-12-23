@@ -251,6 +251,17 @@ class KeyboardAccessibilityTest {
         press(ChangeSummariesPanel(card, state, 600, 1.0, actions), "ENTER")
         assertEquals(identity("src/a.kt"), selected.last())
 
+        // Selecting a file and deselecting it again leaves the keys on it.
+        state.selected = null
+        val selecting = ChangeSummaryActions(toggle = {}, select = state::select, openFile = {}, showDiffCard = null)
+        press(ChangeSummariesPanel(card, state, 600, 1.0, selecting), "END")
+        press(ChangeSummariesPanel(card, state, 600, 1.0, selecting), "ENTER")
+        assertEquals(identity("src/b.kt"), state.selected)
+        press(ChangeSummariesPanel(card, state, 600, 1.0, selecting), "ENTER")
+        assertNull(state.selected)
+        press(ChangeSummariesPanel(card, state, 600, 1.0, selecting), "ENTER")
+        assertEquals(identity("src/b.kt"), state.selected)
+
         var left = 0
         press(ChangeSummariesPanel(card, state, 600, 1.0, actions, browse = {}, back = { left++ }), "BACK_SPACE")
         assertEquals(1, left)

@@ -41,6 +41,7 @@ import javax.swing.JViewport
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.border.Border
+import javax.swing.text.JTextComponent
 
 /** Most rows the summary outline places; it has no "show more", so it shows more than one hierarchy page. */
 internal const val SUMMARY_OUTLINE_ROWS = 2000
@@ -462,7 +463,8 @@ internal class ChangeSummariesPanel(
                         // The keys go on from the row that was clicked.
                         if (!SwingUtilities.isLeftMouseButton(e)) return
                         moveFocus(renderedRows.indexOfFirst { it.panel === row }, reveal = false)
-                        this@ChangeSummariesPanel.requestFocusInWindow()
+                        // Not away from summary text, which takes focus itself so it can be selected and copied.
+                        if (e.component !is JTextComponent) this@ChangeSummariesPanel.requestFocusInWindow()
                     }
 
                     override fun mouseClicked(e: MouseEvent) {

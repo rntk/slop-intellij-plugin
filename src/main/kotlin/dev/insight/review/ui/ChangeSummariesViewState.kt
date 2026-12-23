@@ -340,6 +340,8 @@ internal class ChangeSummariesViewState(
 
     fun select(identity: String) {
         selected = if (selected == identity) null else identity
+        // Selecting an entry again deselects it, but the keyboard stays on it.
+        cursor = identity
     }
 
     /** Level n opens the folders above depth n and folds the rest; [branchLevels] opens every folder down to the files. */
