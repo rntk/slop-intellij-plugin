@@ -44,7 +44,6 @@ bin/
 
 .idea/
 .intellijPlatform/
-gradle/
 
 
 # Insight private and generated project data. Authored files in
