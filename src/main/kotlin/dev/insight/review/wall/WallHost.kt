@@ -1,9 +1,12 @@
 package dev.insight.review.wall
 
+import com.intellij.openapi.project.Project
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
+import dev.insight.links.SymbolCandidate
 import dev.insight.review.ui.AtomRowTransitions
 import dev.insight.review.ui.LinkedTextNavigator
+import kotlinx.coroutines.CoroutineScope
 import java.awt.Point
 import java.awt.Rectangle
 import javax.swing.JComponent
@@ -74,4 +77,43 @@ internal interface WallOverlayHost : WallHost {
 
     /** Runs [action] when the running zoom or scroll animation ends, or now when there is none. */
     fun whenSettled(action: () -> Unit)
+}
+
+/** What [WallNavigation] also needs of the wall: the files it holds and how to add and reveal their cards. */
+internal interface WallNavigationHost : WallHost {
+    val project: Project?
+    val textScope: CoroutineScope?
+    val linkHost: WallLinkHost?
+
+    /** Every file of the scope, loaded onto the wall or not. */
+    val allPaths: List<String>
+
+    /** The block of the file at [path] as the scope lists it, when it is on the wall. */
+    fun shownBlock(path: String): WallBlock?
+
+    /** Freezes the cards' layout, so a card about to join is placed around them. */
+    fun arrangeBeforeJoin()
+
+    /** Loads the file at [path] onto the wall; false when it cannot be there. */
+    fun ensurePathLoaded(path: String): Boolean
+
+    /** Brings card [path] into view and highlights [rowTarget]. */
+    fun revealBlock(
+        path: String,
+        rowTarget: WallRowTarget?,
+        focusSurface: Boolean,
+    )
+
+    /** Lists [sites] over their card, or in a popup at [at] when the card has no room. */
+    fun showLinkSites(
+        sites: WallLinkSites,
+        at: RelativePoint?,
+    )
+
+    fun chooseDeclaration(
+        name: String,
+        candidates: List<SymbolCandidate>,
+        point: RelativePoint,
+        onChosen: (SymbolCandidate) -> Unit,
+    )
 }

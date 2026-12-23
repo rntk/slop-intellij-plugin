@@ -28,19 +28,12 @@ import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import dev.insight.context.installContextKeys
 import dev.insight.links.SymbolCandidate
-import dev.insight.links.SymbolCandidateFile
-import dev.insight.links.SymbolHints
 import dev.insight.links.SymbolLinkNavigator
-import dev.insight.links.SymbolMention
 import dev.insight.review.FileSummaries
-import dev.insight.review.ReportLink
 import dev.insight.review.ui.AtomRowTransitions
-import dev.insight.review.ui.ContextualLinkedTextNavigator
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.ReviewWorkspace
-import dev.insight.review.ui.openReportFile
-import dev.insight.review.ui.openReportFileAsync
 import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.CardChrome
@@ -53,7 +46,6 @@ import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.useCtrlTabTraversal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import org.jetbrains.annotations.TestOnly
 import java.awt.BasicStroke
 import java.awt.BorderLayout
@@ -368,9 +360,6 @@ internal class WallView(
     /** Keep the overview's slots during filtering, until another layout operation needs to reflow it. */
     private var filteredCardWidth: Int? = null
 
-    /** Path of the card whose text link is currently adding a new card, so the new card lands beside it. */
-    private var pendingAnchorPath: String? = null
-
     /** Path and 0-based row indices currently highlighted after following a line/symbol link. */
     private var highlightedTarget: Pair<String, Set<Int>>? = null
     private var highlightClearTimer: Timer? = null
@@ -419,6 +408,7 @@ internal class WallView(
     private var animation: Timer? = null
     private var onAnimationDone: (() -> Unit)? = null
     private var watched: JScrollPane? = null
+    private val navigation: WallNavigation = WallNavigation(host)
 
     /** The chats and link lists laid over the cards. */
     private val overlays: WallOverlays =
@@ -601,7 +591,7 @@ internal class WallView(
             morePosition = null
             lockedCardWidth = null
             filteredCardWidth = null
-            pendingAnchorPath = null
+            navigation.pendingAnchorPath = null
             compact.clear()
             expanded.clear()
             scrolls.clear()
@@ -868,19 +858,6 @@ internal class WallView(
         return next.size
     }
 
-    private fun findUnloadedScopePath(resolved: String): String? {
-        if (resolved in allPaths) return resolved
-        val normalizedTarget = normalizeWallPath(resolved)
-        allPaths.firstOrNull { normalizeWallPath(it) == normalizedTarget }?.let { return it }
-        val previous = linkHost?.previousPaths().orEmpty()
-        val renamed =
-            previous[resolved]
-                ?: previous.entries.firstOrNull { normalizeWallPath(it.key) == normalizedTarget }?.value
-                ?: return null
-        val normalizedRenamed = normalizeWallPath(renamed)
-        return allPaths.firstOrNull { it == renamed || normalizeWallPath(it) == normalizedRenamed }
-    }
-
     /** Ensures [path] is loaded onto the wall (adding it to [loadedPaths] and rebuilding if needed). */
     internal fun ensurePathLoaded(path: String): Boolean {
         if (showOnlyUnviewed && isViewed(path)) setShowOnlyUnviewed(false)
@@ -932,7 +909,7 @@ internal class WallView(
                 WallRect(at.x + owner.logical.width, at.y, chatWidthLogical, chatHeightLogical)
             }
         val sourceRect =
-            pendingAnchorPath
+            navigation.pendingAnchorPath
                 ?.takeIf { it in positions }
                 ?.let { p -> views.firstOrNull { it.block.path == p } }
                 ?.let(::rect)
@@ -1657,221 +1634,6 @@ internal class WallView(
         surface.repaint()
     }
 
-    /** Context-aware link navigator for summaries and chats on this wall. */
-    internal fun textNavigator(
-        sourcePath: String?,
-        fromChat: Boolean = false,
-    ): LinkedTextNavigator =
-        object : ContextualLinkedTextNavigator {
-            override fun defaultFile(): String? = sourcePath
-
-            override fun extraFiles(): List<String> =
-                (views.map { it.block.path } + linkHost?.scopePaths().orEmpty() + linkHost?.previousPaths()?.keys.orEmpty()).distinct()
-
-            override fun contextFiles(): List<String> =
-                wallContextFiles(sourcePath, views.map { it.block.path }, linkHost?.scopePaths().orEmpty())
-
-            override fun preferredFile(candidates: List<String>): String? =
-                wallPreferredFile(candidates, sourcePath, views.map { it.block.path }.toSet(), linkHost?.scopePaths().orEmpty().toSet())
-
-            override fun rankFiles(candidates: List<String>): List<String> =
-                wallRankFiles(candidates, sourcePath, views.map { it.block.path }.toSet(), linkHost?.scopePaths().orEmpty().toSet())
-
-            override fun shown(
-                candidates: List<SymbolCandidate>,
-                hints: SymbolHints,
-            ): SymbolCandidate? {
-                val mapped =
-                    candidates.map { candidate ->
-                        val resolved = linkHost?.wallPathFor(candidate.path, candidate.absolutePath) ?: normalizeWallPath(candidate.path)
-                        candidate.copy(path = resolved) to candidate
-                    }
-                val explicit = if (hints.files.firstOrNull() == sourcePath) emptyList() else hints.files.filter { it != sourcePath }
-                val picked = wallPreferredSymbol(mapped.map { it.first }, sourcePath, views.map { it.block }, explicit) ?: return null
-                return mapped.firstOrNull { it.first === picked }?.second ?: picked
-            }
-
-            override fun linkTooltip(link: ReportLink): String {
-                val wallPaths = views.map { it.block.path }.toSet()
-                val scopePaths = linkHost?.scopePaths().orEmpty().toSet()
-                val preferred = if (link.isAmbiguous) preferredFile(link.candidates) else null
-                return wallLinkTooltip(link, wallPaths, scopePaths, linkHost?.isDiffWall == true, preferred)
-            }
-
-            override fun captureContextPick(
-                link: ReportLink,
-                path: String,
-                absolutePath: String?,
-            ) = linkHost?.captureContextPick(link, path, absolutePath)
-
-            override val groupsDeclarationsByFile: Boolean get() = true
-
-            override fun openFile(
-                path: String,
-                absolutePath: String?,
-                lines: IntRange?,
-                column: Int?,
-            ) {
-                followLink(sourcePath, path, absolutePath, lines, column, fromChat)
-            }
-
-            override fun openDeclaration(
-                declaration: SymbolCandidate,
-                mention: SymbolMention,
-            ) {
-                followLink(
-                    sourcePath,
-                    declaration.path,
-                    declaration.absolutePath,
-                    declaration.line..declaration.line,
-                    declaration.column,
-                    fromChat,
-                )
-            }
-
-            override fun openDeclarations(
-                file: SymbolCandidateFile,
-                mention: SymbolMention,
-                at: RelativePoint?,
-            ) {
-                val best = file.best
-                val multiple = file.candidates.size > 1
-                followLink(
-                    sourcePath,
-                    best.path,
-                    best.absolutePath,
-                    best.line..best.line,
-                    best.column,
-                    fromChat,
-                    fallbackToEditor = !multiple,
-                ) { path ->
-                    if (path == null) {
-                        if (multiple) chooseDeclarationForEditor(mention.name, file.candidates, at)
-                    } else if (multiple) {
-                        overlays.showLinkSites(wallDeclarationSites(path, mention.name, file), offerPopupIfHidden = true, popupAnchor = at)
-                    }
-                }
-            }
-        }
-
-    private fun chooseDeclarationForEditor(
-        name: String,
-        candidates: List<SymbolCandidate>,
-        at: RelativePoint?,
-    ) {
-        val p = project ?: return
-        val unique = candidates.distinctBy { it.identity }
-        val openCandidate: (SymbolCandidate) -> Unit = { c ->
-            textScope?.launch { openReportFileAsync(p, c.path, c.line..c.line, c.column, c.absolutePath) }
-                ?: openReportFile(p, c.path, c.line..c.line, c.column, c.absolutePath)
-        }
-        if (unique.size <= 1) {
-            unique.firstOrNull()?.let(openCandidate)
-            return
-        }
-        chooseDeclaration(name, unique, at ?: host.popupAnchor(), openCandidate)
-    }
-
-    /**
-     * Follows a link to [rawPath] at 1-based [lines], scrolling an existing card or adding a missing card first. A project file outside
-     * the scope is read off the EDT, so its card arrives later; [onDone] gets the card's path, or null when it opened elsewhere.
-     */
-    internal fun followLink(
-        sourcePath: String?,
-        rawPath: String,
-        absolutePath: String?,
-        lines: IntRange?,
-        column: Int? = null,
-        fromChat: Boolean = false,
-        fallbackToEditor: Boolean = true,
-        onDone: (String?) -> Unit = {},
-    ) {
-        val resolved = linkHost?.wallPathFor(rawPath, absolutePath) ?: normalizeWallPath(rawPath)
-        when (val move = wallTextMove(resolved, lines, views.map { it.block }, linkHost?.previousPaths().orEmpty())) {
-            is WallTextMove.Scroll -> {
-                var row = move.row
-                val currentBlock =
-                    views.firstOrNull { it.block.path == move.path }?.block
-                        ?: shown.firstOrNull { it.path == move.path }
-                val hasNewMatch =
-                    currentBlock != null &&
-                        lines != null &&
-                        currentBlock.lines.any { it.new != null && it.new in lines }
-                if (lines != null && !hasNewMatch && currentBlock != null && currentBlock.hiddenLines > 0) {
-                    if (linkHost?.ensureLineLoaded(move.path, lines.first) == true) {
-                        views.firstOrNull { it.block.path == move.path }?.let { updated ->
-                            row = wallTargetRow(updated.block.lines, lines)
-                        }
-                    }
-                }
-                revealBlock(move.path, row, focusSurface = !fromChat && sourcePath != null)
-                onDone(move.path)
-            }
-            is WallTextMove.AddAndScroll -> {
-                arrangeBeforeJoin()
-                pendingAnchorPath = sourcePath
-                val addedPath =
-                    try {
-                        val inScopePath = findUnloadedScopePath(resolved)
-                        val targetPath = linkHost?.ensureCard(resolved, absolutePath, lines) ?: inScopePath
-                        if (targetPath != null) ensurePathLoaded(targetPath)
-                        targetPath
-                    } finally {
-                        pendingAnchorPath = null
-                    }
-                if (addedPath != null) {
-                    onDone(revealAddedCard(addedPath, sourcePath, lines, fromChat))
-                    return
-                }
-                val host = linkHost
-                val scope = textScope
-                val p = project
-                if (host != null && scope != null && p != null) {
-                    scope.launch {
-                        val source = host.loadProjectSource(resolved, absolutePath, lines)
-                        val path = source?.let { host.addProjectSource(it) }
-                        if (path == null) {
-                            if (fallbackToEditor && !p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
-                            onDone(null)
-                            return@launch
-                        }
-                        pendingAnchorPath = sourcePath
-                        try {
-                            ensurePathLoaded(path)
-                        } finally {
-                            pendingAnchorPath = null
-                        }
-                        onDone(revealAddedCard(path, sourcePath, lines, fromChat))
-                    }
-                } else {
-                    if (fallbackToEditor && p != null) {
-                        if (scope != null) {
-                            scope.launch {
-                                if (!p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
-                                onDone(null)
-                            }
-                            return
-                        }
-                        openReportFile(p, rawPath, lines, column, absolutePath)
-                    }
-                    onDone(null)
-                }
-            }
-        }
-    }
-
-    /** Reveals the freshly added card [path]; returns [path], or null when it isn't shown. */
-    private fun revealAddedCard(
-        path: String,
-        sourcePath: String?,
-        lines: IntRange?,
-        fromChat: Boolean,
-    ): String? {
-        val view = views.firstOrNull { it.block.path == path } ?: return null
-        revealBlock(path, wallTargetRow(view.block.lines, lines), focusSurface = !fromChat && sourcePath != null)
-        return path
-    }
-
     /** Brings card [path] into view, activates it, unfolds or reveals its body, and scrolls/highlights [rowTarget]. */
     internal fun revealBlock(
         path: String,
@@ -1992,6 +1754,20 @@ internal class WallView(
         highlightClearTimer?.stop()
         highlightClearTimer = null
     }
+
+    /** Context-aware link navigator for summaries and chats on this wall. */
+    internal fun textNavigator(
+        sourcePath: String?,
+        fromChat: Boolean = false,
+    ): LinkedTextNavigator = navigation.textNavigator(sourcePath, fromChat)
+
+    /** Follows a link to [rawPath] at 1-based [lines], as [WallNavigation.followLink] does. */
+    internal fun followLink(
+        sourcePath: String?,
+        rawPath: String,
+        absolutePath: String?,
+        lines: IntRange?,
+    ) = navigation.followLink(sourcePath, rawPath, absolutePath, lines)
 
     /** The list of link sites over card [path], when it has one. */
     internal fun linkSitesPanel(path: String): WallLinkSitesPanel? = overlays.linkSitesPanel(path)
@@ -3599,7 +3375,9 @@ internal class WallView(
     }
 
     /** The wall as its parts see it. */
-    private inner class Host : WallOverlayHost {
+    private inner class Host :
+        WallOverlayHost,
+        WallNavigationHost {
         override val labels: WallLabels get() = this@WallView.labels
         override val chats: WallChats? get() = this@WallView.chats
         override val surface: JComponent get() = this@WallView.surface
@@ -3640,6 +3418,35 @@ internal class WallView(
             point: RelativePoint,
             onChosen: (WallLinkSite) -> Unit,
         ) = this@WallView.chooseLinkSite(sites, point, onChosen)
+
+        override val project: Project? get() = this@WallView.project
+        override val textScope: CoroutineScope? get() = this@WallView.textScope
+        override val linkHost: WallLinkHost? get() = this@WallView.linkHost
+        override val allPaths: List<String> get() = this@WallView.allPaths
+
+        override fun shownBlock(path: String): WallBlock? = shown.firstOrNull { it.path == path }
+
+        override fun arrangeBeforeJoin() = this@WallView.arrangeBeforeJoin()
+
+        override fun ensurePathLoaded(path: String): Boolean = this@WallView.ensurePathLoaded(path)
+
+        override fun revealBlock(
+            path: String,
+            rowTarget: WallRowTarget?,
+            focusSurface: Boolean,
+        ) = this@WallView.revealBlock(path, rowTarget, focusSurface)
+
+        override fun showLinkSites(
+            sites: WallLinkSites,
+            at: RelativePoint?,
+        ) = overlays.showLinkSites(sites, offerPopupIfHidden = true, popupAnchor = at)
+
+        override fun chooseDeclaration(
+            name: String,
+            candidates: List<SymbolCandidate>,
+            point: RelativePoint,
+            onChosen: (SymbolCandidate) -> Unit,
+        ) = this@WallView.chooseDeclaration(name, candidates, point, onChosen)
 
         override fun whenSettled(action: () -> Unit) {
             if (animation != null) onAnimationDone = action else action()
