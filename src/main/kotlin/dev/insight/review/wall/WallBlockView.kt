@@ -445,7 +445,7 @@ internal class WallBlockView(
         }
         val openContext = host.onContext
         if (openContext != null) {
-            item("Context…", "Explore this file in other host.views", true) {
+            item("Context…", "Explore this file in other views", true) {
                 openContext(block, null, RelativePoint(this, Point(width - 10, metrics.headerHeight / 2)))
             }
         } else {

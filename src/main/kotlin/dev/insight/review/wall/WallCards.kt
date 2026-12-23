@@ -26,7 +26,7 @@ import javax.swing.ToolTipManager
 import kotlin.math.roundToInt
 
 /**
- * Inline continuation card placed on the host.surface after the loaded blocks when more files remain unloaded.
+ * Inline continuation card placed on the surface after the loaded blocks when more files remain unloaded.
  */
 internal class WallMoreView(
     private val host: WallHost,
@@ -147,7 +147,7 @@ internal class WallChatTab(
             "Fold the chat about this file"
         } else {
             host.labels.chatTabTooltip +
-                if (host.chats?.hasConversation(path) == true) " (has earlier host.chats)" else ""
+                if (host.chats?.hasConversation(path) == true) " (has earlier chats)" else ""
         }
 
     override fun contains(
