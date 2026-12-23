@@ -3,6 +3,10 @@ package dev.insight.diff
 import com.google.gson.JsonObject
 import dev.insight.callgraph.LineChange
 import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionApiException
+import dev.insight.decisions.DecisionBackend
+import dev.insight.decisions.DecisionContextLimitException
+import dev.insight.decisions.DecisionLimits
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
@@ -10,6 +14,7 @@ import dev.insight.decisions.DecisionUsage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,6 +86,8 @@ class CodeMoveVerifierTest {
     private val card = file("CanvasCardView.kt", cardBefore, cardAfter, listOf(LineChange(2, 3, 2, 3), LineChange(6, 14, 6, 10)))
     private val match = file("CodeMatchView.kt", matchBefore, matchAfter, listOf(LineChange(2, 3, 2, 10)))
 
+    private val limits = DecisionLimits.of(DecisionBackend.SYSTEM_ONE)
+
     private fun answering(
         vararg answers: DecisionAnswer?,
         requests: MutableList<DecisionRequest> = mutableListOf(),
@@ -105,6 +112,7 @@ class CodeMoveVerifierTest {
             val verdicts =
                 CodeMoveVerifier(
                     answering(DecisionAnswer.Noul(0.1, 0.9), requests = requests),
+                    limits,
                 ).verify(card, match, listOf(block)).verdicts
 
             assertEquals(mapOf(block to MoveVerdict(0.1, 0.9)), verdicts)
@@ -130,7 +138,7 @@ class CodeMoveVerifierTest {
             val blocks = (1..3).map { MovedBlock("CanvasCardView.kt", "CodeMatchView.kt", it..it, it..it, 1) }
             val requests = mutableListOf<DecisionRequest>()
             val check =
-                CodeMoveVerifier(answering(DecisionAnswer.Noul(0.9), null, requests = requests), batchSize = 2)
+                CodeMoveVerifier(answering(DecisionAnswer.Noul(0.9), null, requests = requests), limits, batchSize = 2)
                     .verify(card, match, blocks)
 
             assertEquals(listOf(2, 1), requests.map { it.questions.size })
@@ -142,27 +150,74 @@ class CodeMoveVerifierTest {
         }
 
     @Test
-    fun `encoded byte budget splits requests and skips only individually oversized blocks`() =
+    fun `requests keep to the backend's limits and skip only individually oversized blocks`() =
         runBlocking {
+            // About 25k estimated tokens each: one fits System One's question limit, three don't fit its request limit.
             val lines = MutableList(40) { "context" }
-            lines[0] = "界".repeat(45_000)
-            lines[10] = lines[0]
-            lines[20] = "x".repeat(300_000)
+            for (line in listOf(0, 10, 30)) lines[line] = "x".repeat(50_000)
+            lines[20] = "x".repeat(70_000)
             val source = card.copy(before = lines.joinToString("\n"))
             val blocks = listOf(1, 11, 21, 31).map { MovedBlock(card.path, match.path, it..it, 1..1, 1) }
             val requests = mutableListOf<DecisionRequest>()
-            val verifier = CodeMoveVerifier(answering(DecisionAnswer.Noul(0.9), requests = requests))
-            val check = verifier.verify(source, match, blocks)
+            val answer = DecisionAnswer.Noul(0.9)
+            val decide = answering(answer, answer, answer, answer, requests = requests)
+            val check = CodeMoveVerifier(decide, limits).verify(source, match, blocks)
 
-            assertEquals(listOf(1, 1, 1), requests.map { it.questions.size })
+            assertEquals(listOf(2, 1), requests.map { it.questions.size })
             assertEquals(listOf(blocks[0], blocks[1], blocks[3]), check.verdicts.keys.toList())
             assertEquals(listOf(blocks[2]), check.oversized)
             assertEquals("3 of 4 blocks likely moved · 1 too large", moveCheckSummary(check))
             assertTrue(moveCheckTooltip(check).contains("21–21 → 1–1: Too large to verify"))
+
             requests.clear()
-            assertEquals("Too large to verify", moveCheckSummary(verifier.verify(source, match, listOf(blocks[2]))))
+            assertEquals(
+                "Too large to verify",
+                moveCheckSummary(CodeMoveVerifier(decide, limits).verify(source, match, listOf(blocks[2]))),
+            )
             assertTrue(requests.isEmpty())
+
+            val google = DecisionLimits.of(DecisionBackend.GEMINI_DECISION_2)
+            assertTrue(CodeMoveVerifier(decide, google).verify(source, match, blocks).oversized.isEmpty())
+            assertEquals(listOf(4), requests.map { it.questions.size })
         }
+
+    @Test
+    fun `a batch the server finds too large is halved and other failures are not hidden`() =
+        runBlocking {
+            val blocks = (1..4).map { MovedBlock("CanvasCardView.kt", "CodeMatchView.kt", it..it, it..it, 1) }
+            val sizes = mutableListOf<Int>()
+            val rejections =
+                listOf(
+                    DecisionContextLimitException("too large"),
+                    DecisionApiException(413, "", null),
+                    DecisionApiException(400, """{"detail":"Request is too large"}""", null),
+                )
+            for (rejection in rejections) {
+                sizes.clear()
+                val check =
+                    CodeMoveVerifier({ request ->
+                        sizes += request.questions.size
+                        val last = "\"lines\":\"4–4\"" in request.questions.values.joinToString { it.instructions.toString() }
+                        if (request.questions.size > 2 || last) throw rejection
+                        answering(DecisionAnswer.Noul(0.9), DecisionAnswer.Noul(0.9))(request)
+                    }, limits).verify(card, match, blocks)
+                assertEquals(listOf(4, 2, 2, 1, 1), sizes)
+                assertEquals(blocks.take(3), check.verdicts.keys.toList())
+                assertEquals(blocks.drop(3), check.oversized)
+            }
+            val invalid = CodeMoveVerifier({ throw DecisionApiException(400, """{"detail":"Unknown model"}""", null) }, limits)
+            assertThrows(DecisionApiException::class.java) { runBlocking { invalid.verify(card, match, blocks) } }
+            Unit
+        }
+
+    @Test
+    fun `limits follow the backend and the configured window`() {
+        assertEquals(DecisionLimits(64_000, 32_000), DecisionLimits.of(DecisionBackend.SYSTEM_ONE))
+        assertEquals(DecisionLimits(262_144, 262_144), DecisionLimits.of(DecisionBackend.GEMINI_DECISION_1))
+        assertEquals(DecisionLimits(40_000, 32_000), DecisionLimits.of(DecisionBackend.SYSTEM_ONE, 40_000))
+        assertEquals(DecisionLimits(8_000, 8_000), DecisionLimits.of(DecisionBackend.SYSTEM_ONE, 8_000))
+        assertEquals(DecisionLimits(262_144, 262_144), DecisionLimits.of(DecisionBackend.SYSTEM_ONE, 262_144))
+    }
 
     @Test
     fun `tooltip describes each block and includes confidence only when available`() {

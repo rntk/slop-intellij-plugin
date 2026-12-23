@@ -19,12 +19,15 @@ import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
 import dev.insight.context.installContextKeys
 import dev.insight.decisions.DecisionFn
+import dev.insight.decisions.DecisionLimits
+import dev.insight.decisions.configuredDecisionLimits
 import dev.insight.decisions.configuredDecisions
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.WordScope
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.pillToolbarRow
+import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.zoomScaled
@@ -64,6 +67,7 @@ internal data class MetricsCanvasActions(
     val refresh: (CanvasTabKey) -> Unit,
     /** The Decisions API that verifies moved code, or null when it is not configured. */
     val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
+    val decisionLimits: () -> DecisionLimits = { configuredDecisionLimits() },
 )
 
 /** Word changes, diff overview, constructs, semantic metrics and moved code, including their cached charts and view choices. */
@@ -99,6 +103,9 @@ internal class MetricsCanvasCards(
     /** The move whose diffs sit beside the chart, and their viewers, kept across rebuilds while the moves are the same. */
     private var moveSelection: MoveSelection? = null
     private var moveDetail: Pair<CodeMoves, CodeMoveDetail>? = null
+
+    /** The chart's width in pixels as dragged with the divider beside it, kept across rebuilds; null until then. */
+    private var moveChartWidth: Int? = null
 
     /** The Decisions API's checks of the moves of [checkedMoves], kept across rebuilds and selections until the moves change. */
     private val moveChecks = MoveChecks()
@@ -589,13 +596,13 @@ internal class MetricsCanvasCards(
                     )
                     return@apply
                 }
-                val chartWidth = scaled(MOVES_CHART_WIDTH)
+                val chartWidth = moveChartWidth ?: scaled(MOVES_CHART_WIDTH)
                 val height = scaled(MOVES_HEIGHT)
                 val slot =
                     JPanel(BorderLayout()).apply {
                         isOpaque = false
                         name = "move-detail"
-                        preferredSize = Dimension(width - chartWidth - scaled(3 * PADDING + 4), height)
+                        minimumSize = Dimension(scaled(MOVES_MIN_DETAIL_WIDTH), 0)
                     }
                 lateinit var chart: CodeMoveChart
 
@@ -616,8 +623,23 @@ internal class MetricsCanvasCards(
                         ::chooseMoveFocus,
                         contextRequest { context, at, picker -> moveContext(moves, context, at, picker) },
                     )
-                add(scrollBody(chart, chartWidth, height), BorderLayout.WEST)
-                add(slot, BorderLayout.CENTER)
+                add(
+                    FirstSizeSplitter(
+                        scrollBody(chart, chartWidth, height).apply { minimumSize = Dimension(scaled(MOVES_MIN_CHART_WIDTH), 0) },
+                        slot,
+                        chartWidth,
+                        onFirstSizeChanged = {
+                            moveChartWidth = it
+                            chart.chartWidth = it
+                        },
+                    ).apply {
+                        name = "move-split"
+                        dividerWidth = scaled(PADDING)
+                        // The card keeps its size wherever the divider is.
+                        preferredSize = Dimension(width - scaled(2 * PADDING + 4), height)
+                    },
+                    BorderLayout.CENTER,
+                )
                 show(validSelection(moves))
             }
         return JPanel(BorderLayout()).apply {
@@ -702,7 +724,9 @@ internal class MetricsCanvasCards(
                         if (decide == null) {
                             MoveCheck.Failed("The Decisions API is not configured. Set it up in Insight Chat settings.")
                         } else {
-                            withContext(Dispatchers.Default) { CodeMoveVerifier(decide).verify(source, target, blocks) }
+                            withContext(Dispatchers.Default) {
+                                CodeMoveVerifier(decide, actions.decisionLimits()).verify(source, target, blocks)
+                            }
                         }
                     withContext(Dispatchers.EDT) { finish(check) }
                 } catch (e: CancellationException) {
@@ -913,6 +937,8 @@ internal class MetricsCanvasCards(
         const val WORDS_HEIGHT = 640
         const val MOVES_WIDTH = 1500
         const val MOVES_CHART_WIDTH = 560
+        const val MOVES_MIN_CHART_WIDTH = 200
+        const val MOVES_MIN_DETAIL_WIDTH = 360
         const val MOVES_HEIGHT = 760
     }
 }

@@ -50,7 +50,7 @@ internal sealed interface MoveContext {
 internal class CodeMoveChart(
     internal val moves: CodeMoves,
     internal val focus: String?,
-    private val chartWidth: Int,
+    chartWidth: Int,
     /** Shows the diffs of a move, chosen by clicking its line or its destination. */
     private val select: (MoveSelection) -> Unit,
     /** Shows one source file on its own. */
@@ -88,6 +88,14 @@ internal class CodeMoveChart(
     private var leftX = 0
     private var rightX = 0
     private var totalWidth = chartWidth
+
+    /** The width the columns spread over; the chart is wider when its labels need more room. */
+    internal var chartWidth: Int = chartWidth
+        set(value) {
+            if (field == value) return
+            field = value
+            rebuildLayout()
+        }
     private val source = focus?.let { path -> moves.sources.firstOrNull { it.path == path } }
     internal var nodes: List<Node> = emptyList()
         private set

@@ -4,11 +4,16 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import dev.insight.codereview.numberedCode
 import dev.insight.decisions.DecisionAnswer
+import dev.insight.decisions.DecisionApiException
 import dev.insight.decisions.DecisionBackend
+import dev.insight.decisions.DecisionContextLimitException
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionJson
+import dev.insight.decisions.DecisionLimits
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
+import dev.insight.decisions.isTooLarge
+import java.io.IOException
 
 /** The Decisions API's judgment of one moved block: the probability that it is the same code relocated. */
 internal data class MoveVerdict(
@@ -40,6 +45,7 @@ internal sealed interface MoveCheck {
  */
 internal class CodeMoveVerifier(
     private val decide: DecisionFn,
+    private val limits: DecisionLimits,
     private val batchSize: Int = 10,
 ) {
     suspend fun verify(
@@ -51,43 +57,54 @@ internal class CodeMoveVerifier(
         val verdicts = LinkedHashMap<MovedBlock, MoveVerdict>()
         val oversized = mutableListOf<MovedBlock>()
         val state = state(source, target)
-        val batch = mutableListOf<MovedBlock>()
-        val questions = linkedMapOf<String, DecisionQuestion>()
 
-        suspend fun flush() {
-            val response = decide(DecisionRequest(state, questions.toMap()))
-            batch.forEachIndexed { index, block ->
-                (response.answers["block_${index + 1}"] as? DecisionAnswer.Noul)?.let {
-                    verdicts[block] = MoveVerdict(it.noul.coerceIn(0.0, 1.0), it.confidence)
+        fun request(batch: List<Pair<MovedBlock, DecisionQuestion>>) =
+            DecisionRequest(state, batch.withIndex().associate { (index, asked) -> "block_${index + 1}" to asked.second })
+
+        /** Asks about [batch], in halves when it turns out to be too large after all: token counts are only estimated here. */
+        suspend fun ask(batch: List<Pair<MovedBlock, DecisionQuestion>>) {
+            val response =
+                try {
+                    decide(request(batch))
+                } catch (e: IOException) {
+                    if (e !is DecisionContextLimitException && (e as? DecisionApiException)?.isTooLarge != true) throw e
+                    null
                 }
+            if (response != null) {
+                batch.forEachIndexed { index, (block, _) ->
+                    (response.answers["block_${index + 1}"] as? DecisionAnswer.Noul)?.let {
+                        verdicts[block] = MoveVerdict(it.noul.coerceIn(0.0, 1.0), it.confidence)
+                    }
+                }
+            } else if (batch.size == 1) {
+                oversized += batch.single().first
+            } else {
+                val middle = batch.size / 2
+                ask(batch.subList(0, middle))
+                ask(batch.subList(middle, batch.size))
             }
-            batch.clear()
-            questions.clear()
         }
 
-        fun fits(question: DecisionQuestion): Boolean {
-            val candidate = questions + ("block_${batch.size + 1}" to question)
-            val encoded = DecisionJson.encode(DecisionRequest(state, candidate), DecisionBackend.GEMINI_DECISION_2.googleModel)
-            return encoded.toByteArray().size <= MAX_REQUEST_BYTES
-        }
-
+        var batch = emptyList<Pair<MovedBlock, DecisionQuestion>>()
         for (block in blocks) {
-            val question = question(source, target, block)
-            if (batch.isNotEmpty() && (batch.size == batchSize || !fits(question))) flush()
-            if (batch.isEmpty() && !fits(question)) {
+            val asked = block to question(source, target, block)
+            if (estimatedTokens(request(listOf(asked))) > minOf(limits.questionTokens, limits.requestTokens)) {
                 oversized += block
                 continue
             }
-            batch += block
-            questions["block_${batch.size}"] = question
+            if (batch.size == batchSize || (batch.isNotEmpty() && estimatedTokens(request(batch + asked)) > limits.requestTokens)) {
+                ask(batch)
+                batch = emptyList()
+            }
+            batch = batch + asked
         }
-        if (batch.isNotEmpty()) flush()
+        if (batch.isNotEmpty()) ask(batch)
         return MoveCheck.Done(verdicts, blocks.size, oversized)
     }
 
     internal companion object {
-        // Allow one token per UTF-8 byte of the larger Google encoding, leaving room for overhead and answers.
-        private const val MAX_REQUEST_BYTES = 240 * 1024
+        // Numbered code full of punctuation takes more tokens than prose, so this is below the usual four bytes a token.
+        private const val BYTES_PER_TOKEN = 2
         private const val CONTEXT = 3
 
         private val CRITERIA =
@@ -103,6 +120,10 @@ internal class CodeMoveVerifier(
                             "code was deleted or rewritten in place, and the added code was written for another purpose.",
                     ),
             )
+
+        /** A cautious estimate from the larger Google encoding, whichever backend is asked. */
+        private fun estimatedTokens(request: DecisionRequest): Int =
+            DecisionJson.encode(request, DecisionBackend.GEMINI_DECISION_2.googleModel).toByteArray().size / BYTES_PER_TOKEN
 
         fun state(
             source: ReviewFile,

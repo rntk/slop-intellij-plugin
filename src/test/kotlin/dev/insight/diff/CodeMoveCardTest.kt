@@ -13,6 +13,7 @@ import dev.insight.decisions.DecisionUsage
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.testing.descendants
+import dev.insight.ui.FirstSizeSplitter
 import java.awt.Container
 import java.awt.event.MouseEvent
 import javax.swing.JComboBox
@@ -132,6 +133,53 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = CodeMoves(emptyList())))
             assertTrue(descendants(canvas).none { it is CodeMoveChart })
             assertTrue("Viewers are released when the moves change", last.shown.isEmpty())
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testDraggingTheDividerResizesTheChartAndKeepsItsWidthAcrossRebuilds() {
+        val files = files()
+        val cards = DiffCanvasCards({}, project)
+        val canvas = NoteCanvas({}, {}, extension = cards)
+        try {
+            val moves = codeMoves(files)
+
+            fun show() = canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = moves))
+
+            fun split() = descendants(canvas).single { it.name == "move-split" } as FirstSizeSplitter
+            show()
+            val split = split()
+            val card = split.preferredSize
+            split.size = card
+            split.doLayout()
+            val chart = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
+            val before = split.firstSize
+            assertEquals(before, chart.chartWidth)
+            val selected = chart.selected
+            val columns =
+                chart.nodes
+                    .last()
+                    .bounds.x
+
+            val divider = split.components.single { it.name == "first-size-splitter-divider" }
+            for ((type, x) in listOf(MouseEvent.MOUSE_PRESSED to 2, MouseEvent.MOUSE_DRAGGED to 202)) {
+                divider.dispatchEvent(MouseEvent(divider, type, 0, MouseEvent.BUTTON1_DOWN_MASK, x, 5, 1, false, MouseEvent.BUTTON1))
+            }
+            assertEquals(before + 200, split.firstSize)
+            assertEquals(before + 200, chart.chartWidth)
+            assertTrue(
+                "The columns spread over the new width",
+                chart.nodes
+                    .last()
+                    .bounds.x > columns,
+            )
+            assertEquals(selected, chart.selected)
+
+            show()
+            assertEquals(before + 200, split().firstSize)
+            assertEquals(before + 200, descendants(canvas).filterIsInstance<CodeMoveChart>().single().chartWidth)
+            assertEquals("The card keeps its size", card, split().preferredSize)
         } finally {
             Disposer.dispose(canvas)
         }

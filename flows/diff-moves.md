@@ -2,9 +2,9 @@
 
 Diff moves highlights code relocated within a comparison rather than newly written or deleted. It matches runs of lines removed from one changed file that reappear in another, showing how much code moved between files versus what stayed or was removed.
 
-Selecting a move lets reviewers compare the source and destination diffs or inspect the involved files on the wall. Matching is textual and tolerates minor edits, so results are a guide to verify against the source. A selected move can also be checked with the Decisions API, which judges from both sides and their context whether the code really moved; verdicts are kept while the comparison stays the same.
+Selecting a move lets reviewers compare the source and destination diffs beside the chart, with an adjustable split between them, or inspect the involved files on the wall. Matching is textual and tolerates minor edits, so results are a guide to verify against the source. A selected move can also be checked with the Decisions API, which judges from both sides and their context whether the code really moved; verdicts are kept while the comparison stays the same.
 
-Verification marks only matched lines and includes up to three context lines on either side. Each request contains up to ten blocks and is limited to 240 KiB of encoded JSON. Blocks that exceed this budget on their own are shown as too large to verify, and the remaining blocks are checked normally.
+Verification marks only matched lines and includes up to three context lines on either side. Blocks are sent in batches sized to the input limits of the configured Decisions backend. Blocks that exceed these limits on their own are shown as too large to verify, and the remaining blocks are checked normally.
 
 Entry points for further exploration:
 
