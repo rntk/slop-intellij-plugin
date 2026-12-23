@@ -12,8 +12,9 @@ import dev.insight.llm.LlmRole
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.shownView
+import dev.insight.review.wall.WallBlockView
 import dev.insight.review.wall.WallChatPanel
-import dev.insight.review.wall.WallView
+import dev.insight.review.wall.WallChatTab
 import dev.insight.testing.pageDescendants
 import java.awt.Container
 import java.util.concurrent.CopyOnWriteArrayList
@@ -30,7 +31,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             codeFile(it, "fun ${it.substringAfterLast('/').first()}() = 1 // $it\n")
         }
 
-    private fun blocks(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<WallView.BlockView>()
+    private fun blocks(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<WallBlockView>()
 
     private fun links(tab: CodeReviewWorkspace) = pageDescendants(tab.canvas).filterIsInstance<ActionLink>()
 
@@ -76,7 +77,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
         try {
             tab.update(codeSnapshot(*files.toTypedArray()))
             chooseView(tab, "Code wall")
-            val chatTabs = pageDescendants(tab.canvas).filterIsInstance<WallView.ChatTab>()
+            val chatTabs = pageDescendants(tab.canvas).filterIsInstance<WallChatTab>()
             assertEquals(files.map { "code-wall-chat-tab:${it.path}" }, chatTabs.map { it.name })
             chatTabs.first().doClick()
             val panel = pageDescendants(tab.canvas).filterIsInstance<WallChatPanel>().single()

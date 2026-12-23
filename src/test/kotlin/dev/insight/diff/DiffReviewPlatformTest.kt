@@ -58,7 +58,7 @@ import dev.insight.review.ui.tileStats
 import dev.insight.review.ui.viewLabels
 import dev.insight.review.ui.viewTileId
 import dev.insight.review.ui.viewsEnabled
-import dev.insight.review.wall.WallView
+import dev.insight.review.wall.WallBlockView
 import dev.insight.testing.pageDescendants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -374,7 +374,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("Diffs wall", shownView(tab))
             assertNull(tab.state.wallScope!!.paths)
 
-            fun blocks() = pageDescendants(tab.canvas).filterIsInstance<WallView.BlockView>().onEach { it.parent.doLayout() }
+            fun blocks() = pageDescendants(tab.canvas).filterIsInstance<WallBlockView>().onEach { it.parent.doLayout() }
             assertEquals(files.map { it.path }, blocks().map { it.block.path })
             val moved = blocks().first()
             val start = moved.location
@@ -416,7 +416,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
 
             pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
             assertNull(tab.state.wallScope)
-            assertTrue(pageDescendants(tab.canvas).none { it is WallView.BlockView })
+            assertTrue(pageDescendants(tab.canvas).none { it is WallBlockView })
         } finally {
             Disposer.dispose(tab)
         }
@@ -429,10 +429,10 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(files, emptyList()))
             chooseView(tab, "Diffs wall")
 
-            fun blocks() = pageDescendants(tab.canvas).filterIsInstance<WallView.BlockView>().onEach { it.parent.doLayout() }
+            fun blocks() = pageDescendants(tab.canvas).filterIsInstance<WallBlockView>().onEach { it.parent.doLayout() }
 
             fun press(
-                block: WallView.BlockView,
+                block: WallBlockView,
                 at: java.awt.Point,
             ) = block.dispatchEvent(
                 java.awt.event.MouseEvent(
@@ -485,7 +485,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(files, emptyList()))
             chooseView(tab, "Diffs wall")
 
-            fun blocks() = pageDescendants(tab.canvas).filterIsInstance<WallView.BlockView>()
+            fun blocks() = pageDescendants(tab.canvas).filterIsInstance<WallBlockView>()
             val surface = blocks().first().parent as javax.swing.JComponent
             val wallFile =
                 FileEditorManager
@@ -538,7 +538,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue("The first block starts active before Tab is pressed", a.active)
 
             // Tab zooms to fit the focused block.
-            fun expectedFocusZoom(block: WallView.BlockView): String {
+            fun expectedFocusZoom(block: WallBlockView): String {
                 val margin = block.metrics.gap
                 val widthFit = (pane.viewport.width - 2.0 * margin) / block.logical.width
                 val heightFit = (pane.viewport.height - 2.0 * margin) / block.logical.height

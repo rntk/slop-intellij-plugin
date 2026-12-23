@@ -42,7 +42,7 @@ internal fun leftPress(
     MouseEvent(target, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y, 1, false, MouseEvent.BUTTON1),
 )
 
-internal fun clickSummaryToggle(block: WallView.BlockView) {
+internal fun clickSummaryToggle(block: WallBlockView) {
     val toggle = block.summaryToggle!!
     leftPress(block, toggle.centerX.toInt(), toggle.centerY.toInt())
 }

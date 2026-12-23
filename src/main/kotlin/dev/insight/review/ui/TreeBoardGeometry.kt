@@ -196,7 +196,7 @@ internal class TreeBoardGeometry(
 
     fun nodeLabel(node: TreeBoardNode): String =
         when {
-            node.depth == 0 -> if (node.entry.path.isEmpty()) "$state.rootLabel/" else "$state.rootLabel (${node.entry.path})/"
+            node.depth == 0 -> if (node.entry.path.isEmpty()) "${state.rootLabel}/" else "${state.rootLabel} (${node.entry.path})/"
             node.entry.directory -> "${node.entry.label}/"
             else -> node.entry.label
         }

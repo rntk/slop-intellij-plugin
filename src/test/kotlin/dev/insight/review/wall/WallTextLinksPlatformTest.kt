@@ -51,7 +51,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         }
     }
 
-    private fun blocks(canvas: NoteCanvas) = pageDescendants(canvas).filterIsInstance<WallView.BlockView>()
+    private fun blocks(canvas: NoteCanvas) = pageDescendants(canvas).filterIsInstance<WallBlockView>()
 
     private fun surfaceOf(canvas: NoteCanvas) = pageDescendants(canvas).filterIsInstance<WallView.Surface>().single()
 
@@ -65,7 +65,7 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         }, 10)
     }
 
-    private fun paintBlock(block: WallView.BlockView): BufferedImage {
+    private fun paintBlock(block: WallBlockView): BufferedImage {
         val image = BufferedImage(block.width.coerceAtLeast(1), block.height.coerceAtLeast(1), BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
         try {
