@@ -4,14 +4,12 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -49,9 +47,6 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingConstants
-import javax.swing.event.DocumentEvent
-import javax.swing.event.DocumentListener
-import javax.swing.text.JTextComponent
 
 private val LOG = logger<MetricsCanvasCards>()
 
@@ -90,11 +85,14 @@ internal class MetricsCanvasCards(
     /** The plotted complexity metric, kept across rebuilds. */
     private var semanticMetric = Metric.CYCLOMATIC
     private var semanticChart: SemanticComplexityChart? = null
-    private var trendMetric = Metric.CYCLOMATIC
-    private var trendRangeDraft: String? = null
-    private var trendChart: MetricTrendChart? = null
+    private val trend =
+        MetricTrendPanel(
+            loadTrend = { actions.loadMetricTrend(it) },
+            openCommit = actions.openTrendCommit,
+            refresh = { actions.refresh(CanvasTabKey.MetricPage.TREND) },
+        )
     private var metricTrend: MetricTrendResult = MetricTrendResult.Idle
-    private var defaultTrendRange: String = "HEAD~10..HEAD"
+    private var defaultTrendRange: String = DEFAULT_TREND_RANGE
     private var constructChart: WordChangeChart? = null
 
     /** The source file the moved-code chart shows alone, or null for all of them; kept while it still has moves. */
@@ -118,7 +116,7 @@ internal class MetricsCanvasCards(
         semantic: SemanticResult?,
         moves: CodeMoves?,
         metricTrend: MetricTrendResult = MetricTrendResult.Idle,
-        defaultTrendRange: String = "HEAD~10..HEAD",
+        defaultTrendRange: String = DEFAULT_TREND_RANGE,
     ) {
         wordFiles = files
         this.semantic = semantic
@@ -206,7 +204,7 @@ internal class MetricsCanvasCards(
                 add(
                     when {
                         constructView -> constructBody(page.constructs, constructWords, chartWidth)
-                        words == null -> note("Counting…").apply { name = "words-counting" }
+                        words == null -> metricNote("Counting…").apply { name = "words-counting" }
                         words.words.isEmpty() && !overview ->
                             JLabel("No words in the changed lines.").apply {
                                 foreground =
@@ -246,13 +244,11 @@ internal class MetricsCanvasCards(
             }
         return JPanel(BorderLayout()).apply {
             background = UIUtil.getListBackground()
-            border = cardBorder()
+            border = metricCardBorder()
             add(header, BorderLayout.NORTH)
             add(body, BorderLayout.CENTER)
         }
     }
-
-    private fun note(text: String) = JLabel(text).apply { foreground = UIUtil.getContextHelpForeground() }
 
     private fun constructBody(
         result: SemanticResult?,
@@ -260,15 +256,15 @@ internal class MetricsCanvasCards(
         width: Int,
     ): JComponent =
         when (result) {
-            null, SemanticResult.Counting -> note("Counting…").apply { name = "semantic-counting" }
+            null, SemanticResult.Counting -> metricNote("Counting…").apply { name = "semantic-counting" }
             is SemanticResult.Failed ->
-                note("Could not count constructs: ${result.message}").apply {
+                metricNote("Could not count constructs: ${result.message}").apply {
                     name = "semantic-error"
                     foreground = JBColor.RED
                 }
             is SemanticResult.Ready ->
                 if (constructWords == null || constructWords.words.isEmpty()) {
-                    note("No construct was added or removed.")
+                    metricNote("No construct was added or removed.")
                 } else {
                     constructChart?.takeIf { it.changes === constructWords }
                         ?: WordChangeChart(
@@ -289,241 +285,61 @@ internal class MetricsCanvasCards(
         page: CanvasTabKey.MetricPage,
         result: SemanticResult,
     ): JPanel {
-        val width = scaled(WORDS_WIDTH)
         val changes = (result as? SemanticResult.Ready)?.changes
-        val skipped = changes?.files?.filter { it.skipped != null }.orEmpty()
-        val trendSkippedCount = (metricTrend as? MetricTrendResult.Ready)?.trend?.skippedFilesCount ?: 0
-        val header =
-            JPanel(BorderLayout()).apply {
-                isOpaque = false
-                border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
-                add(
-                    if (page == CanvasTabKey.MetricPage.TREND) {
-                        JLabel(if (trendSkippedCount == 0) "" else "${files(trendSkippedCount)} skipped").apply {
-                            font = scaledFont(JBFont.small())
-                            foreground = UIUtil.getContextHelpForeground()
-                            horizontalAlignment = SwingConstants.CENTER
-                            name = "trend-skipped"
-                            toolTipText =
-                                if (trendSkippedCount == 0) {
-                                    null
-                                } else {
-                                    "Binary, large, or unsupported-language files were skipped during trend calculation."
-                                }
-                        }
-                    } else {
-                        JLabel(if (skipped.isEmpty()) "" else "${files(skipped.size)} skipped").apply {
-                            font = scaledFont(JBFont.small())
-                            foreground = UIUtil.getContextHelpForeground()
-                            horizontalAlignment = SwingConstants.CENTER
-                            name = "semantic-skipped"
-                            toolTipText =
-                                if (skipped.isEmpty()) {
-                                    null
-                                } else {
-                                    "<html>Not counted:<br>" +
-                                        skipped.take(20).joinToString("<br>") {
-                                            "${escapeHtml(it.path)} · ${escapeHtml(it.skipped.orEmpty())}"
-                                        } + (if (skipped.size > 20) "<br>… ${skipped.size - 20} more" else "") + "</html>"
-                                }
-                        }
-                    },
-                    BorderLayout.CENTER,
-                )
-                add(
-                    JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
-                        isOpaque = false
-                        if (changes != null && page == CanvasTabKey.MetricPage.COMPLEXITY) {
-                            add(
-                                PillComboBox(COMPLEXITY_METRICS, name = "semantic-metric", prefix = "Metric").apply {
-                                    font = scaledFont(JBFont.small())
-                                    renderer = labelListCellRenderer { it.label }
-                                    toolTipText = "The metric plotted for each function"
-                                    selectedItem = semanticMetric
-                                    addActionListener {
-                                        (selectedItem as? Metric)?.takeIf { it != semanticMetric }?.let {
-                                            semanticMetric = it
-                                            actions.refresh(page)
-                                        }
-                                    }
-                                },
-                            )
-                        } else if (page == CanvasTabKey.MetricPage.TREND) {
-                            add(
-                                PillComboBox(Metric.entries, name = "trend-metric", prefix = "Metric").apply {
-                                    font = scaledFont(JBFont.small())
-                                    renderer = labelListCellRenderer { it.label }
-                                    toolTipText = "The metric plotted across commits"
-                                    selectedItem = trendMetric
-                                    addActionListener {
-                                        (selectedItem as? Metric)?.takeIf { it != trendMetric }?.let {
-                                            trendMetric = it
-                                            actions.refresh(page)
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                        add(
-                            InplaceButton(
-                                IconButton("Close ${page.label} page", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removePage(page) }
-                                .apply { cursor = Cursor.getDefaultCursor() },
-                        )
-                    },
-                    BorderLayout.WEST,
-                )
+        val width = scaled(WORDS_WIDTH) - scaled(2 * METRIC_CARD_PADDING + 4)
+        val height = scaled(WORDS_HEIGHT)
+        val selector: JComponent?
+        val body: JComponent
+        when (page) {
+            CanvasTabKey.MetricPage.METRICS -> {
+                selector = null
+                body = semanticBody(result, SEMANTIC_FAILURE) { metricsTable(it, width, height) }
             }
-        val chartWidth = width - scaled(2 * PADDING + 4)
-        val body =
-            JPanel(BorderLayout()).apply {
-                isOpaque = false
-                border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
-                if (page == CanvasTabKey.MetricPage.TREND) {
-                    val activeRange = trendRangeDraft ?: defaultTrendRange
-                    val presets = listOf(activeRange, defaultTrendRange, "HEAD~10..HEAD", "HEAD~20..HEAD", "HEAD~50..HEAD").distinct()
-                    val rangeBox =
-                        ComboBox(presets.toTypedArray()).apply {
-                            isEditable = true
-                            name = "trend-range"
-                            font = scaledFont(JBFont.small())
-                            toolTipText = "Git revision range, e.g. HEAD~10..HEAD or HEAD~10..main"
-                            selectedItem = activeRange
-                            preferredSize = Dimension(scaled(240), preferredSize.height)
+            CanvasTabKey.MetricPage.COMPLEXITY -> {
+                selector =
+                    changes?.let {
+                        metricCombo(COMPLEXITY_METRICS, "semantic-metric", "The metric plotted for each function", semanticMetric) {
+                            semanticMetric = it
+                            actions.refresh(page)
                         }
-
-                    fun submitTrend() {
-                        val range =
-                            rangeBox.editor.item
-                                ?.toString()
-                                .orEmpty()
-                                .trim()
-                        trendRangeDraft = range
-                        actions.loadMetricTrend(range)
                     }
-                    (rangeBox.editor.editorComponent as? JTextComponent)?.document?.addDocumentListener(
-                        object : DocumentListener {
-                            override fun insertUpdate(e: DocumentEvent) = sync()
-
-                            override fun removeUpdate(e: DocumentEvent) = sync()
-
-                            override fun changedUpdate(e: DocumentEvent) = sync()
-
-                            private fun sync() {
-                                trendRangeDraft = rangeBox.editor.item?.toString()
-                            }
-                        },
-                    )
-                    rangeBox.editor.addActionListener { submitTrend() }
-                    val analyzeButton =
-                        PillButton(
-                            "Analyze",
-                            name = "trend-analyze",
-                            tooltip = "Calculate semantic metrics across commits in the range",
-                            primary = true,
-                        ) { submitTrend() }.apply {
-                            font = scaledFont(JBFont.small())
-                        }
-                    add(
-                        JPanel(FlowLayout(FlowLayout.LEFT, scaled(6), 0)).apply {
-                            isOpaque = false
-                            border = JBUI.Borders.emptyBottom(8)
-                            add(
-                                JLabel("Range").apply {
-                                    font = scaledFont(JBFont.small())
-                                    foreground = UIUtil.getContextHelpForeground()
-                                },
-                            )
-                            add(rangeBox)
-                            add(analyzeButton)
-                        },
-                        BorderLayout.NORTH,
-                    )
-                    add(trendBody(chartWidth), BorderLayout.CENTER)
-                } else {
-                    add(
-                        when (result) {
-                            SemanticResult.Counting -> note("Counting…").apply { name = "semantic-counting" }
-                            is SemanticResult.Failed ->
-                                note("Could not count semantic changes: ${result.message}").apply {
-                                    name = "semantic-error"
-                                    foreground = JBColor.RED
-                                }
-                            is SemanticResult.Ready ->
-                                when (page) {
-                                    CanvasTabKey.MetricPage.METRICS ->
-                                        SemanticMetricsTable(
-                                            result.changes,
-                                            chartWidth,
-                                            onContext = contextRequest(::metricContext),
-                                            open = ::openMetricDiff,
-                                        ).let { table ->
-                                            if (table.rows().isEmpty()) {
-                                                note("No metric differs.")
-                                            } else {
-                                                scrollBody(table, chartWidth, scaled(WORDS_HEIGHT))
-                                            }
-                                        }
-                                    CanvasTabKey.MetricPage.COMPLEXITY ->
-                                        (
-                                            semanticChart?.takeIf { it.changes === result.changes && it.metric == semanticMetric }
-                                                ?: SemanticComplexityChart(
-                                                    result.changes,
-                                                    semanticMetric,
-                                                    chartWidth,
-                                                    scaled(WORDS_HEIGHT),
-                                                    onContext = contextRequest(::declarationContext),
-                                                    open = ::openDeclarationDiff,
-                                                ).also { semanticChart = it }
-                                        ).let { if (it.hasFunctions()) it else note("No functions in the changed files.") }
-                                    CanvasTabKey.MetricPage.TREND -> error("Handled above")
-                                }
-                        },
-                        BorderLayout.CENTER,
-                    )
-                }
+                body = semanticBody(result, SEMANTIC_FAILURE) { complexityChart(it, width, height) }
             }
-        return JPanel(BorderLayout()).apply {
-            background = UIUtil.getListBackground()
-            border = cardBorder()
-            add(header, BorderLayout.NORTH)
-            add(body, BorderLayout.CENTER)
+            CanvasTabKey.MetricPage.TREND -> {
+                selector = trend.metricSelector()
+                body = trend.body(metricTrend, defaultTrendRange, width, height)
+            }
         }
+        val skipped = if (page == CanvasTabKey.MetricPage.TREND) trend.skippedLabel(metricTrend) else semanticSkippedLabel(changes)
+        return metricCard(page, selector, skipped, body) { actions.removePage(page) }
     }
 
-    private fun trendBody(width: Int): JComponent =
-        when (val current = metricTrend) {
-            MetricTrendResult.Idle ->
-                note("Enter a Git commit range such as HEAD~10..HEAD or HEAD~10..main and click Analyze.").apply {
-                    name = "trend-idle"
-                }
-            is MetricTrendResult.Loading -> {
-                val progress = if (current.total > 0) " (${current.done}/${current.total})" else ""
-                note("Calculating metrics for ${current.range}$progress…").apply {
-                    name = "trend-loading"
-                }
-            }
-            is MetricTrendResult.Failed ->
-                note("Could not calculate metric trend: ${current.message}").apply {
-                    name = "trend-error"
-                    foreground = JBColor.RED
-                }
-            is MetricTrendResult.Ready ->
-                if (current.trend.points.isEmpty()) {
-                    note("No commits found in range ${current.trend.range}.").apply {
-                        name = "trend-empty"
-                    }
-                } else {
-                    trendChart?.takeIf { it.trend === current.trend && it.metric == trendMetric }
-                        ?: MetricTrendChart(
-                            current.trend,
-                            trendMetric,
-                            width,
-                            scaled(WORDS_HEIGHT) - scaled(36),
-                            actions.openTrendCommit,
-                        ).also { trendChart = it }
-                }
-        }
+    private fun metricsTable(
+        changes: SemanticChanges,
+        width: Int,
+        height: Int,
+    ): JComponent {
+        val table = SemanticMetricsTable(changes, width, onContext = contextRequest(::metricContext), open = ::openMetricDiff)
+        return if (table.rows().isEmpty()) metricNote("No metric differs.") else metricScrollBody(table, width, height)
+    }
+
+    private fun complexityChart(
+        changes: SemanticChanges,
+        width: Int,
+        height: Int,
+    ): JComponent {
+        val chart =
+            semanticChart?.takeIf { it.changes === changes && it.metric == semanticMetric }
+                ?: SemanticComplexityChart(
+                    changes,
+                    semanticMetric,
+                    width,
+                    height,
+                    onContext = contextRequest(::declarationContext),
+                    open = ::openDeclarationDiff,
+                ).also { semanticChart = it }
+        return if (chart.hasFunctions()) chart else metricNote("No functions in the changed files.")
+    }
 
     /**
      * Code removed from one file and added to another; all source files at once, or one of them fanning out by share.
@@ -541,8 +357,8 @@ internal class MetricsCanvasCards(
                         if (moves == null || moves.sources.isEmpty()) {
                             "Moved code"
                         } else {
-                            "Moved code · ${files(moves.sources.size)} moved " +
-                                "${moves.blocks.sumOf { it.lines }} lines to ${files(moves.destinations.size)}"
+                            "Moved code · ${filesText(moves.sources.size)} moved " +
+                                "${moves.blocks.sumOf { it.lines }} lines to ${filesText(moves.destinations.size)}"
                         },
                     ).apply {
                         font = scaledFont(JBFont.small())
@@ -586,7 +402,7 @@ internal class MetricsCanvasCards(
                 isOpaque = false
                 border = JBUI.Borders.empty(10, PADDING, 12, PADDING)
                 if (moves == null) {
-                    add(note("Finding moved code…").apply { name = "moves-loading" }, BorderLayout.CENTER)
+                    add(metricNote("Finding moved code…").apply { name = "moves-loading" }, BorderLayout.CENTER)
                     return@apply
                 }
                 if (moves.sources.isEmpty()) {
@@ -625,7 +441,7 @@ internal class MetricsCanvasCards(
                     )
                 add(
                     FirstSizeSplitter(
-                        scrollBody(chart, chartWidth, height).apply { minimumSize = Dimension(scaled(MOVES_MIN_CHART_WIDTH), 0) },
+                        metricScrollBody(chart, chartWidth, height).apply { minimumSize = Dimension(scaled(MOVES_MIN_CHART_WIDTH), 0) },
                         slot,
                         chartWidth,
                         onFirstSizeChanged = {
@@ -644,7 +460,7 @@ internal class MetricsCanvasCards(
             }
         return JPanel(BorderLayout()).apply {
             background = UIUtil.getListBackground()
-            border = cardBorder()
+            border = metricCardBorder()
             add(header, BorderLayout.NORTH)
             add(body, BorderLayout.CENTER)
         }
@@ -872,8 +688,6 @@ internal class MetricsCanvasCards(
         }
     }
 
-    private fun escapeHtml(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
     /** Limits the chart to one changed file or directory, chosen from a list that typing filters. */
     private fun wordScopeButton(
         scope: WordScope,
@@ -910,29 +724,13 @@ internal class MetricsCanvasCards(
             }
         }
 
-    private fun scrollBody(
-        body: JComponent,
-        width: Int,
-        maxHeight: Int,
-    ) = JBScrollPane(body).apply {
-        border = null
-        isOpaque = false
-        viewport.isOpaque = false
-        preferredSize = Dimension(width, minOf(body.preferredSize.height, maxHeight))
-        verticalScrollBar.unitIncrement = scaled(16)
-        horizontalScrollBar.unitIncrement = scaled(16)
-    }
-
-    private fun cardBorder() = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
-
-    private fun files(count: Int) = if (count == 1) "1 file" else "$count files"
-
     private fun scaled(value: Int) = zoomScaled(value, 1.0)
 
     private fun scaledFont(font: java.awt.Font) = font.zoomed(1.0)
 
     private companion object {
-        const val PADDING = 12
+        const val PADDING = METRIC_CARD_PADDING
+        const val SEMANTIC_FAILURE = "Could not count semantic changes"
         const val WORDS_WIDTH = 1100
         const val WORDS_HEIGHT = 640
         const val MOVES_WIDTH = 1500

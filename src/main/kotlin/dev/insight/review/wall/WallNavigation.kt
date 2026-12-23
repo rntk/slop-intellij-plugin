@@ -202,83 +202,129 @@ internal class WallNavigation(
         val resolved = linkHost?.wallPathFor(rawPath, absolutePath) ?: normalizeWallPath(rawPath)
         when (val move = wallTextMove(resolved, lines, host.views.map { it.block }, linkHost?.previousPaths().orEmpty())) {
             is WallTextMove.Scroll -> {
-                var row = move.row
-                val currentBlock =
-                    host.views.firstOrNull { it.block.path == move.path }?.block
-                        ?: host.shownBlock(move.path)
-                val hasNewMatch =
-                    currentBlock != null &&
-                        lines != null &&
-                        currentBlock.lines.any { it.new != null && it.new in lines }
-                if (lines != null && !hasNewMatch && currentBlock != null && currentBlock.hiddenLines > 0) {
-                    if (linkHost?.ensureLineLoaded(move.path, lines.first) == true) {
-                        host.views.firstOrNull { it.block.path == move.path }?.let { updated ->
-                            row = wallTargetRow(updated.block.lines, lines)
-                        }
-                    }
-                }
-                host.revealBlock(move.path, row, focusSurface = !fromChat && sourcePath != null)
+                scrollToCard(move, sourcePath, lines, fromChat)
                 onDone(move.path)
             }
-            is WallTextMove.AddAndScroll -> {
-                host.arrangeBeforeJoin()
-                pendingAnchorPath = sourcePath
-                val addedPath =
-                    try {
-                        val inScopePath = findUnloadedScopePath(resolved)
-                        val targetPath = linkHost?.ensureCard(resolved, absolutePath, lines) ?: inScopePath
-                        if (targetPath != null) host.ensurePathLoaded(targetPath)
-                        targetPath
-                    } finally {
-                        pendingAnchorPath = null
-                    }
-                if (addedPath != null) {
-                    onDone(revealAddedCard(addedPath, sourcePath, lines, fromChat))
-                    return
-                }
-                val links = linkHost
-                val scope = host.textScope
-                val p = host.project
-                if (links != null && scope != null && p != null) {
-                    val expectedGeneration = scopeGeneration
-                    val job =
-                        scope.launch {
-                            val source = links.loadProjectSource(resolved, absolutePath, lines)
-                            if (scopeGeneration != expectedGeneration) return@launch
-                            val path = source?.let { links.addProjectSource(it) }
-                            if (scopeGeneration != expectedGeneration) return@launch
-                            if (path == null) {
-                                if (fallbackToEditor && !p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
-                                onDone(null)
-                                return@launch
-                            }
-                            pendingAnchorPath = sourcePath
-                            try {
-                                host.ensurePathLoaded(path)
-                            } finally {
-                                pendingAnchorPath = null
-                            }
-                            onDone(revealAddedCard(path, sourcePath, lines, fromChat))
-                        }
-                    trackPendingLoad(job)
-                } else {
-                    if (fallbackToEditor && p != null) {
-                        if (scope != null) {
-                            val expectedGeneration = scopeGeneration
-                            val job =
-                                scope.launch {
-                                    if (scopeGeneration != expectedGeneration) return@launch
-                                    if (!p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
-                                    onDone(null)
-                                }
-                            trackPendingLoad(job)
-                            return
-                        }
-                        openReportFile(p, rawPath, lines, column, absolutePath)
-                    }
-                    onDone(null)
+            is WallTextMove.AddAndScroll ->
+                addCard(resolved, sourcePath, rawPath, absolutePath, lines, column, fromChat, fallbackToEditor, onDone)
+        }
+    }
+
+    /** Scrolls to the card already on the wall, loading a cut line first. */
+    private fun scrollToCard(
+        move: WallTextMove.Scroll,
+        sourcePath: String?,
+        lines: IntRange?,
+        fromChat: Boolean,
+    ) {
+        var row = move.row
+        val currentBlock = host.views.firstOrNull { it.block.path == move.path }?.block
+        val hasNewMatch =
+            currentBlock != null &&
+                lines != null &&
+                currentBlock.lines.any { it.new != null && it.new in lines }
+        if (lines != null && !hasNewMatch && currentBlock != null && currentBlock.hiddenLines > 0) {
+            if (linkHost?.ensureLineLoaded(move.path, lines.first) == true) {
+                host.views.firstOrNull { it.block.path == move.path }?.let { updated ->
+                    row = wallTargetRow(updated.block.lines, lines)
                 }
             }
+        }
+        host.revealBlock(move.path, row, focusSurface = !fromChat && sourcePath != null)
+    }
+
+    /** Adds the missing card and reveals it: from the scope at once, else from the project off the EDT, else opens the editor. */
+    private fun addCard(
+        resolved: String,
+        sourcePath: String?,
+        rawPath: String,
+        absolutePath: String?,
+        lines: IntRange?,
+        column: Int?,
+        fromChat: Boolean,
+        fallbackToEditor: Boolean,
+        onDone: (String?) -> Unit,
+    ) {
+        val addedPath =
+            anchoredAt(sourcePath) {
+                val inScopePath = findUnloadedScopePath(resolved)
+                // ensureCard may put the card on the wall itself, so the layout freezes first and thaws if none came.
+                val unfreeze = host.arrangeBeforeJoin()
+                val targetPath = linkHost?.ensureCard(resolved, absolutePath, lines) ?: inScopePath
+                if (targetPath != null) host.ensurePathLoaded(targetPath) else unfreeze()
+                targetPath
+            }
+        if (addedPath != null) {
+            onDone(revealAddedCard(addedPath, sourcePath, lines, fromChat))
+            return
+        }
+        val links = linkHost
+        val scope = host.textScope
+        val p = host.project
+        if (links != null && scope != null && p != null) {
+            val expectedGeneration = scopeGeneration
+            val job =
+                scope.launch {
+                    val source = links.loadProjectSource(resolved, absolutePath, lines)
+                    if (scopeGeneration != expectedGeneration) return@launch
+                    val path =
+                        source?.let {
+                            val unfreeze = host.arrangeBeforeJoin()
+                            links.addProjectSource(it).also { added -> if (added == null) unfreeze() }
+                        }
+                    if (scopeGeneration != expectedGeneration) return@launch
+                    if (path == null) {
+                        if (fallbackToEditor && !p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
+                        onDone(null)
+                        return@launch
+                    }
+                    anchoredAt(sourcePath) { host.ensurePathLoaded(path) }
+                    onDone(revealAddedCard(path, sourcePath, lines, fromChat))
+                }
+            trackPendingLoad(job)
+        } else {
+            openInEditor(rawPath, absolutePath, lines, column, fallbackToEditor, onDone)
+        }
+    }
+
+    /** Opens a link no card can be added for, when [fallbackToEditor], then reports that it went elsewhere. */
+    private fun openInEditor(
+        rawPath: String,
+        absolutePath: String?,
+        lines: IntRange?,
+        column: Int?,
+        fallbackToEditor: Boolean,
+        onDone: (String?) -> Unit,
+    ) {
+        val p = host.project
+        if (fallbackToEditor && p != null) {
+            val scope = host.textScope
+            if (scope != null) {
+                val expectedGeneration = scopeGeneration
+                val job =
+                    scope.launch {
+                        if (scopeGeneration != expectedGeneration) return@launch
+                        if (!p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
+                        onDone(null)
+                    }
+                trackPendingLoad(job)
+                return
+            }
+            openReportFile(p, rawPath, lines, column, absolutePath)
+        }
+        onDone(null)
+    }
+
+    /** Runs [action] with the card it adds placed beside the card at [sourcePath]. */
+    private inline fun <T> anchoredAt(
+        sourcePath: String?,
+        action: () -> T,
+    ): T {
+        pendingAnchorPath = sourcePath
+        try {
+            return action()
+        } finally {
+            pendingAnchorPath = null
         }
     }
 

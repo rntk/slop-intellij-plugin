@@ -1,7 +1,9 @@
 package dev.insight.review.wall
 
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -18,6 +20,10 @@ import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryKind
 import dev.insight.testing.descendants
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JScrollPane
@@ -73,6 +79,126 @@ class WallNavigationPlatformTest : BasePlatformTestCase() {
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
         assertEquals(2, requests)
     }
+
+    fun testEditorFallbackWithoutLinkHostOpensTheFile() {
+        val outside = myFixture.addFileToProject("src/Outside.kt", "fun outside() = 1\n").virtualFile
+        val editors = FileEditorManager.getInstance(project)
+        val wall = linkWall(WallLinkSupport(project))
+        try {
+            editors.openFiles.forEach(editors::closeFile)
+            wall.show(linkContent(listOf("src/A.kt")))
+
+            wall.followLink("src/A.kt", "src/Outside.kt", outside.path, 1..1)
+            PlatformTestUtil.waitWithEventsDispatching("The link should open in the editor", { outside in editors.openFiles }, 10)
+            assertEquals(listOf("src/A.kt"), wall.blocks.map { it.block.path })
+        } finally {
+            editors.openFiles.forEach(editors::closeFile)
+            Disposer.dispose(wall)
+        }
+    }
+
+    fun testLinkOpeningInTheEditorLeavesTheLayoutUnfrozen() {
+        assertFalse("No source to add", layoutFrozenAfterLink(LinkedCard.NONE))
+        assertFalse("Source declined", layoutFrozenAfterLink(LinkedCard.DECLINED))
+    }
+
+    fun testLinkAddingACardFreezesTheLayoutBeforeItJoins() {
+        assertTrue("Card from the scope", layoutFrozenAfterLink(LinkedCard.FROM_SCOPE))
+        assertTrue("Card from the project", layoutFrozenAfterLink(LinkedCard.FROM_PROJECT))
+    }
+
+    private enum class LinkedCard { NONE, DECLINED, FROM_SCOPE, FROM_PROJECT }
+
+    /** Follows a link to a file off the wall, narrows the page, and tells whether the cards stayed where they were. */
+    private fun layoutFrozenAfterLink(card: LinkedCard): Boolean {
+        val path = "src/$card.kt"
+        val outside = myFixture.addFileToProject(path, "fun outside() = 1\n").virtualFile
+        val paths = listOf("src/A.kt", "src/B.kt", "src/C.kt", "src/D.kt")
+        val editors = FileEditorManager.getInstance(project)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+        lateinit var wall: WallView
+        val linkHost =
+            object : WallLinkHost {
+                override val isDiffWall = false
+
+                override fun scopePaths() = paths
+
+                override fun wallPathFor(
+                    path: String,
+                    absolutePath: String?,
+                ) = normalizeWallPath(path)
+
+                override fun ensureCard(
+                    path: String,
+                    absolutePath: String?,
+                    lines: IntRange?,
+                ): String? {
+                    if (card != LinkedCard.FROM_SCOPE) return null
+                    wall.show(linkContent(paths + path))
+                    return path
+                }
+
+                override suspend fun loadProjectSource(
+                    path: String,
+                    absolutePath: String?,
+                    lines: IntRange?,
+                ) = if (card == LinkedCard.NONE) null else AddedWallSource(path, absolutePath, "fun outside() = 1\n")
+
+                override fun addProjectSource(source: AddedWallSource): String? {
+                    if (card == LinkedCard.DECLINED) return null
+                    wall.show(linkContent(paths + source.path))
+                    return source.path
+                }
+
+                override fun ensureLineLoaded(
+                    path: String,
+                    targetLine: Int,
+                ) = false
+
+                override fun isAddedCard(path: String) = false
+            }
+        wall = linkWall(WallLinkSupport(project = project, coroutineScope = scope, linkHost = linkHost))
+        try {
+            editors.openFiles.forEach(editors::closeFile)
+            wall.show(linkContent(paths))
+            val page = JScrollPane(wall.card)
+            page.setSize(2400, 900)
+            layoutTree(page)
+            // Logical bounds, so revealing the new card may zoom.
+            val before = paths.map(wall::cachedLayoutRect)
+
+            wall.followLink("src/A.kt", path, outside.path, 1..1)
+            val added = card == LinkedCard.FROM_SCOPE || card == LinkedCard.FROM_PROJECT
+            PlatformTestUtil.waitWithEventsDispatching("The link should be followed", {
+                if (added) wall.blocks.any { it.block.path == path } else outside in editors.openFiles
+            }, 10)
+            page.setSize(500, 900)
+            layoutTree(page)
+
+            return before == paths.map(wall::cachedLayoutRect)
+        } finally {
+            editors.openFiles.forEach(editors::closeFile)
+            Disposer.dispose(wall)
+            scope.cancel()
+        }
+    }
+
+    private fun linkWall(links: WallLinkSupport) =
+        WallView(
+            DIFFS_WALL_LABELS,
+            openLine = { _, _ -> },
+            showAll = {},
+            chats = null,
+            highlighter = null,
+            openOnCanvas = null,
+            onContext = null,
+            summarize = null,
+            cardWidthScale = 1.0,
+            links = links,
+        )
+
+    private fun linkContent(paths: List<String>) =
+        WallContent(WallScope(null, "All files"), paths.map { WallBlock(it, it, "", listOf(WallLine.source(1, "val a = 1")), 0) })
 
     fun testCodeWallViewRequestsAndShowsOnDemandSummary() {
         val requested = mutableListOf<String>()

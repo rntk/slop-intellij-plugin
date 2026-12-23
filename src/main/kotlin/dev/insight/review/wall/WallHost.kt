@@ -90,11 +90,8 @@ internal interface WallNavigationHost : WallHost {
     /** Every file of the scope, loaded onto the wall or not. */
     val allPaths: List<String>
 
-    /** The block of the file at [path] as the scope lists it, when it is on the wall. */
-    fun shownBlock(path: String): WallBlock?
-
-    /** Freezes the cards' layout, so a card about to join is placed around them. */
-    fun arrangeBeforeJoin()
+    /** Freezes the cards' layout, so a card about to join is placed around them; the result undoes that when none joins. */
+    fun arrangeBeforeJoin(): () -> Unit
 
     /** Loads the file at [path] onto the wall; false when it cannot be there. */
     fun ensurePathLoaded(path: String): Boolean

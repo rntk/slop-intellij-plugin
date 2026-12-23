@@ -261,6 +261,17 @@ class WallModelTest {
     }
 
     @Test
+    fun focusPositionShowsTheLeftEdgeOfAnOversizedCard() {
+        val rect = WallRect(500, 200, 800, 300)
+        val viewportWidth = 1000 - 400 - 16
+        val margin = 20
+        val zoom = wallFocusZoom(rect.width, viewportWidth, current = 0.6, margin = margin)
+
+        assertEquals(1.0, zoom, 1e-9)
+        assertEquals(Point(510, 80), wallFocusPosition(rect, zoom, 30, 30, viewportWidth, 600, margin))
+    }
+
+    @Test
     fun compactHeightIsAShareOfTheViewportInWholeRows() {
         assertEquals(32 + 58 * 16, wallCompactHeight(1000, 1.0, metrics))
         assertEquals(32 + 28 * 16, wallCompactHeight(1000, 2.0, metrics))

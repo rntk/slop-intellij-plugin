@@ -855,12 +855,19 @@ internal class WallView(
     }
 
     /** Freezes the current cards layout and width, so cards joining the wall are placed around the existing ones instead of relaying them all out. */
-    private fun arrangeBeforeJoin() {
-        if (mode != WallMode.CARDS || arranged || views.isEmpty()) return
+    private fun arrangeBeforeJoin(): () -> Unit {
+        if (mode != WallMode.CARDS || arranged || views.isEmpty()) return {}
         ensureLayout()
+        val previousLockedWidth = lockedCardWidth
+        val previousFilteredWidth = filteredCardWidth
         arranged = true
         lockedCardWidth = views.first().blockWidth
         filteredCardWidth = null
+        return {
+            arranged = false
+            lockedCardWidth = previousLockedWidth
+            filteredCardWidth = previousFilteredWidth
+        }
     }
 
     /** Places newly loaded or joined cards into non-overlapping positions when [arranged] is active in cards mode. */
@@ -1668,33 +1675,16 @@ internal class WallView(
             val viewport = viewport()?.takeIf { it.width > 0 && it.height > 0 }
             if (viewport != null) {
                 beginCardFocus(viewport)
+                val (targetZoom, pos) = cardFocus(view, viewport)
                 val rect = rect(view)
-                val margin = gap
-                val canvasW = overlays.effectiveCanvasChatWidth()
-                val effWidth =
-                    if (overlays.canvasChatShown() && viewport.width > canvasW + JBUI.scale(300)) {
-                        viewport.width - canvasW - JBUI.scale(16)
-                    } else {
-                        viewport.width
-                    }
-                val targetZoom =
-                    wallFocusZoom(
-                        rect.width,
-                        effWidth,
-                        zoom,
-                        margin,
-                        blockHeight = rect.height.takeIf { path !in expanded },
-                        viewportHeight = viewport.height,
-                    )
                 val offset = surfaceOffset(viewport)
-                val pos = wallFocusPosition(rect, targetZoom, offset.x, offset.y, effWidth, viewport.height, margin)
                 if (rowTarget != null && !view.isCompact && rect.height * targetZoom > viewport.height) {
                     val rowCenterY =
                         offset.y + (
                             rect.y + view.metrics.headerHeight + view.metrics.padding + view.summaryHeight +
                                 rowTarget.rowIndex * view.metrics.lineHeight + view.metrics.lineHeight / 2.0
                         ) * targetZoom
-                    val minY = (offset.y + rect.y * targetZoom - margin).roundToInt().coerceAtLeast(0)
+                    val minY = (offset.y + rect.y * targetZoom - gap).roundToInt().coerceAtLeast(0)
                     pos.y = maxOf(minY, (rowCenterY - viewport.height / 2.0).roundToInt())
                 }
                 zoomTouched = true
@@ -1819,20 +1809,40 @@ internal class WallView(
         view: WallBlockView,
         viewport: JViewport,
     ) {
+        val (target, position) = cardFocus(view, viewport)
+        zoomTouched = true
+        animate(target, position)
+    }
+
+    /** The zoom and view position for reading [view] in the part of [viewport] beside the canvas chat. */
+    private fun cardFocus(
+        view: WallBlockView,
+        viewport: JViewport,
+    ): Pair<Double, Point> {
         val rect = rect(view)
         val margin = gap
+        val width = focusWidth(viewport)
         val target =
             wallFocusZoom(
                 rect.width,
-                viewport.width,
+                width,
                 zoom,
                 margin,
                 blockHeight = rect.height.takeIf { view.block.path !in expanded },
                 viewportHeight = viewport.height,
             )
         val offset = surfaceOffset(viewport)
-        zoomTouched = true
-        animate(target, wallFocusPosition(rect, target, offset.x, offset.y, viewport.width, viewport.height, margin))
+        return target to wallFocusPosition(rect, target, offset.x, offset.y, width, viewport.height, margin)
+    }
+
+    /** The width of [viewport] left of the open canvas chat, or all of it when the chat leaves too little room for a card. */
+    private fun focusWidth(viewport: JViewport): Int {
+        val chatWidth = overlays.effectiveCanvasChatWidth()
+        return if (overlays.canvasChatShown() && viewport.width > chatWidth + JBUI.scale(300)) {
+            viewport.width - chatWidth - JBUI.scale(16)
+        } else {
+            viewport.width
+        }
     }
 
     private fun beginCardFocus(viewport: JViewport) {
@@ -2402,9 +2412,7 @@ internal class WallView(
         override val linkHost: WallLinkHost? get() = this@WallView.linkHost
         override val allPaths: List<String> get() = this@WallView.allPaths
 
-        override fun shownBlock(path: String): WallBlock? = shown.firstOrNull { it.path == path }
-
-        override fun arrangeBeforeJoin() = this@WallView.arrangeBeforeJoin()
+        override fun arrangeBeforeJoin(): () -> Unit = this@WallView.arrangeBeforeJoin()
 
         override fun ensurePathLoaded(path: String): Boolean = this@WallView.ensurePathLoaded(path)
 

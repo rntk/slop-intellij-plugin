@@ -315,14 +315,21 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
 
                     fun toggle() = descendants(canvas).filterIsInstance<JCheckBox>().single { it.name == "topics-show-only-unviewed" }
 
-                    fun hasTopic(identity: String) =
-                        descendants(canvas).any {
-                            it.name?.contains(identity) == true ||
-                                it.name == "summary-tree:topic-tree/topic:${identity.lowercase()}" ||
-                                (it as? dev.insight.review.ui.DocumentColumnsPanel)?.railKeys?.any { key ->
-                                    key.endsWith(identity.lowercase())
-                                } == true
+                    // Component names carry the lowercase topic identity; the topic or one of its subtopics counts.
+                    fun hasTopic(identity: String): Boolean {
+                        val topic = Regex.escape(identity.lowercase()) + "( > .*)?"
+
+                        fun shows(pattern: String) = descendants(canvas).any { it.name?.matches(Regex(pattern)) == true }
+                        return when (mode) {
+                            ChangeTopicsMode.DOCUMENT ->
+                                descendants(canvas)
+                                    .filterIsInstance<dev.insight.review.ui.DocumentColumnsPanel>()
+                                    .any { panel -> panel.railKeys.any { it.matches(Regex("\\d+:$topic")) } }
+                            ChangeTopicsMode.HIERARCHY -> shows("topic:\\d+:$topic")
+                            ChangeTopicsMode.TREE -> shows("summary-tree:topic-tree/topic:$topic")
+                            ChangeTopicsMode.RADAR -> error("the radar has no topic components")
                         }
+                    }
 
                     fun hasFile(path: String) =
                         when (mode) {
@@ -332,23 +339,35 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                             ChangeTopicsMode.RADAR -> true
                         }
 
-                    toggle().doClick()
-                    assertTrue(toggle().isSelected)
+                    val where = "grouping=$isGrouping, mode=$mode"
                     if (mode != ChangeTopicsMode.RADAR) {
-                        assertFalse("reviewed file should be hidden", hasFile("docs/readme.md"))
-                        assertTrue("unviewed file should stay visible", hasFile("src/a.kt"))
-                        assertFalse("fully reviewed topic/group should be hidden", hasTopic("Docs"))
+                        assertTrue("$where: reviewed file should show before filtering", hasFile("docs/readme.md"))
+                        assertTrue("$where: unviewed file should show before filtering", hasFile("src/a.kt"))
+                        assertTrue("$where: Docs topic/group should show before filtering", hasTopic("Docs"))
+                    }
+
+                    toggle().doClick()
+                    assertTrue("$where: the toggle should stay selected", toggle().isSelected)
+                    if (mode != ChangeTopicsMode.RADAR) {
+                        assertFalse("$where: reviewed file should be hidden", hasFile("docs/readme.md"))
+                        assertTrue("$where: unviewed file should stay visible", hasFile("src/a.kt"))
+                        assertFalse("$where: fully reviewed topic/group should be hidden", hasTopic("Docs"))
                     }
 
                     // Marking another file reviewed via Canvas action updates the filtered card immediately.
-                    val aControl = descendants(canvas).filterIsInstance<JCheckBox>().firstOrNull { it.name == "reviewed:file:src/a.kt" }
-                    if (mode == ChangeTopicsMode.HIERARCHY) {
-                        assertNotNull("grouping=$isGrouping: the unviewed file needs its Reviewed checkbox", aControl)
-                    }
-                    if (aControl != null) {
-                        aControl.doClick()
-                        assertFalse("newly reviewed file should disappear immediately", hasFile("src/a.kt"))
-                        assertTrue("remaining unviewed file should stay", hasFile("src/b.kt"))
+                    // A Document has the checkbox in the focused file's margin note; the tree and radar have none.
+                    val hasControl =
+                        when (mode) {
+                            ChangeTopicsMode.DOCUMENT, ChangeTopicsMode.HIERARCHY -> true
+                            ChangeTopicsMode.TREE, ChangeTopicsMode.RADAR -> false
+                        }
+                    if (mode == ChangeTopicsMode.DOCUMENT) focusDocumentFile(canvas, "src/a.kt")
+                    val aControls = descendants(canvas).filterIsInstance<JCheckBox>().filter { it.name == "reviewed:file:src/a.kt" }
+                    assertEquals("$where: Reviewed checkboxes of the unviewed file", if (hasControl) 1 else 0, aControls.size)
+                    if (hasControl) {
+                        aControls.single().doClick()
+                        assertFalse("$where: newly reviewed file should disappear immediately", hasFile("src/a.kt"))
+                        assertTrue("$where: remaining unviewed file should stay", hasFile("src/b.kt"))
                     }
 
                     state.setReviewedPaths(listOf("src/a.kt", "src/b.kt"), true)
@@ -360,6 +379,7 @@ class SummaryReviewViewTest : BasePlatformTestCase() {
                         },
                     )
                     assertEquals(
+                        "$where: empty-filter message",
                         "No unviewed files.",
                         descendants(canvas).filterIsInstance<JLabel>().single { it.name == "topics-no-matches" }.text,
                     )

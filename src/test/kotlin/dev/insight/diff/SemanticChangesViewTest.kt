@@ -6,6 +6,7 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -362,6 +363,36 @@ class SemanticChangesViewTest {
             )
             assertTrue(descendants(canvas).none { it is SemanticComplexityChart })
             assertTrue(descendants(canvas).filterIsInstance<JLabel>().any { it.text == "No functions in the changed files." })
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    @Test
+    fun testClearedTrendRangeReturnsToDefaultOnRebuild() {
+        val cards = DiffCanvasCards(open = {})
+        val canvas = NoteCanvas({}, {}, extension = cards).apply { setSize(1200, 800) }
+        try {
+            canvas.showNotes(
+                cards,
+                DiffCanvasContent(
+                    semantic = SemanticResult.Counting,
+                    metricPages = setOf(CanvasTabKey.MetricPage.TREND),
+                    defaultTrendRange = "main..topic",
+                ),
+            )
+
+            fun rangeBox() = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "trend-range" }
+
+            val cleared = rangeBox()
+            cleared.editor.item = ""
+
+            @Suppress("UNCHECKED_CAST")
+            val metricBox = descendants(canvas).filterIsInstance<JComboBox<*>>().single { it.name == "trend-metric" } as JComboBox<Metric>
+            metricBox.selectedItem = Metric.CODE_LINES
+
+            assertNotSame("changing the metric should rebuild the range bar", cleared, rangeBox())
+            assertEquals("main..topic", rangeBox().editor.item)
         } finally {
             Disposer.dispose(canvas)
         }

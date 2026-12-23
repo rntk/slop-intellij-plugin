@@ -498,8 +498,8 @@ internal fun wallRowAt(
 }
 
 /**
- * The view position that shows [rect] (at 100%) at [zoom]: centred horizontally, and vertically too when it fits the viewport,
- * else with its top [margin] below the viewport's top. The zoomed surface starts at ([offsetX], [offsetY]) in the view.
+ * The view position that shows [rect] (at 100%) at [zoom]. Wide cards start at the left [margin], and tall cards start at
+ * the top [margin]. The zoomed surface starts at ([offsetX], [offsetY]) in the view.
  */
 internal fun wallFocusPosition(
     rect: WallRect,
@@ -512,7 +512,12 @@ internal fun wallFocusPosition(
 ): Point {
     val width = rect.width * zoom
     val height = rect.height * zoom
-    val x = offsetX + rect.x * zoom + width / 2 - viewportWidth / 2.0
+    val x =
+        if (width <= viewportWidth) {
+            offsetX + rect.x * zoom + width / 2 - viewportWidth / 2.0
+        } else {
+            offsetX + rect.x * zoom - margin
+        }
     val y =
         if (height + 2 * margin <= viewportHeight) {
             offsetY + rect.y * zoom + height / 2 - viewportHeight / 2.0

@@ -630,6 +630,48 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test tab focus keeps the card clear of the canvas chat as following a link does`() {
+        val patch = "@@ -0,0 +1,200 @@\n" + (1..200).joinToString("\n") { "+val line$it = \"${"x".repeat(120)}\"" } + "\n"
+        val files = listOf("src/A.kt", "src/B.kt").map { ReviewFile(it, "/repo/$it", null, "modified", patch, it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+        val chats = silentWallChats(project, scope)
+        val wall =
+            DiffsWallView(
+                openDiff = { _, _ -> },
+                showAllChanges = {},
+                chats = chats,
+                project = project,
+                scope = scope,
+                allFiles = { files },
+            )
+        try {
+            wall.show(DiffsWallContent(WallScope(null, "All changes"), files))
+            val scrollPane = JScrollPane(wall.card)
+            scrollPane.setSize(1600, 900)
+            layoutTree(scrollPane)
+            wall.view.toggleCanvasChat()
+            layoutTree(scrollPane)
+
+            val surface = pageDescendants(wall.card).filterIsInstance<WallView.Surface>().single()
+            pressKey(surface, "TAB")
+            layoutTree(scrollPane)
+            val card = wall.view.blocks.single { it.active }
+            val chat = pageDescendants(wall.card).filterIsInstance<WallChatPanel>().single()
+            assertFalse("Canvas chat must not cover the focused card", card.bounds.intersects(chat.bounds))
+
+            val tabSize = card.size
+            val tabPosition = scrollPane.viewport.viewPosition
+            wall.view.revealBlock(card.block.path, null)
+            layoutTree(scrollPane)
+            assertEquals(tabSize, card.size)
+            assertEquals(tabPosition, scrollPane.viewport.viewPosition)
+        } finally {
+            Disposer.dispose(wall)
+            Disposer.dispose(chats)
+            scope.cancel()
+        }
+    }
+
     fun `test hidden inline link sites falls back to popup and card menu`() {
         addOverloads("tightFn")
         val diffA = addCaller("tightFn")
