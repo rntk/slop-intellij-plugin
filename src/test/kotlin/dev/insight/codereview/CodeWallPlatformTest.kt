@@ -13,6 +13,7 @@ import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.shownView
 import dev.insight.review.wall.WallChatPanel
+import dev.insight.review.wall.WallChatTab
 import dev.insight.review.wall.WallView
 import dev.insight.testing.pageDescendants
 import java.awt.Container
@@ -76,7 +77,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
         try {
             tab.update(codeSnapshot(*files.toTypedArray()))
             chooseView(tab, "Code wall")
-            val chatTabs = pageDescendants(tab.canvas).filterIsInstance<WallView.ChatTab>()
+            val chatTabs = pageDescendants(tab.canvas).filterIsInstance<WallChatTab>()
             assertEquals(files.map { "code-wall-chat-tab:${it.path}" }, chatTabs.map { it.name })
             chatTabs.first().doClick()
             val panel = pageDescendants(tab.canvas).filterIsInstance<WallChatPanel>().single()

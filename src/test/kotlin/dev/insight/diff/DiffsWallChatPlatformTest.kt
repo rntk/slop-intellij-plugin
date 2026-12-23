@@ -16,6 +16,7 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.chooseView
 import dev.insight.review.wall.WallChatPanel
+import dev.insight.review.wall.WallChatTab
 import dev.insight.review.wall.WallView
 import dev.insight.review.wall.resetSavedWallModes
 import dev.insight.testing.pageDescendants
@@ -196,7 +197,7 @@ class DiffsWallChatPlatformTest : BasePlatformTestCase() {
             val surface = block.parent as JComponent
             surface.doLayout()
 
-            fun chatTabs() = pageDescendants(tab.canvas).filterIsInstance<WallView.ChatTab>()
+            fun chatTabs() = pageDescendants(tab.canvas).filterIsInstance<WallChatTab>()
 
             fun panels() = pageDescendants(tab.canvas).filterIsInstance<WallChatPanel>()
             assertEquals(files.map { "diffs-wall-chat-tab:${it.path}" }, chatTabs().map { it.name })

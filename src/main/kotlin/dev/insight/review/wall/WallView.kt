@@ -14,8 +14,6 @@ import com.intellij.openapi.diff.DiffColors
 import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorColorsScheme
-import com.intellij.openapi.editor.colors.EditorFontType
-import com.intellij.openapi.editor.colors.TextAttributesKey
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -29,7 +27,6 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
-import dev.insight.InsightBundle
 import dev.insight.context.installContextKeys
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
@@ -50,7 +47,6 @@ import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
-import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.pixelBorder
@@ -60,7 +56,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.TestOnly
-import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -95,7 +90,6 @@ import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
-import javax.swing.JToggleButton
 import javax.swing.JViewport
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
@@ -201,6 +195,7 @@ internal class WallView(
         unviewedLink.isVisible = review != null
     }
 
+    private val host: Host = Host()
     private val label =
         JLabel().apply {
             foreground = UIUtil.getContextHelpForeground()
@@ -211,7 +206,7 @@ internal class WallView(
         JLabel("100%").apply {
             name = "${labels.id}-zoom"
             foreground = ColorUtil.withAlpha(UIUtil.getContextHelpForeground(), 0.8)
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             toolTipText = "Zoom; click for 100% (${WALL_MENU_KEY}0)"
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             addMouseListener(
@@ -222,7 +217,7 @@ internal class WallView(
                 },
             )
         }
-    private val allLink = ActionLink(labels.showAll) { showAll() }.apply { font = headerControlFont() }
+    private val allLink = ActionLink(labels.showAll) { showAll() }.apply { font = WallPaint.headerControlFont() }
 
     /** Opens the host's context picker over every file open on the wall; there only when the host sets [onContextAll]. */
     internal var onContextAll: ((RelativePoint) -> Unit)? = null
@@ -233,7 +228,7 @@ internal class WallView(
     private val contextLink: ActionLink =
         ActionLink("Context") { onContextAll?.invoke(RelativePoint.getSouthWestOf(contextLink)) }.apply {
             name = "${labels.id}-context"
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             toolTipText = "Pick a scope over every file open on the wall: summarize, chat, open elsewhere or use Git"
             isVisible = false
         }
@@ -242,7 +237,7 @@ internal class WallView(
     private val canvasChatLink =
         ActionLink(labels.canvasChatLink) { toggleCanvasChat() }.apply {
             name = "${labels.id}-canvas-chat-link"
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             toolTipText = labels.canvasChatLinkTooltip
             isVisible = chats != null
         }
@@ -255,7 +250,7 @@ internal class WallView(
     private val modeLink =
         ActionLink(modeLinkText()) { switchMode(if (mode == WallMode.SKIM) WallMode.CARDS else WallMode.SKIM) }.apply {
             name = "${labels.id}-mode"
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             toolTipText = modeLinkTooltip()
         }
 
@@ -265,7 +260,7 @@ internal class WallView(
     private val unviewedLink =
         ActionLink(unviewedLinkText()) { setShowOnlyUnviewed(!showOnlyUnviewed) }.apply {
             name = "${labels.id}-unviewed"
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             toolTipText = unviewedLinkTooltip()
             isVisible = review != null
         }
@@ -274,7 +269,7 @@ internal class WallView(
     private val markAllViewedLink =
         ActionLink("Mark all viewed") { toggleAllViewed() }.apply {
             name = "${labels.id}-mark-all-viewed"
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             toolTipText = "Mark all files on this wall as viewed"
             isVisible = false
         }
@@ -283,7 +278,7 @@ internal class WallView(
     private val summariesLink =
         ActionLink("Summaries") { toggleAllSummaries() }.apply {
             name = "${labels.id}-summaries"
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             isVisible = false
         }
 
@@ -291,7 +286,7 @@ internal class WallView(
     private val loadMoreLink =
         ActionLink("") { loadMore() }.apply {
             name = "${labels.id}-load-more"
-            font = headerControlFont()
+            font = WallPaint.headerControlFont()
             isVisible = false
         }
     private val surface = Surface()
@@ -310,7 +305,7 @@ internal class WallView(
                 contextLink,
                 canvasChatLink,
             )) {
-                add(HeaderDivider(control))
+                add(WallHeaderDivider(control))
                 add(control)
             }
         }
@@ -363,7 +358,7 @@ internal class WallView(
     private val expandedLinePaths = mutableSetOf<String>()
     private val expandedLineBlocks = mutableMapOf<String, Pair<WallBlock, WallBlock>>()
     private var views: List<BlockView> = emptyList()
-    private var moreView: MoreView? = null
+    private var moreView: WallMoreView? = null
     private var morePosition: Point? = null
     internal val totalFilesCount: Int get() = allPaths.size
     internal val remainingFilesCount: Int get() = (allPaths.size - listedShownCount).coerceAtLeast(0)
@@ -427,7 +422,7 @@ internal class WallView(
     private var watched: JScrollPane? = null
 
     /** Each block's Chat tab, by path; empty without [chats]. */
-    private var chatTabs: Map<String, ChatTab> = emptyMap()
+    private var chatTabs: Map<String, WallChatTab> = emptyMap()
     private val chatOpen = linkedSetOf<String>()
 
     /** The unfolded chat windows by file, the one toggled last, and folded ones holding unsent text. */
@@ -963,7 +958,7 @@ internal class WallView(
 
     private fun syncMoreViewAttachment() {
         if (remainingFilesCount > 0 && views.isNotEmpty()) {
-            val more = moreView ?: MoreView().also { moreView = it }
+            val more = moreView ?: WallMoreView(host).also { moreView = it }
             if (more.parent !== surface) surface.add(more)
         } else {
             moreView?.let { if (it.parent === surface) surface.remove(it) }
@@ -1002,7 +997,7 @@ internal class WallView(
             chatTabs =
                 views.associate { view ->
                     val path = view.block.path
-                    path to (chatTabs[path]?.takeIf { previous[path] === view } ?: ChatTab(view))
+                    path to (chatTabs[path]?.takeIf { previous[path] === view } ?: WallChatTab(host, view))
                 }
             attached += chatTabs.values
             chatOpen.retainAll(chatTabs.keys)
@@ -1303,19 +1298,11 @@ internal class WallView(
         layoutDown(root)
     }
 
-    private fun scheme(): EditorColorsScheme = EditorColorsManager.getInstance().globalScheme
-
-    private fun textFont(): Font = scheme().let { it.getFont(EditorFontType.PLAIN).deriveFont(it.editorFontSize2D) }
-
-    internal fun headerFont(): Font = textFont().let { it.deriveFont(it.size2D * CARD_HEADER_SCALE) }
-
-    internal fun cardHeaderControlFont(): Font = headerFont().let { it.deriveFont(it.size2D * CARD_HEADER_CONTROL_SCALE) }
-
     /** Measures at 100%. */
     private fun metrics(): WallMetrics {
-        val text = surface.getFontMetrics(textFont())
-        val header = surface.getFontMetrics(headerFont())
-        val headerControls = surface.getFontMetrics(cardHeaderControlFont())
+        val text = surface.getFontMetrics(WallPaint.textFont())
+        val header = surface.getFontMetrics(WallPaint.headerFont())
+        val headerControls = surface.getFontMetrics(WallPaint.cardHeaderControlFont())
         val padding = JBUI.scale(6)
         return WallMetrics(
             text.charWidth('m'),
@@ -3008,7 +2995,7 @@ internal class WallView(
             invalidateSummaryHeight()
         }
 
-        private fun isSketch(): Boolean = textFont().size2D * zoom.toFloat() < SKETCH_FONT_SIZE
+        private fun isSketch(): Boolean = WallPaint.textFont().size2D * zoom.toFloat() < WallPaint.SKETCH_FONT_SIZE
 
         private fun richSummaryAvailable(): Boolean =
             project != null &&
@@ -3105,7 +3092,7 @@ internal class WallView(
             val frc: FontRenderContext,
         ) {
             private val titleFont = font.deriveFont(font.size2D * zoom.toFloat())
-            private val controlFont = cardHeaderControlFont().let { it.deriveFont(it.size2D * zoom.toFloat()) }
+            private val controlFont = WallPaint.cardHeaderControlFont().let { it.deriveFont(it.size2D * zoom.toFloat()) }
             private val titles = HashMap<String, Float>()
             private val controls = HashMap<String, Float>()
 
@@ -3124,7 +3111,7 @@ internal class WallView(
             z: Double,
             paintContext: FontRenderContext?,
         ): HeaderWidths {
-            val font = headerFont()
+            val font = WallPaint.headerFont()
             headerWidths
                 ?.takeIf { it.zoom == z && it.font == font && (paintContext == null || it.frc == paintContext) }
                 ?.let { return it }
@@ -3595,7 +3582,7 @@ internal class WallView(
             try {
                 val clipTop = stickyTop + (metrics.headerHeight * zoom).roundToInt()
                 g2.clipRect(1, clipTop, (width - 2).coerceAtLeast(0), (height - clipTop - 1).coerceAtLeast(0))
-                applyOpacity(g2, summaryMotion.alpha(block.path))
+                WallPaint.applyOpacity(g2, summaryMotion.alpha(block.path))
                 super.paintChildren(g2)
             } finally {
                 g2.dispose()
@@ -3665,7 +3652,7 @@ internal class WallView(
             }
             val faded = g.create() as Graphics2D
             try {
-                applyOpacity(faded, alpha)
+                WallPaint.applyOpacity(faded, alpha)
                 super.paint(faded)
             } finally {
                 faded.dispose()
@@ -3689,7 +3676,7 @@ internal class WallView(
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                 // Zoomed text keeps its advance in proportion, so rows stay as wide as the block was sized for.
                 if (z != 1.0) g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
-                val scheme = scheme()
+                val scheme = WallPaint.scheme()
                 val background = scheme.defaultBackground
                 val muted = UIUtil.getContextHelpForeground()
                 g2.color = background
@@ -3697,9 +3684,9 @@ internal class WallView(
                 g2.color = ColorUtil.withAlpha(JBColor.border(), 0.6)
                 g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
                 g2.clipRect(1, 1, width - 2, height - 2)
-                val text = textFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+                val text = WallPaint.textFont().let { it.deriveFont(it.size2D * z.toFloat()) }
                 // Below a legible size rows are drawn as their shapes, which reads better in an overview and paints faster.
-                val sketch = text.size2D < SKETCH_FONT_SIZE
+                val sketch = text.size2D < WallPaint.SKETCH_FONT_SIZE
                 // The header stays put while a compact body scrolls beneath it, and sticks to the page's top in the skim column.
                 val stick = stickyTop
                 paintHeader(g2, scheme, muted, sketch, stick)
@@ -3720,7 +3707,7 @@ internal class WallView(
                     try {
                         val bandTop = summaryTop(pinned)
                         band.clipRect(1, bandTop, width - 2, (lead * z).roundToInt())
-                        applyOpacity(band, summaryMotion.alpha(block.path))
+                        WallPaint.applyOpacity(band, summaryMotion.alpha(block.path))
                         paintInlineSummary(band, inline, scheme, background, sketch, ascent, bandTop)
                     } finally {
                         band.dispose()
@@ -3745,8 +3732,8 @@ internal class WallView(
                 val horizontal = horizontalScrolls[block.path] ?: 0
                 g2.translate(-horizontal * z, 0.0)
                 val spans = rowSpans(block)
-                val added = tint(scheme, DiffColors.DIFF_INSERTED, ADDED, background)
-                val removed = tint(scheme, DiffColors.DIFF_DELETED, REMOVED, background)
+                val added = WallPaint.tint(scheme, DiffColors.DIFF_INSERTED, WallPaint.ADDED, background)
+                val removed = WallPaint.tint(scheme, DiffColors.DIFF_DELETED, WallPaint.REMOVED, background)
                 val highlighted = highlightedRows(block.path)
                 val focusColor = JBUI.CurrentTheme.Focus.focusColor()
                 for (index in from until to) {
@@ -3995,7 +3982,7 @@ internal class WallView(
                 return
             }
             val split = title.lastIndexOf('/') + 1
-            val titleFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+            val titleFont = WallPaint.headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
             g2.font = titleFont
             val fm = g2.fontMetrics
             val baseline = (top + (headerHeight - fm.height) / 2 + fm.ascent + JBUI.scale(1) * z).toFloat()
@@ -4008,7 +3995,7 @@ internal class WallView(
                 g2.color = ColorUtil.withAlpha(muted, 0.8)
                 g2.drawString(block.stats, it, baseline)
             }
-            g2.font = cardHeaderControlFont().let { it.deriveFont(it.size2D * z.toFloat()) }
+            g2.font = WallPaint.cardHeaderControlFont().let { it.deriveFont(it.size2D * z.toFloat()) }
             val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
             val quiet = ColorUtil.withAlpha(muted, 0.7)
             for (control in layout.controls) {
@@ -4024,7 +4011,7 @@ internal class WallView(
             }
             // The skim column says where the file sits in it, so a long read keeps its bearings.
             if (skim) {
-                g2.font = titleFont.deriveFont(titleFont.size2D * CARD_HEADER_QUIET_SCALE)
+                g2.font = titleFont.deriveFont(titleFont.size2D * WallPaint.CARD_HEADER_QUIET_SCALE)
                 val small = g2.fontMetrics
                 val place = "${views.indexOf(this@BlockView) + 1} / ${views.size}"
                 val placeX = layout.right - small.stringWidth(place) - small.charWidth(' ') * 2
@@ -4036,200 +4023,42 @@ internal class WallView(
         }
     }
 
-    /**
-     * Inline continuation card placed on the surface after the loaded blocks when more files remain unloaded.
-     */
-    internal inner class MoreView : JComponent() {
-        init {
-            name = "${labels.id}-more"
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            addMouseListener(
-                object : MouseAdapter() {
-                    override fun mouseClicked(e: MouseEvent) {
-                        if (SwingUtilities.isLeftMouseButton(e)) loadMore()
-                    }
-                },
-            )
-            addMouseWheelListener { e ->
-                e.consume()
-                surface.dispatchEvent(SwingUtilities.convertMouseEvent(this, e, surface))
-            }
-            ToolTipManager.sharedInstance().registerComponent(this)
+    /** The wall as its parts see it. */
+    private inner class Host : WallHost {
+        override val labels: WallLabels get() = this@WallView.labels
+        override val chats: WallChats? get() = this@WallView.chats
+        override val surface: JComponent get() = this@WallView.surface
+        override val mode: WallMode get() = this@WallView.mode
+        override val zoom: Double get() = this@WallView.zoom
+        override val views: List<BlockView> get() = this@WallView.views
+        override val activePath: String? get() = this@WallView.activePath
+        override val cardMotion: AtomRowTransitions get() = this@WallView.cardMotion
+        override val loadChunk: Int get() = this@WallView.loadChunk
+        override val totalFilesCount: Int get() = this@WallView.totalFilesCount
+        override val shownFilesCount: Int get() = listedShownCount
+        override val remainingFilesCount: Int get() = this@WallView.remainingFilesCount
+
+        override fun metrics(): WallMetrics = this@WallView.metrics()
+
+        override fun activate(view: BlockView) = this@WallView.activate(view)
+
+        override fun loadMore() {
+            this@WallView.loadMore()
         }
 
-        override fun getToolTipText(event: MouseEvent): String? =
-            remainingFilesCount.takeIf { it > 0 }?.let { rem ->
-                "${wallMoreCardTitle(listedShownCount, allPaths.size)} — ${wallLoadMoreAction(rem, loadChunk)}"
-            }
+        override fun chatShown(path: String): Boolean = this@WallView.chatShown(path)
 
-        fun logicalSize(): Dimension {
-            val m = views.firstOrNull()?.metrics ?: metrics()
-            val width = views.firstOrNull()?.blockWidth ?: (60 * m.charWidth + 2 * m.padding)
-            val height = m.headerHeight + m.lineHeight + 2 * m.padding
-            return Dimension(width, height)
-        }
-
-        override fun getPreferredSize(): Dimension =
-            logicalSize().let { Dimension((it.width * zoom).roundToInt(), (it.height * zoom).roundToInt()) }
-
-        override fun paintComponent(g: Graphics) {
-            val rem = remainingFilesCount
-            if (rem <= 0) return
-            val g2 = g.create() as Graphics2D
-            val z = zoom
-            val arc = (JBUI.scale(8) * z).roundToInt().coerceAtLeast(2)
-            try {
-                UISettings.setupAntialiasing(g2)
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                if (z != 1.0) g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
-                val scheme = scheme()
-                val m = views.firstOrNull()?.metrics ?: metrics()
-                g2.color = scheme.defaultBackground
-                g2.fillRoundRect(0, 0, width - 1, height - 1, arc, arc)
-                val strokeW = (JBUI.scale(1) * z).toFloat().coerceAtLeast(1f)
-                val dash = (JBUI.scale(4) * z).toFloat().coerceAtLeast(2f)
-                g2.color = ColorUtil.withAlpha(JBColor.border(), 0.8)
-                g2.stroke = BasicStroke(strokeW, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(dash, dash), 0f)
-                g2.draw(RoundRectangle2D.Float(strokeW / 2f, strokeW / 2f, width - strokeW, height - strokeW, arc.toFloat(), arc.toFloat()))
-
-                val text = textFont().let { it.deriveFont(it.size2D * z.toFloat()) }
-                val pad = m.padding * z
-                val headerHeight = m.headerHeight * z
-                if (text.size2D < SKETCH_FONT_SIZE) {
-                    g2.color = ColorUtil.withAlpha(JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.5)
-                    val h = (headerHeight / 2).roundToInt().coerceAtLeast(1)
-                    g2.fillRect(
-                        pad.roundToInt(),
-                        (headerHeight / 4).roundToInt(),
-                        ((width - 2 * pad) * 0.6).roundToInt().coerceAtLeast(1),
-                        h,
-                    )
-                    return
-                }
-                val hFont = headerFont().let { it.deriveFont(it.size2D * z.toFloat()) }
-                g2.font = hFont
-                val fm = g2.fontMetrics
-                val title = wallMoreCardTitle(listedShownCount, allPaths.size)
-                val titleY = ((headerHeight - fm.height) / 2 + fm.ascent + JBUI.scale(1) * z).toFloat()
-                g2.color = UIUtil.getContextHelpForeground()
-                g2.drawString(title, pad.toFloat(), titleY)
-
-                g2.font = hFont
-                val action = wallLoadMoreAction(rem, loadChunk)
-                val actionY = (headerHeight + m.padding * z + fm.ascent).toFloat()
-                g2.color = JBUI.CurrentTheme.Link.Foreground.ENABLED
-                g2.drawString(action, pad.toFloat(), actionY)
-            } finally {
-                g2.dispose()
-            }
-        }
-    }
-
-    /**
-     * The tab on [view]'s right edge that folds and unfolds the file's chat window. It reads "Chat" upright at legible zooms,
-     * marks a file that has a conversation with a dot, and takes the link colour while its window is open.
-     */
-    internal inner class ChatTab(
-        private val view: BlockView,
-    ) : JToggleButton() {
-        private val path = view.block.path
-
-        init {
-            name = "${labels.id}-chat-tab:$path"
-            getAccessibleContext().accessibleName = InsightBundle.message("wall.chat.file.accessible.name", path)
-            getAccessibleContext().accessibleDescription = labels.chatTabTooltip
-            isSelected = chatShown(path)
-            isBorderPainted = false
-            isOpaque = false
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            keyboardReachable()
-            addActionListener {
-                activate(view)
-                toggleChat(path)
-            }
-            ToolTipManager.sharedInstance().registerComponent(this)
-        }
-
-        override fun getToolTipText(event: MouseEvent): String =
-            if (chatShown(path)) {
-                "Fold the chat about this file"
-            } else {
-                labels.chatTabTooltip +
-                    if (chats?.hasConversation(path) == true) " (has earlier chats)" else ""
-            }
-
-        override fun contains(
-            x: Int,
-            y: Int,
-        ): Boolean = !cardMotion.moving(path) && super.contains(x, y)
-
-        override fun paintComponent(g: Graphics) {
-            val g2 = g.create() as Graphics2D
-            try {
-                applyOpacity(g2, cardMotion.alpha(path))
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                UISettings.setupAntialiasing(g2)
-                val open = chatShown(path)
-                val link = JBUI.CurrentTheme.Link.Foreground.ENABLED
-                val background = scheme().defaultBackground
-                val arc = (JBUI.scale(8) * zoom).roundToInt().coerceAtLeast(2)
-                // Squared off on the left, where it meets the block, and rounded on the right.
-                val shape =
-                    java.awt.geom.Area(
-                        RoundRectangle2D.Float(-arc.toFloat(), 0f, width + arc - 1f, height - 1f, arc.toFloat(), arc.toFloat()),
-                    )
-                g2.color = if (open) ColorUtil.mix(background, link, 0.18) else background
-                g2.fill(shape)
-                g2.color = if (open) ColorUtil.withAlpha(link, 0.7) else ColorUtil.withAlpha(JBColor.border(), 0.6)
-                g2.draw(shape)
-                paintFocusRing(g2, this, arc = 4)
-                val muted = UIUtil.getContextHelpForeground()
-                val talked = chats?.hasConversation(path) == true
-                val font = headerFont().let { it.deriveFont(it.size2D * 0.85f * zoom.toFloat()) }
-                if (font.size2D < MIN_TAB_FONT_SIZE) {
-                    // Too small to read: a dot marks a file that has a chat.
-                    if (talked || open) {
-                        g2.color = link
-                        val d = (width / 2).coerceAtLeast(2)
-                        g2.fillOval((width - d) / 2, (height - d) / 2, d, d)
-                    }
-                    return
-                }
-                g2.font = font
-                val fm = g2.fontMetrics
-                val label = "Chat"
-                val dot = if (talked && !open) (JBUI.scale(5) * zoom).roundToInt().coerceIn(2, (width - 2).coerceAtLeast(2)) else 0
-                if (dot > 0) {
-                    g2.color = if (chats!!.busy(path)) muted else link
-                    g2.fillOval((width - dot) / 2, (JBUI.scale(4) * zoom).roundToInt(), dot, dot)
-                }
-                g2.color = if (open) link else muted
-                // Read top to bottom, as side tabs are: turned a quarter clockwise, glyphs rise to the right of the baseline.
-                g2.translate((width - fm.ascent + fm.descent) / 2.0, (height - fm.stringWidth(label) + dot) / 2.0)
-                g2.rotate(Math.PI / 2)
-                g2.drawString(label, 0f, 0f)
-            } finally {
-                g2.dispose()
-            }
-        }
+        override fun toggleChat(path: String) = this@WallView.toggleChat(path)
     }
 
     private companion object {
-        const val HEADER_CONTROL_FONT_SCALE = 1.38f
-        const val CARD_HEADER_SCALE = 0.92f
-        const val CARD_HEADER_QUIET_SCALE = 0.9f
-        const val CARD_HEADER_CONTROL_SCALE = CARD_HEADER_QUIET_SCALE * 1.2f
         val CHAT_TAB_WIDTH = JBUI.scale(18)
         val CHAT_TAB_HEIGHT = JBUI.scale(60)
-        const val MIN_TAB_FONT_SIZE = 7f
         const val CANVAS_CHAT_HIDE = "Hide chat"
-        val ADDED = JBColor(0xDDF5E3, 0x2D4535)
-        val REMOVED = JBColor(0xF9DEDE, 0x4D3134)
         const val KEY_ZOOM = 1.25
         const val WHEEL_ZOOM = 1.1
         const val ANIMATION_MS = 180.0
         const val HIGHLIGHT_MS = 2_500
-        const val SKETCH_FONT_SIZE = 4.5f
         const val WHEEL_ROWS = 3
         const val COMPACT = "Compact"
         const val FOLD = "Fold"
@@ -4237,53 +4066,5 @@ internal class WallView(
         const val SUMMARY = "Summary"
         const val VIEWED = "Viewed"
         const val MENU = "..."
-
-        fun headerControlFont(): Font = JBFont.small().let { it.deriveFont(it.size2D * HEADER_CONTROL_FONT_SCALE) }
-
-        fun applyOpacity(
-            g: Graphics2D,
-            opacity: Double,
-        ) {
-            if (opacity >= 1.0) return
-            val inherited = (g.composite as? AlphaComposite)?.alpha ?: 1f
-            g.composite = AlphaComposite.SrcOver.derive(inherited * opacity.toFloat())
-        }
-
-        /** The scheme's diff colour softened toward the background, so dozens of tinted blocks stay calm. */
-        fun tint(
-            scheme: EditorColorsScheme,
-            key: TextAttributesKey,
-            fallback: Color,
-            background: Color,
-        ): Color = ColorUtil.mix(background, scheme.getAttributes(key)?.backgroundColor ?: fallback, 0.7)
-    }
-}
-
-/**
- * A thin vertical rule before a header control that shows and hides with it, so the controls read as separate buttons.
- */
-private class HeaderDivider(
-    control: JComponent,
-) : JComponent() {
-    init {
-        isVisible = control.isVisible
-        control.addComponentListener(
-            object : ComponentAdapter() {
-                override fun componentShown(e: ComponentEvent) {
-                    isVisible = true
-                }
-
-                override fun componentHidden(e: ComponentEvent) {
-                    isVisible = false
-                }
-            },
-        )
-    }
-
-    override fun getPreferredSize(): Dimension = Dimension(JBUI.scale(1), JBUI.scale(16))
-
-    override fun paintComponent(g: Graphics) {
-        g.color = JBColor.border()
-        g.fillRect(0, 0, width, height)
     }
 }

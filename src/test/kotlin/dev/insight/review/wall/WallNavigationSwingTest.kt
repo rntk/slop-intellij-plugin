@@ -727,7 +727,7 @@ class WallNavigationSwingTest {
 
             val loadMoreLink = descendants(wall.card).filterIsInstance<ActionLink>().single { it.name == "diffs-wall-load-more" }
 
-            fun moreCards() = descendants(wall.card).filterIsInstance<WallView.MoreView>()
+            fun moreCards() = descendants(wall.card).filterIsInstance<WallMoreView>()
             val headerLabel = descendants(wall.card).filterIsInstance<JLabel>().first { it.text.startsWith("Diffs wall") }
 
             assertEquals(listOf("src/F0.kt", "src/F1.kt", "src/F2.kt"), wall.blocks.map { it.block.path })
