@@ -205,8 +205,10 @@ internal class WallChatTab(
         }
     }
 
-    private companion object {
-        const val MIN_TAB_FONT_SIZE = 7f
+    companion object {
+        val WIDTH = JBUI.scale(18)
+        val HEIGHT = JBUI.scale(60)
+        private const val MIN_TAB_FONT_SIZE = 7f
     }
 }
 

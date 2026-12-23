@@ -17,7 +17,6 @@ import com.intellij.openapi.editor.colors.EditorColorsScheme
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.util.Disposer
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
@@ -421,22 +420,9 @@ internal class WallView(
     private var onAnimationDone: (() -> Unit)? = null
     private var watched: JScrollPane? = null
 
-    /** Each block's Chat tab, by path; empty without [chats]. */
-    private var chatTabs: Map<String, WallChatTab> = emptyMap()
-    private val chatOpen = linkedSetOf<String>()
-
-    /** The unfolded chat windows by file, the one toggled last, and folded ones holding unsent text. */
-    private val chatPanels = mutableMapOf<String, WallChatPanel>()
-    private val fileChatSizes = mutableMapOf<String, Dimension>()
-    private val chatSubscription = chats?.subscribe { path -> chatTabs[path]?.repaint() }
-
-    /** The wall's own chat window once opened, kept with its draft while folded; it stays open across scopes. */
-    private var canvasChatPanel: WallChatPanel? = null
-    private var canvasChatSize: Dimension? = null
-    private var canvasChatOpen = false
-
-    /** Each card's list of the places a link led to in its file, by path, laid over the card until hidden. */
-    private val linkSitesPanels = linkedMapOf<String, WallLinkSitesPanel>()
+    /** The chats and link lists laid over the cards. */
+    private val overlays: WallOverlays =
+        WallOverlays(host) { open -> canvasChatLink.text = if (open) CANVAS_CHAT_HIDE else labels.canvasChatLink }
 
     /** Shows a declaration chooser when a file cannot host a wall card and has multiple declarations; overridable in tests. */
     internal var chooseDeclaration: (
@@ -464,18 +450,18 @@ internal class WallView(
     /** Keeps the wall's own chat window in the visible corner of the wall while the page scrolls. */
     private val scrolled =
         ChangeListener {
-            if (canvasChatOpen) {
-                placeCanvasChat()
-                canvasChatPanel?.repaint()
+            if (overlays.canvasChatShown()) {
+                overlays.placeCanvasChat()
+                overlays.canvasChatWindow()?.repaint()
             }
             val prevActive = activePath
             if (mode == WallMode.SKIM) {
-                placeFileChats()
+                overlays.placeFileChats()
                 followScroll()
                 // Pinned summaries follow their sticky headers down the page.
                 views.forEach { if (it.paintsSummary && !it.visibleRect.isEmpty) it.doLayout() }
             }
-            if (linkSitesPanels.isNotEmpty()) placeLinkSites()
+            overlays.placeLinkSites()
             if (summaryState.openedPaths.size > WALL_ACTIVE_SUMMARY_LIMIT && activePath == prevActive) reconcileActiveSummaries()
         }
     private var highlights: WallHighlights<String>? = null
@@ -631,8 +617,7 @@ internal class WallView(
             firstStep = true
             overview = null
             // A new layout starts folded; each file's chats stay to be unfolded again.
-            chatOpen.clear()
-            linkSitesPanels.clear()
+            overlays.reset()
             // The canvas restores the page's previous scroll after its rebuild; a new layout starts at the top instead.
             SwingUtilities.invokeLater {
                 SwingUtilities.invokeLater {
@@ -712,8 +697,7 @@ internal class WallView(
         }
         placeJoinedCards()
         reconcileActiveSummaries(syncAll = true)
-        chatPanels.values.forEach { it.refreshLinks() }
-        canvasChatPanel?.refreshLinks()
+        overlays.refreshLinks()
         surface.revalidate()
         surface.repaint()
         requestHighlights()
@@ -934,11 +918,17 @@ internal class WallView(
         val existingRects = views.filter { it.block.path in positions }.map(::rect).toMutableList()
         existingRects += filteredLoadedPaths.mapNotNull(layoutRects::get)
         val avoidedRects =
-            chatOpen.mapNotNull { chatPath ->
+            overlays.openFileChats.mapNotNull { chatPath ->
                 val owner = views.firstOrNull { it.block.path == chatPath } ?: return@mapNotNull null
                 val at = positions[chatPath] ?: return@mapNotNull null
-                val chatWidthLogical = ((CHAT_TAB_WIDTH * zoom + effectiveFileChatWidth(chatPath)) / zoom).roundToInt()
-                val chatHeightLogical = (effectiveFileChatHeight(chatPath, (owner.logical.height * zoom).roundToInt()) / zoom).roundToInt()
+                val chatWidthLogical = ((WallChatTab.WIDTH * zoom + overlays.effectiveFileChatWidth(chatPath)) / zoom).roundToInt()
+                val chatHeightLogical =
+                    (
+                        overlays.effectiveFileChatHeight(
+                            chatPath,
+                            (owner.logical.height * zoom).roundToInt(),
+                        ) / zoom
+                    ).roundToInt()
                 WallRect(at.x + owner.logical.width, at.y, chatWidthLogical, chatHeightLogical)
             }
         val sourceRect =
@@ -990,25 +980,11 @@ internal class WallView(
                     ?: BlockView(block, width, metrics)
             }
         val attached = views.toMutableSet<JComponent>()
-        val viewPaths = views.map { it.block.path }.toSet()
-        linkSitesPanels.keys.retainAll(viewPaths)
-        attached += linkSitesPanels.values
-        if (chats != null) {
-            chatTabs =
-                views.associate { view ->
-                    val path = view.block.path
-                    path to (chatTabs[path]?.takeIf { previous[path] === view } ?: WallChatTab(host, view))
-                }
-            attached += chatTabs.values
-            chatOpen.retainAll(chatTabs.keys)
-            chatPanels.releaseInactive { it in chatOpen }
-            attached += chatOpen.map(::chatPanel)
-            if (canvasChatOpen) attached += canvasChat()
-        }
+        attached += overlays.sync { previous[it.block.path] === it }
         if (reuse) surface.components.filterNot { it in attached || it === moreView }.forEach(surface::remove)
         attached.filter { it.parent !== surface }.forEach(surface::add)
         syncMoreViewAttachment()
-        raiseOverlays()
+        overlays.raiseOverlays()
     }
 
     /**
@@ -1048,7 +1024,7 @@ internal class WallView(
         }
         packedFor = null
         applyScrollMode()
-        chatPanels.values.forEach { it.resizeAnchor = fileChatResizeAnchor() }
+        overlays.modeChanged()
         val path = activePath
         if (shown.isNotEmpty()) {
             buildViews()
@@ -1473,7 +1449,7 @@ internal class WallView(
         if (target == packedFor) return
         packedFor = target
         val metrics = views.first().metrics
-        val tab = if (chats != null) CHAT_TAB_WIDTH else 0
+        val tab = if (chats != null) WallChatTab.WIDTH else 0
         val width = wallSkimWidth(target.width, zoom, gap, tab, 40 * metrics.charWidth + 2 * metrics.padding)
         views.forEach { it.blockWidth = width }
         var top = gap
@@ -1772,16 +1748,11 @@ internal class WallView(
                     if (path == null) {
                         if (multiple) chooseDeclarationForEditor(mention.name, file.candidates, at)
                     } else if (multiple) {
-                        showLinkSites(wallDeclarationSites(path, mention.name, file), offerPopupIfHidden = true, popupAnchor = at)
+                        overlays.showLinkSites(wallDeclarationSites(path, mention.name, file), offerPopupIfHidden = true, popupAnchor = at)
                     }
                 }
             }
         }
-
-    private fun defaultPopupAnchor(): RelativePoint {
-        val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-        return RelativePoint(surface, Point(visible.x + visible.width / 2, visible.y + JBUI.scale(32)))
-    }
 
     private fun chooseDeclarationForEditor(
         name: String,
@@ -1798,152 +1769,7 @@ internal class WallView(
             unique.firstOrNull()?.let(openCandidate)
             return
         }
-        chooseDeclaration(name, unique, at ?: defaultPopupAnchor(), openCandidate)
-    }
-
-    private fun showLinkSitesPopup(
-        view: BlockView,
-        sites: WallLinkSites,
-        fallbackAnchor: RelativePoint? = null,
-    ) {
-        val anchor =
-            if (view.width > 0 && view.height > 0 && (fallbackAnchor == null || view.isShowing)) {
-                val header = (view.metrics.headerHeight * zoom).roundToInt()
-                RelativePoint(
-                    view,
-                    Point((view.width - JBUI.scale(16)).coerceAtLeast(0), (header + JBUI.scale(4)).coerceAtMost(view.height)),
-                )
-            } else {
-                fallbackAnchor ?: defaultPopupAnchor()
-            }
-        chooseLinkSite(sites, anchor) { site -> followLinkSite(sites.path, site) }
-    }
-
-    /** Lists [sites] over their card, replacing any list the card had; each entry scrolls the card to its line. */
-    internal fun showLinkSites(
-        sites: WallLinkSites,
-        offerPopupIfHidden: Boolean = false,
-        popupAnchor: RelativePoint? = null,
-    ) {
-        if (views.none { it.block.path == sites.path }) return
-        val existing = linkSitesPanels[sites.path]
-        if (existing != null) {
-            existing.show(sites)
-        } else {
-            linkSitesPanels[sites.path] =
-                WallLinkSitesPanel(
-                    labels.id,
-                    sites,
-                    onSite = { site -> followLinkSite(sites.path, site) },
-                    onHide = { hideLinkSites(sites.path) },
-                    onRaise = {
-                        raiseOverlays(frontLinkSites = sites.path)
-                        linkSitesPanels[sites.path]?.repaint()
-                    },
-                )
-        }
-        val panel = linkSitesPanels.getValue(sites.path)
-        if (panel.parent !== surface) surface.add(panel)
-        if (canvasChatOpen) placeCanvasChat()
-        if (mode == WallMode.SKIM) placeFileChats()
-        placeLinkSites()
-        raiseOverlays(frontLinkSites = sites.path)
-        surface.revalidate()
-        surface.repaint()
-        if (offerPopupIfHidden && sites.sites.size > 1) {
-            val checkPopup = {
-                val currentView = views.firstOrNull { it.block.path == sites.path }
-                val currentPanel = linkSitesPanels[sites.path]
-                if (currentView != null && currentView.width > 0 && currentView.height > 0 && currentPanel?.isVisible != true) {
-                    showLinkSitesPopup(currentView, currentPanel?.sites ?: sites, popupAnchor)
-                }
-            }
-            if (animation != null) onAnimationDone = checkPopup else checkPopup()
-        }
-    }
-
-    /** Drops the list of link sites over card [path]. */
-    internal fun hideLinkSites(path: String) {
-        val panel = linkSitesPanels.remove(path) ?: return
-        if (panel.parent === surface) surface.remove(panel)
-        surface.revalidate()
-        surface.repaint()
-    }
-
-    /** The list of link sites over card [path], when it has one. */
-    internal fun linkSitesPanel(path: String): WallLinkSitesPanel? = linkSitesPanels[path]
-
-    /** Scrolls card [path] to [site] and marks it as the current entry of its list. */
-    internal fun followLinkSite(
-        path: String,
-        site: WallLinkSite,
-    ) {
-        followLink(path, path, null, site.line..site.line)
-        linkSitesPanels[path]?.let { panel ->
-            panel.show(panel.sites.copy(current = site.line))
-            placeLinkSites()
-            raiseOverlays(frontLinkSites = path)
-            panel.repaint()
-        }
-    }
-
-    /**
-     * Lays each list of link sites over its card at screen size, avoiding open file chats and the canvas chat;
-     * a folded or too-narrow card hides it.
-     */
-    private fun placeLinkSites() {
-        if (linkSitesPanels.isEmpty()) return
-        val margin = JBUI.scale(8)
-        val visibleRect = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-        val visible = WallRect(visibleRect.x, visibleRect.y, visibleRect.width, visibleRect.height)
-        val obstacles =
-            buildList {
-                chatOpen.forEach { chatPath ->
-                    chatPanels[chatPath]?.takeIf { it.parent === surface && it.width > 0 && it.height > 0 }?.let { c ->
-                        add(WallRect(c.x, c.y, c.width, c.height))
-                    }
-                }
-                canvasChatPanel?.takeIf { canvasChatOpen && it.parent === surface && it.width > 0 && it.height > 0 }?.let { c ->
-                    add(WallRect(c.x, c.y, c.width, c.height))
-                }
-            }
-        linkSitesPanels.forEach { (path, panel) ->
-            val view = views.firstOrNull { it.block.path == path }
-            if (view == null || view.isFolded) {
-                panel.isVisible = false
-                return@forEach
-            }
-            val header = (view.metrics.headerHeight * zoom).roundToInt()
-            val pref = panel.preferredSize
-            val placed =
-                wallLinkSitesBounds(
-                    card = WallRect(view.x, view.y, view.width, view.height),
-                    headerHeight = header,
-                    visible = visible,
-                    surfaceWidth = surface.width,
-                    surfaceHeight = surface.height,
-                    preferredWidth = pref.width,
-                    preferredHeight = pref.height,
-                    skim = mode == WallMode.SKIM,
-                    obstacles = obstacles,
-                    margin = margin,
-                    maxWidth = JBUI.scale(360),
-                    maxHeight = JBUI.scale(220),
-                    minWidth = JBUI.scale(140),
-                    minHeight = JBUI.scale(36),
-                )
-            if (placed == null) {
-                panel.isVisible = false
-                return@forEach
-            }
-            panel.isVisible = true
-            val bounds = Rectangle(placed.x, placed.y, placed.width, placed.height)
-            if (panel.bounds != bounds) {
-                panel.bounds = bounds
-                panel.validate()
-                panel.repaint()
-            }
-        }
+        chooseDeclaration(name, unique, at ?: host.popupAnchor(), openCandidate)
     }
 
     /**
@@ -2099,9 +1925,9 @@ internal class WallView(
                 beginCardFocus(viewport)
                 val rect = rect(view)
                 val margin = gap
-                val canvasW = effectiveCanvasChatWidth()
+                val canvasW = overlays.effectiveCanvasChatWidth()
                 val effWidth =
-                    if (canvasChatOpen && viewport.width > canvasW + JBUI.scale(300)) {
+                    if (overlays.canvasChatShown() && viewport.width > canvasW + JBUI.scale(300)) {
                         viewport.width - canvasW - JBUI.scale(16)
                     } else {
                         viewport.width
@@ -2167,230 +1993,20 @@ internal class WallView(
         highlightClearTimer = null
     }
 
-    private fun fileChatResizeAnchor(): WallChatResizeAnchor =
-        if (mode == WallMode.SKIM) WallChatResizeAnchor.TOP_RIGHT else WallChatResizeAnchor.TOP_LEFT
+    /** The list of link sites over card [path], when it has one. */
+    internal fun linkSitesPanel(path: String): WallLinkSitesPanel? = overlays.linkSitesPanel(path)
 
-    private fun effectiveFileChatWidth(path: String): Int = fileChatSizes[path]?.width ?: wallChatWidth()
+    /** Unfolds the wall's own chat about all its files, or folds it. */
+    internal fun toggleCanvasChat() = overlays.toggleCanvasChat()
 
-    private fun effectiveFileChatHeight(
-        path: String,
-        blockHeight: Int,
-    ): Int = fileChatSizes[path]?.height ?: wallChatHeight(blockHeight)
-
-    private fun effectiveCanvasChatWidth(): Int = canvasChatSize?.width ?: wallChatWidth()
-
-    private fun effectiveCanvasChatHeight(room: Int): Int = canvasChatSize?.height ?: wallCanvasChatHeight(room)
-
-    /** [path]'s chat window, made when first unfolded. */
-    private fun chatPanel(path: String): WallChatPanel =
-        chatPanels
-            .getOrPut(path) {
-                WallChatPanel(
-                    path,
-                    chats!!,
-                    labels.fileChat(path),
-                    labels.id,
-                    onClose = { if (path in chatOpen) toggleChat(path) },
-                    onRaise = {
-                        chatPanels[path]?.let {
-                            if (it.parent === surface) surface.setComponentZOrder(it, 0)
-                            it.repaint()
-                        }
-                    },
-                    navigator = textNavigator(path, fromChat = true),
-                    resizeAnchor = fileChatResizeAnchor(),
-                    onResize = { next ->
-                        fileChatSizes[path] = next
-                        surface.revalidate()
-                        surface.doLayout()
-                        surface.repaint()
-                    },
-                    onResetSize = {
-                        fileChatSizes.remove(path)
-                        surface.revalidate()
-                        surface.doLayout()
-                        surface.repaint()
-                    },
-                    maxResizeSize = {
-                        val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-                        val maxW =
-                            if (mode == WallMode.SKIM) {
-                                val viewW = views.firstOrNull { it.block.path == path }?.width ?: visible.width
-                                maxOf(viewW - JBUI.scale(16), JBUI.scale(WALL_CHAT_MIN_WIDTH))
-                            } else {
-                                JBUI.scale(960)
-                            }
-                        val maxH =
-                            if (mode == WallMode.SKIM) {
-                                maxOf(visible.height - JBUI.scale(48), JBUI.scale(WALL_CHAT_MIN_HEIGHT))
-                            } else {
-                                JBUI.scale(900)
-                            }
-                        Dimension(maxW, maxH)
-                    },
-                )
-            }.also { it.resizeAnchor = fileChatResizeAnchor() }
-
-    /** Keeps link-site lists in front of blocks, and unfolded chat windows in front of both. */
-    private fun raiseOverlays(frontLinkSites: String? = activePath) {
-        linkSitesPanels.forEach { (path, panel) ->
-            if (path != frontLinkSites && panel.parent === surface) surface.setComponentZOrder(panel, 0)
-        }
-        frontLinkSites?.let { linkSitesPanels[it] }?.takeIf { it.parent === surface }?.let { surface.setComponentZOrder(it, 0) }
-        chatOpen.forEach { path -> chatPanels[path]?.takeIf { it.parent === surface }?.let { surface.setComponentZOrder(it, 0) } }
-        canvasChatPanel?.takeIf { canvasChatOpen && it.parent === surface }?.let { surface.setComponentZOrder(it, 0) }
-    }
-
-    /** The wall's own chat window, made when first unfolded. */
-    private fun canvasChat(): WallChatPanel =
-        canvasChatPanel ?: WallChatPanel(
-            WALL_CANVAS_CHAT,
-            chats!!,
-            labels.canvasChat,
-            labels.id,
-            onClose = { if (canvasChatOpen) toggleCanvasChat() },
-            onRaise = {
-                canvasChatPanel?.let {
-                    if (it.parent === surface) surface.setComponentZOrder(it, 0)
-                    it.repaint()
-                }
-            },
-            navigator = textNavigator(null, fromChat = true),
-            resizeAnchor = WallChatResizeAnchor.TOP_RIGHT,
-            onResize = { next ->
-                canvasChatSize = next
-                placeCanvasChat()
-                surface.revalidate()
-                surface.repaint()
-            },
-            onResetSize = {
-                canvasChatSize = null
-                placeCanvasChat()
-                surface.revalidate()
-                surface.repaint()
-            },
-            maxResizeSize = {
-                val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-                val margin = JBUI.scale(16)
-                Dimension(
-                    maxOf(visible.width - margin, JBUI.scale(WALL_CHAT_MIN_WIDTH)),
-                    maxOf(visible.height - margin, JBUI.scale(WALL_CHAT_MIN_HEIGHT)),
-                )
-            },
-        ).apply { name = "${labels.id}-canvas-chat" }.also { canvasChatPanel = it }
-
-    /**
-     * Unfolds the wall's own chat about all its files in the visible top-right corner of the wall and focuses its input, or folds
-     * it and returns focus to the wall.
-     */
-    internal fun toggleCanvasChat() {
-        if (chats == null) return
-        val panel = canvasChat()
-        canvasChatOpen = !canvasChatOpen
-        if (canvasChatOpen) {
-            surface.add(panel)
-            surface.setComponentZOrder(panel, 0)
-        } else {
-            surface.remove(panel)
-            surface.requestFocusInWindow()
-        }
-        canvasChatLink.text = if (canvasChatOpen) CANVAS_CHAT_HIDE else labels.canvasChatLink
-        surface.revalidate()
-        surface.repaint()
-        if (canvasChatOpen) {
-            SwingUtilities.invokeLater {
-                if (panel.parent !== surface) return@invokeLater
-                surface.doLayout()
-                panel.input.requestFocusInWindow()
-            }
-        }
-    }
-
-    /** Whether the wall's own chat window is unfolded. */
-    internal fun canvasChatShown(): Boolean = canvasChatOpen
-
-    /** The wall's own chat window, once it has been unfolded. */
-    internal fun canvasChatWindow(): WallChatPanel? = canvasChatPanel
-
-    /** Puts the wall's own chat window in the top-right corner of the part of the wall the page shows, at screen size. */
-    private fun placeCanvasChat() {
-        val panel = canvasChatPanel?.takeIf { canvasChatOpen && it.parent === surface } ?: return
-        val margin = JBUI.scale(8)
-        val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-        val width = effectiveCanvasChatWidth().coerceAtMost((surface.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
-        val height =
-            effectiveCanvasChatHeight(
-                visible.height - 2 * margin,
-            ).coerceAtMost((surface.height - 2 * margin).coerceAtLeast(JBUI.scale(120)))
-        val x =
-            (visible.x + visible.width - width - margin)
-                .coerceAtLeast(
-                    visible.x + margin,
-                ).coerceAtMost((surface.width - width - margin).coerceAtLeast(0))
-        val y = (visible.y + margin).coerceAtMost((surface.height - height - margin).coerceAtLeast(0))
-        if (panel.bounds != Rectangle(x, y, width, height)) {
-            panel.setBounds(x, y, width, height)
-            panel.validate()
-        }
-    }
-
-    /**
-     * In the skim column, where blocks fill the page's width, puts each unfolded file chat over its block's right side, kept in the
-     * part of the block in view while the page scrolls.
-     */
-    private fun placeFileChats() {
-        if (chatOpen.isEmpty()) return
-        val visible = surface.visibleRect.takeIf { !it.isEmpty } ?: Rectangle(0, 0, surface.width, surface.height)
-        val margin = JBUI.scale(8)
-        chatOpen.forEach { path ->
-            val panel = chatPanels[path]?.takeIf { it.parent === surface } ?: return@forEach
-            val view = views.firstOrNull { it.block.path == path } ?: return@forEach
-            val header = (view.metrics.headerHeight * zoom).roundToInt()
-            val width = effectiveFileChatWidth(path).coerceAtMost((view.width - 2 * margin).coerceAtLeast(JBUI.scale(200)))
-            val height = fileChatSizes[path]?.height ?: wallCanvasChatHeight(visible.height - header - 2 * margin)
-            val x = view.x + view.width - width - margin
-            val y =
-                (visible.y + header + margin).coerceAtMost(view.y + view.height - height - margin).coerceAtLeast(
-                    view.y + header + margin,
-                )
-            if (panel.bounds != Rectangle(x, y, width, height)) {
-                panel.setBounds(x, y, width, height)
-                panel.validate()
-            }
-        }
-    }
-
-    /** Unfolds [path]'s chat window beside its block and focuses its input, or folds it and returns focus to the wall. */
-    internal fun toggleChat(path: String) {
-        if (chats == null || path !in chatTabs) return
-        val panel = chatPanel(path)
-        if (chatOpen.remove(path)) {
-            surface.remove(panel)
-            surface.requestFocusInWindow()
-        } else {
-            chatOpen += path
-            surface.add(panel)
-            raiseOverlays()
-        }
-        chatPanels.releaseInactive { it == path || it in chatOpen }
-        chatTabs[path]?.isSelected = chatShown(path)
-        surface.revalidate()
-        surface.repaint()
-        if (path in chatOpen) {
-            SwingUtilities.invokeLater {
-                if (panel.parent !== surface) return@invokeLater
-                surface.doLayout()
-                if (mode == WallMode.CARDS) surface.scrollRectToVisible(panel.bounds)
-                panel.input.requestFocusInWindow()
-            }
-        }
-    }
+    /** Unfolds [path]'s chat window beside its block, or folds it. */
+    internal fun toggleChat(path: String) = overlays.toggleChat(path)
 
     /** Whether [path]'s chat window is unfolded. */
-    internal fun chatShown(path: String): Boolean = path in chatOpen
+    internal fun chatShown(path: String): Boolean = overlays.chatShown(path)
 
     /** [path]'s chat window, while it is unfolded, was toggled last or holds unsent text. */
-    internal fun chatWindow(path: String): WallChatPanel? = chatPanels[path]
+    internal fun chatWindow(path: String): WallChatPanel? = overlays.chatWindow(path)
 
     override fun dispose() {
         disposed = true
@@ -2399,13 +2015,7 @@ internal class WallView(
         stopAnimation()
         contentTimer.stop()
         stopHighlightTimer()
-        chatSubscription?.dispose()
-        chatPanels.values.forEach(Disposer::dispose)
-        chatPanels.clear()
-        chatOpen.clear()
-        canvasChatPanel?.let(Disposer::dispose)
-        canvasChatPanel = null
-        canvasChatOpen = false
+        overlays.dispose()
         surface.removeAll()
         watch(null)
     }
@@ -2416,10 +2026,10 @@ internal class WallView(
         if (summaryState.openedPaths.size > WALL_ACTIVE_SUMMARY_LIMIT) reconcileActiveSummaries()
         surface.setComponentZOrder(view, 0)
         // Open overlays stay in front of blocks.
-        if (linkSitesPanels.isNotEmpty() || mode == WallMode.SKIM || chatOpen.isNotEmpty() || canvasChatOpen) raiseOverlays()
+        if (mode == WallMode.SKIM || overlays.anyOpen) overlays.raiseOverlays()
         previous?.repaint()
         view.repaint()
-        linkSitesPanels[view.block.path]?.repaint()
+        overlays.linkSitesPanel(view.block.path)?.repaint()
     }
 
     /** Activates the next block in reading order, or the previous one, and zooms and scrolls to read it. */
@@ -2853,58 +2463,23 @@ internal class WallView(
                 val size = view.preferredSize
                 view.setBounds((at.x * zoom).roundToInt(), (at.y * zoom).roundToInt(), size.width, size.height)
                 view.doLayout()
-                val tab = chatTabs[path] ?: return@forEach
-                tab.bounds = chatTabBounds(view.bounds)
-                if (mode == WallMode.CARDS) {
-                    chatPanels[path]?.takeIf { path in chatOpen }?.let { panel ->
-                        panel.setBounds(tab.x + tab.width, view.y, effectiveFileChatWidth(path), effectiveFileChatHeight(path, view.height))
-                        panel.validate()
-                    }
-                }
+                overlays.placeChat(view)
             }
             moreView?.let { more ->
                 val at = morePosition ?: Point(gap, gap)
                 val size = more.preferredSize
                 more.setBounds((at.x * zoom).roundToInt(), (at.y * zoom).roundToInt(), size.width, size.height)
             }
-            if (mode == WallMode.SKIM) placeFileChats()
-            placeCanvasChat()
-            placeLinkSites()
-        }
-
-        /** The Chat tab hanging off a block's right edge near its top, scaled with the zoom so it stays in the gap. */
-        private fun chatTabBounds(block: Rectangle): Rectangle {
-            val width = (CHAT_TAB_WIDTH * zoom).roundToInt().coerceAtLeast(JBUI.scale(4))
-            val height = (CHAT_TAB_HEIGHT * zoom).roundToInt().coerceAtLeast(JBUI.scale(12)).coerceAtMost(block.height.coerceAtLeast(1))
-            // One pixel under the block's border, so the tab reads as part of it.
-            return Rectangle(block.x + block.width - 1, block.y + (JBUI.scale(10) * zoom).roundToInt(), width, height)
+            if (mode == WallMode.SKIM) overlays.placeFileChats()
+            overlays.placeCanvasChat()
+            overlays.placeLinkSites()
         }
 
         override fun getPreferredSize(): Dimension {
             ensureLayout()
             if (views.isEmpty()) return Dimension(gap, gap)
             val extent = wallExtent(extentRects(), gap)
-            var width = (extent.width * zoom).roundToInt()
-            var height = (extent.height * zoom).roundToInt()
-            // An unfolded chat window may reach past the blocks; the page grows so it can be scrolled to. The skim column keeps
-            // them over their blocks.
-            if (mode == WallMode.CARDS) {
-                chatOpen.forEach { path ->
-                    val view = views.firstOrNull { it.block.path == path } ?: return@forEach
-                    val at = positions[path] ?: Point(0, 0)
-                    val x = (at.x * zoom).roundToInt() + view.preferredSize.width + (CHAT_TAB_WIDTH * zoom).roundToInt()
-                    val y = (at.y * zoom).roundToInt()
-                    width = maxOf(width, x + effectiveFileChatWidth(path) + gap)
-                    height = maxOf(height, y + effectiveFileChatHeight(path, view.preferredSize.height) + gap)
-                }
-            }
-            // The wall's own chat window needs room even on a small wall.
-            if (canvasChatOpen) {
-                val margin = JBUI.scale(8)
-                width = maxOf(width, effectiveCanvasChatWidth() + 2 * margin)
-                height = maxOf(height, effectiveCanvasChatHeight(0) + 2 * margin)
-            }
-            return Dimension(width, height)
+            return overlays.grow(Dimension((extent.width * zoom).roundToInt(), (extent.height * zoom).roundToInt()))
         }
 
         override fun paintComponent(g: Graphics) {
@@ -3222,7 +2797,7 @@ internal class WallView(
                         // A moved block is the reader's layout; a later viewport size must not repack it.
                         arranged = true
                         location = Point((at.x * zoom).roundToInt(), (at.y * zoom).roundToInt())
-                        if (block.path in linkSitesPanels) placeLinkSites()
+                        if (overlays.linkSitesPanel(block.path) != null) overlays.placeLinkSites()
                         surface.revalidate()
                         surface.scrollRectToVisible(Rectangle(pointer.x, pointer.y, 1, 1))
                     }
@@ -3389,9 +2964,9 @@ internal class WallView(
                     loadMoreLines(block.path)
                 }
             }
-            linkSitesPanels[block.path]?.let { panel ->
+            overlays.linkSitesPanel(block.path)?.let { panel ->
                 item("${panel.sites.title}…", "Jump to one of the listed declarations in this file", true) {
-                    showLinkSitesPopup(this@BlockView, panel.sites)
+                    overlays.showLinkSitesPopup(this@BlockView, panel.sites)
                 }
             }
             if (onContext != null) {
@@ -4024,7 +3599,7 @@ internal class WallView(
     }
 
     /** The wall as its parts see it. */
-    private inner class Host : WallHost {
+    private inner class Host : WallOverlayHost {
         override val labels: WallLabels get() = this@WallView.labels
         override val chats: WallChats? get() = this@WallView.chats
         override val surface: JComponent get() = this@WallView.surface
@@ -4046,14 +3621,36 @@ internal class WallView(
             this@WallView.loadMore()
         }
 
+        override val gap: Int get() = this@WallView.gap
+
+        override fun position(path: String): Point? = positions[path]
+
+        override fun textNavigator(
+            sourcePath: String?,
+            fromChat: Boolean,
+        ): LinkedTextNavigator = this@WallView.textNavigator(sourcePath, fromChat)
+
+        override fun followLink(
+            path: String,
+            lines: IntRange,
+        ) = this@WallView.followLink(path, path, null, lines)
+
+        override fun chooseLinkSite(
+            sites: WallLinkSites,
+            point: RelativePoint,
+            onChosen: (WallLinkSite) -> Unit,
+        ) = this@WallView.chooseLinkSite(sites, point, onChosen)
+
+        override fun whenSettled(action: () -> Unit) {
+            if (animation != null) onAnimationDone = action else action()
+        }
+
         override fun chatShown(path: String): Boolean = this@WallView.chatShown(path)
 
         override fun toggleChat(path: String) = this@WallView.toggleChat(path)
     }
 
     private companion object {
-        val CHAT_TAB_WIDTH = JBUI.scale(18)
-        val CHAT_TAB_HEIGHT = JBUI.scale(60)
         const val CANVAS_CHAT_HIDE = "Hide chat"
         const val KEY_ZOOM = 1.25
         const val WHEEL_ZOOM = 1.1
