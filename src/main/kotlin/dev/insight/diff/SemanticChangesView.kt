@@ -11,6 +11,7 @@ import dev.insight.context.installContextKeys
 import dev.insight.review.SnapshotBound
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.focusOnPress
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke
@@ -120,6 +121,7 @@ internal class SemanticMetricsTable(
             },
         )
         if (metricRows.isNotEmpty()) {
+            focusOnPress()
             itemNavigation({ metricRows.size }, { current }, ::moveTo) { position -> rows[metricRows[position]].metric?.let(open) }
         }
         if (onContext != null) {

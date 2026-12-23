@@ -9,6 +9,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.focusOnPress
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke
@@ -156,6 +157,7 @@ internal class MetricTrendChart(
             },
         )
         if (points.isNotEmpty()) {
+            focusOnPress()
             itemNavigation({ points.size }, { current }, ::moveTo, ::activate)
         }
     }

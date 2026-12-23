@@ -69,7 +69,9 @@ import dev.insight.ui.FloatingPanel
 import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
+import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.layoutZoomContent
@@ -450,6 +452,7 @@ internal class CanvasSessionPanel(
             if (event.changeFlags and HierarchyEvent.PARENT_CHANGED.toLong() != 0L) updatePanGlassPane()
         }
         content.isFocusable = true
+        content.firstFocus { content }
         content.accessibleAs("Canvas")
         content.addFocusListener(
             object : FocusAdapter() {
@@ -658,7 +661,9 @@ internal class CanvasSessionPanel(
     }
 
     /** Brings the views in line with the loaded subset and the controller's sources after changes made while not [ready]. */
-    private fun resyncViews() {
+    private fun resyncViews() = keepFocusWithin(content) { resyncLoadedViews() }
+
+    private fun resyncLoadedViews() {
         presentation.reconcile()
         views.keys.filter { it !in presentation.loadedIds }.forEach { id ->
             if (manuallyLoadedSourceId == id) manuallyLoadedSourceId = null
@@ -687,6 +692,11 @@ internal class CanvasSessionPanel(
     private fun changed(change: CanvasChange) {
         requestSave(deferred = change.deferred)
         if (!ready) return
+        // A closed or refreshed card may hold the keys; the canvas takes them over.
+        keepFocusWithin(content) { show(change) }
+    }
+
+    private fun show(change: CanvasChange) {
         when (change) {
             is CanvasChange.CardOpened -> {
                 if (presentation.accept(listOf(change.card)).isEmpty()) return
@@ -1802,7 +1812,7 @@ internal class CanvasSessionPanel(
     override fun showPausedSource(cardId: String) {
         val view = views[cardId]?.takeIf { it.hibernated } ?: return
         manuallyLoadedSourceId = cardId
-        view.materializeSource()
+        keepFocusWithin(content) { view.materializeSource() }
         viewportSync.restart()
     }
 

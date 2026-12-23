@@ -654,6 +654,16 @@ internal class SummariesCanvasCards(
                                         } else {
                                             null
                                         },
+                                    back =
+                                        if (explorer && summariesView.explorerBreadcrumbs(tree).isNotEmpty()) {
+                                            {
+                                                summariesView.explorerBack()
+                                                tab.scroll = 0
+                                                refreshSummaries(tab)
+                                            }
+                                        } else {
+                                            null
+                                        },
                                 )
                         },
                         BorderLayout.CENTER,

@@ -42,6 +42,9 @@ import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
+import dev.insight.ui.firstFocus
+import dev.insight.ui.keepFocusWithin
+import dev.insight.ui.moveDownTo
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -114,8 +117,15 @@ internal class CodeHeatmapView(
             name = "code-heatmap-query"
             emptyText.text = "What are you looking for? e.g. Where are retries handled?"
             toolTipText = "A question or description; every block is scored by how likely it is what you look for"
-            addActionListener { askOrStop() }
+            addActionListener {
+                askOrStop()
+                if (text.isNotBlank()) results()?.requestFocusInWindow()
+            }
+            moveDownTo { this@CodeHeatmapView.document.takeIf { shown } }
         }
+
+    /** The scored code, which takes the keys once a query is asked. */
+    private fun results() = document.takeIf { shown && askedQuery != null }
 
     internal val askButton = PillButton("Ask", "code-heatmap-ask", "Score every block against the query", primary = true) { askOrStop() }
 
@@ -240,6 +250,7 @@ internal class CodeHeatmapView(
             }
         component.add(header, BorderLayout.NORTH)
         component.add(body, BorderLayout.CENTER)
+        component.firstFocus { results() ?: queryField }
         keys =
             CameraKeys(
                 component,
@@ -577,7 +588,9 @@ internal class CodeHeatmapView(
         statusLabel.text = parts.joinToString(" · ")
     }
 
-    private fun render() {
+    private fun render() = keepFocusWithin(component) { renderBody() }
+
+    private fun renderBody() {
         val wasOpen = isChatOpen()
         chatSplit?.let { split ->
             if (wasOpen) chatProportion = split.proportion
@@ -714,13 +727,15 @@ internal class CodeHeatmapView(
 
     internal fun closeChat() {
         if (!isChatOpen()) return
-        chatSplit?.let { split ->
-            chatProportion = split.proportion
-            split.secondComponent = null
-            split.revalidate()
-            split.repaint()
+        keepFocusWithin(component) {
+            chatSplit?.let { split ->
+                chatProportion = split.proportion
+                split.secondComponent = null
+                split.revalidate()
+                split.repaint()
+            }
+            chatDock?.clear()
         }
-        chatDock?.clear()
         applyScores()
     }
 

@@ -34,6 +34,7 @@ import dev.insight.review.constructs.constructTopicReason
 import dev.insight.review.constructs.constructTopicReasons
 import dev.insight.review.constructs.constructTopicsFor
 import dev.insight.settings.ChatSettings
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -175,7 +176,9 @@ internal class ConstructTopicsTab(
         return TopicsCard(view, constructTopicReasons(shown, reasons.filterKeys { it in paths }), canRun = !running).also { card = it }
     }
 
-    private fun render() {
+    private fun render() = keepFocusWithin(component) { renderTopics() }
+
+    private fun renderTopics() {
         val content = content()
         topicsCard.update(content)
         component.removeAll()

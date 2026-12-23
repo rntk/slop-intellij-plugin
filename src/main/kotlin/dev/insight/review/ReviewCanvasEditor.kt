@@ -10,12 +10,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
-import com.intellij.util.ui.UIUtil
-import dev.insight.codereview.DeepTopicsView
-import dev.insight.review.ui.LineChartPanel
-import dev.insight.review.ui.ReviewTileGrid
-import dev.insight.review.ui.findReportViewerFocusTarget
-import dev.insight.review.wall.WallView
+import dev.insight.ui.focusTarget
 import java.awt.BorderLayout
 import java.awt.Component
 import java.beans.PropertyChangeListener
@@ -111,9 +106,8 @@ internal class ReviewCanvasEditor(
 
     internal fun attachCanvas() {
         val canvas = file.review.canvas
-        if (file.review.preferredFocusedComponent == null) {
-            canvas.isFocusable = true
-        }
+        // The last resort while the view is empty: focus stays inside the tab, so IDE actions such as Close Tab still find it.
+        canvas.isFocusable = true
         canvas.isVisible = true
         if (canvas.parent !== panel) {
             val previous = canvas.parent
@@ -142,11 +136,7 @@ internal class ReviewCanvasEditor(
                 .takeWhile { it !== canvas }
                 .all { it.isVisible }
         return file.review.preferredFocusedComponent?.takeIf { it.isFocusable && visibleWithinCanvas(it) }
-            ?: UIUtil.findComponentOfType(canvas, LineChartPanel::class.java)?.takeIf(::visibleWithinCanvas)
-            ?: UIUtil.findComponentOfType(canvas, WallView.Surface::class.java)?.takeIf(::visibleWithinCanvas)
-            ?: UIUtil.findComponentOfType(canvas, DeepTopicsView.Card::class.java)?.takeIf(::visibleWithinCanvas)
-            ?: findReportViewerFocusTarget(canvas)?.takeIf(::visibleWithinCanvas)
-            ?: UIUtil.findComponentOfType(canvas, ReviewTileGrid::class.java)?.preferredFocusTarget()?.takeIf(::visibleWithinCanvas)
+            ?: canvas.focusTarget()
             ?: canvas
     }
 

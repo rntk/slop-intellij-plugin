@@ -15,6 +15,7 @@ import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import dev.insight.core.openInEditor
+import dev.insight.ui.firstItem
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -163,7 +164,7 @@ internal class CodeHeatmapEditor(
 
     override fun getComponent(): JComponent = view.component
 
-    override fun getPreferredFocusedComponent(): JComponent = view.queryField
+    override fun getPreferredFocusedComponent(): JComponent = view.component.firstItem() ?: view.queryField
 
     override fun getName(): String = "Code Heatmap"
 

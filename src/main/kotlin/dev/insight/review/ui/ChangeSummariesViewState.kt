@@ -85,6 +85,13 @@ internal class ChangeSummariesViewState(
     val expanded = hashSetOf<String>()
     private val seen = hashSetOf<String>()
     var selected: String? = null
+        set(value) {
+            if (field != value) cursor = null
+            field = value
+        }
+
+    /** The entry the keyboard stands on in Outline, Explorer and Split, kept across rebuilds; a new selection moves it. */
+    var cursor: String? = null
 
     /** The last applied unfolding depth; nodes that appear later follow it too. */
     private var level: Int? = null

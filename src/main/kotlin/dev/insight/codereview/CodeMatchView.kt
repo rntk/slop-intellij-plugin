@@ -56,6 +56,9 @@ import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.firstFocus
+import dev.insight.ui.keepFocusWithin
+import dev.insight.ui.moveDownTo
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -198,8 +201,15 @@ internal class CodeMatchView(
             accessibleAs("Match query")
             emptyText.text = "How should code match? e.g. Uses the same retry pattern, or handles the same error (optional)"
             toolTipText = "Arbitrary query describing how candidate blocks should match the reference code"
-            addActionListener { matchOrStop() }
+            addActionListener {
+                matchOrStop()
+                results()?.requestFocusInWindow()
+            }
+            moveDownTo { this@CodeMatchView.document.takeIf { shown } }
         }
+
+    /** The matched code, which takes the keys once a match has run. */
+    private fun results() = document.takeIf { shown && activeCacheKey != null }
 
     internal val matchButton =
         PillButton(
@@ -376,6 +386,7 @@ internal class CodeMatchView(
             }
         component.add(header, BorderLayout.NORTH)
         component.add(body, BorderLayout.CENTER)
+        component.firstFocus { results() ?: queryField }
         keys =
             CameraKeys(
                 component,
@@ -894,7 +905,9 @@ internal class CodeMatchView(
         statusLabel.text = parts.joinToString(" · ")
     }
 
-    private fun render() {
+    private fun render() = keepFocusWithin(component) { renderBody() }
+
+    private fun renderBody() {
         val wasOpen = isChatOpen()
         chatSplit?.let { split ->
             if (wasOpen) chatProportion = split.proportion
@@ -1032,13 +1045,15 @@ internal class CodeMatchView(
 
     internal fun closeChat() {
         if (!isChatOpen()) return
-        chatSplit?.let { split ->
-            chatProportion = split.proportion
-            split.secondComponent = null
-            split.revalidate()
-            split.repaint()
+        keepFocusWithin(component) {
+            chatSplit?.let { split ->
+                chatProportion = split.proportion
+                split.secondComponent = null
+                split.revalidate()
+                split.repaint()
+            }
+            chatDock?.clear()
         }
-        chatDock?.clear()
         applyScores()
     }
 

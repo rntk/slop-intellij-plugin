@@ -71,6 +71,7 @@ import dev.insight.review.looksLikeMarkdown
 import dev.insight.review.parseReportLinkHref
 import dev.insight.review.renderMarkdownReport
 import dev.insight.review.renderPlainTextReport
+import dev.insight.ui.firstFocus
 import dev.insight.ui.onThemeChange
 import dev.insight.ui.runOnEdtWithWriteIntent
 import dev.insight.ui.uiCoroutineScope
@@ -292,6 +293,7 @@ internal class ReportViewerCanvasCard(
 
         val card =
             JPanel(BorderLayout()).apply {
+                firstFocus { findReportViewerFocusTarget(this) }
                 background = UIUtil.getListBackground()
                 border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
             }
@@ -721,7 +723,7 @@ internal class ReportViewerCanvasCard(
         list.addKeyListener(
             object : KeyAdapter() {
                 override fun keyPressed(e: KeyEvent) {
-                    if (e.keyCode == KeyEvent.VK_ENTER) {
+                    if (e.keyCode == KeyEvent.VK_ENTER && e.modifiersEx == 0) {
                         openSelectedReport()
                         e.consume()
                     }

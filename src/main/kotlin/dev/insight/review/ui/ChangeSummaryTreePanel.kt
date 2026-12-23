@@ -16,6 +16,7 @@ import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.splitLineCount
+import dev.insight.ui.firstFocus
 import dev.insight.ui.onThemeChange
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -644,6 +645,7 @@ internal class ChangeSummaryTreePanel(
 
     private fun installNavigation() {
         isFocusable = true
+        firstFocus { this }
         installPointer(this)
         toolTipText =
             "Drag to move; Ctrl/⌘ + wheel to zoom; +/− zoom, 0 resets; Tab and arrows move between parts, " +

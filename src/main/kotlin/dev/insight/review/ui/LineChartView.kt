@@ -18,6 +18,7 @@ import dev.insight.review.RadarSymbolKind
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewSource
 import dev.insight.review.dotLeader
+import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.showFocusRing
 import java.awt.BorderLayout
@@ -111,6 +112,7 @@ internal class LineChartPanel(
         name = "charts-lines"
         isOpaque = false
         isFocusable = true
+        firstFocus { this }
         getAccessibleContext().accessibleName = "${metric.label} chart"
         add(
             JPanel(BorderLayout(JBUI.scale(8), 0)).apply {

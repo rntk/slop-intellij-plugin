@@ -845,6 +845,12 @@ internal class WalkthroughPage(
         explanationPanel.revalidate()
     }
 
+    /** The crumb followed goes away with the old trail, so the canvas takes the keys. */
+    private fun revealFromTrail(id: String) {
+        canvas.reveal(id)
+        canvas.requestFocusInWindow()
+    }
+
     /** The trail from the focused card's root to it: a crumb each, which moves the canvas there. */
     private fun refreshTrail() {
         trail.removeAll()
@@ -893,7 +899,7 @@ internal class WalkthroughPage(
                         actionMap.put(
                             id,
                             object : AbstractAction() {
-                                override fun actionPerformed(e: java.awt.event.ActionEvent) = canvas.reveal(card.id)
+                                override fun actionPerformed(e: java.awt.event.ActionEvent) = revealFromTrail(card.id)
                             },
                         )
                     }
@@ -906,7 +912,7 @@ internal class WalkthroughPage(
                     addMouseListener(
                         object : MouseAdapter() {
                             override fun mouseClicked(e: MouseEvent) {
-                                if (SwingUtilities.isLeftMouseButton(e)) canvas.reveal(card.id)
+                                if (SwingUtilities.isLeftMouseButton(e)) revealFromTrail(card.id)
                             }
 
                             override fun mousePressed(e: MouseEvent) = popup(e)

@@ -10,6 +10,8 @@ In Diff Review, the Grouping hub tile opens a category tab with Hierarchy, Tree,
 
 In both review hubs, the [Deep topics](deep-topics.md) tile opens a category tab with Hierarchy, Tree, Radar, and Document tiles. Each opens its own editor tab and uses the same deep topic results.
 
+Every view is ready for the keyboard as soon as it opens: focus starts on its logical first item, such as a card, a node, or a tree. When a view rebuilds, focus stays on the same item or returns to the first one, and never leaves the tab, so IDE shortcuts such as closing the tab keep working. A new view declares its first item and rebuilds its content through the shared focus helpers. Updates never take focus from another part of the IDE.
+
 The [Hierarchy](hierarchy.md) views for files, topics, and groups share keyboard navigation and a visible focus frame.
 
 In Code Review, the Words hub tile opens a category tab with Words and Constructs tiles. Each opens its own editor tab and shares the same file or folder scope.
@@ -32,3 +34,4 @@ Entry points for further exploration:
 - [ReviewWorkspace.kt](../src/main/kotlin/dev/insight/review/ui/ReviewWorkspace.kt) — the review's chat, canvas, and views
 - [ReviewState.kt](../src/main/kotlin/dev/insight/review/ReviewState.kt) — review state, revisions, and persistence
 - [ReviewPipelines.kt](../src/main/kotlin/dev/insight/review/ReviewPipelines.kt) — background analysis pipelines
+- [FocusTargets.kt](../src/main/kotlin/dev/insight/ui/FocusTargets.kt) — where focus starts and how rebuilds keep it

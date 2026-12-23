@@ -33,6 +33,8 @@ import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.firstFocus
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.uiCoroutineScope
@@ -928,7 +930,9 @@ internal class WallView(
      * Makes the block views for [shown] in the current mode, with their Chat tabs and unfolded chat windows: the skim column shows
      * the rows the line cap cut too.
      */
-    private fun buildViews(reuse: Boolean = false) {
+    private fun buildViews(reuse: Boolean = false) = keepFocusWithin(surface) { replaceViews(reuse) }
+
+    private fun replaceViews(reuse: Boolean) {
         val metrics = metrics()
         val blocks = if (mode == WallMode.SKIM) shown.map(::wallSkimBlock) else shown
         val fixedWidth = if (mode == WallMode.CARDS) lockedCardWidth ?: filteredCardWidth else null
@@ -2104,6 +2108,7 @@ internal class WallView(
             accessibleAs("Code wall", "No files shown")
             layout = null
             isFocusable = true
+            firstFocus { this }
             // Tab and Shift+Tab step through blocks rather than leaving the wall, while Ctrl+Tab traverses out.
             useCtrlTabTraversal()
             val pan = Pan(this) { SwingUtilities.isLeftMouseButton(it) || SwingUtilities.isMiddleMouseButton(it) }

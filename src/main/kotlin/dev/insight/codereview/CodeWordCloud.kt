@@ -7,6 +7,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.focusOnPress
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import dev.insight.ui.syntheticClick
@@ -72,6 +73,7 @@ internal class CodeWordCloud(
         )
         // The words are placed on first use; an empty cloud has nothing to move between and stays out of the tab order.
         if (words.words.isNotEmpty()) {
+            focusOnPress()
             itemNavigation({ placement().size }, { current }, ::moveTo) { index ->
                 placement().getOrNull(index)?.let { activate(it, syntheticClick(it.bounds)) }
             }

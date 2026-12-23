@@ -241,6 +241,19 @@ class KeyboardAccessibilityTest {
         press(outline, "UP")
         press(outline, "SPACE")
         assertEquals(listOf(identity("src/a.kt")), selected)
+
+        // A rebuild, as after folding a branch, keeps the keys on the same row.
+        press(outline, "END")
+        press(ChangeSummariesPanel(card, state, 600, 1.0, actions), "ENTER")
+        assertEquals(identity("src/b.kt"), selected.last())
+        // A new selection moves them.
+        state.selected = identity("src/a.kt")
+        press(ChangeSummariesPanel(card, state, 600, 1.0, actions), "ENTER")
+        assertEquals(identity("src/a.kt"), selected.last())
+
+        var left = 0
+        press(ChangeSummariesPanel(card, state, 600, 1.0, actions, browse = {}, back = { left++ }), "BACK_SPACE")
+        assertEquals(1, left)
     }
 
     @Test

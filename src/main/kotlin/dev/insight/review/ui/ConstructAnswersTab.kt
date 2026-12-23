@@ -89,6 +89,7 @@ import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.releaseInactive
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.showFocusRing
@@ -1015,7 +1016,9 @@ internal class ConstructAnswersTab(
         if (filterDebounce.isRunning) rebuildCards()
     }
 
-    private fun rebuildCards() {
+    private fun rebuildCards() = keepFocusWithin(listHost) { replaceCards() }
+
+    private fun replaceCards() {
         filterDebounce.stop()
         listPanel.removeAll()
         val previous = LinkedHashMap(cardViews)

@@ -41,6 +41,8 @@ import dev.insight.review.ui.TopicsCardLabels
 import dev.insight.review.ui.addDeepTopicContextItem
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredContextChars
+import dev.insight.ui.firstFocus
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -114,7 +116,11 @@ internal class DeepTopicsView(
         project?.let { ReviewCacheSession(ReviewDiskCache.forProject(it), DEEP_TOPIC_SUMMARY_CACHE_MODE) },
 ) : Disposable {
     /** Marker panel so [dev.insight.review.ui.NoteCanvas] fills the viewport and skips outer card borders. */
-    class Card : JPanel(BorderLayout())
+    class Card : JPanel(BorderLayout()) {
+        init {
+            firstFocus { this }
+        }
+    }
 
     val component: Card get() = presentation(null).component
 
@@ -518,6 +524,11 @@ internal class DeepTopicsView(
     }
 
     private fun render(
+        presentation: Presentation,
+        content: TopicsCard?,
+    ) = keepFocusWithin(presentation.component) { renderTopics(presentation, content) }
+
+    private fun renderTopics(
         presentation: Presentation,
         content: TopicsCard?,
     ) {

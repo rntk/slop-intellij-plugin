@@ -14,6 +14,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.codereview.DeepTopicsKey
 import dev.insight.codereview.DeepTopicsZoom
 import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.firstFocus
 import dev.insight.ui.paintFocusRing
 import java.awt.BasicStroke
 import java.awt.BorderLayout
@@ -168,6 +169,7 @@ internal abstract class CameraCanvas(
     init {
         isOpaque = true
         isFocusable = true
+        firstFocus { this }
         background = UIUtil.getPanelBackground()
         ToolTipManager.sharedInstance().registerComponent(this)
         addFocusListener(

@@ -32,6 +32,7 @@ import dev.insight.review.ui.summaryNodeTitle
 import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.wallPinsSummary
 import dev.insight.ui.FirstSizeSplitter
+import dev.insight.ui.firstFocus
 import dev.insight.ui.useCtrlTabTraversal
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -97,6 +98,7 @@ internal class ChangeSummaryDiffPanel(
             name = "summary-diff-tree"
             background = UIUtil.getListBackground()
             isFocusable = true
+            firstFocus { this }
             accessibleContext.accessibleName = "Diff files"
             useCtrlTabTraversal()
         }

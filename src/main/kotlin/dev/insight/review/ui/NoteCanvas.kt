@@ -26,11 +26,14 @@ import dev.insight.review.resummaryRequest
 import dev.insight.review.seedTopicSummaries
 import dev.insight.review.wall.WallView
 import dev.insight.ui.CardChrome
+import dev.insight.ui.keepFocusWithin
+import dev.insight.ui.passFocusToFirstItem
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
+import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.HierarchyEvent
@@ -80,7 +83,7 @@ internal class NoteCanvas(
 
     internal fun editorPage(key: CanvasTabKey): JPanel =
         editorPages.getOrPut(key) {
-            JPanel(BorderLayout()).also { page ->
+            JPanel(BorderLayout()).passFocusToFirstItem().also { page ->
                 ReviewCodeNavigation.useContext(page) { embeddedReviewContext(it) }
                 page.addHierarchyListener { event ->
                     if ((event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong()) != 0L && page.isShowing) {
@@ -358,10 +361,17 @@ internal class NoteCanvas(
     }
 
     fun showNotes(state: CanvasState) {
+        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+        val focusedPage = owner?.let { editorPages.values.firstOrNull { page -> SwingUtilities.isDescendingFrom(it, page) } }
         val hierarchyFocus =
             stickyTargets.entries.firstNotNullOfOrNull { (key, panel) ->
                 panel.captureCardFocus()?.let { key to it }
             }
+        if (focusedPage == null) rebuildPages(state) else keepFocusWithin(focusedPage) { rebuildPages(state) }
+        hierarchyFocus?.let { (key, focus) -> restoreHierarchyFocus(key, focus) }
+    }
+
+    private fun rebuildPages(state: CanvasState) {
         if (state.topics == null) summarySession.stopTopics(CanvasTabKey.Topics)
         if (state.grouping == null) summarySession.stopTopics(CanvasTabKey.Grouping)
         val sameFile = state.fileView?.file?.path == fileView?.file?.path
@@ -439,6 +449,7 @@ internal class NoteCanvas(
             cards[key] = card
             val page = page(card)
             pages[key] = page
+            page.passFocusToFirstItem()
             installStickyScrolling(key, page, card)
             // A wall's header (mode, chat, zoom) sits above the scroll pane so it stays in reach however far the wall scrolls.
             val pageContent =
@@ -484,7 +495,6 @@ internal class NoteCanvas(
         highlight(highlighted)
         revalidate()
         repaint()
-        hierarchyFocus?.let { (key, focus) -> restoreHierarchyFocus(key, focus) }
     }
 
     fun highlight(paths: Set<String>) {
@@ -706,8 +716,10 @@ internal class NoteCanvas(
         val container = old.parent ?: return
         val hierarchyFocus = stickyTargets.remove(key)?.captureCardFocus()
         val horizontal = bodyScroll(old)?.horizontalScrollBar?.value
-        container.remove(old)
-        container.add(card, BorderLayout.CENTER)
+        keepFocusWithin(editorPages[key] ?: this) {
+            container.remove(old)
+            container.add(card, BorderLayout.CENTER)
+        }
         cards[key] = card
         pages[key]?.let { page ->
             installStickyScrolling(key, page, card)

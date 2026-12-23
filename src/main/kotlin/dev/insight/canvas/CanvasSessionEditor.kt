@@ -41,6 +41,7 @@ import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredContextChars
 import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -450,10 +451,12 @@ private class CanvasSessionEditor(
 
     private fun switchTo(session: CanvasSession) {
         if (disposed) return
-        Disposer.dispose(panel)
-        holder.remove(panel)
-        file.session = session
-        panel = create(session)
+        keepFocusWithin(holder) {
+            Disposer.dispose(panel)
+            holder.remove(panel)
+            file.session = session
+            panel = create(session)
+        }
         if (!tabSelected) panel.setTabSelected(false)
         holder.revalidate()
         holder.repaint()

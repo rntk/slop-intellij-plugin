@@ -30,6 +30,7 @@ import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.settings.ChatSettings
 import dev.insight.storage.InsightPaths
+import dev.insight.ui.firstFocus
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -211,6 +212,7 @@ class ApiLogPanel(
             showsRootHandles = true
             cellRenderer = Renderer(summaries)
             emptyText.text = "Loading…"
+            firstFocus { this }
             TreeSpeedSearch.installOn(this, true) { path ->
                 val row = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? Row ?: return@installOn ""
                 speedSearchText(row.exchange, row.part, summaries)

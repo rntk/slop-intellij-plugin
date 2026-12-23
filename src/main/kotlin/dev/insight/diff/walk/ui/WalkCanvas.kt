@@ -45,6 +45,7 @@ import dev.insight.review.wrapSummaryText
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.contrastTextOn
+import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.paintFocusRing
 import dev.insight.ui.uiCoroutineScope
@@ -321,6 +322,7 @@ internal class WalkCanvas(
     init {
         isOpaque = true
         isFocusable = true
+        firstFocus { this }
         useCtrlTabTraversal()
         name = "walkthrough-canvas"
         accessibleAs("Walkthrough canvas", "No walkthrough shown")

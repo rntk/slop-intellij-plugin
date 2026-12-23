@@ -22,6 +22,7 @@ import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryRun
+import dev.insight.ui.firstFocus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -167,6 +168,7 @@ internal class ReviewSidePages : JPanel(BorderLayout()) {
     private var input: JComponent? = null
 
     init {
+        firstFocus { input }
         add(titleRow, BorderLayout.NORTH)
         add(chatHost, BorderLayout.CENTER)
     }

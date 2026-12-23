@@ -11,6 +11,7 @@ import dev.insight.context.installContextKeys
 import dev.insight.graph.SymbolKind
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.focusOnPress
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke
@@ -118,6 +119,7 @@ internal class SemanticComplexityChart(
             },
         )
         if (keyboardOrder.isNotEmpty()) {
+            focusOnPress()
             itemNavigation({ keyboardOrder.size }, { current }, ::moveTo) { index ->
                 keyboardOrder.getOrNull(index)?.let(::activate)
             }

@@ -8,6 +8,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.focusOnPress
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke
@@ -69,6 +70,7 @@ internal class WordChangeChart(
                 }
             },
         )
+        focusOnPress()
         itemNavigation({ placement().size }, { current }, ::moveTo) { index -> placement().getOrNull(index)?.let { open(it.change) } }
         if (onContext != null) {
             onContextClick({ point -> placement().firstOrNull { it.bounds.contains(point) }?.change }, onContext)

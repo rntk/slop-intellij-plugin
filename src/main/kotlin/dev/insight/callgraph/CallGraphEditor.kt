@@ -120,7 +120,7 @@ private class CallGraphEditor(
 
     override fun getComponent(): JComponent = panel
 
-    override fun getPreferredFocusedComponent(): JComponent = panel.direction
+    override fun getPreferredFocusedComponent(): JComponent = panel.canvas
 
     override fun getName() = "Call Graph"
 
@@ -143,7 +143,7 @@ private class CallGraphPanel(
     private val project: Project,
     private var root: SmartPsiElementPointer<PsiElement>,
 ) : JPanel(BorderLayout(0, JBUI.scale(12))) {
-    val direction = ComboBox(CallDirection.entries.toTypedArray()).apply { accessibleAs("Call graph direction") }
+    private val direction = ComboBox(CallDirection.entries.toTypedArray()).apply { accessibleAs("Call graph direction") }
     private val depth = ComboBox(arrayOf(1, 2, 3, 4, 5)).apply { selectedItem = 2 }
     private val libraries = JBCheckBox("Library calls")
     private val refresh = JButton("Refresh")
@@ -151,7 +151,7 @@ private class CallGraphPanel(
     private val title = heading("Call graph", JBFont.h0())
     private val status = JLabel(" ")
     private var result: CallGraphResult? = null
-    private val canvas = CallGraphCanvas(onSelect = ::selectionChanged, onOpen = ::navigate, popup = ::nodeMenu)
+    val canvas = CallGraphCanvas(onSelect = ::selectionChanged, onOpen = ::navigate, popup = ::nodeMenu)
     private var job: Job? = null
 
     init {
@@ -214,6 +214,13 @@ private class CallGraphPanel(
                     val built = service.build(root, request)
                     result = built
                     canvas.show(built?.graph)
+                    // Start on the function itself, so Enter, Tab and the menu keys act at once.
+                    if (canvas.selected == null) {
+                        built?.graph?.root?.let {
+                            canvas.select(it.id)
+                            canvas.reveal(it.id)
+                        }
+                    }
                     status.text = built?.let(::summary) ?: "The function no longer exists."
                     built?.graph?.root?.let { title.text = "${it.name}  ${it.container}" }
                 }.onFailure {

@@ -38,6 +38,9 @@ import dev.insight.context.ContextData
 import dev.insight.core.openInEditor
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
+import dev.insight.ui.firstFocus
+import dev.insight.ui.firstItem
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.runOnEdtWithWriteIntent
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -194,6 +197,8 @@ internal class SourcePointsEditor(
     private val changed: () -> Unit = { refresh() }
 
     init {
+        // The latest location is the one scrolled to; an older one takes over while it loads.
+        scroll.firstFocus { panes.lastOrNull { it.editor != null }?.editor?.contentComponent }
         file.source.listeners += changed
         scroll.viewport.addChangeListener { updateVisible() }
         refresh()
@@ -218,7 +223,9 @@ internal class SourcePointsEditor(
     }
 
     /** Bound native editor resources to the visible columns and one neighbor on either side. */
-    private fun updateVisible() {
+    private fun updateVisible() = keepFocusWithin(scroll) { loadVisible() }
+
+    private fun loadVisible() {
         if (disposed) return
         val left = scroll.viewport.viewPosition.x
         val right = left + maxOf(scroll.viewport.width, columnWidth)
@@ -306,7 +313,7 @@ internal class SourcePointsEditor(
                             if (project.isDisposed) return@launch
                             throw e
                         }
-                    if (!disposed && !project.isDisposed) open(text)
+                    if (!disposed && !project.isDisposed) keepFocusWithin(scroll) { open(text) }
                 }
         }
 
@@ -378,7 +385,7 @@ internal class SourcePointsEditor(
 
     override fun getComponent(): JComponent = scroll
 
-    override fun getPreferredFocusedComponent(): JComponent = scroll
+    override fun getPreferredFocusedComponent(): JComponent = scroll.firstItem() ?: scroll
 
     override fun getName() = "Source Locations"
 

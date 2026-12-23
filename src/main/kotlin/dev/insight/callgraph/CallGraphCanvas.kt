@@ -274,7 +274,16 @@ class CallGraphCanvas(
                 },
             )
         }
-        bind(listOf("ESCAPE"), "clear-selection") { select(null) }
+        getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ESCAPE"), "clear-selection")
+        actionMap.put(
+            "clear-selection",
+            object : AbstractAction() {
+                // With nothing selected, Escape is left to the IDE.
+                override fun isEnabled() = selected != null
+
+                override fun actionPerformed(e: ActionEvent?) = select(null)
+            },
+        )
         bind(listOf("TAB"), "next-node") { stepNode(forward = true) }
         bind(listOf("shift TAB"), "prev-node") { stepNode(forward = false) }
         bind(listOf("PAGE_UP"), "page-up") {

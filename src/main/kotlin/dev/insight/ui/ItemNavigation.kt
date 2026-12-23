@@ -65,6 +65,7 @@ internal fun <T : JComponent> T.itemNavigation(
 ): T =
     apply {
         keyboardReachable()
+        markItemFocus()
         addFocusListener(
             object : FocusAdapter() {
                 override fun focusGained(e: FocusEvent) {

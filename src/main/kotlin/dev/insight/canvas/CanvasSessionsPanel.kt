@@ -23,6 +23,7 @@ import dev.insight.context.prepareContextPicker
 import dev.insight.core.ProjectPaths
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
+import dev.insight.ui.firstFocus
 import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,8 @@ internal class CanvasSessionsPanel(
         )
         search.textEditor.addActionListener { openSelected() }
         ScrollingUtil.installActions(list, search.textEditor)
+        // The filter leads: typing narrows the list while the arrows and Enter already act on it.
+        firstFocus { search.textEditor }
         list.addListSelectionListener {
             open.isEnabled = list.selectedValue != null && !opening
             delete.isEnabled = list.selectedValue != null

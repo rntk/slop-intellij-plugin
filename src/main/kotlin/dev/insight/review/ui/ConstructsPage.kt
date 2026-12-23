@@ -113,6 +113,8 @@ import dev.insight.review.wall.releaseInactive
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.PreferenceKeys
 import dev.insight.settings.configuredChatBudget
+import dev.insight.ui.firstFocus
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -402,6 +404,7 @@ internal class ConstructsPage(
     internal val tree =
         Tree(treeModel).apply {
             name = "constructs-tree"
+            firstFocus { this }
             ToolTipManager.sharedInstance().registerComponent(this)
             isRootVisible = false
             showsRootHandles = true
@@ -1787,14 +1790,18 @@ internal class ConstructsPage(
         chatButton.isEnabled = false
         openEditorButton.isEnabled = false
         selectionLabel.text = "No selection"
-        releaseViewer()
-        viewerHost.removeAll()
-        viewerHost.add(emptyViewerLabel, BorderLayout.CENTER)
+        keepFocusWithin(viewerHost, fallback = tree) {
+            releaseViewer()
+            viewerHost.removeAll()
+            viewerHost.add(emptyViewerLabel, BorderLayout.CENTER)
+        }
         viewerHost.revalidate()
         viewerHost.repaint()
     }
 
-    private fun renderSelectedRange() {
+    private fun renderSelectedRange() = keepFocusWithin(viewerHost, fallback = tree) { showSelectedRange() }
+
+    private fun showSelectedRange() {
         val cardContent = content ?: return
         val item = currentItem() ?: return
         val source = cardContent.files.firstOrNull { it.path == item.file.path }

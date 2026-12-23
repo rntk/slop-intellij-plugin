@@ -74,6 +74,7 @@ import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JRootPane
 import javax.swing.JTree
+import javax.swing.SwingUtilities
 import javax.swing.tree.TreePath
 import kotlin.math.roundToInt
 
@@ -102,7 +103,6 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 category.tileGrid.click(viewTileId(page))
                 val file = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics · ${page.mode.label}") }
                 val editor = manager.getEditors(file).single()
-                assertSame(tab.canvas.editorPage(page), editor.preferredFocusedComponent)
                 val presentation =
                     when (page) {
                         CanvasTabKey.TopicPage.HIERARCHY -> ChangeTopicHierarchyPanel::class.java
@@ -112,6 +112,11 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     }
                 val components = pageDescendants(editor.component)
                 assertTrue(components.any(presentation::isInstance))
+                val target = editor.preferredFocusedComponent!!
+                assertTrue(
+                    "$page opens with the keys on its content, not on ${target.javaClass.simpleName}",
+                    presentation.isInstance(target) || SwingUtilities.getAncestorOfClass(presentation, target) != null,
+                )
                 assertTrue(components.none { it.name == "topics-mode" })
                 assertEquals(page, tab.canvas.selectedKey)
                 assertEquals("Topics", shownView(tab))
@@ -126,7 +131,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(manager.isFileOpen(tab.canvasFile))
             assertFalse(pageDescendants(summariesEditor.component).any { it is javax.swing.JTabbedPane })
             assertFalse(pageDescendants(topicsEditor.component).any { it is javax.swing.JTabbedPane })
-            assertSame(tab.canvas.editorPage(CanvasTabKey.TopicPage.HIERARCHY), topicsEditor.preferredFocusedComponent)
+            assertTrue(topicsEditor.preferredFocusedComponent!!.parent is ChangeTopicHierarchyPanel)
 
             // Rebuilding the review updates both open editors without moving their pages into each other.
             tab.update(ReviewSnapshot(listOf(file("native-tabs.kt")), emptyList()))
@@ -665,7 +670,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(1, manager.getEditors(tab.canvasFile).size)
             val editor = manager.getEditors(tab.canvasFile).single()
             assertEquals(listOf(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.SummarySplit)), editor.component.components.toList())
-            assertSame(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.SummarySplit), editor.preferredFocusedComponent)
+            assertEquals("summary-split-tree", editor.preferredFocusedComponent?.name)
             assertFalse(pageDescendants(tab).any { it is NoteCanvas })
             assertFalse(pageDescendants(editor.component).any { it is ChatPanel })
 

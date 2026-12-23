@@ -36,6 +36,7 @@ import dev.insight.review.computeTreeRailPlacements
 import dev.insight.review.floatingCardTop
 import dev.insight.review.linkTooltip
 import dev.insight.review.treeCanvasCardScale
+import dev.insight.ui.firstFocus
 import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.Color
@@ -787,6 +788,7 @@ internal class TreeBoardPanel(
         name = "charts-tree-board"
         isOpaque = false
         isFocusable = true
+        firstFocus { this }
         getAccessibleContext().accessibleName = "${metric.label} tree board"
 
         add(canvas, BorderLayout.CENTER)

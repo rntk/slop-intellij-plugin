@@ -385,7 +385,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val editor = manager.getEditors(tab.canvasFile).single()
             assertEquals("Code Review", editor.name)
             assertTrue(tab.canvasFile.name.startsWith("Code Review"))
-            assertSame(tab.canvas.editorPage(dev.insight.review.CanvasTabKey.SummarySplit), editor.preferredFocusedComponent)
+            assertEquals("summary-split-tree", editor.preferredFocusedComponent?.name)
             manager.closeFile(tab.canvasFile)
             assertFalse(manager.isFileOpen(tab.canvasFile))
             assertEquals(
@@ -421,7 +421,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             tab.openCharts(CanvasTabKey.ChartRadar)
             val radar = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Radar") }
             val radarEditor = manager.getEditors(radar).single()
-            assertSame(radar.review.canvas, radarEditor.preferredFocusedComponent)
+            assertTrue(radarEditor.preferredFocusedComponent is RadarChartPanel)
         } finally {
             Disposer.dispose(tab)
         }

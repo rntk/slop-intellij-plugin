@@ -148,6 +148,7 @@ private class SourceChainEditor(
     private val scope = uiCoroutineScope(project)
 
     init {
+        panel.firstFocus { panes.getOrNull(choice.selectedIndex)?.sourceFocus() }
         panes.forEach(columns::add)
         choice.addActionListener { reveal(choice.selectedIndex) }
         scroll.viewport.addChangeListener { updateVisible() }
@@ -167,7 +168,9 @@ private class SourceChainEditor(
     }
 
     /** Bound native editor resources even for long chains. Each visit keeps its own scroll position. */
-    private fun updateVisible() {
+    private fun updateVisible() = keepFocusWithin(panel) { loadVisible() }
+
+    private fun loadVisible() {
         if (disposed) return
         val left = scroll.viewport.viewPosition.x
         val right = left + maxOf(scroll.viewport.width, columnWidth)
@@ -299,7 +302,7 @@ private class SourceChainEditor(
                     if (!disposed && loaded && !project.isDisposed) {
                         runOnEdtWithWriteIntent {
                             if (!disposed && loaded && !project.isDisposed && editor == null) {
-                                attachDocument(target, document)
+                                keepFocusWithin(panel) { attachDocument(target, document) }
                             }
                         }
                     }
@@ -354,6 +357,8 @@ private class SourceChainEditor(
             body.repaint()
         }
 
+        fun sourceFocus(): JComponent? = editor?.contentComponent
+
         fun focusLocation() {
             focusRequested = true
             val viewer = editor ?: return
@@ -382,7 +387,7 @@ private class SourceChainEditor(
 
     override fun getComponent(): JComponent = panel
 
-    override fun getPreferredFocusedComponent(): JComponent = choice
+    override fun getPreferredFocusedComponent(): JComponent = panel.focusTarget() ?: choice
 
     override fun getName() = "Side by Side"
 

@@ -73,6 +73,7 @@ import dev.insight.review.ui.selectedSourcesScope
 import dev.insight.review.ui.selectionAnchor
 import dev.insight.review.ui.showReviewFileLoading
 import dev.insight.review.ui.sourcesOfEntries
+import dev.insight.ui.focusTarget
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -116,6 +117,7 @@ class CodeReviewToolWindowFactory :
             toolWindow.contentManager.addContent(
                 ContentFactory.getInstance().createContent(panel, title, false).apply {
                     setDisposer(panel as Disposable)
+                    setPreferredFocusedComponent { panel.focusTarget() ?: panel }
                 },
             )
         }

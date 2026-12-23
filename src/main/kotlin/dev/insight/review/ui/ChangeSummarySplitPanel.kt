@@ -13,6 +13,7 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.paintFocusRing
@@ -124,7 +125,10 @@ internal class ChangeSummarySplitPanel(
             treeRows.add(left.apply { trackHover() })
             summaryRows.add(right.apply { trackHover() })
         }
-        focusedIndex = rowEntries.indexOfFirst { it.node.identity == state.selected }
+        focusedIndex =
+            listOfNotNull(state.cursor, state.selected)
+                .firstNotNullOfOrNull { key -> rowEntries.indexOfFirst { it.node.identity == key }.takeIf { it >= 0 } } ?: -1
+        treeRows.firstFocus { treeRows.takeIf { rowEntries.isNotEmpty() } }
         installTreeKeyboardSupport()
     }
 
@@ -577,6 +581,7 @@ internal class ChangeSummarySplitPanel(
             it.right.repaint()
         }
         val entry = rowEntries[next]
+        state.cursor = entry.node.identity
         entry.left.repaint()
         entry.right.repaint()
         treeRows.accessibleContext.accessibleDescription =
@@ -790,6 +795,14 @@ internal class ChangeSummarySplitPanel(
         ) {
             val click =
                 object : MouseAdapter() {
+                    override fun mousePressed(e: MouseEvent) {
+                        if (!SwingUtilities.isLeftMouseButton(e)) return
+                        val index = rowEntries.indexOfFirst { it.left === this@SplitRow || it.right === this@SplitRow }
+                        moveFocus(index, reveal = false)
+                        // Not away from summary text, which takes focus itself so it can be selected and copied.
+                        if (e.component !is JTextComponent) treeRows.requestFocusInWindow()
+                    }
+
                     override fun mouseClicked(e: MouseEvent) {
                         if (SwingUtilities.isLeftMouseButton(e)) handle(e.clickCount)
                     }

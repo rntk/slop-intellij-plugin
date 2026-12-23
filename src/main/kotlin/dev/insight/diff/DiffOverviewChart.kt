@@ -9,6 +9,7 @@ import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.editorCodeFont
+import dev.insight.ui.focusOnPress
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke
@@ -76,6 +77,7 @@ internal class DiffOverviewChart(
                 }
             },
         )
+        focusOnPress()
         itemNavigation({ items.size }, { current }, ::moveTo) { index -> placed.getOrNull(index)?.let { open(it.change) } }
         if (onContext != null) {
             onContextClick({ point -> contextItemAt(point) }, { item, at, picker -> onContext(item.change, at, picker) })

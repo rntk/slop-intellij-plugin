@@ -7,6 +7,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.ui.UiMotion
+import dev.insight.ui.firstFocus
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
@@ -104,6 +105,10 @@ internal class ReviewTileGrid(
         }
         cards = byId
         tileComponents = byId
+    }
+
+    init {
+        firstFocus { preferredFocusTarget() }
     }
 
     private fun navigableCards(): List<TileCard> = cards.values.filter { it.tileEnabled && it.isVisible }

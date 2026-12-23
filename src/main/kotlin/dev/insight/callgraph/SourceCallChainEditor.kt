@@ -67,6 +67,9 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.hierarchy
 import dev.insight.ui.childSupervisorScope
+import dev.insight.ui.firstFocus
+import dev.insight.ui.focusTarget
+import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.runOnEdtWithWriteIntent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -280,7 +283,7 @@ private class SourceCallChainEditor(
 
     override fun getComponent(): JComponent = panel
 
-    override fun getPreferredFocusedComponent(): JComponent = panel.choice
+    override fun getPreferredFocusedComponent(): JComponent = panel.focusTarget() ?: panel.choice
 
     override fun getName() = "Side by Side"
 
@@ -366,6 +369,7 @@ internal class SourceCallChainPanel(
 
     init {
         border = JBUI.Borders.empty(8)
+        firstFocus { chain.nodes.getOrNull(choice.selectedIndex)?.let { panes[it]?.sourceFocus() } }
         add(
             JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(summary, BorderLayout.NORTH)
@@ -440,6 +444,11 @@ internal class SourceCallChainPanel(
     private fun show(
         next: SourceCallChain,
         focus: Int,
+    ) = keepFocusWithin(this) { showColumns(next, focus) }
+
+    private fun showColumns(
+        next: SourceCallChain,
+        focus: Int,
     ) {
         if (disposed || next == chain) return reveal(focus)
         val shown = next.nodes.toHashSet()
@@ -492,7 +501,9 @@ internal class SourceCallChainPanel(
         if (choice.selectedIndex != index) choice.selectedIndex = index
     }
 
-    private fun updateVisibleEditors(left: Int = scroll.viewport.viewPosition.x) {
+    private fun updateVisibleEditors(left: Int = scroll.viewport.viewPosition.x) = keepFocusWithin(this) { loadVisibleEditors(left) }
+
+    private fun loadVisibleEditors(left: Int) {
         if (disposed) return
         val right =
             left +
@@ -794,6 +805,8 @@ internal class SourceCallChainPanel(
             add(JBScrollPane(links).apply { preferredSize = Dimension(columnWidth, JBUI.scale(100)) }, BorderLayout.SOUTH)
         }
 
+        fun sourceFocus(): JComponent? = editor?.contentComponent
+
         /** Updates the number, role and links, which change as columns are added and closed. */
         fun refresh() {
             val depth = chain.depths.getValue(id)
@@ -890,7 +903,7 @@ internal class SourceCallChainPanel(
                         if (!disposed && loaded && !project.isDisposed) {
                             runOnEdtWithWriteIntent {
                                 if (!disposed && loaded && !project.isDisposed && editor == null) {
-                                    attachDocument(source, document)
+                                    keepFocusWithin(this@SourceCallChainPanel) { attachDocument(source, document) }
                                 }
                             }
                         }

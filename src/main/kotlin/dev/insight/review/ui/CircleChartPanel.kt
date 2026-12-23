@@ -12,6 +12,7 @@ import dev.insight.review.PackedCircle
 import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.packCircles
+import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
 import java.awt.BasicStroke
 import java.awt.BorderLayout
@@ -68,6 +69,7 @@ internal class CircleChartPanel(
         name = "charts-circles"
         isOpaque = false
         isFocusable = true
+        firstFocus { this }
         getAccessibleContext().accessibleName = "${metric.label} circles"
         add(
             JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -216,12 +218,16 @@ internal class CircleChartPanel(
         fun bind(
             key: Int,
             id: String,
+            enabled: () -> Boolean = { true },
             action: () -> Unit,
         ) {
             getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
             actionMap.put(
                 id,
                 object : AbstractAction() {
+                    // A disabled action leaves the key to the page and the IDE.
+                    override fun isEnabled() = enabled()
+
                     override fun actionPerformed(e: ActionEvent) = action()
                 },
             )
@@ -236,8 +242,9 @@ internal class CircleChartPanel(
         bind(KeyEvent.VK_END, "charts-circles-last") { canvas.selectEdge(first = false) }
         bind(KeyEvent.VK_ENTER, "charts-circles-activate") { canvas.current?.let(::activate) }
         bind(KeyEvent.VK_SPACE, "charts-circles-activate-space") { canvas.current?.let(::activate) }
-        bind(KeyEvent.VK_BACK_SPACE, "charts-circles-parent") { up() }
-        bind(KeyEvent.VK_ESCAPE, "charts-circles-parent-escape") { up() }
+        val belowRoot = { directory.path != root.path }
+        bind(KeyEvent.VK_BACK_SPACE, "charts-circles-parent", belowRoot) { up() }
+        bind(KeyEvent.VK_ESCAPE, "charts-circles-parent-escape", belowRoot) { up() }
     }
 
     internal inner class CircleCanvas(

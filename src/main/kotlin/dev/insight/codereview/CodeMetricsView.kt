@@ -34,6 +34,7 @@ import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.addReviewContextItem
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.focusOnPress
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import dev.insight.ui.labelListCellRenderer
@@ -129,6 +130,7 @@ internal class CodeMetricsTable(
         )
         val metricRows = rows.indices.filter { rows[it].metric != null }
         if (metricRows.isNotEmpty()) {
+            focusOnPress()
             itemNavigation(
                 { metricRows.size },
                 { metricRows.indexOf(current) },
@@ -371,6 +373,7 @@ internal class CodeComplexityChart(
             },
         )
         if (functions.isNotEmpty()) {
+            focusOnPress()
             itemNavigation({ functions.size }, { current }, ::moveTo, ::activate)
             installRowContext(this, ::index, { current }, ::moveTo, ::rowBounds, { it in functions.indices }) { row, at, picker ->
                 val decl = functions[row]

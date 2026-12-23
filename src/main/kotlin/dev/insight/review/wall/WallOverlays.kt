@@ -4,6 +4,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
+import dev.insight.ui.keepFocusWithin
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.Rectangle
@@ -197,7 +198,7 @@ internal class WallOverlays(
     /** Drops the list of link sites over card [path]. */
     fun hideLinkSites(path: String) {
         val panel = linkSitesPanels.remove(path) ?: return
-        if (panel.parent === surface) surface.remove(panel)
+        if (panel.parent === surface) keepFocusWithin(surface) { surface.remove(panel) }
         surface.revalidate()
         surface.repaint()
     }

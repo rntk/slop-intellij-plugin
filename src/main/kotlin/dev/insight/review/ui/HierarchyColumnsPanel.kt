@@ -14,6 +14,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.canvas.onLeftClick
 import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
+import dev.insight.ui.firstFocus
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
@@ -90,6 +91,7 @@ internal abstract class HierarchyColumnsPanel(
 
     init {
         isOpaque = false
+        firstFocus { columns.minByOrNull { it.key }?.value?.firstOrNull() }
     }
 
     /** Fits the widest name within bounds; longer names wrap. */
@@ -454,7 +456,8 @@ internal abstract class HierarchyColumnsPanel(
             when (owner) {
                 is HierarchyCard -> owner
                 is FoldGutter -> SwingUtilities.getAncestorOfClass(HierarchyCard::class.java, owner) as? HierarchyCard
-                else -> null
+                // A link or button of a card: the card takes over, since the control itself is rebuilt.
+                else -> owner?.let { SwingUtilities.getAncestorOfClass(HierarchyCard::class.java, it) } as? HierarchyCard
             }?.takeIf { it.parent === this } ?: return null
         return CardFocus(generateSequence(card) { it.parentCard() }.map { it.identity }.toList(), owner === card.fold)
     }

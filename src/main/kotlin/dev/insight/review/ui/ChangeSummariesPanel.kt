@@ -12,6 +12,7 @@ import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.ui.FocusRingBorder
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
@@ -64,6 +65,8 @@ internal class ChangeSummariesPanel(
     private val actions: ChangeSummaryActions,
     private val vocabulary: ReviewVocabulary = ReviewVocabulary.DIFF,
     private val browse: ((String) -> Unit)? = null,
+    /** Leaves the Explorer's page for the one before it; null on the first page. */
+    private val back: (() -> Unit)? = null,
 ) : JPanel(VerticalLayout(0)) {
     private val summaries = card.summaries
     private val wordWeights = SummaryWordWeights(summaries)
@@ -154,7 +157,10 @@ internal class ChangeSummariesPanel(
                 border = pad(top = scaled(10))
             },
         )
-        focusedIndex = renderedRows.indexOfFirst { it.node.identity == state.selected }
+        focusedIndex =
+            listOfNotNull(state.cursor, state.selected)
+                .firstNotNullOfOrNull { key -> renderedRows.indexOfFirst { it.node.identity == key }.takeIf { it >= 0 } } ?: -1
+        firstFocus { takeIf { renderedRows.isNotEmpty() } }
         installKeyboardSupport()
     }
 
@@ -419,6 +425,7 @@ internal class ChangeSummariesPanel(
         val rails = (0 until depth).map { it * scaled(INDENT) + scaled(TOGGLE) / 2 }
         val railBorder = SummaryRailBorder(vertical, indent, vertical, scaled(4), rails, scaled(1).toFloat())
         return JPanel(BorderLayout()).apply {
+            val row = this
             name = rowName
             entry.via?.let { putClientProperty(SUMMARY_ALIASES, setOf(it.identity)) }
             if (rowName != "summary:${node.identity}") putClientProperty(SUMMARY_ALIASES, setOf(node.identity))
@@ -451,6 +458,13 @@ internal class ChangeSummariesPanel(
             // Linked words keep their trace action; the rest of the row opens, steps into or folds the entry.
             val click =
                 object : MouseAdapter() {
+                    override fun mousePressed(e: MouseEvent) {
+                        // The keys go on from the row that was clicked.
+                        if (!SwingUtilities.isLeftMouseButton(e)) return
+                        moveFocus(renderedRows.indexOfFirst { it.panel === row }, reveal = false)
+                        this@ChangeSummariesPanel.requestFocusInWindow()
+                    }
+
                     override fun mouseClicked(e: MouseEvent) {
                         // A followed link consumes its click, so it never also selects the entry.
                         if (!e.isConsumed && SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) activate()
@@ -543,6 +557,7 @@ internal class ChangeSummariesPanel(
             val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
             row.toggle?.invoke() ?: row.activate()
         }
+        back?.let { leave -> bind(KeyEvent.VK_BACK_SPACE, "summaries-back", leave) }
         bind(KeyEvent.VK_ENTER, "summaries-enter") {
             val row = renderedRows.getOrNull(focusedIndex) ?: return@bind
             (row.drill ?: row.activate)()
@@ -579,6 +594,7 @@ internal class ChangeSummariesPanel(
         }
         updateRowFocusVisual(next, focused = hasFocus())
         val row = renderedRows[next]
+        state.cursor = row.node.identity
         accessibleContext.accessibleDescription =
             itemAnnouncement("Summary entries", summaryNodeTitle(row.node, tree), next, renderedRows.size)
         if (reveal) {

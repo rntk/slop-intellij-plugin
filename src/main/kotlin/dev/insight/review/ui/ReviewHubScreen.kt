@@ -15,6 +15,7 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.openReviewCanvas
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
+import dev.insight.ui.keepFocusWithin
 import java.awt.BorderLayout
 import java.awt.Dimension
 import javax.swing.JComponent
@@ -186,8 +187,10 @@ internal class ReviewHubScreen(
     /** Puts the review's controls, [review], on the page; a component has one parent, so the panel hands it over once. */
     fun showReview(review: JComponent) {
         reviewTileGrid?.onMovePastBottom = null
-        reviewHost.removeAll()
-        reviewHost.add(review, BorderLayout.CENTER)
+        keepFocusWithin(reviewHost) {
+            reviewHost.removeAll()
+            reviewHost.add(review, BorderLayout.CENTER)
+        }
         reviewTileGrid = UIUtil.findComponentOfType(review, ReviewTileGrid::class.java)
         reviewTileGrid?.onMovePastBottom = { centerX -> toolsGrid.focusColumnNearest(centerX, fromTop = true) }
         toolsGrid.onMovePastTop = { centerX -> reviewTileGrid?.focusColumnNearest(centerX, fromTop = false) ?: false }
