@@ -15,21 +15,28 @@ import dev.insight.diff.DiffsWallContent
 import dev.insight.diff.DiffsWallView
 import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
+import dev.insight.graph.SymbolKind
 import dev.insight.links.SymbolCandidate
+import dev.insight.links.SymbolMention
+import dev.insight.links.symbolCandidateFiles
 import dev.insight.llm.Completion
 import dev.insight.review.FileSummaries
 import dev.insight.review.ReportTargetKind
 import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
+import dev.insight.review.ui.ContextualLinkedTextNavigator
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.addTestPeer
 import dev.insight.review.ui.chooseView
 import dev.insight.testing.pageDescendants
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
@@ -879,6 +886,162 @@ class WallTextLinksPlatformTest : BasePlatformTestCase() {
             assertTrue("Summary height should grow after longer summary renders", blockA.summaryHeight > initialHeight)
         } finally {
             Disposer.dispose(tab)
+        }
+    }
+
+    fun `test switching scope drops stale async project source load`() {
+        val outsideVf = myFixture.addFileToProject("src/Outside.kt", "fun outside() = 1\nfun other() = 2\n").virtualFile
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+        val editorManager = FileEditorManager.getInstance(project)
+        editorManager.openFiles.forEach(editorManager::closeFile)
+
+        var loadStarted = CompletableDeferred<Unit>()
+        var loadGate = CompletableDeferred<AddedWallSource?>()
+        var nonCancellableLoad = false
+        var addCalls = 0
+        var loadFinished = CompletableDeferred<Unit>()
+        val scopeA = WallScope(listOf("src/A.kt"), "Scope A")
+        val scopeB = WallScope(listOf("src/B.kt"), "Scope B")
+        val blockA = WallBlock("src/A.kt", "src/A.kt", "", listOf(WallLine.source(1, "fun a() = 1")), 0)
+        val blockB = WallBlock("src/B.kt", "src/B.kt", "", listOf(WallLine.source(1, "fun b() = 2")), 0)
+
+        val linkHost =
+            object : WallLinkHost {
+                override val isDiffWall: Boolean = false
+
+                override fun scopePaths(): List<String> = listOf("src/A.kt")
+
+                override fun wallPathFor(
+                    path: String,
+                    absolutePath: String?,
+                ): String = normalizeWallPath(path)
+
+                override fun ensureCard(
+                    path: String,
+                    absolutePath: String?,
+                    lines: IntRange?,
+                ): String? = null
+
+                override suspend fun loadProjectSource(
+                    path: String,
+                    absolutePath: String?,
+                    lines: IntRange?,
+                ): AddedWallSource? {
+                    val started = loadStarted
+                    val gate = loadGate
+                    val finished = loadFinished
+                    return if (nonCancellableLoad) {
+                        withContext(NonCancellable) {
+                            started.complete(Unit)
+                            try {
+                                gate.await()
+                            } finally {
+                                finished.complete(Unit)
+                            }
+                        }
+                    } else {
+                        started.complete(Unit)
+                        try {
+                            gate.await()
+                        } finally {
+                            finished.complete(Unit)
+                        }
+                    }
+                }
+
+                override fun addProjectSource(source: AddedWallSource): String? {
+                    addCalls++
+                    return source.path
+                }
+
+                override fun ensureLineLoaded(
+                    path: String,
+                    targetLine: Int,
+                ): Boolean = false
+
+                override fun isAddedCard(path: String): Boolean = false
+            }
+
+        val wall =
+            WallView(
+                DIFFS_WALL_LABELS,
+                openLine = { _, _ -> },
+                showAll = {},
+                chats = null,
+                highlighter = null,
+                openOnCanvas = null,
+                onContext = null,
+                summarize = null,
+                cardWidthScale = 1.0,
+                links = WallLinkSupport(project = project, coroutineScope = scope, linkHost = linkHost),
+            )
+        var chooserCalled = false
+        wall.chooseDeclaration = { _, _, _, _ -> chooserCalled = true }
+
+        try {
+            wall.show(WallContent(scopeA, listOf(blockA)))
+
+            // 1) Normal cancellable load dropped on scope switch A -> B.
+            wall.followLink("src/A.kt", "src/Outside.kt", outsideVf.path, 1..1)
+            PlatformTestUtil.waitWithEventsDispatching("Async load should start", { loadStarted.isCompleted }, 10)
+            wall.show(WallContent(scopeB, listOf(blockB)))
+            loadGate.complete(AddedWallSource("src/Outside.kt", outsideVf.path, "fun outside() = 1\n", 1))
+            PlatformTestUtil.waitWithEventsDispatching("Stale load should finish", { loadFinished.isCompleted }, 10)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+            assertEquals("Stale load must not add a card", 0, addCalls)
+            assertEquals(listOf("src/B.kt"), wall.blocks.map { it.block.path })
+            assertTrue("Stale load must not open the editor", editorManager.openFiles.isEmpty())
+
+            // 2) NonCancellable load returning a source across A -> B -> A must be dropped by scopeGeneration.
+            nonCancellableLoad = true
+            loadStarted = CompletableDeferred()
+            loadGate = CompletableDeferred()
+            loadFinished = CompletableDeferred()
+            wall.show(WallContent(scopeA, listOf(blockA)))
+            wall.followLink("src/A.kt", "src/Outside.kt", outsideVf.path, 1..1)
+            PlatformTestUtil.waitWithEventsDispatching("NonCancellable load should start", { loadStarted.isCompleted }, 10)
+            wall.show(WallContent(scopeB, listOf(blockB)))
+            wall.show(WallContent(scopeA, listOf(blockA)))
+            loadGate.complete(AddedWallSource("src/Outside.kt", outsideVf.path, "fun outside() = 1\n", 1))
+            PlatformTestUtil.waitWithEventsDispatching("NonCancellable load should finish", { loadFinished.isCompleted }, 10)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+            assertEquals("A->B->A stale load must not add a card", 0, addCalls)
+            assertEquals(listOf("src/A.kt"), wall.blocks.map { it.block.path })
+            assertTrue("A->B->A stale load must not open the editor", editorManager.openFiles.isEmpty())
+
+            // 3) NonCancellable load returning null across A -> B -> A must not fall back to editor or invoke onDone.
+            loadStarted = CompletableDeferred()
+            loadGate = CompletableDeferred()
+            loadFinished = CompletableDeferred()
+            val candidateFile =
+                symbolCandidateFiles(
+                    listOf(
+                        SymbolCandidate("outside", SymbolKind.FUNCTION, "", "src/Outside.kt", outsideVf.path, 1, 1),
+                        SymbolCandidate("outside", SymbolKind.FUNCTION, "", "src/Outside.kt", outsideVf.path, 2, 1),
+                    ),
+                ).single()
+            (wall.textNavigator("src/A.kt") as ContextualLinkedTextNavigator).openDeclarations(
+                candidateFile,
+                SymbolMention(0, 7, "outside"),
+                null,
+            )
+            PlatformTestUtil.waitWithEventsDispatching("NonCancellable null load should start", { loadStarted.isCompleted }, 10)
+            wall.show(WallContent(scopeB, listOf(blockB)))
+            wall.show(WallContent(scopeA, listOf(blockA)))
+            loadGate.complete(null)
+            PlatformTestUtil.waitWithEventsDispatching("NonCancellable null load should finish", { loadFinished.isCompleted }, 10)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+            assertEquals("Null stale load must not add a card", 0, addCalls)
+            assertFalse("Null stale load must not invoke onDone", chooserCalled)
+            assertTrue("Null stale load must not open the editor", editorManager.openFiles.isEmpty())
+            assertNull("No link sites panel should be shown from stale load", wall.linkSitesPanel("src/Outside.kt"))
+        } finally {
+            editorManager.openFiles.forEach(editorManager::closeFile)
+            Disposer.dispose(wall)
+            scope.cancel()
         }
     }
 }

@@ -10,7 +10,9 @@ import dev.insight.review.ui.ContextualLinkedTextNavigator
 import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.openReportFile
 import dev.insight.review.ui.openReportFileAsync
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Follows the links in a wall's summaries and chats: ranks the files and declarations a link may mean, then scrolls to a card that
@@ -23,6 +25,25 @@ internal class WallNavigation(
 
     /** Path of the card whose text link is currently adding a new card, so the new card lands beside it. */
     var pendingAnchorPath: String? = null
+
+    /** Incremented on each scope change so in-flight async link loads from an earlier scope are dropped. */
+    @Volatile
+    private var scopeGeneration: Int = 0
+    private val pendingLoads = ConcurrentHashMap.newKeySet<Job>()
+
+    /** Clears pending link state and cancels in-flight async loads when the wall switches to a new scope. */
+    fun reset() {
+        scopeGeneration++
+        pendingAnchorPath = null
+        pendingLoads.toList().forEach { it.cancel() }
+        pendingLoads.clear()
+    }
+
+    private fun trackPendingLoad(job: Job) {
+        if (job.isCompleted) return
+        pendingLoads += job
+        job.invokeOnCompletion { pendingLoads.remove(job) }
+    }
 
     /** Context-aware link navigator for summaries and chats on this wall. */
     fun textNavigator(
@@ -219,29 +240,38 @@ internal class WallNavigation(
                 val scope = host.textScope
                 val p = host.project
                 if (links != null && scope != null && p != null) {
-                    scope.launch {
-                        val source = links.loadProjectSource(resolved, absolutePath, lines)
-                        val path = source?.let { links.addProjectSource(it) }
-                        if (path == null) {
-                            if (fallbackToEditor && !p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
-                            onDone(null)
-                            return@launch
+                    val expectedGeneration = scopeGeneration
+                    val job =
+                        scope.launch {
+                            val source = links.loadProjectSource(resolved, absolutePath, lines)
+                            if (scopeGeneration != expectedGeneration) return@launch
+                            val path = source?.let { links.addProjectSource(it) }
+                            if (scopeGeneration != expectedGeneration) return@launch
+                            if (path == null) {
+                                if (fallbackToEditor && !p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
+                                onDone(null)
+                                return@launch
+                            }
+                            pendingAnchorPath = sourcePath
+                            try {
+                                host.ensurePathLoaded(path)
+                            } finally {
+                                pendingAnchorPath = null
+                            }
+                            onDone(revealAddedCard(path, sourcePath, lines, fromChat))
                         }
-                        pendingAnchorPath = sourcePath
-                        try {
-                            host.ensurePathLoaded(path)
-                        } finally {
-                            pendingAnchorPath = null
-                        }
-                        onDone(revealAddedCard(path, sourcePath, lines, fromChat))
-                    }
+                    trackPendingLoad(job)
                 } else {
                     if (fallbackToEditor && p != null) {
                         if (scope != null) {
-                            scope.launch {
-                                if (!p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
-                                onDone(null)
-                            }
+                            val expectedGeneration = scopeGeneration
+                            val job =
+                                scope.launch {
+                                    if (scopeGeneration != expectedGeneration) return@launch
+                                    if (!p.isDisposed) openReportFileAsync(p, rawPath, lines, column, absolutePath)
+                                    onDone(null)
+                                }
+                            trackPendingLoad(job)
                             return
                         }
                         openReportFile(p, rawPath, lines, column, absolutePath)

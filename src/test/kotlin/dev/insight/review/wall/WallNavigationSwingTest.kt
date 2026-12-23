@@ -33,6 +33,7 @@ import java.awt.Point
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
+import java.awt.image.BufferedImage
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JMenuItem
@@ -1051,6 +1052,75 @@ class WallNavigationSwingTest {
             assertTrue(shortCard.logical.height <= smallerVpHeight)
             assertFalse("Explicitly expanded card stays full height on resize", longCard.isCompact)
             assertEquals(longCard.contentHeight, longCard.logical.height)
+        } finally {
+            Disposer.dispose(wall)
+        }
+    }
+
+    @Test
+    fun testScrolledSketchBarsReachCardRightEdge() {
+        val wall = wall()
+        try {
+            val blockData =
+                WallBlock(
+                    "wide.kt",
+                    "wide.kt",
+                    "",
+                    listOf(
+                        WallLine.source(1, "short"),
+                        WallLine.source(2, "x".repeat(500)),
+                        WallLine.source(3, " ".repeat(150) + "y".repeat(400)),
+                        WallLine(WallLine.Kind.CONTEXT, " " + "z".repeat(500)),
+                        WallLine.source(5, "tail"),
+                        WallLine.source(6, "end"),
+                    ),
+                    0,
+                )
+            wall.show(WallContent(WallScope(null, "All files"), listOf(blockData)))
+            val pane = JScrollPane(wall.card).apply { setSize(1400, 900) }
+            layoutTree(pane)
+            val block = wall.blocks.single()
+            val surface = block.parent as JComponent
+            assertFalse("Short block must not show a vertical scroll thumb", block.isCompact)
+
+            pressKey(surface, "TAB")
+            repeat(20) {
+                if (block.bodyScroll.x >= block.blockWidth / 2) return@repeat
+                pressKey(surface, "shift PAGE_DOWN")
+            }
+            assertTrue(
+                "Expected horizontal scroll >= half card width (scroll=${block.bodyScroll.x}, width=${block.blockWidth})",
+                block.bodyScroll.x >= block.blockWidth / 2,
+            )
+
+            repeat(20) {
+                if (block.isSketch()) return@repeat
+                pressKey(surface, "ctrl MINUS")
+            }
+            layoutTree(pane)
+            assertTrue("Block should be zoomed out to sketch mode", block.isSketch())
+            assertTrue("Block width must stay wide enough to inspect right edge", block.width > 10)
+
+            val image = BufferedImage(block.width, block.height, BufferedImage.TYPE_INT_ARGB)
+            val g = image.createGraphics()
+            try {
+                block.paint(g)
+            } finally {
+                g.dispose()
+            }
+            val bg = WallPaint.scheme().defaultBackground.rgb
+            val sampleX = block.width - 3
+
+            fun hasBarPixel(rowIndex: Int): Boolean {
+                val yFrom = block.rowTop(rowIndex).coerceIn(0, image.height - 1)
+                val yTo = block.rowTop(rowIndex + 1).coerceIn(yFrom + 1, image.height)
+                return (yFrom until yTo).any { y -> image.getRGB(sampleX, y) != bg }
+            }
+
+            assertFalse("Short row scrolled off to the left must not paint at right edge", hasBarPixel(0))
+            assertTrue("Long source row bar must reach card right edge when scrolled", hasBarPixel(1))
+            assertTrue("Long indented source row bar must reach card right edge when scrolled", hasBarPixel(2))
+            assertTrue("Long diff row bar must reach card right edge when scrolled", hasBarPixel(3))
         } finally {
             Disposer.dispose(wall)
         }

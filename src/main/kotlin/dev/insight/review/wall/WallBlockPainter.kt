@@ -108,6 +108,7 @@ internal class WallBlockPainter(
             val to = (ceil((clip.y + clip.height - top) / lineHeight).toInt() + 1).coerceAtMost(block.lines.size)
             val bodyTransform = g2.transform
             val horizontal = host.horizontalScrolls[block.path] ?: 0
+            val rightEdge = width + ceil(horizontal * z).toInt()
             g2.translate(-horizontal * z, 0.0)
             val spans = host.rowSpans(block)
             val added = WallPaint.tint(scheme, DiffColors.DIFF_INSERTED, WallPaint.ADDED, background)
@@ -151,7 +152,7 @@ internal class WallBlockPainter(
                     }
                     g2.color = scheme.defaultForeground
                     if (sketch) {
-                        sketch(g2, " " + line.text, indent, y, next - y)
+                        sketch(g2, " " + line.text, indent, y, next - y, rightEdge)
                     } else {
                         drawRow(g2, line.text, (indent + metrics.charWidth * z).toFloat(), baseline, spans?.getOrNull(index))
                     }
@@ -163,7 +164,7 @@ internal class WallBlockPainter(
                         else -> scheme.defaultForeground
                     }
                 if (sketch) {
-                    sketch(g2, line.text, pad, y, next - y)
+                    sketch(g2, line.text, pad, y, next - y, rightEdge)
                 } else {
                     drawRow(g2, line.text, pad.toFloat(), baseline, spans?.getOrNull(index))
                 }
@@ -316,18 +317,21 @@ internal class WallBlockPainter(
         pad: Double,
         y: Int,
         height: Int,
+        rightEdge: Int = width,
     ) {
         val indent = text.drop(1).takeWhile { it == ' ' }.length + 1
         val length = text.trimEnd().length - indent
         if (length <= 0) return
         val char = metrics.charWidth * zoom
         val x = (pad + indent * char).roundToInt()
+        val maxWidth = rightEdge - x
+        if (maxWidth <= 0) return
         val color = g2.color
         g2.color = ColorUtil.withAlpha(color, 0.35)
         g2.fillRect(
             x,
             y + height / 4,
-            (length * char).roundToInt().coerceAtMost(width - x).coerceAtLeast(1),
+            (length * char).roundToInt().coerceAtMost(maxWidth).coerceAtLeast(1),
             (height / 2).coerceAtLeast(1),
         )
         g2.color = color

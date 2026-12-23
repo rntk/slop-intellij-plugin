@@ -574,7 +574,7 @@ internal class WallView(
             morePosition = null
             lockedCardWidth = null
             filteredCardWidth = null
-            navigation.pendingAnchorPath = null
+            navigation.reset()
             compact.clear()
             expanded.clear()
             scrolls.clear()
@@ -1769,6 +1769,7 @@ internal class WallView(
 
     override fun dispose() {
         disposed = true
+        navigation.reset()
         ownedScope?.cancel()
         highlights?.clear()
         stopAnimation()
