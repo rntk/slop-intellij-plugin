@@ -8,7 +8,7 @@ internal class HeatScopeRequest internal constructor(
 )
 
 /**
- * EDT-owned scope, loading state, and accepted extracted files shared by [CodeHeatmapView] and [CodeMatchView].
+ * EDT-owned scope, loading state, and accepted extracted files of a [HeatRun].
  */
 internal class HeatScopeModel {
     private data class ScopeKey(
@@ -16,6 +16,14 @@ internal class HeatScopeModel {
         val targetLines: IntRange?,
         val targetName: String?,
     )
+
+    /** Lookups into the accepted files, built at most once per extraction. */
+    private class Index(
+        files: List<HeatFile>,
+    ) {
+        val files: Map<String, HeatFile> = files.associateBy { it.absolutePath }
+        val blocks: Map<String, HeatBlock> = files.flatMap { it.blocks }.associateBy { it.key }
+    }
 
     private var lastKey: ScopeKey? = null
     private var pending: HeatScopeRequest? = null
@@ -25,7 +33,11 @@ internal class HeatScopeModel {
     var scopeNotice: String? = null
         private set
     var files: List<HeatFile> = emptyList()
-        private set
+        private set(value) {
+            field = value
+            index = lazy(LazyThreadSafetyMode.NONE) { Index(value) }
+        }
+    private var index: Lazy<Index> = lazyOf(Index(emptyList()))
     var placeholder: String? = "Loading code…"
         private set
 
@@ -37,6 +49,12 @@ internal class HeatScopeModel {
 
     val canScore: Boolean
         get() = hasBlocks
+
+    /** The accepted block with this [HeatBlock.key]. */
+    fun block(key: String): HeatBlock? = index.value.blocks[key]
+
+    /** The accepted file at [absolutePath]. */
+    fun file(absolutePath: String): HeatFile? = index.value.files[absolutePath]
 
     fun canExport(hasHits: Boolean): Boolean = !isLoading && hasBlocks && hasHits
 

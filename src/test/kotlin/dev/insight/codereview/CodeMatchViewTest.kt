@@ -76,11 +76,11 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         view.match("Different query")
         waitFor { !view.isRunning() && asked == 4 }
 
-        view.jump(1)
+        view.board.jump(1)
         val jumped = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-match-status" }.text
         assertTrue(jumped, "hit 1" in jumped)
 
-        val (entries, context) = view.currentExport()!!
+        val (entries, context) = view.board.currentExport()!!
         assertEquals(1, entries.size)
         assertEquals("Code match", context.title)
         assertEquals("retryWithBackoff · Retry.kt:1", context.referenceLabel)
@@ -89,21 +89,21 @@ class CodeMatchViewTest : BasePlatformTestCase() {
 
         val histogram = descendants(view.component).filterIsInstance<ThresholdSliderPanel>().single()
         view.referenceCodeArea.append(" // edited")
-        assertNull(view.currentExport())
-        assertFalse(view.exportButton.isEnabled)
+        assertNull(view.board.currentExport())
+        assertFalse(view.board.exportButton.isEnabled)
         assertTrue(histogram.currentScores.isEmpty())
         assertEquals(listOf("A.txt", "B.txt"), panel.files.map { it.filePath })
 
         view.setReference(ref)
-        assertNull(view.currentExport())
+        assertNull(view.board.currentExport())
         view.match("Different query")
         assertEquals(4, asked)
-        assertTrue(view.exportButton.isEnabled)
+        assertTrue(view.board.exportButton.isEnabled)
 
         view.clearReferenceButton.doClick()
         assertNull(view.currentReference())
-        assertNull(view.currentExport())
-        assertFalse(view.exportButton.isEnabled)
+        assertNull(view.board.currentExport())
+        assertFalse(view.board.exportButton.isEnabled)
         assertTrue(histogram.currentScores.isEmpty())
     }
 
@@ -159,10 +159,10 @@ class CodeMatchViewTest : BasePlatformTestCase() {
 
         view.referenceCodeArea.append(" edited")
         assertFalse(view.isRunning())
-        assertNull(view.currentExport())
+        assertNull(view.board.currentExport())
         waitFor { stopped.isCompleted }
         assertEquals("Match", view.matchButton.text)
-        assertNull(view.currentExport())
+        assertNull(view.board.currentExport())
     }
 
     fun `test From editor tracks most recently active text editor via FileEditorManagerListener`() {
@@ -218,21 +218,33 @@ class CodeMatchViewTest : BasePlatformTestCase() {
                 .single()
                 .blocks
                 .first()
-        view.openChat(block)
-        assertTrue(view.isChatOpen())
-        assertEquals(block.key, view.shownChatKey())
-        view.chatWindow()!!.send("Why does this match?")
-        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+        view.board.openChat(block)
+        assertTrue(view.board.chat.isOpen)
+        assertEquals(block.key, view.board.chat.shownKey)
+        view.board.chat
+            .window()!!
+            .send("Why does this match?")
+        waitFor {
+            view.board.chat
+                .activeSession()
+                ?.messages
+                ?.any { it.role == ChatRole.ASSISTANT } == true
+        }
 
         val prompt = seenSystemPrompts.single()
         assertTrue(prompt, "match_reference: retryWithBackoff · Retry.kt:1" in prompt)
         assertTrue(prompt, "heatmap_query: Same retry pattern?" in prompt)
         assertTrue(prompt, "relevance_score: 90%" in prompt)
 
-        view.closeChat()
-        assertFalse(view.isChatOpen())
-        view.openChat(block)
-        assertTrue(view.activeChatSession()!!.messages.any { it.role == ChatRole.ASSISTANT })
+        view.board.chat.close()
+        assertFalse(view.board.chat.isOpen)
+        view.board.openChat(block)
+        assertTrue(
+            view.board.chat
+                .activeSession()!!
+                .messages
+                .any { it.role == ChatRole.ASSISTANT },
+        )
     }
 
     fun `test focus sets the picked reference and scrolls to its file once the scope is shown`() {
@@ -243,7 +255,7 @@ class CodeMatchViewTest : BasePlatformTestCase() {
         view.focus(CodeMatchFocus("B.txt", "/root/B.txt", 30..30, reference = reference))
         assertEquals(reference, view.currentReference())
 
-        val panel = view.document
+        val panel = view.board.document
         panel.setSize(600, 200)
         view.updateFiles(
             listOf(
@@ -277,36 +289,69 @@ class CodeMatchViewTest : BasePlatformTestCase() {
                 .single()
                 .blocks
                 .first()
-        view.openChat(blockA)
-        assertEquals(blockA.key, view.dockTarget()?.block?.key)
-        view.chatWindow()!!.send("Hi")
-        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+        view.board.openChat(blockA)
+        assertEquals(
+            blockA.key,
+            view.board.chat
+                .dockTarget()
+                ?.block
+                ?.key,
+        )
+        view.board.chat
+            .window()!!
+            .send("Hi")
+        waitFor {
+            view.board.chat
+                .activeSession()
+                ?.messages
+                ?.any { it.role == ChatRole.ASSISTANT } == true
+        }
 
-        view.closeChat()
-        assertFalse(view.isChatOpen())
-        assertNull("closeChat should clear dock currentTarget", view.dockTarget())
+        view.board.chat.close()
+        assertFalse(view.board.chat.isOpen)
+        assertNull("closeChat should clear dock currentTarget", view.board.chat.dockTarget())
 
-        view.openChat(blockA)
-        assertEquals(blockA.key, view.dockTarget()?.block?.key)
-        assertTrue(view.activeChatSession()!!.messages.any { it.role == ChatRole.ASSISTANT })
+        view.board.openChat(blockA)
+        assertEquals(
+            blockA.key,
+            view.board.chat
+                .dockTarget()
+                ?.block
+                ?.key,
+        )
+        assertTrue(
+            view.board.chat
+                .activeSession()!!
+                .messages
+                .any { it.role == ChatRole.ASSISTANT },
+        )
 
         view.updateFiles(listOf(codeFile("B.txt", "one\ntwo\nthree\nfour")), "Scope 2")
         waitFor { view.files.singleOrNull()?.filePath == "B.txt" }
-        assertFalse(view.isChatOpen())
-        assertNull("scope change removing docked block should clear dockTarget", view.dockTarget())
-        assertTrue(view.chatTargetKeys().isEmpty())
+        assertFalse(view.board.chat.isOpen)
+        assertNull("scope change removing docked block should clear dockTarget", view.board.chat.dockTarget())
+        assertTrue(
+            view.board.chat
+                .targetKeys()
+                .isEmpty(),
+        )
 
         val blockB =
             view.files
                 .single()
                 .blocks
                 .first()
-        view.openChat(blockB)
-        assertEquals(setOf(blockB.key), view.chatTargetKeys())
-        assertNotNull(view.dockTarget())
+        view.board.openChat(blockB)
+        assertEquals(setOf(blockB.key), view.board.chat.targetKeys())
+        assertNotNull(view.board.chat.dockTarget())
 
         view.setError("Load failed")
-        assertTrue("setError should clear chatTargets", view.chatTargetKeys().isEmpty())
-        assertNull("setError should clear dockTarget", view.dockTarget())
+        assertTrue(
+            "setError should clear chatTargets",
+            view.board.chat
+                .targetKeys()
+                .isEmpty(),
+        )
+        assertNull("setError should clear dockTarget", view.board.chat.dockTarget())
     }
 }

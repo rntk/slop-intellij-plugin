@@ -15,6 +15,9 @@ Entry points for further exploration:
 
 - [CodeMatch.kt](../src/main/kotlin/dev/insight/codereview/CodeMatch.kt) — reference model, scope notice, and Decisions API scoring requests
 - [CodeHeatmapChat.kt](../src/main/kotlin/dev/insight/codereview/CodeHeatmapChat.kt) — per-block chat prompt and welcome, shared with the Code heatmap
-- [CodeMatchView.kt](../src/main/kotlin/dev/insight/codereview/CodeMatchView.kt) — orchestration, reference picker, query, and controls
+- [CodeMatchView.kt](../src/main/kotlin/dev/insight/codereview/CodeMatchView.kt) — reference picker and query input
+- [HeatRun.kt](../src/main/kotlin/dev/insight/codereview/HeatRun.kt) — extraction, scoring, and hit state, shared by the Code heatmap and Code match
+- [HeatBoard.kt](../src/main/kotlin/dev/insight/codereview/HeatBoard.kt) — shared document, threshold, sort, export, and status controls
+- [HeatChatPane.kt](../src/main/kotlin/dev/insight/codereview/HeatChatPane.kt) — shared docked block chats
 - [CodeMatchEditor.kt](../src/main/kotlin/dev/insight/codereview/CodeMatchEditor.kt) — editor tab and target/review loading
 - [CodeHeatmapDocumentPanel.kt](../src/main/kotlin/dev/insight/review/ui/CodeHeatmapDocumentPanel.kt) — heat and histogram rail over the source

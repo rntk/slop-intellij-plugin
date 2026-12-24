@@ -66,6 +66,32 @@ class HeatScopeModelTest {
     }
 
     @Test
+    fun `block and file lookups follow the accepted extraction`() {
+        val model = HeatScopeModel()
+        val fileA = heatFile("A.kt")
+        val blockA = fileA.blocks.single()
+        assertNull(model.block(blockA.key))
+        model.complete(requireNotNull(model.begin(listOf(codeFile("A.kt", "a")))), listOf(fileA))
+        assertEquals(blockA, model.block(blockA.key))
+        assertEquals(fileA, model.file(fileA.absolutePath))
+
+        val request = requireNotNull(model.begin(listOf(codeFile("B.kt", "b"))))
+        assertNull(model.block(blockA.key))
+        assertNull(model.file(fileA.absolutePath))
+
+        val fileB = heatFile("B.kt")
+        val blockB = fileB.blocks.single()
+        model.complete(request, listOf(fileB))
+        assertNull(model.block(blockA.key))
+        assertEquals(blockB, model.block(blockB.key))
+        assertEquals(fileB, model.file(fileB.absolutePath))
+
+        model.setError("fatal")
+        assertNull(model.block(blockB.key))
+        assertNull(model.file(fileB.absolutePath))
+    }
+
+    @Test
     fun `superseding in-flight A with B ignores late A completion and failure`() {
         val model = HeatScopeModel()
         val reqA = requireNotNull(model.begin(listOf(codeFile("A.kt", "a")), scopeLabel = "A"))

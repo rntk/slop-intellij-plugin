@@ -84,9 +84,9 @@ import dev.insight.review.constructs.constructSourceText
 import dev.insight.review.constructs.extractSnippet
 import dev.insight.review.constructs.formatConstructLineSpan
 import dev.insight.review.constructs.normalizeRankQuestion
+import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
-import dev.insight.review.wall.releaseInactive
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.ui.keepFocusWithin
@@ -202,8 +202,6 @@ internal class ConstructAnswersTab(
 
     // Interactive follow-up chat threads keyed by `batchChatThreadKey(question, caseId)`.
     private val threadCases = LinkedHashMap<String, BatchChatCase>()
-    private val chatPanels = HashMap<String, WallChatPanel>()
-    private var shownChatKey: String? = null
     private var shownChatCaseId: String? = null
     private var chatSub: Disposable? = null
     private val wallChats =
@@ -361,12 +359,20 @@ internal class ConstructAnswersTab(
             shownChatCaseId?.let { casesById[it] }?.let { c -> onOpenInEditor(c.file.path, c.range.startLine) }
         }.apply { name = "construct-answers-chat-open-editor" }
 
-    private val chatDock =
-        JPanel(BorderLayout()).apply {
-            name = "construct-answers-chat-dock"
-            minimumSize = Dimension(JBUI.scale(280), 0)
-            border = JBUI.Borders.customLineLeft(JBColor.border())
-            val header =
+    internal val splitter =
+        JBSplitter(false, 0.56f).apply {
+            name = "construct-answers-splitter"
+            firstComponent = listHost
+        }
+
+    private val chatDock: WallChatDock =
+        WallChatDock(
+            JPanel().apply {
+                name = "construct-answers-chat-dock"
+                minimumSize = Dimension(JBUI.scale(280), 0)
+                border = JBUI.Borders.customLineLeft(JBColor.border())
+            },
+            header =
                 JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                     border =
                         JBUI.Borders.compound(
@@ -382,15 +388,10 @@ internal class ConstructAnswersTab(
                         },
                         BorderLayout.EAST,
                     )
-                }
-            add(header, BorderLayout.NORTH)
-        }
-
-    internal val splitter =
-        JBSplitter(false, 0.56f).apply {
-            name = "construct-answers-splitter"
-            firstComponent = listHost
-        }
+                },
+            split = splitter,
+            onClose = ::hideChat,
+        )
 
     val component: JPanel =
         JPanel(BorderLayout()).apply {
@@ -490,7 +491,7 @@ internal class ConstructAnswersTab(
 
     internal fun shownChatCaseId(): String? = shownChatCaseId
 
-    internal fun activeChatPanel(): WallChatPanel? = shownChatKey?.let { chatPanels[it] }
+    internal fun activeChatPanel(): WallChatPanel? = chatDock.shownWindow
 
     internal fun cardCount(): Int = cardViews.size
 
@@ -555,7 +556,7 @@ internal class ConstructAnswersTab(
         }
         if (questionField.text != normalized) questionField.text = normalized
         invalidateRun()
-        if (normalized != activeQuestion && shownChatKey != null) hideChat()
+        if (normalized != activeQuestion && chatDock.shownKey != null) hideChat()
         activeQuestion = normalized
         failures.clear()
         runNotice = null
@@ -641,7 +642,7 @@ internal class ConstructAnswersTab(
         val stoppedBatch = isRunning()
         invalidateRun()
         if (!sameQuestion) {
-            if (shownChatKey != null) hideChat()
+            if (chatDock.shownKey != null) hideChat()
             activeQuestion = normalized
             failures.clear()
         }
@@ -814,46 +815,32 @@ internal class ConstructAnswersTab(
             )
         }
 
-        val scopeTarget = ConstructChatScope.Occurrence(case.file, case.range)
-        val panel =
-            chatPanels.getOrPut(threadKey) {
-                WallChatPanel(
-                    path = threadKey,
-                    chats = chats,
-                    words = constructChatText(scopeTarget),
-                    id = "construct-answers",
-                    onClose = { if (shownChatKey == threadKey) hideChat() },
-                    navigator = linkNavigatorFor(case),
-                )
-            }
-        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
-        chatPanels.releaseInactive { it == threadKey }
-        chatDock.add(panel, BorderLayout.CENTER)
         val previousCaseId = shownChatCaseId
-        shownChatKey = threadKey
         shownChatCaseId = caseId
-        val text = constructChatText(scopeTarget)
+        val text = constructChatText(ConstructChatScope.Occurrence(case.file, case.range))
         chatTitle.text = text.title
         chatTitle.toolTipText = text.titleTooltip
-        if (splitter.secondComponent !== chatDock) splitter.secondComponent = chatDock
+        chatDock.show(threadKey) { close ->
+            WallChatPanel(
+                path = threadKey,
+                chats = chats,
+                words = text,
+                id = "construct-answers",
+                onClose = close,
+                navigator = linkNavigatorFor(case),
+            )
+        }
         previousCaseId?.let { cardViews[it]?.repaint() }
         cardViews[caseId]?.let { card ->
             card.repaint()
             scrollCardIntoView(card)
         }
-        chatDock.revalidate()
-        chatDock.repaint()
-        SwingUtilities.invokeLater { if (shownChatKey == threadKey) panel.input.requestFocusInWindow() }
     }
 
     internal fun hideChat() {
         val previousCaseId = shownChatCaseId
-        shownChatKey = null
         shownChatCaseId = null
-        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
-        splitter.secondComponent = null
-        splitter.revalidate()
-        splitter.repaint()
+        chatDock.hide()
         previousCaseId?.let { cardViews[it]?.repaint() }
     }
 
@@ -1199,8 +1186,7 @@ internal class ConstructAnswersTab(
         disposeCards()
         chatSub?.dispose()
         chatSub = null
-        chatPanels.values.forEach(Disposer::dispose)
-        chatPanels.clear()
+        Disposer.dispose(chatDock)
         if (wallChats.isInitialized()) wallChats.value?.let(Disposer::dispose)
         if (scope.isInitialized()) scope.value.cancel()
     }

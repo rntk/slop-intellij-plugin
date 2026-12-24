@@ -64,6 +64,7 @@ import dev.insight.codereview.CodeExclusions
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.installContextKeys
+import dev.insight.core.LatestRun
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionFn
@@ -107,9 +108,9 @@ import dev.insight.review.constructs.formatConstructExport
 import dev.insight.review.constructs.normalizeRankQuestion
 import dev.insight.review.constructs.rankCaseId
 import dev.insight.review.constructs.suggestedExportFileName
+import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
-import dev.insight.review.wall.releaseInactive
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.PreferenceKeys
 import dev.insight.settings.configuredChatBudget
@@ -518,7 +519,7 @@ internal class ConstructsPage(
                     addActionListener { openChat(ConstructChatScope.File(item.file)) }
                 },
             )
-            if (shownChatKey != null) {
+            if (chatDock.shownKey != null) {
                 addSeparator()
                 add(
                     JMenuItem("Close chat", AllIcons.Actions.Close).apply {
@@ -550,24 +551,26 @@ internal class ConstructsPage(
                 )
             }
         }
-    private val chatPanels = HashMap<String, WallChatPanel>()
-    private var shownChatKey: String? = null
     private val chatTitle =
         JBLabel().apply {
             name = "constructs-chat-title"
             font = JBFont.label().asBold()
             border = JBUI.Borders.empty(6, 10, 0, 10)
         }
-    private val chatDock =
-        JPanel(BorderLayout()).apply {
-            name = "constructs-chat-dock"
-            minimumSize = Dimension(JBUI.scale(260), 0)
-            add(chatTitle, BorderLayout.NORTH)
-        }
     private val viewerSplit =
         JBSplitter(false, 0.58f).apply {
             firstComponent = viewerHost
         }
+    private val chatDock: WallChatDock =
+        WallChatDock(
+            JPanel().apply {
+                name = "constructs-chat-dock"
+                minimumSize = Dimension(JBUI.scale(260), 0)
+            },
+            header = chatTitle,
+            split = viewerSplit,
+            onClose = ::hideChat,
+        )
 
     private var activeViewerKey: ViewerKey? = null
     private var activeEditor: EditorEx? = null
@@ -581,14 +584,12 @@ internal class ConstructsPage(
     // Rank filter: score occurrences against a yes/no question with the Decisions API; answers are cached per question.
     private val rankingScope = lazy { uiCoroutineScope(project) }
     private val rankingCache = ConstructRankingCache()
-    private var rankingJob: Job? = null
+    private val ranking = LatestRun()
 
     /** The question whose cached scores filter the tree; null until one is asked. */
     private var askedQuestion: String? = null
-    private var rankingProgress: Pair<Int, Int>? = null
     private val rankingFailures = LinkedHashMap<String, String>()
     private var rankingNotice: String? = null
-    private var rankingRun = 0
 
     /** Set when a ranking batch arrived while [rankingRefresh] held the tree rebuild back. */
     private var rankingRefreshPending = false
@@ -989,13 +990,15 @@ internal class ConstructsPage(
     /** True while a question filters the occurrences in every tab. */
     internal fun isRankActive(): Boolean = askedQuestion != null
 
+    /** Cancels a running batch whose question was replaced or cleared, so that it no longer updates the ranking state. */
+    private fun abandonRanking() {
+        ranking.abandon()
+        stopRankingRefresh()
+    }
+
     /** Stops filtering by the question; cached scores are kept for when it is ranked again. */
     internal fun clearRank() {
-        rankingJob?.cancel()
-        rankingRun++
-        rankingJob = null
-        stopRankingRefresh()
-        rankingProgress = null
+        abandonRanking()
         askedQuestion = null
         rankingFailures.clear()
         stopScoring()
@@ -1014,10 +1017,8 @@ internal class ConstructsPage(
     internal fun threshold(): Double = thresholdSlider.value / 100.0
 
     private fun rankOrStop() {
-        if (rankingJob?.isActive == true) {
-            rankingJob?.cancel()
-            return
-        }
+        // A stopped run says so and rebuilds the tree itself.
+        if (ranking.stop()) return
         rank(questionField.text)
     }
 
@@ -1032,7 +1033,7 @@ internal class ConstructsPage(
             updateRankingStatus()
             return
         }
-        rankingJob?.cancel()
+        abandonRanking()
         askedQuestion = normalized
         rankingFailures.clear()
         stopScoring()
@@ -1046,72 +1047,66 @@ internal class ConstructsPage(
         }
         val cached = rankingCache.scores(normalized)
         val files = cardContent.files
-        val run = ++rankingRun
-
-        fun current() = run == rankingRun
-        rankingProgress = 0 to 0
+        val run = ranking.begin(0 to 0)
         rebuildTreeAndSelection()
-        rankingJob =
-            rankingScope.value.launch {
-                suspend fun rankPending(progress: RawProgressReporter?) {
-                    progress?.text("Preparing cases…")
-                    val pending: List<RankCase> =
-                        withContext(Dispatchers.Default) {
-                            val context = currentCoroutineContext()
-                            val sources = files.associateBy { it.path }
-                            report.files.flatMap { file ->
-                                file.ranges.mapNotNull { range ->
-                                    context.ensureActive()
-                                    val text = sourceText(sources[file.path], range.side)
-                                    if (rankCaseId(file, range, text) in cached) null else buildRankCase(file, range, text)
-                                }
+        run.launch(rankingScope.value) {
+            suspend fun rankPending(progress: RawProgressReporter?) {
+                progress?.text("Preparing cases…")
+                val pending: List<RankCase> =
+                    withContext(Dispatchers.Default) {
+                        val context = currentCoroutineContext()
+                        val sources = files.associateBy { it.path }
+                        report.files.flatMap { file ->
+                            file.ranges.mapNotNull { range ->
+                                context.ensureActive()
+                                val text = sourceText(sources[file.path], range.side)
+                                if (rankCaseId(file, range, text) in cached) null else buildRankCase(file, range, text)
                             }
                         }
-                    if (pending.isEmpty()) return
-                    val decide = decisions()
-                    if (decide == null) {
-                        if (current()) rankingNotice = "The Decisions API is not configured. Set it up in Insight Chat settings."
-                        return
                     }
-                    progress?.text("Ranking occurrences…")
-                    progress?.fraction(0.0)
-                    if (current()) {
-                        rankingProgress = 0 to pending.size
-                        updateRankingStatus()
-                    }
-                    var done = 0
-                    ConstructRanker(decide).rank(normalized, pending) { result ->
-                        currentCoroutineContext().ensureActive()
-                        if (!current()) return@rank
-                        rankingCache.record(normalized, result.scores)
-                        rankingFailures.putAll(result.failures)
-                        done += result.scores.size + result.failures.size
-                        progress?.fraction(done.toDouble() / pending.size)
-                        rankingProgress = done to pending.size
-                        refreshRankingTree()
-                    }
+                if (pending.isEmpty()) return
+                val decide = decisions()
+                if (decide == null) {
+                    if (run.isCurrent) rankingNotice = "The Decisions API is not configured. Set it up in Insight Chat settings."
+                    return
                 }
-
-                try {
-                    if (project == null) {
-                        rankPending(null)
-                    } else {
-                        withBackgroundProgress(project, "Ranking construct occurrences", cancellable = true) {
-                            reportRawProgress { rankPending(it) }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    if (current()) rankingNotice = "Stopped. Rank again to score the remaining cases."
-                    throw e
-                } finally {
-                    if (current()) {
-                        rankingProgress = null
-                        rankingJob = null
-                        stopRankingRefresh()
-                        rebuildTreeAndSelection()
-                    }
+                progress?.text("Ranking occurrences…")
+                progress?.fraction(0.0)
+                if (run.isCurrent) {
+                    run.progress = 0 to pending.size
+                    updateRankingStatus()
+                }
+                var done = 0
+                ConstructRanker(decide).rank(normalized, pending) { result ->
+                    currentCoroutineContext().ensureActive()
+                    if (!run.isCurrent) return@rank
+                    rankingCache.record(normalized, result.scores)
+                    rankingFailures.putAll(result.failures)
+                    done += result.scores.size + result.failures.size
+                    progress?.fraction(done.toDouble() / pending.size)
+                    run.progress = done to pending.size
+                    refreshRankingTree()
                 }
             }
+
+            try {
+                if (project == null) {
+                    rankPending(null)
+                } else {
+                    withBackgroundProgress(project, "Ranking construct occurrences", cancellable = true) {
+                        reportRawProgress { rankPending(it) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (run.isCurrent) rankingNotice = "Stopped. Rank again to score the remaining cases."
+                throw e
+            } finally {
+                if (run.finish()) {
+                    stopRankingRefresh()
+                    rebuildTreeAndSelection()
+                }
+            }
+        }
         updateRankingStatus()
     }
 
@@ -1124,11 +1119,10 @@ internal class ConstructsPage(
 
     /** Recomputes the status line, the Rank/Stop button, and the rank toggle from the ranking state. */
     private fun updateRankingStatus() {
-        val running = rankingJob?.isActive == true
-        rankButton.text = if (running) "Stop" else "Rank"
+        rankButton.text = if (ranking.isRunning) "Stop" else "Rank"
         updateRankToggleText()
         rankingStatusLabel.text =
-            constructRankingStatus(rankingProgress, askedQuestion, askStats, thresholdSlider.value, rankingFailures.values, rankingNotice)
+            constructRankingStatus(ranking.progress, askedQuestion, askStats, thresholdSlider.value, rankingFailures.values, rankingNotice)
     }
 
     /** The rank question in the field, or the last one ranked when the field is empty. */
@@ -1147,7 +1141,7 @@ internal class ConstructsPage(
         if (normalized.isEmpty()) return
         val key = file.path to range
         if (normalized != askedQuestion) {
-            rankingJob?.cancel()
+            abandonRanking()
             askedQuestion = normalized
             rankingFailures.clear()
             stopScoring()
@@ -1157,7 +1151,7 @@ internal class ConstructsPage(
         scoringFailures.remove(key)
         val text = sourceText(content?.filesByPath?.get(file.path), range.side)
         val case = buildRankCase(file, range, text)
-        val batchWillRank = rankingJob?.isActive == true
+        val batchWillRank = ranking.isRunning
         if (case.id in rankingCache.scores(normalized) || batchWillRank || key in scoringJobs) {
             rebuildTreeAndSelection()
             return
@@ -1657,7 +1651,7 @@ internal class ConstructsPage(
                     searchLeavesNothing = { unkindedReport(ready.report).totalRanges == 0 },
                     noKindsSelected = kindChooser.selection.isEmpty(),
                     hasQuestion = question != null,
-                    ranking = rankingProgress != null,
+                    ranking = ranking.progress != null,
                     thresholdPercent = thresholdSlider.value,
                     changedOnly = changedOnly,
                 )
@@ -2095,46 +2089,33 @@ internal class ConstructsPage(
     }
 
     internal fun toggleChat(scope: ConstructChatScope) {
-        if (shownChatKey == scope.key) hideChat() else openChat(scope)
+        if (chatDock.shownKey == scope.key) hideChat() else openChat(scope)
     }
 
     internal fun openChat(scope: ConstructChatScope) {
         val wallChats = chats.value ?: return
         chatScopes[scope.key] = scope
-        val panel =
-            chatPanels.getOrPut(scope.key) {
-                WallChatPanel(
-                    path = scope.key,
-                    chats = wallChats,
-                    words = constructChatText(scope),
-                    id = "constructs",
-                    onClose = { if (shownChatKey == scope.key) hideChat() },
-                )
-            }
-        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
-        chatPanels.releaseInactive { it == scope.key }
-        chatDock.add(panel, BorderLayout.CENTER)
-        shownChatKey = scope.key
         val text = constructChatText(scope)
         chatTitle.text = text.title
         chatTitle.toolTipText = text.titleTooltip
-        if (viewerSplit.secondComponent !== chatDock) viewerSplit.secondComponent = chatDock
-        chatDock.revalidate()
-        chatDock.repaint()
-        SwingUtilities.invokeLater { if (shownChatKey == scope.key) panel.input.requestFocusInWindow() }
+        chatDock.show(scope.key) { close ->
+            WallChatPanel(
+                path = scope.key,
+                chats = wallChats,
+                words = text,
+                id = "constructs",
+                onClose = close,
+            )
+        }
     }
 
     internal fun hideChat() {
-        shownChatKey = null
-        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
-        viewerSplit.secondComponent = null
-        viewerSplit.revalidate()
-        viewerSplit.repaint()
+        chatDock.hide()
     }
 
-    internal fun shownChatKey(): String? = shownChatKey
+    internal fun shownChatKey(): String? = chatDock.shownKey
 
-    internal fun chatWindow(key: String): WallChatPanel? = chatPanels[key]
+    internal fun chatWindow(key: String): WallChatPanel? = chatDock.window(key)
 
     private fun chatBackend(key: String): ChatBackend =
         object : ChatBackend {
@@ -2217,13 +2198,12 @@ internal class ConstructsPage(
         searchDebounce.stop()
         stopRankingRefresh()
         kindChooser.dispose()
-        chatPanels.values.forEach(Disposer::dispose)
-        chatPanels.clear()
+        Disposer.dispose(chatDock)
         if (chats.isInitialized()) chats.value?.let(Disposer::dispose)
         if (chatScope.isInitialized()) chatScope.value.cancel()
         Disposer.dispose(topicsTab)
         Disposer.dispose(chatsTab)
-        rankingRun++
+        ranking.abandon()
         if (rankingScope.isInitialized()) rankingScope.value.cancel()
         releaseViewer()
     }

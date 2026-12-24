@@ -33,5 +33,7 @@ Entry points for further exploration:
 - [ReviewHost.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHost.kt) — navigation between hub, Start page, and chat
 - [ReviewWorkspace.kt](../src/main/kotlin/dev/insight/review/ui/ReviewWorkspace.kt) — the review's chat, canvas, and views
 - [ReviewState.kt](../src/main/kotlin/dev/insight/review/ReviewState.kt) — review state, revisions, and persistence
+- [TopicLayer.kt](../src/main/kotlin/dev/insight/review/TopicLayer.kt) — a topic assignment with its summaries, used once for Topics and once for Grouping
+- [CanvasPages.kt](../src/main/kotlin/dev/insight/review/CanvasPages.kt) — which view pages and Wall scope are on the canvas
 - [ReviewPipelines.kt](../src/main/kotlin/dev/insight/review/ReviewPipelines.kt) — background analysis pipelines
 - [FocusTargets.kt](../src/main/kotlin/dev/insight/ui/FocusTargets.kt) — where focus starts and how rebuilds keep it

@@ -29,11 +29,11 @@ import dev.insight.diff.walk.Walkthrough
 import dev.insight.review.FileSummaries
 import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.wall.WALL_CANVAS_CHAT
+import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChatText
 import dev.insight.review.wall.WallChats
 import dev.insight.review.wall.WallLine
-import dev.insight.review.wall.releaseInactive
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.paintFocusRing
@@ -171,7 +171,7 @@ internal class WalkthroughPage(
                     if (chats == null) {
                         WalkChatMark()
                     } else {
-                        WalkChatMark(open = shownChat == hunkId, started = chats.hasConversation(hunkId), busy = chats.busy(hunkId))
+                        WalkChatMark(open = chatDock.shownKey == hunkId, started = chats.hasConversation(hunkId), busy = chats.busy(hunkId))
                     }
                 },
                 summarize = actions.summarize,
@@ -180,11 +180,6 @@ internal class WalkthroughPage(
             ),
         )
 
-    /** The chat window last shown in the dock beside the canvas, and earlier ones holding unsent text, by key. */
-    private val chatPanels = HashMap<String, WallChatPanel>()
-
-    /** The key of the chat the dock shows, or null while it is folded. */
-    private var shownChat: String? = null
     private val chatTitle =
         JLabel().apply {
             name = "walkthrough-chat-title"
@@ -192,12 +187,16 @@ internal class WalkthroughPage(
             border =
                 JBUI.Borders.empty(4, 8, 0, 8)
         }
-    private val chatDock =
-        JPanel(BorderLayout()).apply {
-            name = "walkthrough-chat-dock"
-            add(chatTitle, BorderLayout.NORTH)
-        }
     private val canvasSplit = JBSplitter(false, 0.62f).apply { firstComponent = canvas }
+
+    /** The chats beside the canvas, by the key [toggleChat] takes. */
+    private val chatDock: WallChatDock =
+        WallChatDock(
+            JPanel().apply { name = "walkthrough-chat-dock" },
+            header = chatTitle,
+            split = canvasSplit,
+            onClose = ::hideChat,
+        )
     internal val summariesLink: JLabel =
         smallButton("Summaries", "Show the summary of every card whose file has one above its diff") {
             canvas.toggleAllSummaries()
@@ -556,49 +555,39 @@ internal class WalkthroughPage(
      */
     internal fun toggleChat(key: String) {
         val chats = actions.chats ?: return
-        if (shownChat == key) {
+        if (chatDock.shownKey == key) {
             hideChat()
             return
         }
-        val panel =
-            chatPanels.getOrPut(key) {
-                WallChatPanel(
-                    key,
-                    chats,
-                    chatText(key),
-                    "walkthrough",
-                    onClose = { if (shownChat == key) hideChat() },
-                    navigator = canvas.textNavigator(key.takeUnless { it == WALL_CANVAS_CHAT }),
-                )
-            }
-        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
-        chatPanels.releaseInactive { it == key }
-        chatDock.add(panel, BorderLayout.CENTER)
-        shownChat = key
-        chatTitle.text = chatText(key).title
-        chatTitle.toolTipText = chatText(key).titleTooltip
-        if (canvasSplit.secondComponent !== chatDock) canvasSplit.secondComponent = chatDock
+        val text = chatText(key)
+        chatTitle.text = text.title
+        chatTitle.toolTipText = text.titleTooltip
+        chatDock.show(key) { close ->
+            WallChatPanel(
+                key,
+                chats,
+                text,
+                "walkthrough",
+                onClose = close,
+                navigator = canvas.textNavigator(key.takeUnless { it == WALL_CANVAS_CHAT }),
+            )
+        }
         canvasChatLink?.text = if (key == WALL_CANVAS_CHAT) CANVAS_CHAT_HIDE else CANVAS_CHAT_SHOW
-        chatDock.revalidate()
-        chatDock.repaint()
         canvas.repaint()
-        SwingUtilities.invokeLater { if (shownChat == key) panel.input.requestFocusInWindow() }
     }
 
     private fun hideChat() {
-        shownChat = null
-        chatDock.components.filterIsInstance<WallChatPanel>().forEach(chatDock::remove)
-        canvasSplit.secondComponent = null
+        chatDock.hide()
         canvasChatLink?.text = CANVAS_CHAT_SHOW
         canvas.repaint()
         canvas.requestFocusInWindow()
     }
 
     /** The key of the chat shown beside the canvas, or null while none is; for tests. */
-    internal fun shownChat(): String? = shownChat
+    internal fun shownChat(): String? = chatDock.shownKey
 
     /** The chat window under [key], while it is the last one shown or holds unsent text. */
-    internal fun chatWindow(key: String): WallChatPanel? = chatPanels[key]
+    internal fun chatWindow(key: String): WallChatPanel? = chatDock.window(key)
 
     /** The hunk cards and step notes the canvas shows, in board order, and the focused card's hunk: what its own chat is about. */
     internal fun canvasView(): WalkCanvasView {
@@ -938,8 +927,7 @@ internal class WalkthroughPage(
 
     override fun dispose() {
         chatSubscription?.dispose()
-        chatPanels.values.forEach(Disposer::dispose)
-        chatPanels.clear()
+        Disposer.dispose(chatDock)
     }
 
     private inner class RowRenderer : ColoredListCellRenderer<WalkListRow>() {

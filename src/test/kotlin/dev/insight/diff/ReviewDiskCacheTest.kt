@@ -237,6 +237,33 @@ class ReviewDiskCacheTest {
         assertEquals(0, code(next).summaries.count)
     }
 
+    @Test fun `regenerating a complete grouping clears its disk results and leaves topics and their summaries`() {
+        val state = code()
+        fill({ state.summaries }) { state.summarize(state.revision, it) }
+        state.assignTopic(state.revision, "a.kt", "Application > Values")
+        state.startTopicSummaries(state.revision)
+        fill({ state.topicSummaries }) { state.summarizeTopics(state.revision, it) }
+        state.assignGrouping(state.revision, "a.kt", "Errors handling > Application > Values")
+        state.startGroupingSummaries(state.revision)
+        fill({ state.groupingSummaries }) { state.summarizeGrouping(state.revision, it) }
+
+        fun texts(summaries: ReviewSummaries) = summaries.tree.nodes.map { summaries.text(it.id) }
+        val before = code()
+        assertTrue(before.grouping.complete)
+        assertTrue(before.groupingSummaries.complete)
+        before.startGrouping()
+
+        val restored = code()
+        assertTrue(restored.grouping.labels.isEmpty())
+        assertEquals(state.topics.labels, restored.topics.labels)
+        assertTrue(restored.topicSummaries.complete)
+        assertEquals(texts(state.topicSummaries), texts(restored.topicSummaries))
+        assertEquals(texts(state.summaries), texts(restored.summaries))
+        // The same labels build the same tree, which would find any grouping summary left on disk.
+        restored.assignGrouping(restored.revision, "a.kt", "Errors handling > Application > Values")
+        assertEquals(0, code().groupingSummaries.count)
+    }
+
     @Test fun `diff results survive restart and moved refs but changed evidence invalidates them`() {
         val file = ReviewFile("a.kt", "/repo/a.kt", null, "modified", "-1\n+2", "hash1")
         val snapshot = ReviewSnapshot(listOf(file), emptyList())

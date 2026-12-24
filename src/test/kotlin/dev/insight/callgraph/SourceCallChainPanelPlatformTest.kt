@@ -2,6 +2,7 @@ package dev.insight.callgraph
 
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
@@ -10,8 +11,15 @@ import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import com.intellij.util.ui.UIUtil
 import dev.insight.graph.hierarchy
+import dev.insight.ui.firstItem
+import dev.insight.ui.restoredFocus
+import java.awt.Component
+import java.awt.Container
+import java.awt.Point
 import javax.swing.JButton
+import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JViewport
 
 class SourceCallChainPanelPlatformTest : LightJavaCodeInsightFixtureTestCase() {
     private fun result() =
@@ -126,5 +134,77 @@ class SourceCallChainPanelPlatformTest : LightJavaCodeInsightFixtureTestCase() {
         val none = TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project))
         action.update(none)
         assertFalse(none.presentation.isEnabledAndVisible)
+    }
+
+    fun testFocusFollowsTheSelectedFunctionAndLeavesAClosedColumn() {
+        val file = chainFile()
+        val before = EditorFactory.getInstance().allEditors.toSet()
+        val panel = SourceCallChainPanel(project, file, file.acquire())
+        try {
+            fun viewers() = EditorFactory.getInstance().allEditors.filter { it !in before }
+
+            fun focused(): JComponent {
+                PlatformTestUtil.waitWithEventsDispatching("The selected column has no source", { panel.firstItem() != null }, 10)
+                return panel.firstItem()!!
+            }
+            val start = focused()
+            assertTrue(viewers().any { it.contentComponent === start })
+
+            panel.buttons("Next").single().doClick()
+            val next = focused()
+            assertNotSame(start, next)
+
+            panel.buttons("Close")[panel.choice.selectedIndex].doClick()
+            val after = focused()
+            assertFalse("The closed column's editor is released", viewers().any { it.contentComponent === next })
+            assertNotSame(next, after)
+            assertSame(after, restoredFocus(panel, next))
+        } finally {
+            panel.dispose()
+            file.release(project)
+        }
+        assertEquals(before, EditorFactory.getInstance().allEditors.toSet())
+    }
+
+    fun testAColumnLoadedAgainKeepsItsScrollPosition() {
+        val file = chainFile()
+        val document = myFixture.editor.document
+        WriteCommandAction.runWriteCommandAction(project) { document.insertString(document.textLength, "// tail\n".repeat(500)) }
+        val before = EditorFactory.getInstance().allEditors.toSet()
+        val panel = SourceCallChainPanel(project, file, file.acquire())
+        try {
+            panel.setSize(700, 800)
+            layout(panel)
+            panel.choice.selectedIndex = 0
+            layout(panel)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+            fun firstViewer() = EditorFactory.getInstance().allEditors.single { it !in before && it.contentComponent === panel.firstItem() }
+            val original = firstViewer()
+            original.scrollingModel.disableAnimation()
+            original.scrollingModel.scrollVertically(2000)
+            val saved = original.scrollingModel.verticalScrollOffset
+            assertTrue("$saved", saved > 1000)
+
+            val viewport =
+                generateSequence<Component>(original.component) { it.parent }.filterIsInstance<JViewport>().first()
+            viewport.viewPosition = Point(viewport.view.width - viewport.width, 0)
+            assertTrue(original.isDisposed)
+            viewport.viewPosition = Point(0, 0)
+            layout(panel)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            assertEquals(saved, firstViewer().scrollingModel.verticalScrollOffset)
+        } finally {
+            panel.dispose()
+            file.release(project)
+        }
+        assertEquals(before, EditorFactory.getInstance().allEditors.toSet())
+    }
+
+    private fun layout(component: Component) {
+        if (component is Container) {
+            component.doLayout()
+            component.components.forEach(::layout)
+        }
     }
 }

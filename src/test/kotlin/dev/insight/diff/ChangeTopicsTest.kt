@@ -280,7 +280,7 @@ class ChangeTopicsTest {
         state.assignTopic(revision, "a", "Storage>User>Wallet")
         state.assignTopic(revision, "b", "Security>User>Auth")
         state.clearNotes()
-        assertTrue(state.visibleTopicPages.isEmpty())
+        assertTrue(state.pages.visibleTopicPages.isEmpty())
         assertTrue(state.topics.complete)
         state.update(ReviewSnapshot(listOf(file("a", "2"), file("b")), emptyList()))
         assertEquals(setOf("b"), state.topics.labels.keys)

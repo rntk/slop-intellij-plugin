@@ -3,7 +3,6 @@ package dev.insight.review
 import dev.insight.agent.ToolInputException
 import dev.insight.review.atoms.AtomSummaryCache
 import dev.insight.review.atoms.AtomTopicCache
-import dev.insight.review.wall.WallScope
 
 /** The words of a review state's errors: "diff" or "code" phrasing of the same checks. */
 internal class ReviewStateMessages(
@@ -18,43 +17,6 @@ internal class ReviewStateMessages(
 )
 
 internal enum class ReviewSummaryTarget { ORDINARY, TOPICS, GROUPING }
-
-/**
- * Summaries over the tree of a topic assignment. The tree covers the whole review, so [follow] only notes the new topics
- * and the next read of [value] rebuilds it once, however many files were assigned in between. EDT only.
- */
-internal class TopicTreeSummaries(
-    topics: ReviewTopics,
-    private val tree: (ReviewTopics) -> ReviewSummaryTree,
-) {
-    private var pending: ReviewTopics? = null
-
-    /** The last built value, possibly over the tree of earlier topics. */
-    var built = ReviewSummaries(tree(topics))
-        private set
-
-    var value: ReviewSummaries
-        get() {
-            build()
-            return built
-        }
-        set(next) {
-            built = next
-            pending = null
-        }
-
-    fun follow(topics: ReviewTopics) {
-        pending = topics
-    }
-
-    /** Moves to the followed topics now, as at the end of a run, so summaries passed up to new topics can be saved. */
-    fun build() {
-        pending?.let {
-            built = built.retainedIn(tree(it))
-            pending = null
-        }
-    }
-}
 
 /**
  * EDT-owned state of a review: canvas notes and source blocks, summaries, topics and their summaries, the
@@ -94,11 +56,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         disk.saveReviewed(keys, value, markStore)
     }
 
-    /** The grouping reading tree: a topic tree under its own root, so a focus can tell which of the two trees it came from. */
-    private fun groupingTree(topics: ReviewTopics): ReviewSummaryTree = topicTree(topics).asGrouping()
-
     /** Saves the topic summaries as last built, so a save during a Topics run does not rebuild their trees. */
-    private fun persist() = disk.save(summaries, topics, topicTreeSummaries.built, grouping, groupingTreeSummaries.built)
+    private fun persist() = disk.save(summaries, topics, topicLayer.builtSummaries, grouping, groupingLayer.builtSummaries)
 
     /** The files of the current snapshot. */
     abstract val snapshotFiles: List<S>
@@ -121,63 +80,33 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
     var summaries = ReviewSummaries(summaryTree(emptyList()))
         private set
 
-    /** The view pages on the canvas, in the order they were opened; the Wall shows while [wallScope] is set. */
-    private val shownPages = linkedSetOf<CanvasTabKey>()
+    /** The view pages on the canvas; show one with [show], which a subclass may extend. */
+    internal val pages = CanvasPages()
 
     /** Whether the page of [key] is on the canvas. */
-    internal fun isShown(key: CanvasTabKey): Boolean = key in shownPages
+    internal fun isShown(key: CanvasTabKey): Boolean = key in pages
 
     /** Puts the page of [key] on the canvas; a subclass may also reset what the page shows, such as a failed count. */
-    internal open fun show(key: CanvasTabKey) {
-        shownPages += key
-    }
+    internal open fun show(key: CanvasTabKey) = pages.show(key)
 
-    internal fun hide(key: CanvasTabKey) {
-        shownPages -= key
-    }
-
-    internal val visibleSummaryPages: Set<CanvasTabKey.SummaryPage> get() = visiblePagesOf(CanvasTabKey.SummaryPage::class.java)
-
-    internal val visibleTopicPages: Set<CanvasTabKey.TopicPage> get() = visiblePagesOf(CanvasTabKey.TopicPage::class.java)
-
-    internal val visibleDeepTopicsPages: Set<CanvasTabKey.DeepTopicsPage> get() = visiblePagesOf(CanvasTabKey.DeepTopicsPage::class.java)
-
-    internal val visibleGroupingPages: Set<CanvasTabKey.GroupingPage> get() = visiblePagesOf(CanvasTabKey.GroupingPage::class.java)
-
-    internal val visibleChartPages: Set<CanvasTabKey.ChartPage> get() = visiblePagesOf(CanvasTabKey.ChartPage::class.java)
-
-    internal val visibleCodeWordPages: Set<CanvasTabKey.CodeWordPage> get() = visiblePagesOf(CanvasTabKey.CodeWordPage::class.java)
-
-    internal val visibleMetricPages: Set<CanvasTabKey.MetricPage> get() = visiblePagesOf(CanvasTabKey.MetricPage::class.java)
-
-    internal fun <K : CanvasTabKey> visiblePagesOf(type: Class<K>): Set<K> =
-        shownPages.mapNotNullTo(linkedSetOf()) { if (type.isInstance(it)) type.cast(it) else null }
-
-    /** The scope of the wall while it is on the canvas; see [wallFiles]. */
-    var wallScope: WallScope? = null
-        private set
-
-    fun showWall(scope: WallScope) {
-        wallScope = scope
-    }
+    internal fun hide(key: CanvasTabKey) = pages.hide(key)
 
     /** The wall's files in the current snapshot, in the scope's order; files that left the snapshot drop out. */
     internal val wallFiles: List<S> get() =
-        wallScope?.paths?.let { paths ->
+        pages.wallScope?.paths?.let { paths ->
             val byPath = snapshotFiles.associateBy { it.path }
             paths.mapNotNull(byPath::get)
         } ?: snapshotFiles
 
-    var topics = ReviewTopics(emptyList())
-        private set
-    private val topicTreeSummaries = TopicTreeSummaries(topics, topicTree)
-    var topicSummaries: ReviewSummaries by topicTreeSummaries::value
-        private set
-    var grouping = ReviewTopics(emptyList())
-        private set
-    private val groupingTreeSummaries = TopicTreeSummaries(grouping, ::groupingTree)
-    var groupingSummaries: ReviewSummaries by groupingTreeSummaries::value
-        private set
+    private val topicLayer = TopicLayer(disk, ReviewDiskCache.TOPICS, ReviewDiskCache.FILLED, topicTree, ::persist)
+    val topics: ReviewTopics get() = topicLayer.topics
+    val topicSummaries: ReviewSummaries get() = topicLayer.summaries
+
+    /** Its tree is a topic tree under its own root, so a focus can tell which of the two trees it came from. */
+    private val groupingLayer =
+        TopicLayer(disk, ReviewDiskCache.GROUPING, ReviewDiskCache.GROUPING_FILLED, { topicTree(it).asGrouping() }, ::persist)
+    val grouping: ReviewTopics get() = groupingLayer.topics
+    val groupingSummaries: ReviewSummaries get() = groupingLayer.summaries
 
     /** The Atoms view's summaries, retained across snapshot changes for files still in the snapshot. */
     val atoms = ReviewAtoms()
@@ -194,9 +123,9 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         when (pipeline) {
             ReviewPipeline.SUMMARIES -> summaries.complete
             ReviewPipeline.TOPICS -> topics.complete
-            ReviewPipeline.TOPIC_SUMMARIES -> topics.labels.isEmpty() || topicSummaries.complete
+            ReviewPipeline.TOPIC_SUMMARIES -> topicLayer.summarized
             ReviewPipeline.GROUPING -> grouping.complete
-            ReviewPipeline.GROUPING_SUMMARIES -> grouping.labels.isEmpty() || groupingSummaries.complete
+            ReviewPipeline.GROUPING_SUMMARIES -> groupingLayer.summarized
             ReviewPipeline.WALKTHROUGH -> true
             ReviewPipeline.ATOMS -> atoms.isCompleteFor(snapshotFiles)
         }
@@ -216,21 +145,15 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         // Keys hold paths and content hashes only, so unchanged files, parts and folders keep their summaries.
         val tree = summaryTree(next)
         summaries = if (reset) ReviewSummaries(tree) else summaries.retainedIn(tree)
-        topics = if (reset) ReviewTopics(next) else topics.retainedIn(next)
-        val topicSummaryTree = topicTree(topics)
-        topicSummaries = if (reset) ReviewSummaries(topicSummaryTree) else topicSummaries.retainedIn(topicSummaryTree)
-        grouping = if (reset) ReviewTopics(next) else grouping.retainedIn(next)
-        val groupingSummaryTree = groupingTree(grouping)
-        groupingSummaries = if (reset) ReviewSummaries(groupingSummaryTree) else groupingSummaries.retainedIn(groupingSummaryTree)
+        topicLayer.move(next, reset)
+        groupingLayer.move(next, reset)
         // Saved entries are keyed by content, so the slot alone picks them; changed files simply miss their keys.
         disk.load(slot)
         if (reset) reviewed.reset(next)
         disk.restoreReviewed(reviewed, next, markStore)
         summaries = disk.restoreSummaries(ReviewDiskCache.SUMMARIES, summaries)
-        topics = disk.restoreTopics(topics)
-        topicSummaries = disk.restoreSummaries(ReviewDiskCache.FILLED, topicSummaries.retainedIn(topicTree(topics)))
-        grouping = disk.restoreGrouping(grouping)
-        groupingSummaries = disk.restoreSummaries(ReviewDiskCache.GROUPING_FILLED, groupingSummaries.retainedIn(groupingTree(grouping)))
+        topicLayer.restore()
+        groupingLayer.restore()
         // The Atoms memos are keyed by file-list identity; drop them so they don't keep the previous snapshot alive.
         atoms.dropShown()
         atoms.retainPaths(next.mapTo(hashSetOf()) { it.path })
@@ -294,15 +217,14 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
     open fun clearNotes() {
         cards.clear()
         sourceCards.clear()
-        shownPages.clear()
-        wallScope = null
+        pages.clear()
     }
 
     /** Starts /summaries: an incomplete tree is continued, a complete one is written again. */
     fun startSummaries(expected: Int): ReviewSummaries {
         check(expected)
         if (summaries.complete) clearSummaries()
-        if (visibleSummaryPages.isEmpty()) show(CanvasTabKey.SummarySplit)
+        if (pages.visibleSummaryPages.isEmpty()) show(CanvasTabKey.SummarySplit)
         return summaries
     }
 
@@ -319,13 +241,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     /** Starts /topics: an incomplete result is continued, a complete one is generated again. */
     fun startTopics(): ReviewTopics {
-        if (topics.complete) {
-            topics = ReviewTopics(snapshotFiles)
-            topicSummaries = ReviewSummaries(topicTree(topics))
-            disk.forget(ReviewDiskCache.TOPICS, ReviewDiskCache.FILLED)
-            persist()
-        }
-        if (visibleTopicPages.isEmpty()) show(CanvasTabKey.TopicPage.HIERARCHY)
+        topicLayer.start(snapshotFiles)
+        if (pages.visibleTopicPages.isEmpty()) show(CanvasTabKey.TopicPage.HIERARCHY)
         return topics
     }
 
@@ -335,24 +252,13 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         label: String,
     ): ReviewTopics {
         check(expected)
-        val previous = topics
-        return previous.assign(path, label).also {
-            topics = it
-            topicTreeSummaries.follow(it)
-            disk.saveAssignment(ReviewDiskCache.TOPICS, previous, it, path)
-            if (it.complete) {
-                topicTreeSummaries.build()
-                persist()
-            }
-        }
+        return topicLayer.assign(path, label)
     }
 
     /** Seeds the topic tree with the summaries of the same files and parts before the missing ones are written. */
     fun startTopicSummaries(expected: Int): ReviewSummaries {
         check(expected)
-        topicSummaries = seedTopicSummaries(topicSummaries, summaries)
-        persist()
-        return topicSummaries
+        return topicLayer.seed(summaries)
     }
 
     /** Saves topic summaries and shares the file and part summaries among them with the ordinary Summaries tree. */
@@ -363,13 +269,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
 
     /** Starts /grouping: an incomplete result is continued, a complete one is generated again. */
     fun startGrouping(): ReviewTopics {
-        if (grouping.complete) {
-            grouping = ReviewTopics(snapshotFiles)
-            groupingSummaries = ReviewSummaries(groupingTree(grouping))
-            disk.forget(ReviewDiskCache.GROUPING, ReviewDiskCache.GROUPING_FILLED)
-            persist()
-        }
-        if (visibleGroupingPages.isEmpty()) show(CanvasTabKey.GroupingPage.HIERARCHY)
+        groupingLayer.start(snapshotFiles)
+        if (pages.visibleGroupingPages.isEmpty()) show(CanvasTabKey.GroupingPage.HIERARCHY)
         return grouping
     }
 
@@ -379,24 +280,13 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         label: String,
     ): ReviewTopics {
         check(expected)
-        val previous = grouping
-        return previous.assign(path, label).also {
-            grouping = it
-            groupingTreeSummaries.follow(it)
-            disk.saveAssignment(ReviewDiskCache.GROUPING, previous, it, path)
-            if (it.complete) {
-                groupingTreeSummaries.build()
-                persist()
-            }
-        }
+        return groupingLayer.assign(path, label)
     }
 
     /** Seeds the grouping tree with the summaries of the same files and parts before the missing ones are written. */
     fun startGroupingSummaries(expected: Int): ReviewSummaries {
         check(expected)
-        groupingSummaries = seedTopicSummaries(groupingSummaries, summaries)
-        persist()
-        return groupingSummaries
+        return groupingLayer.seed(summaries)
     }
 
     /** Saves grouping summaries and shares the file and part summaries among them with the ordinary Summaries tree. */
@@ -442,8 +332,8 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
             }
         when (target) {
             ReviewSummaryTarget.ORDINARY -> summaries = updated
-            ReviewSummaryTarget.TOPICS -> topicSummaries = updated
-            ReviewSummaryTarget.GROUPING -> groupingSummaries = updated
+            ReviewSummaryTarget.TOPICS -> topicLayer.summaries = updated
+            ReviewSummaryTarget.GROUPING -> groupingLayer.summaries = updated
         }
         if (target != ReviewSummaryTarget.ORDINARY) shareTopicFilesIntoSummaries(updated)
         persist()

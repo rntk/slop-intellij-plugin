@@ -15,3 +15,4 @@ Entry points for further exploration:
 - [CodeMetricsView.kt](../src/main/kotlin/dev/insight/codereview/CodeMetricsView.kt) — current-state code metrics, complexity ranking, and trend card
 - [SemanticMetrics.kt](../src/main/kotlin/dev/insight/diff/SemanticMetrics.kt) — structural and complexity metric calculation
 - [MetricTrend.kt](../src/main/kotlin/dev/insight/diff/MetricTrend.kt) — commit-range history and cumulative metric trend calculation
+- [MetricTrendController.kt](../src/main/kotlin/dev/insight/diff/MetricTrendController.kt) — trend loading, cancellation and commit diffs for both review hubs

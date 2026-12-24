@@ -9,23 +9,15 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadConstraint
-import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
-import com.intellij.openapi.editor.Editor
-import com.intellij.openapi.editor.EditorFactory
-import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.event.EditorMouseEvent
 import com.intellij.openapi.editor.event.EditorMouseListener
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
-import com.intellij.openapi.editor.markup.HighlighterLayer
-import com.intellij.openapi.editor.markup.HighlighterTargetArea
-import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -38,6 +30,7 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
@@ -66,6 +59,9 @@ import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.hierarchy
+import dev.insight.ui.ColumnSource
+import dev.insight.ui.SourceColumnStrip
+import dev.insight.ui.SourceColumnViewer
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.firstFocus
 import dev.insight.ui.focusTarget
@@ -73,13 +69,11 @@ import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.runOnEdtWithWriteIntent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
-import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Point
@@ -98,7 +92,6 @@ import javax.swing.JLabel
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
-import javax.swing.Scrollable
 import javax.swing.SwingConstants
 
 class SourceCallChainFile(
@@ -336,30 +329,9 @@ internal class SourceCallChainPanel(
     /** True while the function picker is refilled, so it does not navigate. */
     private var syncing = false
     private val summary = JLabel()
-    private val columnWidth = JBUI.scale(520)
-    private val columns =
-        object : JPanel(), Scrollable {
-            override fun getPreferredScrollableViewportSize() = preferredSize
-
-            override fun getScrollableUnitIncrement(
-                visibleRect: Rectangle,
-                orientation: Int,
-                direction: Int,
-            ) = JBUI.scale(40)
-
-            override fun getScrollableBlockIncrement(
-                visibleRect: Rectangle,
-                orientation: Int,
-                direction: Int,
-            ) = columnWidth
-
-            override fun getScrollableTracksViewportWidth() = false
-
-            override fun getScrollableTracksViewportHeight() = true
-        }.apply { layout = BoxLayout(this, BoxLayout.X_AXIS) }
-    private val scroll = JBScrollPane(columns)
+    private val strip = SourceColumnStrip(this) { chain.nodes.mapNotNull { panes[it]?.viewer } }
+    private val scroll = strip.scroll
     private val panes = hashMapOf<Int, SourceColumn>()
-    private var disposed = false
 
     /** Resolves symbols off the EDT; cancelled with the panel. */
     private val scope = project.service<CallGraphService>().scope.childSupervisorScope()
@@ -369,7 +341,7 @@ internal class SourceCallChainPanel(
 
     init {
         border = JBUI.Borders.empty(8)
-        firstFocus { chain.nodes.getOrNull(choice.selectedIndex)?.let { panes[it]?.sourceFocus() } }
+        firstFocus { chain.nodes.getOrNull(choice.selectedIndex)?.let { panes[it]?.viewer?.editor?.contentComponent } }
         add(
             JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 add(summary, BorderLayout.NORTH)
@@ -407,7 +379,7 @@ internal class SourceCallChainPanel(
         )
         if (panes.isNotEmpty()) choice.selectedIndex = start
         choice.addActionListener { if (!syncing) chain.nodes.getOrNull(choice.selectedIndex)?.let(::reveal) }
-        scroll.viewport.addChangeListener { if (anchored) updateVisibleEditors() }
+        scroll.viewport.addChangeListener { if (anchored) strip.updateVisible() }
         // Open on the selected symbol: scroll past its callers once the viewport has a size.
         if (!anchored) {
             scroll.viewport.addComponentListener(
@@ -422,7 +394,7 @@ internal class SourceCallChainPanel(
             )
         }
         // Only nearby columns own editors. More are loaded while scrolling.
-        updateVisibleEditors(start * columnWidth)
+        strip.updateVisible(start * strip.columnWidth)
     }
 
     /** Lays out the columns of [chain], reusing existing columns and their editors. */
@@ -430,14 +402,14 @@ internal class SourceCallChainPanel(
         numbers = chain.nodes.mapIndexed { index, id -> id to index + 1 }.toMap()
         calls = chain.edges.groupBy { it.caller }
         calledBy = chain.edges.groupBy { it.callee }
-        columns.removeAll()
-        chain.nodes.forEach { id -> columns.add(panes.getOrPut(id) { SourceColumn(id) }.apply { refresh() }) }
+        strip.columns.removeAll()
+        chain.nodes.forEach { id -> strip.columns.add(panes.getOrPut(id) { SourceColumn(id) }.apply { refresh() }) }
         summary.text = chainSummary(file.rootName, chain)
         syncing = true
         choice.model = DefaultComboBoxModel(chain.nodes.map { "${numbers.getValue(it)}. ${graph.nodes[it].name}" }.toTypedArray())
         syncing = false
-        columns.revalidate()
-        columns.repaint()
+        strip.columns.revalidate()
+        strip.columns.repaint()
     }
 
     /** Replaces the shown columns with [next] and scrolls to [focus]. */
@@ -450,11 +422,11 @@ internal class SourceCallChainPanel(
         next: SourceCallChain,
         focus: Int,
     ) {
-        if (disposed || next == chain) return reveal(focus)
+        if (strip.disposed || next == chain) return reveal(focus)
         val shown = next.nodes.toHashSet()
         val removed = chain.nodes.filter { it !in shown }
         chain = next
-        runOnEdtWithWriteIntent { removed.forEach { panes.remove(it)?.release() } }
+        runOnEdtWithWriteIntent { removed.forEach { panes.remove(it)?.viewer?.release() } }
         rebuild()
         // Lay out the new columns now so the scroll target is where the column will be.
         scroll.validate()
@@ -495,30 +467,10 @@ internal class SourceCallChainPanel(
     private fun reveal(id: Int) {
         val index = chain.nodes.indexOf(id)
         if (index < 0) return
-        columns.scrollRectToVisible(Rectangle(index * columnWidth, 0, columnWidth, columns.height.coerceAtLeast(1)))
-        updateVisibleEditors()
-        panes[id]?.focusFunction()
+        strip.scrollTo(index)
+        strip.updateVisible()
+        panes[id]?.viewer?.goToTarget()
         if (choice.selectedIndex != index) choice.selectedIndex = index
-    }
-
-    private fun updateVisibleEditors(left: Int = scroll.viewport.viewPosition.x) = keepFocusWithin(this) { loadVisibleEditors(left) }
-
-    private fun loadVisibleEditors(left: Int) {
-        if (disposed) return
-        val right =
-            left +
-                scroll.viewport.extentSize.width
-                    .coerceAtLeast(columnWidth)
-        runOnEdtWithWriteIntent {
-            chain.nodes.forEachIndexed { index, id ->
-                val pane = panes[id] ?: return@forEachIndexed
-                if (columnNearViewport(index, columnWidth, left, right)) {
-                    pane.load()
-                } else {
-                    pane.release()
-                }
-            }
-        }
     }
 
     /**
@@ -551,7 +503,7 @@ internal class SourceCallChainPanel(
         val stamp = document.modificationStamp
         scope.launch {
             val target = symbolAt(document, offset, stamp)
-            withContext(Dispatchers.EDT) { if (!disposed) then(target) }
+            withContext(Dispatchers.EDT) { if (!strip.disposed) then(target) }
         }
     }
 
@@ -733,21 +685,14 @@ internal class SourceCallChainPanel(
     }
 
     fun dispose() {
-        disposed = true
         scope.cancel()
-        panes.values.forEach { it.release() }
+        strip.dispose()
     }
 
     private inner class SourceColumn(
         private val id: Int,
     ) : JPanel(BorderLayout(0, JBUI.scale(4))) {
         private val node = graph.nodes[id]
-        private var editor: Editor? = null
-        private var loaded = false
-        private var loadJob: Job? = null
-        private var focusRequested = false
-        private var verticalOffset: Int? = null
-        private var horizontalOffset = 0
         private val title = JLabel()
         private val closeButton =
             JButton("Close").apply {
@@ -756,12 +701,10 @@ internal class SourceCallChainPanel(
                 installNodeMenu(this, { id }, id)
             }
         private val links = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
-        private val body = JPanel(BorderLayout()).apply { add(JLabel("Source loads when this column is visible.")) }
+        val viewer = FunctionViewer(id)
 
         init {
-            preferredSize = Dimension(columnWidth, JBUI.scale(600))
-            minimumSize = Dimension(columnWidth, 0)
-            maximumSize = Dimension(columnWidth, Int.MAX_VALUE)
+            strip.fit(this, 600)
             add(
                 JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                     installNodeMenu(this, { id }, id)
@@ -780,7 +723,7 @@ internal class SourceCallChainPanel(
                             add(
                                 JButton("Open source").apply {
                                     addActionListener {
-                                        source()?.let { (virtualFile, offset, _) ->
+                                        viewer.source()?.let { (virtualFile, offset, _) ->
                                             OpenFileDescriptor(project, virtualFile, offset).navigate(true)
                                         }
                                     }
@@ -801,11 +744,9 @@ internal class SourceCallChainPanel(
                 },
                 BorderLayout.NORTH,
             )
-            add(body, BorderLayout.CENTER)
-            add(JBScrollPane(links).apply { preferredSize = Dimension(columnWidth, JBUI.scale(100)) }, BorderLayout.SOUTH)
+            add(viewer, BorderLayout.CENTER)
+            add(JBScrollPane(links).apply { preferredSize = Dimension(strip.columnWidth, JBUI.scale(100)) }, BorderLayout.SOUTH)
         }
-
-        fun sourceFocus(): JComponent? = editor?.contentComponent
 
         /** Updates the number, role and links, which change as columns are added and closed. */
         fun refresh() {
@@ -861,8 +802,13 @@ internal class SourceCallChainPanel(
                 },
             )
         }
+    }
 
-        private fun source(): Triple<VirtualFile, Int, Int>? =
+    /** The current source of function [id]. */
+    private inner class FunctionViewer(
+        private val id: Int,
+    ) : SourceColumnViewer(project, scope, strip.focusHost, "Source loads when this column is visible.") {
+        fun source(): Triple<VirtualFile, Int, Int>? =
             readSynchronously {
                 val element =
                     result.pointers
@@ -874,91 +820,37 @@ internal class SourceCallChainPanel(
                 Triple(virtualFile, range.startOffset, range.endOffset)
             }
 
-        fun load() {
-            if (loaded) return
-            loaded = true
-            focusRequested = false
-            val source = source()
-            if (source == null) {
-                attachDocument(null, null)
-                return
-            }
-            val cached = FileDocumentManager.getInstance().getCachedDocument(source.first)
-            if (cached != null) {
-                attachDocument(source, cached)
-                return
-            }
-            body.removeAll()
-            body.add(JLabel("Loading source…"))
-            body.revalidate()
-            body.repaint()
-            loadJob?.cancel()
-            loadJob =
-                scope.launch {
-                    val document =
-                        withContext(Dispatchers.IO) {
-                            readAction { if (!source.first.isValid) null else FileDocumentManager.getInstance().getDocument(source.first) }
-                        }
-                    withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
-                        if (!disposed && loaded && !project.isDisposed) {
-                            runOnEdtWithWriteIntent {
-                                if (!disposed && loaded && !project.isDisposed && editor == null) {
-                                    keepFocusWithin(this@SourceCallChainPanel) { attachDocument(source, document) }
-                                }
-                            }
-                        }
-                    }
-                }
+        override fun immediate(): ColumnSource? {
+            val source = source() ?: return unavailable()
+            return FileDocumentManager.getInstance().getCachedDocument(source.first)?.let { text(source, it) }
         }
 
-        private fun attachDocument(
-            source: Triple<VirtualFile, Int, Int>?,
-            document: Document?,
-        ) {
-            body.removeAll()
-            if (source == null || document == null) {
-                body.add(JLabel("Source is no longer available. Reopen the side-by-side view."))
-            } else {
-                val viewer = EditorFactory.getInstance().createViewer(document, project) as EditorEx
-                editor = viewer
-                viewer.highlighter = EditorHighlighterFactory.getInstance().createEditorHighlighter(project, source.first)
-                viewer.settings.apply {
-                    isLineNumbersShown = true
-                    isFoldingOutlineShown = true
-                    isUseSoftWraps = false
+        override suspend fun read(): ColumnSource {
+            val source = source() ?: return unavailable()
+            val document =
+                withContext(Dispatchers.IO) {
+                    readAction { if (!source.first.isValid) null else FileDocumentManager.getInstance().getDocument(source.first) }
                 }
-                val start = source.second.coerceIn(0, document.textLength)
-                val end = source.third.coerceIn(start, document.textLength)
-                viewer.markupModel.addRangeHighlighter(
-                    start,
-                    end,
-                    HighlighterLayer.SELECTION - 1,
-                    TextAttributes().apply { backgroundColor = JBColor(Color(235, 240, 255), Color(47, 57, 77)) },
-                    HighlighterTargetArea.LINES_IN_RANGE,
-                )
-                installSymbolActions(viewer, source.first)
-                body.add(viewer.component, BorderLayout.CENTER)
-                viewer.caretModel.moveToOffset(start)
-                ApplicationManager.getApplication().invokeLater({
-                    if (!disposed && editor === viewer) {
-                        viewer.scrollingModel.disableAnimation()
-                        if (focusRequested) {
-                            focusFunction()
-                        } else {
-                            val saved = verticalOffset
-                            if (saved == null) {
-                                viewer.scrollingModel.scrollToCaret(ScrollType.CENTER)
-                            } else {
-                                viewer.scrollingModel.scrollVertically(saved)
-                            }
-                            viewer.scrollingModel.scrollHorizontally(horizontalOffset)
-                        }
-                    }
-                }, ModalityState.any())
-            }
-            body.revalidate()
-            body.repaint()
+            return document?.let { text(source, it) } ?: unavailable()
         }
+
+        private fun unavailable() = ColumnSource.Unavailable("Source is no longer available. Reopen the side-by-side view.")
+
+        private fun text(
+            source: Triple<VirtualFile, Int, Int>,
+            document: Document,
+        ) = ColumnSource.Text(
+            document,
+            { EditorHighlighterFactory.getInstance().createEditorHighlighter(project, source.first) },
+            { TextRange(source.second, source.third) },
+        )
+
+        override fun configure(viewer: EditorEx) {
+            viewer.settings.isFoldingOutlineShown = true
+            FileDocumentManager.getInstance().getFile(viewer.document)?.let { installSymbolActions(viewer, it) }
+        }
+
+        override fun targetOffset(document: Document): Int? = source()?.second
 
         /** Right-click offers the symbol's callers and calls, here or in a new tab; Ctrl/Cmd+click shows it next to this column. */
         private fun installSymbolActions(
@@ -1011,31 +903,6 @@ internal class SourceCallChainPanel(
                     }
                 },
             )
-        }
-
-        fun focusFunction() {
-            focusRequested = true
-            val viewer = editor ?: return
-            val offset = source()?.second ?: return
-            viewer.caretModel.moveToOffset(offset.coerceIn(0, viewer.document.textLength))
-            viewer.scrollingModel.scrollToCaret(ScrollType.CENTER)
-        }
-
-        fun release() {
-            loadJob?.cancel()
-            loadJob = null
-            val viewer = editor
-            if (viewer != null) {
-                verticalOffset = viewer.scrollingModel.verticalScrollOffset
-                horizontalOffset = viewer.scrollingModel.horizontalScrollOffset
-                editor = null
-                EditorFactory.getInstance().releaseEditor(viewer)
-            }
-            if (loaded || viewer != null) {
-                loaded = false
-                body.removeAll()
-                body.add(JLabel("Source loads when this column is visible."))
-            }
         }
     }
 }

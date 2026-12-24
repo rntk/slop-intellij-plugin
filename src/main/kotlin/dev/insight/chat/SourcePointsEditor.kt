@@ -1,18 +1,12 @@
 package dev.insight.chat
 
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.EditorFactory
-import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
-import com.intellij.openapi.editor.markup.HighlighterLayer
-import com.intellij.openapi.editor.markup.HighlighterTargetArea
-import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys
@@ -21,11 +15,11 @@ import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
@@ -38,28 +32,23 @@ import dev.insight.context.ContextData
 import dev.insight.core.openInEditor
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewCodeNavigation
+import dev.insight.ui.ColumnSource
+import dev.insight.ui.SourceColumnStrip
+import dev.insight.ui.SourceColumnViewer
 import dev.insight.ui.firstFocus
 import dev.insight.ui.firstItem
-import dev.insight.ui.keepFocusWithin
-import dev.insight.ui.runOnEdtWithWriteIntent
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
-import java.awt.Color
-import java.awt.Dimension
-import java.awt.Rectangle
 import java.beans.PropertyChangeListener
 import java.io.IOException
-import javax.swing.BoxLayout
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.Scrollable
 import javax.swing.SwingUtilities
 
 internal data class SourcePointView(
@@ -169,59 +158,38 @@ internal class SourcePointsEditor(
     private val file: SourcePointsFile,
 ) : UserDataHolderBase(),
     FileEditor {
-    private val columnWidth = JBUI.scale(520)
-    private val columns =
-        object : JPanel(), Scrollable {
-            override fun getPreferredScrollableViewportSize() = preferredSize
-
-            override fun getScrollableUnitIncrement(
-                rect: Rectangle,
-                orientation: Int,
-                direction: Int,
-            ) = JBUI.scale(40)
-
-            override fun getScrollableBlockIncrement(
-                rect: Rectangle,
-                orientation: Int,
-                direction: Int,
-            ) = columnWidth
-
-            override fun getScrollableTracksViewportWidth() = false
-
-            override fun getScrollableTracksViewportHeight() = true
-        }.apply { layout = BoxLayout(this, BoxLayout.X_AXIS) }
-    private val scroll = JBScrollPane(columns)
     private val scope = uiCoroutineScope(project)
     private val panes = mutableListOf<Column>()
-    private var disposed = false
+    private val strip = SourceColumnStrip { panes.map { it.viewer } }
+    private val scroll = strip.scroll
 
     /** The latest location was added but not scrolled to yet. */
     private var revealing = false
     private val changed: () -> Unit = { refresh() }
 
     init {
-        scroll.firstFocus { focusColumn()?.editor?.contentComponent }
+        scroll.firstFocus { focusColumn()?.viewer?.editor?.contentComponent }
         file.source.listeners += changed
-        scroll.viewport.addChangeListener { updateVisible() }
+        scroll.viewport.addChangeListener { strip.updateVisible() }
         refresh()
     }
 
     private fun refresh() {
-        if (disposed) return
+        if (strip.disposed) return
         file.source.points.drop(panes.size).forEach { view ->
             val pane = Column(view)
             panes += pane
-            columns.add(pane)
+            strip.columns.add(pane)
         }
-        columns.revalidate()
-        columns.repaint()
+        strip.columns.revalidate()
+        strip.columns.repaint()
         revealing = panes.isNotEmpty()
-        updateVisible()
+        strip.updateVisible()
         SwingUtilities.invokeLater {
-            if (!disposed && panes.isNotEmpty()) {
-                columns.scrollRectToVisible(Rectangle((panes.size - 1) * columnWidth, 0, columnWidth, 1))
+            if (!strip.disposed && panes.isNotEmpty()) {
+                strip.scrollTo(panes.lastIndex)
                 revealing = false
-                updateVisible()
+                strip.updateVisible()
             }
         }
     }
@@ -231,51 +199,21 @@ internal class SourcePointsEditor(
      * location counts as shown while the scroll to it is pending.
      */
     private fun focusColumn(): Column? {
-        if (revealing) return panes.lastOrNull()?.takeIf { it.editor != null }
-        val left = scroll.viewport.viewPosition.x
-        val right = left + maxOf(scroll.viewport.width, columnWidth)
-
-        fun shownWidth(index: Int) = minOf((index + 1) * columnWidth, right) - maxOf(index * columnWidth, left)
+        if (revealing) return panes.lastOrNull()?.takeIf { it.viewer.editor != null }
         return panes.indices
             .reversed()
-            .filter { panes[it].editor != null && shownWidth(it) > 0 }
-            .maxByOrNull(::shownWidth)
+            .filter { panes[it].viewer.editor != null && strip.shownWidth(it) > 0 }
+            .maxByOrNull(strip::shownWidth)
             ?.let(panes::get)
     }
 
-    /** Bound native editor resources to the visible columns and one neighbor on either side. */
-    private fun updateVisible() = keepFocusWithin(scroll) { loadVisible() }
-
-    private fun loadVisible() {
-        if (disposed) return
-        val left = scroll.viewport.viewPosition.x
-        val right = left + maxOf(scroll.viewport.width, columnWidth)
-        runOnEdtWithWriteIntent {
-            panes.forEachIndexed { index, pane ->
-                if ((index + 1) * columnWidth >= left - columnWidth &&
-                    index * columnWidth <= right + columnWidth
-                ) {
-                    pane.load()
-                } else {
-                    pane.release()
-                }
-            }
-        }
-    }
-
     private inner class Column(
-        val view: SourcePointView,
+        view: SourcePointView,
     ) : JPanel(BorderLayout()) {
-        var editor: EditorEx? = null
-        private val body = JPanel(BorderLayout())
-        private var loadJob: Job? = null
-        private var verticalOffset: Int? = null
-        private var horizontalOffset = 0
+        val viewer = PointViewer(view)
 
         init {
-            preferredSize = Dimension(columnWidth, JBUI.scale(500))
-            minimumSize = Dimension(columnWidth, 0)
-            maximumSize = Dimension(columnWidth, Int.MAX_VALUE)
+            strip.fit(this, 500)
             border = JBUI.Borders.empty(6)
             val point = view.point
             val range = if (point.endLine == point.line) "${point.line}" else "${point.line}-${point.endLine}"
@@ -303,45 +241,36 @@ internal class SourcePointsEditor(
                 },
                 BorderLayout.NORTH,
             )
-            add(body, BorderLayout.CENTER)
+            add(viewer, BorderLayout.CENTER)
         }
+    }
 
-        fun load() {
-            if (editor != null || loadJob != null || project.isDisposed) return
-            if (!view.content.spilled) {
-                open(view.content.text)
-                return
+    private inner class PointViewer(
+        private val view: SourcePointView,
+    ) : SourceColumnViewer(project, scope, strip.focusHost) {
+        override fun immediate(): ColumnSource? = if (view.content.spilled) null else text(view.content.text)
+
+        override suspend fun read(): ColumnSource =
+            try {
+                text(withContext(Dispatchers.IO) { view.content.text })
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                if (!project.isDisposed) logger<SourcePointsEditor>().warn("Could not read the captured source", e)
+                UNAVAILABLE
+            } catch (e: IllegalStateException) {
+                currentCoroutineContext().ensureActive()
+                if (!project.isDisposed) throw e
+                UNAVAILABLE
             }
-            body.add(JLabel("Loading source…"), BorderLayout.CENTER)
-            body.revalidate()
-            body.repaint()
-            loadJob =
-                scope.launch(ModalityState.current().asContextElement()) {
-                    val text =
-                        try {
-                            withContext(Dispatchers.IO) { view.content.text }
-                        } catch (e: IOException) {
-                            if (!disposed && !project.isDisposed) {
-                                logger<SourcePointsEditor>().warn("Could not read the captured source", e)
-                                body.removeAll()
-                                body.add(JLabel("Captured source unavailable"), BorderLayout.CENTER)
-                                body.revalidate()
-                                body.repaint()
-                            }
-                            return@launch
-                        } catch (e: IllegalStateException) {
-                            ensureActive()
-                            if (project.isDisposed) return@launch
-                            throw e
-                        }
-                    if (!disposed && !project.isDisposed) keepFocusWithin(scroll) { open(text) }
-                }
-        }
 
-        private fun open(text: String) {
-            val factory = EditorFactory.getInstance()
-            val viewer = factory.createViewer(factory.createDocument(text), project) as EditorEx
-            editor = viewer
+        private fun text(content: String) =
+            ColumnSource.Text(
+                EditorFactory.getInstance().createDocument(content),
+                { EditorHighlighterFactory.getInstance().createEditorHighlighter(project, view.point.path) },
+                { TextRange(targetOffset(it), it.getLineEndOffset(view.point.endLine - 1)) },
+            )
+
+        override fun configure(viewer: EditorEx) {
             view.pickerContext?.let { context ->
                 ReviewCodeNavigation.useContext(viewer.contentComponent) { context(viewer.document.text) }
             }
@@ -354,54 +283,10 @@ internal class SourcePointsEditor(
                     side = view.point.side ?: dev.insight.agent.SourceSide.CURRENT,
                 )
             }
-            viewer.highlighter = EditorHighlighterFactory.getInstance().createEditorHighlighter(project, view.point.path)
-            viewer.settings.apply {
-                isLineNumbersShown = true
-                isFoldingOutlineShown = false
-                isUseSoftWraps = false
-            }
-            val start = viewer.document.getLineStartOffset(view.point.line - 1)
-            val end = viewer.document.getLineEndOffset(view.point.endLine - 1)
-            viewer.markupModel.addRangeHighlighter(
-                start,
-                end,
-                HighlighterLayer.SELECTION - 1,
-                TextAttributes().apply { backgroundColor = JBColor(Color(235, 240, 255), Color(47, 57, 77)) },
-                HighlighterTargetArea.LINES_IN_RANGE,
-            )
-            viewer.caretModel.moveToOffset(start)
-            body.removeAll()
-            body.add(viewer.component, BorderLayout.CENTER)
-            body.revalidate()
-            body.repaint()
-            ApplicationManager.getApplication().invokeLater({
-                if (!disposed && editor === viewer) {
-                    viewer.scrollingModel.disableAnimation()
-                    val saved = verticalOffset
-                    if (saved == null) {
-                        viewer.scrollingModel.scrollToCaret(ScrollType.CENTER)
-                    } else {
-                        viewer.scrollingModel.scrollVertically(saved)
-                    }
-                    viewer.scrollingModel.scrollHorizontally(horizontalOffset)
-                }
-            }, ModalityState.any())
+            viewer.settings.isFoldingOutlineShown = false
         }
 
-        fun release() {
-            if (editor == null && loadJob == null) return
-            loadJob?.cancel()
-            loadJob = null
-            editor?.let { viewer ->
-                verticalOffset = viewer.scrollingModel.verticalScrollOffset
-                horizontalOffset = viewer.scrollingModel.horizontalScrollOffset
-                editor = null
-                EditorFactory.getInstance().releaseEditor(viewer)
-            }
-            body.removeAll()
-            body.revalidate()
-            body.repaint()
-        }
+        override fun targetOffset(document: Document): Int = document.getLineStartOffset(view.point.line - 1)
     }
 
     override fun getComponent(): JComponent = scroll
@@ -416,16 +301,19 @@ internal class SourcePointsEditor(
 
     override fun isModified() = false
 
-    override fun isValid() = !disposed && !file.source.disposed
+    override fun isValid() = !strip.disposed && !file.source.disposed
 
     override fun addPropertyChangeListener(listener: PropertyChangeListener) = Unit
 
     override fun removePropertyChangeListener(listener: PropertyChangeListener) = Unit
 
     override fun dispose() {
-        disposed = true
         scope.cancel()
         file.source.listeners -= changed
-        runOnEdtWithWriteIntent { panes.forEach { it.release() } }
+        strip.dispose()
+    }
+
+    private companion object {
+        val UNAVAILABLE = ColumnSource.Unavailable("Captured source unavailable")
     }
 }

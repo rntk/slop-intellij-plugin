@@ -228,8 +228,8 @@ internal class DiffReviewWorkspace(
                 MetricCardActions(
                     removePage = ::removePage,
                     chooseWordScope = ::chooseWordScope,
-                    loadMetricTrend = ::loadMetricTrend,
-                    openTrendCommit = ::openTrendCommit,
+                    loadMetricTrend = { trends.load(it) },
+                    openTrendCommit = { trends.openCommit(it) },
                 ),
             openWallDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
             showAllChanges = { openDiffsWall(state.snapshot.files, ALL_CHANGES) },
@@ -1205,7 +1205,7 @@ internal class DiffReviewWorkspace(
             return
         }
         val paths = files.map { it.path }.distinct()
-        state.showWall(WallScope(paths.takeUnless { it == state.snapshot.files.map { file -> file.path } }, title))
+        state.pages.showWall(WallScope(paths.takeUnless { it == state.snapshot.files.map { file -> file.path } }, title))
         renderCanvas()
         showCanvas { canvas.focusWall() }
     }
@@ -1287,93 +1287,20 @@ internal class DiffReviewWorkspace(
     private var semanticCounting: List<ReviewFile>? = null
     private var movesJob: Job? = null
     private var movesFinding: List<ReviewFile>? = null
-    private var trendJob: Job? = null
-    private var trendRunId = 0L
-
-    private fun loadMetricTrend(range: String) {
-        val trimmed = range.trim()
-        trendJob?.cancel()
-        val runId = ++trendRunId
-        state.setMetricTrend(MetricTrendResult.Loading(trimmed))
-        renderCanvas()
-        trendJob =
-            scope.launch {
-                val result =
-                    try {
-                        val repo =
-                            resolveTrendRepository()
-                                ?: throw com.intellij.openapi.vcs
-                                    .VcsException("No Git repository found in this project.")
-                        val trend =
-                            loadMetricTrend(project, repo, trimmed) { done, total ->
-                                withContext(Dispatchers.EDT) {
-                                    if (!disposed && trendRunId == runId && state.metricTrend is MetricTrendResult.Loading) {
-                                        state.setMetricTrend(MetricTrendResult.Loading(trimmed, done, total))
-                                        renderCanvas()
-                                    }
-                                }
-                            }
-                        MetricTrendResult.Ready(trend)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                        LOG.warn("Metric trend analysis failed", e)
-                        MetricTrendResult.Failed(trimmed, e.message ?: e.javaClass.simpleName)
-                    }
-                if (!disposed && trendRunId == runId) {
-                    state.setMetricTrend(result)
-                    renderCanvas()
-                }
-            }
-    }
-
-    private suspend fun resolveTrendRepository(): String? {
-        state.snapshot.comparison.request.repository
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
-        val repositories =
-            withContext(Dispatchers.IO) {
-                ReviewDiffProvider.EP_NAME.extensionList
-                    .flatMap { it.repositories(project) }
-                    .distinctBy { it.path }
-            }
-        val activeFile =
-            com.intellij.openapi.fileEditor.FileEditorManager
-                .getInstance(project)
-                .selectedFiles
-                .firstOrNull()
-                ?.path
-        val roots =
-            dev.insight.core.ProjectPaths
-                .rootPathsSuspending(project)
-        return preferredReviewRepository(repositories, activeFile, roots)
-    }
-
-    private fun openTrendCommit(point: MetricTrendPoint) {
-        if (point.isBaseline) return
-        val repo = (state.metricTrend as? MetricTrendResult.Ready)?.trend?.repository ?: return
-        scope.launch {
-            try {
-                val request = ReviewDiffRequest(ReviewDiffMode.REVISIONS, repo, "${point.hash}^", point.hash)
-                val snapshot = withContext(Dispatchers.IO) { DiffReviewLoader(project).load(emptySet(), request) }
-                if (!disposed && snapshot.files.isNotEmpty()) {
-                    openDirectoryDiff(snapshot.files)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                LOG.debug("Could not open diff for trend commit ${point.shortHash}", e)
-                notifyWorkbench(
-                    project,
-                    "Commit diff unavailable",
-                    "Could not open diff for ${point.shortHash}: ${e.message ?: e.javaClass.simpleName}",
-                    com.intellij.notification.NotificationType.WARNING,
-                )
-            }
-        }
-    }
+    private val trends =
+        projectMetricTrendController(
+            project,
+            scope,
+            trend = { state.metricTrend },
+            setTrend = { state.setMetricTrend(it) },
+            render = ::renderCanvas,
+            resolveRepository = {
+                state.snapshot.comparison.request.repository
+                    ?.takeIf { it.isNotBlank() }
+                    ?: findTrendRepository(project) { selectedEditorPath(project) }
+            },
+            openDiff = openDirectoryDiff,
+        )
 
     private fun countSemantic() {
         val files = state.snapshot.files
@@ -1460,18 +1387,21 @@ internal class DiffReviewWorkspace(
         diffCards.content =
             DiffCanvasContent(
                 state.diffs,
-                wordPages = state.visibleWordPages.associateWith { key -> state.wordsModel.page(key.toWordView(), state.semantic.result) },
+                wordPages =
+                    state.pages.visibleWordPages.associateWith { key ->
+                        state.wordsModel.page(key.toWordView(), state.semantic.result)
+                    },
                 wordFiles = state.snapshot.files,
-                semantic = state.semantic.result.takeIf { state.visibleMetricPages.isNotEmpty() },
-                metricPages = state.visibleMetricPages,
+                semantic = state.semantic.result.takeIf { state.pages.visibleMetricPages.isNotEmpty() },
+                metricPages = state.pages.visibleMetricPages,
                 metricTrend = state.metricTrend,
                 defaultTrendRange = defaultTrendRange(state.snapshot.comparison),
                 moves = if (state.movesWanted) state.foundMoves else null,
                 movesVisible = state.movesWanted,
-                wall = state.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
+                wall = state.pages.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
-                deepTopics = if (state.visibleDeepTopicsPages.isNotEmpty()) state.deepTopicsEvidence else null,
-                deepTopicsPages = state.visibleDeepTopicsPages,
+                deepTopics = if (state.pages.visibleDeepTopicsPages.isNotEmpty()) state.deepTopicsEvidence else null,
+                deepTopicsPages = state.pages.visibleDeepTopicsPages,
             )
         canvas.showNotes(
             CanvasState(
@@ -1621,7 +1551,7 @@ internal class DiffReviewWorkspace(
     override fun clearSnapshot() = state.update(ReviewSnapshot(emptyList(), emptyList()))
 
     override fun dispose() {
-        trendJob?.cancel()
+        trends.dispose()
         fullFileSnapshots.clear()
         super.dispose()
     }

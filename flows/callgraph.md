@@ -11,3 +11,4 @@ Entry points for further exploration:
 - [CallGraphService.kt](../src/main/kotlin/dev/insight/callgraph/CallGraphService.kt) — call graph analysis
 - [CallGraphEditor.kt](../src/main/kotlin/dev/insight/callgraph/CallGraphEditor.kt) — graph UI
 - [SourceCallChainEditor.kt](../src/main/kotlin/dev/insight/callgraph/SourceCallChainEditor.kt) — side-by-side source chain
+- [SourceColumns.kt](../src/main/kotlin/dev/insight/ui/SourceColumns.kt) — column strip and lazily loaded viewers shared by the side-by-side editors

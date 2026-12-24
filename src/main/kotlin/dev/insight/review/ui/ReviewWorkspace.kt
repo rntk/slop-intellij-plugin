@@ -1154,13 +1154,13 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     }
 
     protected fun summariesCard(snapshot: ReviewSummarySnapshot): SummariesCard? {
-        val pages = state.visibleSummaryPages
+        val pages = state.pages.visibleSummaryPages
         if (pages.isEmpty()) return null
         return SummariesCard(snapshot, canSummarize, pages)
     }
 
     protected fun chartsCard(snapshot: ReviewSummarySnapshot): ChartsCard? {
-        val pages = state.visibleChartPages
+        val pages = state.pages.visibleChartPages
         if (pages.isEmpty()) return null
         return ChartsCard(
             summarySnapshot = snapshot,
@@ -1177,12 +1177,12 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         if (!state.isShown(CanvasTabKey.ReportViewer)) null else ReportViewerCard(state.snapshotFiles, state.summaries.tree, state.revision)
 
     protected fun topicsCard(): TopicsCard? =
-        state.visibleTopicPages.takeIf { it.isNotEmpty() }?.let { pages ->
+        state.pages.visibleTopicPages.takeIf { it.isNotEmpty() }?.let { pages ->
             TopicsCard(state.topics, state.summaries, canSummarize, state.topicSummaries, pages)
         }
 
     protected fun groupingCard(): TopicsCard? =
-        state.visibleGroupingPages.takeIf { it.isNotEmpty() }?.let { pages ->
+        state.pages.visibleGroupingPages.takeIf { it.isNotEmpty() }?.let { pages ->
             TopicsCard(state.grouping, state.summaries, canSummarize, state.groupingSummaries, pages)
         }
 

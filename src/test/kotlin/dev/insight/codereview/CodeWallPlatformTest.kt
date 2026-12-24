@@ -41,14 +41,21 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             tab.update(codeSnapshot(*files.toTypedArray()))
             chooseView(tab, "Code wall")
             assertEquals("Code wall", shownView(tab))
-            assertNull(tab.state.wallScope!!.paths)
+            assertNull(
+                tab.state.pages.wallScope!!
+                    .paths,
+            )
             assertEquals(files.map { it.path }, blocks(tab).map { it.block.path })
             assertEquals("1 line", blocks(tab).first().block.stats)
             assertTrue(pageDescendants(tab.canvas).filterIsInstance<JLabel>().any { it.text == "Code wall · All files in scope · 3 files" })
             assertFalse(links(tab).single { it.text == "Show all files" }.isVisible)
 
             tab.openCodeWall(listOf(files[2], files[0]), "Subset")
-            assertEquals(listOf("src/c.kt", "src/a.kt"), tab.state.wallScope!!.paths)
+            assertEquals(
+                listOf("src/c.kt", "src/a.kt"),
+                tab.state.pages.wallScope!!
+                    .paths,
+            )
             assertEquals(listOf("src/c.kt", "src/a.kt"), blocks(tab).map { it.block.path })
             assertTrue(links(tab).single { it.text == "Show all files" }.isVisible)
             // A file that leaves the scope drops off the subset.
@@ -56,11 +63,14 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             assertEquals(listOf("src/a.kt"), blocks(tab).map { it.block.path })
 
             links(tab).single { it.text == "Show all files" }.doClick()
-            assertNull(tab.state.wallScope!!.paths)
+            assertNull(
+                tab.state.pages.wallScope!!
+                    .paths,
+            )
             assertEquals(listOf("src/a.kt", "src/b.kt"), blocks(tab).map { it.block.path })
 
             pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
-            assertNull(tab.state.wallScope)
+            assertNull(tab.state.pages.wallScope)
             assertTrue(blocks(tab).isEmpty())
         } finally {
             Disposer.dispose(tab)
@@ -146,10 +156,22 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
                     .filter { it.text == "Open on code wall" }
             for (item in items) {
                 item.doClick()
-                if (tab.state.wallScope?.title == "src") break
+                if (tab.state.pages.wallScope
+                        ?.title == "src"
+                ) {
+                    break
+                }
             }
-            assertEquals("src", tab.state.wallScope?.title)
-            assertEquals(files.map { it.path }, tab.state.wallScope!!.paths)
+            assertEquals(
+                "src",
+                tab.state.pages.wallScope
+                    ?.title,
+            )
+            assertEquals(
+                files.map { it.path },
+                tab.state.pages.wallScope!!
+                    .paths,
+            )
             assertEquals(files.map { it.path }, blocks(tab).map { it.block.path })
         } finally {
             Disposer.dispose(tab)

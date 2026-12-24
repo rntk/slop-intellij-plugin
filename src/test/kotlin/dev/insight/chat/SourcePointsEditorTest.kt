@@ -11,9 +11,12 @@ import dev.insight.agent.SourcePoint
 import dev.insight.agent.ToolInputException
 import dev.insight.testing.descendants
 import dev.insight.testing.runBlockingWithTimeout
+import dev.insight.ui.restoredFocus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import java.awt.Component
+import java.awt.Container
 import java.awt.Point
 import javax.swing.JScrollPane
 import javax.swing.JTextArea
@@ -147,6 +150,50 @@ class SourcePointsEditorTest : FileEditorManagerTestCase() {
             assertEquals("Neighbors stay loaded", 3, viewers().count { it.document.text in texts })
             assertEquals("source 1", focusedAt(columnWidth))
             assertEquals("source 2", focusedAt(columns.width - scroll.viewport.width))
+        } finally {
+            points.dispose()
+        }
+    }
+
+    fun `test focus leaves a released column and its scroll position returns with it`() {
+        val points = SourcePoints(project, "Test")
+        try {
+            val texts = List(6) { "source $it\n" + "line\n".repeat(100) }
+            texts.forEach { show(points, SourcePoint("a.kt", 1), it) }
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            val fileEditor = FileEditorManager.getInstance(project).getEditors(points.file).single()
+            val scroll = fileEditor.component as JScrollPane
+            val columns = scroll.viewport.view
+
+            fun layout(component: Component) {
+                if (component is Container) {
+                    component.doLayout()
+                    component.components.forEach(::layout)
+                }
+            }
+
+            fun viewer(index: Int) = viewers().single { it.document.text.startsWith("source $index\n") }
+
+            fun scrollTo(x: Int) {
+                scroll.viewport.viewPosition = Point(x, 0)
+                layout(scroll)
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            }
+            scroll.setSize(columns.preferredSize.width / texts.size + 40, 400)
+            layout(scroll)
+            scrollTo(0)
+            val first = viewer(0)
+            first.scrollingModel.disableAnimation()
+            first.scrollingModel.scrollVertically(300)
+            val saved = first.scrollingModel.verticalScrollOffset
+            assertTrue("$saved", saved > 0)
+
+            scrollTo(columns.width - scroll.viewport.width)
+            assertTrue(first.isDisposed)
+            assertSame(viewer(5).contentComponent, restoredFocus(scroll, first.contentComponent))
+            scrollTo(0)
+            assertSame(viewer(0).contentComponent, fileEditor.preferredFocusedComponent)
+            assertEquals(saved, viewer(0).scrollingModel.verticalScrollOffset)
         } finally {
             points.dispose()
         }

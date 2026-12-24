@@ -97,7 +97,10 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Topics")
             val category = tab.categoryScreen(CanvasTabKey.Topics)
             assertTrue(manager.isFileOpen(category.file))
-            assertTrue(tab.state.visibleTopicPages.isEmpty())
+            assertTrue(
+                tab.state.pages.visibleTopicPages
+                    .isEmpty(),
+            )
             assertEquals(listOf("Hierarchy", "Tree", "Radar", "Document"), category.tileGrid.tiles.map { it.title })
             for (page in CanvasTabKey.TopicPage.entries) {
                 category.tileGrid.click(viewTileId(page))
@@ -122,7 +125,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 assertEquals("Topics", shownView(tab))
                 assertEquals(viewTileId(page), category.tileGrid.selectedId)
             }
-            assertEquals(CanvasTabKey.TopicPage.entries.toSet(), tab.state.visibleTopicPages)
+            assertEquals(CanvasTabKey.TopicPage.entries.toSet(), tab.state.pages.visibleTopicPages)
             tab.openTopics()
             val topicsFile = manager.openFiles.filterIsInstance<ReviewCanvasFile>().single { it.name.endsWith("Topics · Hierarchy") }
             val topicsEditor = manager.getEditors(topicsFile).single()
@@ -208,7 +211,10 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Metrics")
             val metricsCategory = tab.categoryScreen(CanvasTabKey.Metrics)
             assertTrue(manager.isFileOpen(metricsCategory.file))
-            assertTrue(tab.state.visibleMetricPages.isEmpty())
+            assertTrue(
+                tab.state.pages.visibleMetricPages
+                    .isEmpty(),
+            )
             assertEquals(listOf("Metrics", "Complexity", "Trend"), metricsCategory.tileGrid.tiles.map { it.title })
             chooseCategorySubView(tab, "Metrics", CanvasTabKey.Metrics, "Metrics")
             assertTrue(tab.state.isShown(CanvasTabKey.MetricPage.METRICS))
@@ -377,7 +383,10 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.update(ReviewSnapshot(files, emptyList()))
             chooseView(tab, "Diffs wall")
             assertEquals("Diffs wall", shownView(tab))
-            assertNull(tab.state.wallScope!!.paths)
+            assertNull(
+                tab.state.pages.wallScope!!
+                    .paths,
+            )
 
             fun blocks() = pageDescendants(tab.canvas).filterIsInstance<WallBlockView>().onEach { it.parent.doLayout() }
             assertEquals(files.map { it.path }, blocks().map { it.block.path })
@@ -413,14 +422,18 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
 
             tab.openDiffsWall(listOf(files[2], files[1]), "Subset")
             assertEquals("Diffs wall", shownView(tab))
-            assertEquals(listOf("src/c.kt", "src/b.kt"), tab.state.wallScope!!.paths)
+            assertEquals(
+                listOf("src/c.kt", "src/b.kt"),
+                tab.state.pages.wallScope!!
+                    .paths,
+            )
             assertEquals(listOf("src/c.kt", "src/b.kt"), blocks().map { it.block.path })
             assertTrue("A new scope starts with its own first block active", blocks().first().active)
             assertEquals(start, blocks().first().location)
             assertTrue(pageDescendants(tab.canvas).filterIsInstance<JLabel>().any { it.text == "Diffs wall · Subset · 2 files" })
 
             pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
-            assertNull(tab.state.wallScope)
+            assertNull(tab.state.pages.wallScope)
             assertTrue(pageDescendants(tab.canvas).none { it is WallBlockView })
         } finally {
             Disposer.dispose(tab)
@@ -1021,7 +1034,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             tab.state.refreshing = true
             tab.openDiffsWall(files, "Selection")
             assertEquals(listOf("The diff is refreshing. Retry after refresh completes."), shown.map { it.content })
-            assertNull(tab.state.wallScope)
+            assertNull(tab.state.pages.wallScope)
         } finally {
             Disposer.dispose(tab)
         }
@@ -1699,11 +1712,14 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Deep topics")
             val category = tab.categoryScreen(CanvasTabKey.DeepTopics)
             assertTrue(manager.isFileOpen(category.file))
-            assertTrue(tab.state.visibleDeepTopicsPages.isEmpty())
+            assertTrue(
+                tab.state.pages.visibleDeepTopicsPages
+                    .isEmpty(),
+            )
             val radar = CanvasTabKey.DeepTopicsPage.RADAR
             category.tileGrid.click(viewTileId(radar))
             assertEquals(radar, tab.canvas.selectedKey)
-            assertEquals(setOf(radar), tab.state.visibleDeepTopicsPages)
+            assertEquals(setOf(radar), tab.state.pages.visibleDeepTopicsPages)
             val file = manager.openFiles.single { it.name == "Diff Review: Deep topics · Radar" }
             val editor = manager.getEditors(file).single()
             PlatformTestUtil.waitWithEventsDispatching("Deep topics should render the selected radar", {
@@ -1750,7 +1766,10 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             presentations.keys.map { Subview(it.mode.label, it, "Grouping · ${it.mode.label}") },
             prepare = { tab ->
                 tab.state.assignGrouping(tab.state.revision, "a.kt", "Storage > Files")
-                assertTrue(tab.state.visibleGroupingPages.isEmpty())
+                assertTrue(
+                    tab.state.pages.visibleGroupingPages
+                        .isEmpty(),
+                )
             },
             opened = { tab, key, editor ->
                 val components = pageDescendants(editor)
@@ -1759,13 +1778,13 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 assertEquals(viewTileId(key), tab.categoryScreen(CanvasTabKey.Grouping).tileGrid.selectedId)
             },
         ) { tab, manager ->
-            assertEquals(presentations.keys, tab.state.visibleGroupingPages)
+            assertEquals(presentations.keys, tab.state.pages.visibleGroupingPages)
             val document = CanvasTabKey.GroupingPage.DOCUMENT
             pageDescendants(tab.canvas.editorPage(document))
                 .filterIsInstance<InplaceButton>()
                 .single { it.toolTipText == "Close Grouping · Document" }
                 .doClick()
-            assertEquals(presentations.keys - document, tab.state.visibleGroupingPages)
+            assertEquals(presentations.keys - document, tab.state.pages.visibleGroupingPages)
             assertFalse(manager.openFiles.any { it.name == "Diff Review: Grouping · Document" })
             assertTrue(manager.isFileOpen(tab.categoryScreen(CanvasTabKey.Grouping).file))
         }

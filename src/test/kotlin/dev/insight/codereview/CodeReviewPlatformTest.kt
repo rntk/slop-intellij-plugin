@@ -497,11 +497,14 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 .filterIsInstance<com.intellij.ui.InplaceButton>()
                 .single { it.toolTipText == "Close Trend page" }
                 .doClick()
-            assertEquals(setOf(CanvasTabKey.MetricPage.METRICS, CanvasTabKey.MetricPage.COMPLEXITY), tab.state.visibleMetricPages)
+            assertEquals(setOf(CanvasTabKey.MetricPage.METRICS, CanvasTabKey.MetricPage.COMPLEXITY), tab.state.pages.visibleMetricPages)
             assertTrue(manager.openFiles.none { it is ReviewCanvasFile && it.name.endsWith("Metrics · Trend") })
 
             pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
-            assertTrue(tab.state.visibleMetricPages.isEmpty())
+            assertTrue(
+                tab.state.pages.visibleMetricPages
+                    .isEmpty(),
+            )
             assertTrue(tab.canvas.pageKeys.none { it is CanvasTabKey.MetricPage })
         } finally {
             Disposer.dispose(tab)
@@ -516,12 +519,15 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Words")
             val category = tab.categoryScreen(CanvasTabKey.Words)
             assertTrue(manager.isFileOpen(category.file))
-            assertTrue(tab.state.visibleCodeWordPages.isEmpty())
+            assertTrue(
+                tab.state.pages.visibleCodeWordPages
+                    .isEmpty(),
+            )
             assertEquals(listOf("Words", "Constructs"), category.tileGrid.tiles.map { it.title })
 
             category.tileGrid.click(viewTileId(CanvasTabKey.CodeWordPage.CONSTRUCTS))
             assertEquals(CanvasTabKey.CodeWordPage.CONSTRUCTS, tab.canvas.selectedKey)
-            assertEquals(setOf(CanvasTabKey.CodeWordPage.CONSTRUCTS), tab.state.visibleCodeWordPages)
+            assertEquals(setOf(CanvasTabKey.CodeWordPage.CONSTRUCTS), tab.state.pages.visibleCodeWordPages)
             val file = manager.openFiles.single { it.name == "Code Review: Constructs" }
             val editor = manager.getEditors(file).single()
             PlatformTestUtil.waitWithEventsDispatching("The constructs should be counted", {
@@ -529,7 +535,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             }, 20)
 
             category.tileGrid.click(viewTileId(CanvasTabKey.CodeWordPage.WORDS))
-            assertEquals(setOf(CanvasTabKey.CodeWordPage.WORDS, CanvasTabKey.CodeWordPage.CONSTRUCTS), tab.state.visibleCodeWordPages)
+            assertEquals(setOf(CanvasTabKey.CodeWordPage.WORDS, CanvasTabKey.CodeWordPage.CONSTRUCTS), tab.state.pages.visibleCodeWordPages)
             val wordsFile = manager.openFiles.single { it.name == "Code Review: Words" && it !== category.file }
 
             fun cloudWords() =
@@ -649,7 +655,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("The view's tile should load the scope and open the view", {
                 review.state.snapshot.byPath
                     .containsKey("open-review/main.kt") &&
-                    review.state.wallScope != null
+                    review.state.pages.wallScope != null
             }, 20)
             assertFalse(review.state.refreshing)
             assertNull(review.sourceLoader)
@@ -805,7 +811,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             PlatformTestUtil.waitWithEventsDispatching("The replacement should load", {
                 review.state.snapshot.scope.path == "second" && !review.state.refreshing
             }, 20)
-            assertNull(review.state.wallScope)
+            assertNull(review.state.pages.wallScope)
         } finally {
             Disposer.dispose(panel)
         }
@@ -1276,7 +1282,10 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             chooseView(tab, "Deep topics")
             val category = tab.categoryScreen(CanvasTabKey.DeepTopics)
             assertTrue(manager.isFileOpen(category.file))
-            assertTrue(tab.state.visibleDeepTopicsPages.isEmpty())
+            assertTrue(
+                tab.state.pages.visibleDeepTopicsPages
+                    .isEmpty(),
+            )
             assertEquals(listOf("Hierarchy", "Tree", "Radar", "Document"), category.tileGrid.tiles.map { it.title })
 
             val presentations =
@@ -1297,14 +1306,14 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                 assertEquals(page, tab.canvas.selectedKey)
                 assertEquals(viewTileId(page), category.tileGrid.selectedId)
             }
-            assertEquals(presentations.keys, tab.state.visibleDeepTopicsPages)
+            assertEquals(presentations.keys, tab.state.pages.visibleDeepTopicsPages)
 
             val document = CanvasTabKey.DeepTopicsPage.DOCUMENT
             pageDescendants(tab.canvas.editorPage(document))
                 .filterIsInstance<InplaceButton>()
                 .single { it.toolTipText == "Close Document" }
                 .doClick()
-            assertEquals(presentations.keys - document, tab.state.visibleDeepTopicsPages)
+            assertEquals(presentations.keys - document, tab.state.pages.visibleDeepTopicsPages)
             assertFalse(manager.openFiles.any { it.name == "Code Review: Deep topics · Document" })
             assertTrue(manager.isFileOpen(category.file))
         } finally {

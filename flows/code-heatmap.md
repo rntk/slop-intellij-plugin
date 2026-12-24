@@ -12,5 +12,8 @@ Entry points for further exploration:
 
 - [CodeHeatmap.kt](../src/main/kotlin/dev/insight/codereview/CodeHeatmap.kt) — blocks, ordering, and scoring requests
 - [CodeHeatmapChat.kt](../src/main/kotlin/dev/insight/codereview/CodeHeatmapChat.kt) — per-block chat prompt, welcome, and LLM backend
-- [CodeHeatmapView.kt](../src/main/kotlin/dev/insight/codereview/CodeHeatmapView.kt) — orchestration and controls
+- [CodeHeatmapView.kt](../src/main/kotlin/dev/insight/codereview/CodeHeatmapView.kt) — query input
+- [HeatRun.kt](../src/main/kotlin/dev/insight/codereview/HeatRun.kt) — extraction, scoring, and hit state, shared by the Code heatmap and Code match
+- [HeatBoard.kt](../src/main/kotlin/dev/insight/codereview/HeatBoard.kt) — shared document, threshold, sort, export, and status controls
+- [HeatChatPane.kt](../src/main/kotlin/dev/insight/codereview/HeatChatPane.kt) — shared docked block chats
 - [CodeHeatmapDocumentPanel.kt](../src/main/kotlin/dev/insight/review/ui/CodeHeatmapDocumentPanel.kt) — heat over the source

@@ -1,17 +1,14 @@
 package dev.insight.codereview
 
-import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.vcs.VcsException
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
@@ -33,18 +30,11 @@ import dev.insight.chat.SourcePoints
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
-import dev.insight.core.ProjectPaths
 import dev.insight.core.withCountProgress
-import dev.insight.diff.DEFAULT_MAX_TREND_COMMITS
-import dev.insight.diff.DiffReviewLoader
-import dev.insight.diff.MetricTrendPoint
-import dev.insight.diff.MetricTrendResult
-import dev.insight.diff.ReviewDiffMode
-import dev.insight.diff.ReviewDiffProvider
-import dev.insight.diff.ReviewDiffRequest
 import dev.insight.diff.SemanticResult
-import dev.insight.diff.loadMetricTrend
-import dev.insight.diff.preferredReviewRepository
+import dev.insight.diff.findTrendRepository
+import dev.insight.diff.projectMetricTrendController
+import dev.insight.diff.selectedEditorPath
 import dev.insight.diff.showDirectoryDiff
 import dev.insight.graph.SymbolKind
 import dev.insight.llm.CompletionFn
@@ -113,7 +103,6 @@ import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredContextChars
 import dev.insight.settings.configuredContextCharsForOutput
-import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -201,8 +190,8 @@ internal class CodeReviewWorkspace(
             openDeepTopicsNode = { node -> showSourceBlock(node.path, node.lines) },
             metricActions =
                 CodeMetricCardActions(
-                    loadMetricTrend = ::loadMetricTrend,
-                    openTrendCommit = ::openTrendCommit,
+                    loadMetricTrend = { trends.load(it) },
+                    openTrendCommit = { trends.openCommit(it) },
                 ),
         )
     private val wordsModel = CodeWordsModel(ALL_FILES)
@@ -211,8 +200,30 @@ internal class CodeReviewWorkspace(
     private var semanticCounting: List<CodeFile>? = null
     private var symbolsJob: Job? = null
     private var symbolsCounting: List<CodeFile>? = null
-    private var trendJob: Job? = null
-    private var trendRunId = 0L
+    private val trends =
+        projectMetricTrendController(
+            project,
+            scope,
+            trend = { state.metricTrend },
+            setTrend = { state.setMetricTrend(it) },
+            render = ::renderCanvas,
+            resolveRepository = {
+                findTrendRepository(project) {
+                    state.snapshot.scope.absolutePath
+                        .takeIf { it.isNotBlank() }
+                        ?: state.snapshot.files
+                            .firstOrNull()
+                            ?.absolutePath
+                        ?: selectedEditorPath(project)
+                }
+            },
+            openDiff = { files -> showDirectoryDiff(project, files) { null } },
+            capturePathSpecs = {
+                val captured = state.snapshot
+                val pathSpecs = { repository: String -> trendPathSpecs(repository, captured) }
+                pathSpecs
+            },
+        )
 
     private fun createSummarizer(
         complete: CompletionFn,
@@ -802,13 +813,13 @@ internal class CodeReviewWorkspace(
     }
 
     private fun showsSymbolCounts(): Boolean =
-        state.visibleChartPages.isNotEmpty() ||
-            CanvasTabKey.TopicPage.RADAR in state.visibleTopicPages ||
-            CanvasTabKey.GroupingPage.RADAR in state.visibleGroupingPages
+        state.pages.visibleChartPages.isNotEmpty() ||
+            CanvasTabKey.TopicPage.RADAR in state.pages.visibleTopicPages ||
+            CanvasTabKey.GroupingPage.RADAR in state.pages.visibleGroupingPages
 
     private fun countSemantic() {
         val files = state.snapshot.files
-        if (state.visibleMetricPages.isEmpty() || !state.semantic.pending || semanticCounting === files) return
+        if (state.pages.visibleMetricPages.isEmpty() || !state.semantic.pending || semanticCounting === files) return
         semanticJob?.cancel()
         semanticCounting = files
         semanticJob =
@@ -828,92 +839,6 @@ internal class CodeReviewWorkspace(
             }
     }
 
-    private fun loadMetricTrend(range: String) {
-        val trimmed = range.trim()
-        trendJob?.cancel()
-        val runId = ++trendRunId
-        val capturedSnapshot = state.snapshot
-        state.setMetricTrend(MetricTrendResult.Loading(trimmed))
-        renderCanvas()
-        trendJob =
-            scope.launch {
-                val result =
-                    try {
-                        val repo =
-                            resolveTrendRepository()
-                                ?: throw VcsException("No Git repository found in this project.")
-                        val pathSpecs = trendPathSpecs(repo, capturedSnapshot)
-                        val trend =
-                            loadMetricTrend(project, repo, trimmed, DEFAULT_MAX_TREND_COMMITS, pathSpecs) { done, total ->
-                                withContext(Dispatchers.EDT) {
-                                    if (!disposed && trendRunId == runId && state.metricTrend is MetricTrendResult.Loading) {
-                                        state.setMetricTrend(MetricTrendResult.Loading(trimmed, done, total))
-                                        renderCanvas()
-                                    }
-                                }
-                            }
-                        MetricTrendResult.Ready(trend)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        if (e is ControlFlowException || e is VirtualMachineError) throw e
-                        LOG.warn("Metric trend analysis failed", e)
-                        MetricTrendResult.Failed(trimmed, e.message ?: e.javaClass.simpleName)
-                    }
-                if (!disposed && trendRunId == runId) {
-                    state.setMetricTrend(result)
-                    renderCanvas()
-                }
-            }
-    }
-
-    private suspend fun resolveTrendRepository(): String? {
-        val repositories =
-            withContext(Dispatchers.IO) {
-                ReviewDiffProvider.EP_NAME.extensionList
-                    .flatMap { it.repositories(project) }
-                    .distinctBy { it.path }
-            }
-        val activeFile =
-            state.snapshot.scope.absolutePath
-                .takeIf { it.isNotBlank() }
-                ?: state.snapshot.files
-                    .firstOrNull()
-                    ?.absolutePath
-                ?: FileEditorManager
-                    .getInstance(project)
-                    .selectedFiles
-                    .firstOrNull()
-                    ?.path
-        val roots = ProjectPaths.rootPathsSuspending(project)
-        return preferredReviewRepository(repositories, activeFile, roots)
-    }
-
-    private fun openTrendCommit(point: MetricTrendPoint) {
-        if (point.isBaseline) return
-        val repo = (state.metricTrend as? MetricTrendResult.Ready)?.trend?.repository ?: return
-        scope.launch {
-            try {
-                val request = ReviewDiffRequest(ReviewDiffMode.REVISIONS, repo, "${point.hash}^", point.hash)
-                val snapshot = withContext(Dispatchers.IO) { DiffReviewLoader(project).load(emptySet(), request) }
-                if (!disposed && snapshot.files.isNotEmpty()) {
-                    showDirectoryDiff(project, snapshot.files) { null }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (e is ControlFlowException || e is VirtualMachineError) throw e
-                LOG.debug("Could not open diff for trend commit ${point.shortHash}", e)
-                notifyWorkbench(
-                    project,
-                    "Commit diff unavailable",
-                    "Could not open diff for ${point.shortHash}: ${e.message ?: e.javaClass.simpleName}",
-                    NotificationType.WARNING,
-                )
-            }
-        }
-    }
-
     /** Counts the words of one file or directory of the scope, or of every file again. */
     internal fun chooseWordScope(scope: WordScope) {
         wordsModel.updateFiles(state.snapshot.files)
@@ -929,7 +854,7 @@ internal class CodeReviewWorkspace(
     private fun countWords() {
         val files = state.snapshot.files
         wordsModel.updateFiles(files)
-        state.visibleCodeWordPages.forEach { countWords(files, it.toWordView()) }
+        state.pages.visibleCodeWordPages.forEach { countWords(files, it.toWordView()) }
     }
 
     private fun countWords(
@@ -964,7 +889,7 @@ internal class CodeReviewWorkspace(
                 } finally {
                     wordsModel.abandon(request)
                 }
-                if (view.page in state.visibleCodeWordPages) renderCanvas()
+                if (view.page in state.pages.visibleCodeWordPages) renderCanvas()
             }
     }
 
@@ -1033,7 +958,7 @@ internal class CodeReviewWorkspace(
         title: String,
     ) {
         val paths = files.map { it.path }.distinct()
-        state.showWall(WallScope(paths.takeUnless { it == state.snapshot.files.map { file -> file.path } }, title))
+        state.pages.showWall(WallScope(paths.takeUnless { it == state.snapshot.files.map { file -> file.path } }, title))
         renderCanvas()
         showCanvas { canvas.focusWall() }
     }
@@ -1183,15 +1108,15 @@ internal class CodeReviewWorkspace(
         countSymbols()
         val snapshot = summarySnapshot()
         codeCards.words =
-            state.visibleCodeWordPages.associateWith { page ->
+            state.pages.visibleCodeWordPages.associateWith { page ->
                 val view = page.toWordView()
                 CodeWordsPage(wordsModel.count(view), wordsModel.scope, wordsModel.scopes, view)
             }
-        codeCards.wall = state.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
-        codeCards.deepTopicsPages = state.visibleDeepTopicsPages
+        codeCards.wall = state.pages.wallScope?.let { CodeWallContent(it, state.wallFiles, snapshot.files) }
+        codeCards.deepTopicsPages = state.pages.visibleDeepTopicsPages
         codeCards.deepTopicsFiles = state.snapshot.files
-        codeCards.semantic = state.semantic.result.takeIf { state.visibleMetricPages.isNotEmpty() }
-        codeCards.metricPages = state.visibleMetricPages
+        codeCards.semantic = state.semantic.result.takeIf { state.pages.visibleMetricPages.isNotEmpty() }
+        codeCards.metricPages = state.pages.visibleMetricPages
         codeCards.metricTrend = state.metricTrend
         canvas.showNotes(
             CanvasState(
@@ -1355,7 +1280,7 @@ internal class CodeReviewWorkspace(
         wordsJobs.values.forEach { it.cancel() }
         semanticJob?.cancel()
         symbolsJob?.cancel()
-        trendJob?.cancel()
+        trends.dispose()
         holding = false
         pendingSnapshot = null
         super.dispose()

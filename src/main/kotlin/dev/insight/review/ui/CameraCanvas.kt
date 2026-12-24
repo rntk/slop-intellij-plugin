@@ -14,6 +14,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.codereview.DeepTopicsKey
 import dev.insight.codereview.DeepTopicsZoom
 import dev.insight.ui.AccessibleCanvas
+import dev.insight.ui.UiMotion
 import dev.insight.ui.firstFocus
 import dev.insight.ui.paintFocusRing
 import java.awt.BasicStroke
@@ -361,8 +362,11 @@ internal abstract class CameraCanvas(
 
     protected fun notifyChanged() = listeners.forEach { it() }
 
-    /** Whether moves and layout changes animate now: while showing, unless a test turned animation off. */
-    protected fun isAnimated() = animated ?: isShowing
+    /** Whether timed effects run now: while showing, unless a test chose otherwise. */
+    private fun isLive() = animated ?: isShowing
+
+    /** Whether moves and layout changes animate now: while live, unless the reader asked for reduced motion. */
+    protected fun isAnimated() = isLive() && !UiMotion.isReducedMotionEnabled()
 
     /**
      * Moves the camera by [dy] document pixels at once, as when content above the view changed height, so what the reader
@@ -381,7 +385,8 @@ internal abstract class CameraCanvas(
         if (!isAnimated() || to == camera || width <= 0 || height <= 0) {
             moveTo(to)
             pulseFadeStarted = System.nanoTime()
-            if (pulse != null && isAnimated()) timer.start()
+            // With reduced motion the timer still runs, to take the outline away.
+            if (pulse != null && isLive()) timer.start()
             return
         }
         memory.camera = to

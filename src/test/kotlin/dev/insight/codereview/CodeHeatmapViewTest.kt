@@ -151,6 +151,7 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
                 codeFile("B.txt", "retry once\nretry twice\nretry again"),
             ),
         )
+        waitFor { view.files.size == 2 }
         view.ask("Where are retries?")
         waitFor { !view.isRunning() && asked == 2 }
 
@@ -164,9 +165,27 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
         waitFor { !view.isRunning() }
         assertEquals(2, asked)
 
-        view.jump(1)
+        view.board.jump(1)
         val jumped = descendants(view.component).filterIsInstance<JLabel>().single { it.name == "code-heatmap-status" }.text
         assertTrue(jumped, "hit 1" in jumped)
+    }
+
+    fun `test stopping during extraction extracts the same files again on the next update`() {
+        val view = CodeHeatmapView(null, decisions = { null })
+        Disposer.register(testRootDisposable, view)
+        val files = listOf(codeFile("A.txt", "alpha\nbeta\ngamma\ndelta"))
+        view.updateFiles(files)
+        // The result can only arrive through the EDT, which this test still holds.
+        assertTrue(view.board.run.isLoading)
+
+        view.stop()
+        assertFalse(view.board.run.isLoading)
+        assertTrue(view.files.isEmpty())
+
+        view.updateFiles(files)
+        assertTrue(view.board.run.isLoading)
+        waitFor { view.files.size == 1 }
+        assertFalse(view.board.run.isLoading)
     }
 
     fun `test opening chat for a scored block shows and sends its score and query`() {
@@ -206,9 +225,9 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
                 .first { it.filePath == "B.kt" }
                 .blocks
                 .first()
-        view.openChat(targetBlock)
-        assertTrue(view.isChatOpen())
-        assertEquals(targetBlock.key, view.shownChatKey())
+        view.board.openChat(targetBlock)
+        assertTrue(view.board.chat.isOpen)
+        assertEquals(targetBlock.key, view.board.chat.shownKey)
 
         val scorePill =
             descendants(view.component)
@@ -222,9 +241,14 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
                 .single { it.name == "code-heatmap-chat-query" }
         assertTrue(queryLabel.text.contains("Where are retries?"))
 
-        val window = view.chatWindow()!!
+        val window = view.board.chat.window()!!
         window.send("Why did this score 90%?")
-        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+        waitFor {
+            view.board.chat
+                .activeSession()
+                ?.messages
+                ?.any { it.role == ChatRole.ASSISTANT } == true
+        }
 
         assertEquals(1, seenSystemPrompts.size)
         assertTrue(seenSystemPrompts.single().contains("heatmap_query: Where are retries?"))
@@ -281,19 +305,32 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
                 .first { it.filePath == "B.txt" }
                 .blocks
                 .first()
-        view.openChat(blockA)
-        view.openChat(blockB)
-        assertEquals(setOf(blockA.key, blockB.key), view.chatTargetKeys())
-        val oldFileA = view.chatTarget(blockA.key)!!.file
+        view.board.openChat(blockA)
+        view.board.openChat(blockB)
+        assertEquals(setOf(blockA.key, blockB.key), view.board.chat.targetKeys())
+        val oldFileA =
+            view.board.chat
+                .target(blockA.key)!!
+                .file
 
         // Replace scope: B.txt is removed, A.txt has new content (and a new HeatFile instance).
         val fileAUpdated = codeFile("A.txt", "alpha2\nbeta2\ngamma2\ndelta2")
         view.updateFiles(listOf(fileAUpdated), "Scope 2")
         waitFor { view.files.size == 1 && view.files.single().text == "alpha2\nbeta2\ngamma2\ndelta2" }
 
-        assertEquals(setOf(blockA.key), view.chatTargetKeys())
-        assertNotSame(oldFileA, view.chatTarget(blockA.key)!!.file)
-        assertEquals("alpha2\nbeta2\ngamma2\ndelta2", view.chatTarget(blockA.key)!!.file.text)
+        assertEquals(setOf(blockA.key), view.board.chat.targetKeys())
+        assertNotSame(
+            oldFileA,
+            view.board.chat
+                .target(blockA.key)!!
+                .file,
+        )
+        assertEquals(
+            "alpha2\nbeta2\ngamma2\ndelta2",
+            view.board.chat
+                .target(blockA.key)!!
+                .file.text,
+        )
     }
 
     fun `test closeChat, scope change, and setError clear dockTarget and chatTargets`() {
@@ -312,37 +349,70 @@ class CodeHeatmapViewTest : BasePlatformTestCase() {
                 .single()
                 .blocks
                 .first()
-        view.openChat(blockA)
-        assertEquals(blockA.key, view.dockTarget()?.block?.key)
-        view.chatWindow()!!.send("Hi")
-        waitFor { view.activeChatSession()?.messages?.any { it.role == ChatRole.ASSISTANT } == true }
+        view.board.openChat(blockA)
+        assertEquals(
+            blockA.key,
+            view.board.chat
+                .dockTarget()
+                ?.block
+                ?.key,
+        )
+        view.board.chat
+            .window()!!
+            .send("Hi")
+        waitFor {
+            view.board.chat
+                .activeSession()
+                ?.messages
+                ?.any { it.role == ChatRole.ASSISTANT } == true
+        }
 
-        view.closeChat()
-        assertFalse(view.isChatOpen())
-        assertNull("closeChat should clear dock currentTarget", view.dockTarget())
+        view.board.chat.close()
+        assertFalse(view.board.chat.isOpen)
+        assertNull("closeChat should clear dock currentTarget", view.board.chat.dockTarget())
 
-        view.openChat(blockA)
-        assertEquals(blockA.key, view.dockTarget()?.block?.key)
-        assertTrue(view.activeChatSession()!!.messages.any { it.role == ChatRole.ASSISTANT })
+        view.board.openChat(blockA)
+        assertEquals(
+            blockA.key,
+            view.board.chat
+                .dockTarget()
+                ?.block
+                ?.key,
+        )
+        assertTrue(
+            view.board.chat
+                .activeSession()!!
+                .messages
+                .any { it.role == ChatRole.ASSISTANT },
+        )
 
         view.updateFiles(listOf(codeFile("B.txt", "one\ntwo\nthree\nfour")), "Scope 2")
         waitFor { view.files.singleOrNull()?.filePath == "B.txt" }
-        assertFalse(view.isChatOpen())
-        assertNull("scope change removing docked block should clear dockTarget", view.dockTarget())
-        assertTrue(view.chatTargetKeys().isEmpty())
+        assertFalse(view.board.chat.isOpen)
+        assertNull("scope change removing docked block should clear dockTarget", view.board.chat.dockTarget())
+        assertTrue(
+            view.board.chat
+                .targetKeys()
+                .isEmpty(),
+        )
 
         val blockB =
             view.files
                 .single()
                 .blocks
                 .first()
-        view.openChat(blockB)
-        assertEquals(setOf(blockB.key), view.chatTargetKeys())
-        assertNotNull(view.dockTarget())
+        view.board.openChat(blockB)
+        assertEquals(setOf(blockB.key), view.board.chat.targetKeys())
+        assertNotNull(view.board.chat.dockTarget())
 
         view.setError("Load failed")
-        assertTrue("setError should clear chatTargets", view.chatTargetKeys().isEmpty())
-        assertNull("setError should clear dockTarget", view.dockTarget())
+        assertTrue(
+            "setError should clear chatTargets",
+            view.board.chat
+                .targetKeys()
+                .isEmpty(),
+        )
+        assertNull("setError should clear dockTarget", view.board.chat.dockTarget())
     }
 
     fun `test showing extracted files does not read their text again`() {

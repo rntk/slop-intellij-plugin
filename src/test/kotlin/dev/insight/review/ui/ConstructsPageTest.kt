@@ -1262,6 +1262,53 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test scoring one occurrence with a new question abandons the running batch`() {
+        val path = "src/Mixed.kt"
+        val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))
+        val first = ConstructRange(2, 2, ConstructKind.ASSERTION, "assertion", "")
+        val second = ConstructRange(3, 3, ConstructKind.RETURN, "return", "")
+        val report = ConstructReport(listOf(FileConstructs(path, "/p/$path", listOf(first, second))), 1, 0)
+        val calls =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+        val page =
+            ConstructsPage(
+                project = null,
+                onClose = {},
+                onOpenInEditor = { _, _ -> },
+                decisions = {
+                    { request: DecisionRequest ->
+                        // The first request, the batch for the old question, never returns by itself.
+                        if (calls.getAndIncrement() == 0) kotlinx.coroutines.awaitCancellation()
+                        DecisionResponse("test", request.questions.keys.associateWith { DecisionAnswer.Noul(0.9) }, DecisionUsage(1, 1))
+                    }
+                },
+            )
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                page.show(ConstructsCard(files, ConstructResult.Ready(report), isDiff = false, revision = 1))
+                page.setKindSelection(setOf(first.kind, second.kind))
+                page.rank("Is it logged?")
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Batch rank should start", { calls.get() == 1 }, 10)
+            ApplicationManager.getApplication().invokeAndWait {
+                assertEquals("Stop", page.rankButton.text)
+                page.rankOccurrence("Is it ignored?", report.files.single(), second)
+                assertEquals("Rank", page.rankButton.text)
+            }
+            PlatformTestUtil.waitWithEventsDispatching("Single score should finish", {
+                page.currentItem()?.score != null
+            }, 10)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            ApplicationManager.getApplication().invokeAndWait {
+                assertEquals(second, page.currentItem()?.range)
+                assertFalse(page.rankingStatusLabel.text, "Stopped" in page.rankingStatusLabel.text)
+            }
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait { Disposer.dispose(page) }
+        }
+    }
+
     fun `test single occurrence can be scored or asked in Answers without sending the others`() {
         val path = "src/Mixed.kt"
         val files = listOf(codeFile(path, "fun run(value: String?) {\n    requireNotNull(value)\n    return\n}"))

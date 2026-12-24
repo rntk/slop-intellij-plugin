@@ -659,8 +659,6 @@ internal class ReviewCacheSession(
         return restored
     }
 
-    fun restoreGrouping(current: ReviewTopics): ReviewTopics = restoreTopics(current, ReviewDiskCache.GROUPING)
-
     /** Regenerate: drops the kinds' entries of every snapshot, since parents elsewhere were condensed from the old texts. */
     fun forget(vararg names: String) {
         if (disk == null || slot.isEmpty()) return

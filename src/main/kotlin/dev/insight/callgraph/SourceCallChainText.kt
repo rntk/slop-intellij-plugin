@@ -51,14 +51,6 @@ internal fun movedColumn(
     count: Int,
 ) = if (count == 0) current else (current + delta).coerceIn(0, count - 1)
 
-/** Whether the column at [index] is within one column's width of the viewport [left]..[right] and should hold its editor. */
-internal fun columnNearViewport(
-    index: Int,
-    columnWidth: Int,
-    left: Int,
-    right: Int,
-) = (index + 1) * columnWidth >= left - columnWidth && index * columnWidth <= right + columnWidth
-
 /** The summary of a call graph view; an incomplete graph is flagged. */
 internal fun callGraphSummary(
     functions: Int,

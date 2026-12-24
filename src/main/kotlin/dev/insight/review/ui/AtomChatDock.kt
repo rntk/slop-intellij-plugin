@@ -12,9 +12,9 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomChatLevel
+import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChatText
-import dev.insight.review.wall.releaseInactive
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Graphics
@@ -32,18 +32,17 @@ import javax.swing.JTextArea
  */
 internal class AtomChatDock(
     private val chats: AtomChats,
-    private val onClose: () -> Unit,
+    onClose: () -> Unit,
     /** Shows the focus in the document again, as after scrolling away. */
     private val reveal: (AtomChatFocus) -> Unit,
     private val navigator: () -> LinkedTextNavigator? = { null },
-) : JPanel(BorderLayout()),
+) : JPanel(),
     Disposable {
-    private val windows = HashMap<String, WallChatPanel>()
     private val context = JPanel(BorderLayout()).apply { isOpaque = false }
+    private val dock = WallChatDock(this, header = context, onClose = onClose)
 
     /** The key of the chat shown now. */
-    var key: String? = null
-        private set
+    val key: String? get() = dock.shownKey
 
     init {
         name = "atoms-chat-dock"
@@ -51,40 +50,28 @@ internal class AtomChatDock(
         background = UIUtil.getPanelBackground()
         border = JBUI.Borders.compound(JBUI.Borders.customLineLeft(JBColor.border()), JBUI.Borders.empty(8, 8, 8, 8))
         minimumSize = Dimension(JBUI.scale(MIN_WIDTH), 0)
-        add(context, BorderLayout.NORTH)
     }
 
     /** Shows the chat about [focus], creating its window on first use, and moves the keyboard to its input. */
     fun show(focus: AtomChatFocus) {
         chats.register(focus)
-        val previous = key?.let(windows::get)
-        key = focus.key
-        val window =
-            windows.getOrPut(focus.key) {
-                WallChatPanel(
-                    focus.key,
-                    chats.chats,
-                    WallChatText(
-                        title = InsightBundle.message("atoms.chat.dock.title", focus.levelLabel.lowercase(), focus.title),
-                        titleTooltip = atomChatWelcome(focus),
-                        placeholder = atomChatPlaceholder(focus),
-                        historyTooltip = InsightBundle.message("atoms.chat.dock.history", focus.levelLabel.lowercase()),
-                        newChatTooltip = InsightBundle.message("atoms.chat.dock.new", focus.levelLabel.lowercase()),
-                    ),
-                    id = "atoms",
-                    onClose = onClose,
-                    navigator = navigator(),
-                )
-            }
-        if (previous !== window) {
-            previous?.let(::remove)
-            windows.releaseInactive { it == focus.key }
-            add(window, BorderLayout.CENTER)
-        }
         showContext(focus)
-        revalidate()
-        repaint()
-        window.input.requestFocusInWindow()
+        dock.show(focus.key) { close ->
+            WallChatPanel(
+                focus.key,
+                chats.chats,
+                WallChatText(
+                    title = InsightBundle.message("atoms.chat.dock.title", focus.levelLabel.lowercase(), focus.title),
+                    titleTooltip = atomChatWelcome(focus),
+                    placeholder = atomChatPlaceholder(focus),
+                    historyTooltip = InsightBundle.message("atoms.chat.dock.history", focus.levelLabel.lowercase()),
+                    newChatTooltip = InsightBundle.message("atoms.chat.dock.new", focus.levelLabel.lowercase()),
+                ),
+                id = "atoms",
+                onClose = close,
+                navigator = navigator(),
+            )
+        }
     }
 
     private fun showContext(focus: AtomChatFocus) {
@@ -187,8 +174,7 @@ internal class AtomChatDock(
         runCatching { FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')).icon }.getOrNull()
 
     override fun dispose() {
-        windows.values.forEach(Disposer::dispose)
-        windows.clear()
+        Disposer.dispose(dock)
         removeAll()
     }
 

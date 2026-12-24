@@ -1,7 +1,10 @@
 package dev.insight.ui
 
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.editor.ex.EditorEx
+import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
@@ -9,13 +12,21 @@ import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.util.ui.UIUtil
 import dev.insight.testing.selfAndDescendants
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
 import javax.swing.JComboBox
 import javax.swing.JLabel
+import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextArea
+import javax.swing.SwingUtilities
 
 class SourceChainEditorTest : FileEditorManagerTestCase() {
     private fun layout(component: Component) {
@@ -237,6 +248,92 @@ class SourceChainEditorTest : FileEditorManagerTestCase() {
             )
             val viewer = EditorFactory.getInstance().allEditors.single { it !in before }
             assertEquals(1, viewer.caretModel.logicalPosition.line)
+        } finally {
+            Disposer.dispose(editor)
+        }
+        assertEquals(before, EditorFactory.getInstance().allEditors.toSet())
+    }
+
+    fun testReleasingAColumnDuringItsReadThenLoadingAgainAttachesOneEditor() {
+        val source = myFixture.configureByText("Late.java", "class Late {}").virtualFile
+        val document = FileDocumentManager.getInstance().getDocument(source)!!
+        val before = EditorFactory.getInstance().allEditors.toSet()
+        val scope = uiCoroutineScope(project)
+        val reads = mutableListOf<CompletableDeferred<Unit>>()
+        val column =
+            object : SourceColumnViewer(project, scope, JPanel()) {
+                override fun immediate(): ColumnSource? = null
+
+                override suspend fun read(): ColumnSource {
+                    val gate = CompletableDeferred<Unit>()
+                    reads += gate
+                    // Like a blocking read, it finishes even after its column was released.
+                    withContext(Dispatchers.IO) { withContext(NonCancellable) { gate.await() } }
+                    return ColumnSource.Text(
+                        document,
+                        { EditorHighlighterFactory.getInstance().createEditorHighlighter(project, source) },
+                        { null },
+                    )
+                }
+
+                override fun configure(viewer: EditorEx) = Unit
+
+                override fun targetOffset(document: Document): Int? = null
+            }
+
+        fun await(
+            message: String,
+            condition: () -> Boolean,
+        ) = PlatformTestUtil.waitWithEventsDispatching(message, condition, 10)
+        try {
+            column.load()
+            await("The first read should start") { reads.size == 1 }
+            column.release()
+            column.load()
+            await("The second read should start") { reads.size == 2 }
+            reads[1].complete(Unit)
+            await("The second read should attach") { column.editor != null }
+            val attached = column.editor!!
+            // The released read finishes last.
+            reads[0].complete(Unit)
+            await("Both loads should finish") {
+                scope.coroutineContext.job.children
+                    .none()
+            }
+
+            assertSame(attached, column.editor)
+            assertEquals(listOf(attached), EditorFactory.getInstance().allEditors.filter { it !in before })
+        } finally {
+            reads.forEach { it.complete(Unit) }
+            column.release()
+            scope.cancel()
+        }
+        assertEquals(before, EditorFactory.getInstance().allEditors.toSet())
+    }
+
+    fun testFocusFollowsTheSelectedStepAndReturnsToItWhenTheFocusedColumnIsReleased() {
+        val source = myFixture.configureByText("Focus.java", (0..20).joinToString("\n") { "// line $it" }).virtualFile
+        val before = EditorFactory.getInstance().allEditors.toSet()
+        val editor =
+            SourceChainEditorProvider().createEditor(
+                project,
+                SourceChainFile((0..20).map { SourceChainLocation("Focus.java", "Step $it", it, file = source) }, "focus"),
+            )
+        try {
+            editor.component.setSize(1100, 800)
+            layout(editor.component)
+
+            fun viewer(line: Int) =
+                EditorFactory.getInstance().allEditors.single { it !in before && it.caretModel.logicalPosition.line == line }
+            val first = viewer(0).contentComponent
+            assertSame(first, editor.preferredFocusedComponent)
+            val picker = selfAndDescendants(editor.component).filterIsInstance<JComboBox<*>>().single()
+            picker.selectedIndex = 1
+            assertSame("A loaded neighbor takes focus once selected", viewer(1).contentComponent, editor.preferredFocusedComponent)
+            picker.selectedIndex = 18
+            assertFalse(SwingUtilities.isDescendingFrom(first, editor.component))
+            assertSame(viewer(18).contentComponent, editor.preferredFocusedComponent)
+            assertSame(viewer(18).contentComponent, restoredFocus(editor.component, first))
         } finally {
             Disposer.dispose(editor)
         }

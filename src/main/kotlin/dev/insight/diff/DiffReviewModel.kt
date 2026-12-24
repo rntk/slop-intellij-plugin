@@ -100,8 +100,6 @@ class DiffReviewState(
     /** All-files words when already counted for the current snapshot, else null; it never counts, so a hub tile may read it. */
     internal val countedWords: WordChanges? get() = wordsModel.countedAllWords
 
-    internal val visibleWordPages: Set<CanvasTabKey.DiffWordPage> get() = visiblePagesOf(CanvasTabKey.DiffWordPage::class.java)
-
     internal val wordsWanted: Boolean get() = isShown(CanvasTabKey.WordChanges) || isShown(CanvasTabKey.DiffOverview)
 
     internal fun selectWordScope(scope: dev.insight.review.WordScope): Boolean = wordsModel.selectScope(scope)
@@ -116,7 +114,7 @@ class DiffReviewState(
 
     /** Whether the semantic count is wanted by a visible card. */
     internal val semanticWanted: Boolean get() =
-        visibleMetricPages.isNotEmpty() || isShown(CanvasTabKey.WordConstructs)
+        pages.visibleMetricPages.isNotEmpty() || isShown(CanvasTabKey.WordConstructs)
 
     /** Commit-range metric trend state for the Trend page. */
     internal var metricTrend: MetricTrendResult = MetricTrendResult.Idle

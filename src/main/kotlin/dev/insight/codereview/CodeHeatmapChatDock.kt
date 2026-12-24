@@ -11,9 +11,9 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
+import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
-import dev.insight.review.wall.releaseInactive
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Font
@@ -29,17 +29,16 @@ import javax.swing.JPanel
  */
 internal class CodeHeatmapChatDock(
     private val chats: WallChats,
-    private val onClose: () -> Unit,
+    onClose: () -> Unit,
     private val onReveal: (HeatBlock) -> Unit,
     private val id: String = "code-heatmap",
-) : JPanel(BorderLayout()),
+) : JPanel(),
     Disposable {
-    private val windows = HashMap<String, WallChatPanel>()
     private val context = JPanel(BorderLayout()).apply { isOpaque = false }
+    private val dock = WallChatDock(this, header = context, onClose = onClose)
 
     /** The key of the block chat shown now. */
-    var currentKey: String? = null
-        private set
+    val currentKey: String? get() = dock.shownKey
     private var currentTarget: HeatChatTarget? = null
 
     init {
@@ -48,33 +47,21 @@ internal class CodeHeatmapChatDock(
         background = UIUtil.getPanelBackground()
         border = JBUI.Borders.compound(JBUI.Borders.customLineLeft(JBColor.border()), JBUI.Borders.empty(8, 8, 8, 8))
         minimumSize = Dimension(JBUI.scale(MIN_WIDTH), 0)
-        add(context, BorderLayout.NORTH)
     }
 
     /** Shows the chat for [target], creating its window on first use, and moves focus to its input. */
     fun show(target: HeatChatTarget) {
-        val previous = currentKey?.let(windows::get)
-        currentKey = target.key
         currentTarget = target
-        val window =
-            windows.getOrPut(target.key) {
-                WallChatPanel(
-                    target.key,
-                    chats,
-                    heatChatText(target),
-                    id = id,
-                    onClose = onClose,
-                )
-            }
-        if (previous !== window) {
-            previous?.let(::remove)
-            windows.releaseInactive { it == target.key }
-            add(window, BorderLayout.CENTER)
-        }
         showContext(target)
-        revalidate()
-        repaint()
-        window.input.requestFocusInWindow()
+        dock.show(target.key) { close ->
+            WallChatPanel(
+                target.key,
+                chats,
+                heatChatText(target),
+                id = id,
+                onClose = close,
+            )
+        }
     }
 
     /** Updates the context header when [target]'s score, threshold, or query changes while keeping the active chat intact. */
@@ -88,18 +75,14 @@ internal class CodeHeatmapChatDock(
 
     /** Detaches the shown chat, drops its target reference, and disposes inactive windows without drafts. */
     fun clear() {
-        currentKey?.let(windows::get)?.let(::remove)
-        currentKey = null
         currentTarget = null
         context.removeAll()
-        windows.releaseInactive { false }
-        revalidate()
-        repaint()
+        dock.clear()
     }
 
     internal fun currentTarget(): HeatChatTarget? = currentTarget
 
-    internal fun activeWindow(): WallChatPanel? = currentKey?.let(windows::get)
+    internal fun activeWindow(): WallChatPanel? = dock.shownWindow
 
     private fun showContext(target: HeatChatTarget) {
         context.removeAll()
@@ -189,9 +172,7 @@ internal class CodeHeatmapChatDock(
         runCatching { FileTypeManager.getInstance().getFileTypeByFileName(path.substringAfterLast('/')).icon }.getOrNull()
 
     override fun dispose() {
-        windows.values.forEach(Disposer::dispose)
-        windows.clear()
-        currentKey = null
+        Disposer.dispose(dock)
         currentTarget = null
         removeAll()
     }

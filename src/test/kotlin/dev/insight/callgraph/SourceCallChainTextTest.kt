@@ -19,13 +19,6 @@ class SourceCallChainTextTest {
         assertEquals(-1, movedColumn(-1, 1, 0))
     }
 
-    @Test fun `columns near the viewport keep their editors`() {
-        // 100 wide columns, viewport 300..500: columns 1 through 6 qualify.
-        val near = (0..9).filter { columnNearViewport(it, 100, 300, 500) }
-        assertEquals((1..6).toList(), near)
-        assertFalse(columnNearViewport(0, 100, 300, 500))
-    }
-
     @Test fun `tooltip lists names escaped and truncated`() {
         assertEquals("<html>a&lt;b<br>c</html>", hiddenNodesTooltip(listOf("a<b", "c")))
         val long = hiddenNodesTooltip(List(5) { "n$it" }, limit = 2)
