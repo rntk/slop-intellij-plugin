@@ -23,10 +23,17 @@ import java.awt.GridLayout
 import javax.swing.JLabel
 import javax.swing.JPanel
 
-/** The code moves chosen in the chart: from [source] to [target], or with no target the source file on its own. */
+/** The code of a source file that did not move to another file. */
+internal enum class SourcePart { STAYED, REMOVED }
+
+/**
+ * The code moves chosen in the chart: from [source] to [target], or with no target the source file on its own, opened at
+ * the first line of [part] when one is chosen.
+ */
 internal data class MoveSelection(
     val source: String,
     val target: String?,
+    val part: SourcePart? = null,
 )
 
 /**
@@ -41,6 +48,8 @@ internal class CodeMoveDetail(
     private val source: ReviewFile,
     private val target: ReviewFile?,
     private val blocks: List<MovedBlock>,
+    /** The one-based line of the source's before side where [selection]'s part begins. */
+    private val partLine: Int?,
     /** Opens the diffs of the given paths in their own tabs. */
     open: (List<String>) -> Unit,
     openOnWall: (List<ReviewFile>) -> Unit,
@@ -54,6 +63,9 @@ internal class CodeMoveDetail(
     Disposable {
     private val viewers = JPanel(GridLayout(if (target == null) 1 else 2, 1, 0, JBUI.scale(8))).apply { isOpaque = false }
     private val editors = mutableListOf<DiffFileEditor>()
+
+    /** The side and one-based line each diff opens at. */
+    private val targets = mutableMapOf<DiffFileEditor, Pair<Side, Int>>()
     internal val shown: List<DiffFileEditor> get() = editors.toList()
     internal var block: MovedBlock? = null
         private set
@@ -157,12 +169,18 @@ internal class CodeMoveDetail(
         this.block = block
         editors.forEach(Disposer::dispose)
         editors.clear()
+        targets.clear()
         viewers.removeAll()
         viewers.add(section("Moved from", source, Side.LEFT, block?.fromLines))
         if (target != null) viewers.add(section("Moved to", target, Side.RIGHT, block?.toLines))
         if (unlisten != null) showCheck()
         viewers.revalidate()
         viewers.repaint()
+    }
+
+    /** Scrolls the diffs back to the shown block, or to the chosen part of the source file. */
+    fun reveal() {
+        editors.forEach { editor -> targets[editor]?.let { editor.scrollTo(it.first, it.second - 1) } }
     }
 
     /** The Verify action or the verdict of this move, as [checks] has it now. */
@@ -238,12 +256,20 @@ internal class CodeMoveDetail(
         side: Side,
         lines: IntRange?,
     ): JPanel {
+        // Without the full texts the viewer shows the patch itself on the right, so the lines are found by their row in it.
+        val patchOnly = file.before == null || file.after == null
+        val shownSide = if (patchOnly) Side.RIGHT else side
+        val wanted = lines ?: partLine?.let { it..it }
+        val shownLines =
+            if (patchOnly) wanted?.let { rowsInPatch(file.patch, side == Side.LEFT, it) }.orEmpty() else wanted?.toList().orEmpty()
+        val first = shownLines.firstOrNull()
         val editor =
-            DiffFileEditor(file, project, lines?.let { Pair.create(side, it.first - 1) }, session).apply {
+            DiffFileEditor(file, project, first?.let { Pair.create(shownSide, it - 1) }, session).apply {
                 name = "move-diff:${file.path}"
             }
         editors += editor
-        if (project != null && lines != null) editor.editors(side).forEach { highlightLines(project, it, lines.toList()) }
+        first?.let { targets[editor] = Pair.create(shownSide, it) }
+        if (project != null && lines != null) editor.editors(shownSide).forEach { highlightLines(project, it, shownLines) }
         return JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.customLine(JBColor.border(), 1)
@@ -262,6 +288,7 @@ internal class CodeMoveDetail(
         unlisten?.invoke()
         editors.forEach(Disposer::dispose)
         editors.clear()
+        targets.clear()
     }
 
     private companion object {

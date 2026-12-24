@@ -22,7 +22,8 @@ internal data class MoveTarget(
 
 /**
  * Where the code of one changed file went. [lines] counts the significant lines of its before side: [removed] of them
- * were removed, of which the [targets] received some; the rest [stayed].
+ * were removed, of which the [targets] received some; the rest [stayed]. [firstStayed] and [firstRemoved] are the one-based
+ * before-side lines where the code that stayed, and the code removed without reappearing elsewhere, begin.
  */
 internal data class FileMoves(
     val path: String,
@@ -30,6 +31,8 @@ internal data class FileMoves(
     val removed: Int,
     val targets: List<MoveTarget>,
     val deleted: Int = removed - targets.sumOf { it.lines },
+    val firstStayed: Int? = null,
+    val firstRemoved: Int? = null,
 ) {
     val moved: Int get() = targets.sumOf { it.lines }
     val stayed: Int get() = lines - removed
@@ -174,12 +177,23 @@ internal fun codeMoves(
                             group.flatMap { run -> (0 until run.length).map { target[run.toStart + it].line } }.toSet(),
                         )
                     }
-                val total = file.before?.let { before -> before.lineSequence().count { significant(it) != null } } ?: removed.size
+                val removedLines = removed.mapTo(HashSet()) { it.line }
+                val movedLines = blocks.flatMapTo(HashSet()) { it.fromMatches }
+                var total = 0
+                var firstStayed: Int? = null
+                file.before?.lineSequence()?.forEachIndexed { index, line ->
+                    if (significant(line) != null) {
+                        total++
+                        if (firstStayed == null && index + 1 !in removedLines) firstStayed = index + 1
+                    }
+                }
                 FileMoves(
                     file.path,
                     maxOf(total, removed.size),
                     removed.size,
                     blocks.groupBy { it.to }.map { (path, list) -> MoveTarget(path, list) }.sortedByDescending { it.lines },
+                    firstStayed = firstStayed,
+                    firstRemoved = removed.firstOrNull { it.line !in movedLines }?.line,
                 )
             }.filter { it.targets.isNotEmpty() }
             .sortedWith(compareByDescending<FileMoves> { it.moved }.thenBy { it.path })
@@ -226,6 +240,33 @@ internal fun patchSides(patch: String): PatchSides {
         }
     }
     return PatchSides(removed, added)
+}
+
+/**
+ * The one-based rows of a unified [patch] that show [lines] of its before side, or of its after side if not [before], for
+ * viewers that have only the patch to show. Lines outside the hunks have no row.
+ */
+internal fun rowsInPatch(
+    patch: String,
+    before: Boolean,
+    lines: IntRange,
+): List<Int> {
+    val rows = mutableListOf<Int>()
+    val own = if (before) '-' else '+'
+    var next: Int? = null
+    patch.lineSequence().forEachIndexed { index, text ->
+        val hunk = if (text.startsWith("@@")) HUNK.matchEntire(text) else null
+        if (hunk != null) {
+            next = hunk.groupValues[if (before) 1 else 2].toInt()
+            return@forEachIndexed
+        }
+        val line = next ?: return@forEachIndexed
+        if (text.startsWith(own) || text.startsWith(' ')) {
+            if (line in lines) rows += index + 1
+            next = line + 1
+        }
+    }
+    return rows
 }
 
 /** The line trimmed with whitespace collapsed, or null if it carries no code of its own. */

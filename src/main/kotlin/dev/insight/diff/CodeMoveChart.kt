@@ -331,6 +331,8 @@ internal class CodeMoveChart(
         )
         val names = shortNames(listOf(file.path) + file.targets.map { it.path })
         val alone = MoveSelection(file.path, null)
+        val stayed = alone.copy(part = SourcePart.STAYED)
+        val removed = alone.copy(part = SourcePart.REMOVED)
         val shares =
             file.targets.mapIndexed { index, target ->
                 Share(
@@ -342,8 +344,8 @@ internal class CodeMoveChart(
                 )
             } +
                 listOfNotNull(
-                    Share("Stayed", file.stayed, alone, STAYED, "Lines of the file that the change kept").takeIf { file.stayed > 0 },
-                    Share("Removed", file.deleted, alone, REMOVED, "Lines removed or rewritten without reappearing in another changed file")
+                    Share("Stayed", file.stayed, stayed, STAYED, "Lines of the file that the change kept").takeIf { file.stayed > 0 },
+                    Share("Removed", file.deleted, removed, REMOVED, "Lines removed or rewritten without reappearing in another file")
                         .takeIf { file.deleted > 0 },
                 )
         val sorted = shares.sortedByDescending { it.lines }
@@ -460,15 +462,18 @@ internal class CodeMoveChart(
             g2.color = ColorUtil.withAlpha(UIUtil.getContextHelpForeground(), 0.3)
             g2.drawLine(leftX, top - JBUI.scale(4), leftX, height - JBUI.scale(4))
             g2.drawLine(rightX, top - JBUI.scale(4), rightX, height - JBUI.scale(4))
-            // The selected move is drawn last and opaque; the stayed and removed shares of a file share one selection.
+            // The selected move is drawn last and opaque; a source file on its own stands for both what stayed and what was removed.
             val chosen = selected
-            links.sortedWith(compareBy<Link> { it.selection == chosen }.thenByDescending { it.stroke }).forEach {
+
+            fun isChosen(link: Link) =
+                link.selection == chosen || (chosen?.target == null && chosen?.part == null && link.selection.copy(part = null) == chosen)
+            links.sortedWith(compareBy<Link> { isChosen(it) }.thenByDescending { it.stroke }).forEach {
                 g2.color =
                     ColorUtil.withAlpha(
                         it.color,
                         when {
                             chosen == null -> 0.7
-                            it.selection == chosen -> 1.0
+                            isChosen(it) -> 1.0
                             else -> 0.25
                         },
                     )

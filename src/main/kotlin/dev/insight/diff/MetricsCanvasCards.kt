@@ -475,12 +475,18 @@ internal class MetricsCanvasCards(
                     slot.revalidate()
                     slot.repaint()
                 }
+
+                // Clicking the move already shown brings its diffs back to it; a rebuild leaves them where they were scrolled.
+                fun choose(selection: MoveSelection) {
+                    show(selection)
+                    moveDetail?.second?.reveal()
+                }
                 chart =
                     CodeMoveChart(
                         visibleMoves,
                         fanFocus,
                         chartWidth,
-                        ::show,
+                        ::choose,
                         ::chooseMoveFocus,
                         contextRequest { context, at, picker -> moveContext(visibleMoves, context, at, picker) },
                     )
@@ -546,6 +552,13 @@ internal class MetricsCanvasCards(
             source,
             target,
             blocks,
+            moves.sources.firstOrNull { it.path == source.path }?.let {
+                when (selection.part) {
+                    SourcePart.STAYED -> it.firstStayed
+                    SourcePart.REMOVED -> it.firstRemoved
+                    null -> null
+                }
+            },
             { paths -> openPaths(paths.toSet()) },
             actions.openOnWall,
             diffSession,

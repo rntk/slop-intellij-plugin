@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import com.intellij.diff.util.Side
+import com.intellij.openapi.editor.LogicalPosition
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -231,6 +232,102 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             clickAt(chart, (back.from.y + back.to.y) / 2)
             assertEquals("Likely not a move · 10%", verdict(canvas).text)
             assertEquals(1, requests)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testChartClicksScrollBothDiffsToTheChosenCode() = checkChartScrolling(patchOnly = false)
+
+    fun testChartClicksScrollPatchOnlyDiffsToTheRowsOfTheChosenCode() = checkChartScrolling(patchOnly = true)
+
+    private fun checkChartScrolling(patchOnly: Boolean) {
+        fun filler(name: String) = (1..150).joinToString("") { "val $name$it = compute$name($it)\n" }
+        val gone = "fun obsolete(): String {\n    val legacy = \"unused legacy text\"\n    return legacy.reversed()\n}\n"
+        val head = filler("head")
+        val middle = filler("middle")
+        val tail = filler("tail")
+        val before = head + code + middle + gone + tail
+        val after = head + middle + tail
+        val targetBefore = filler("first") + filler("second")
+        val targetAfter = filler("first") + code + filler("second")
+        val files =
+            listOf(
+                ReviewFile(
+                    "Service.kt",
+                    "/Service.kt",
+                    null,
+                    "modified",
+                    reviewPatch(before, after, listOf(LineChange(150, 154, 150, 150), LineChange(304, 308, 300, 300))),
+                    "Service.kt",
+                    before,
+                    after,
+                ),
+                ReviewFile(
+                    "Validator.kt",
+                    "/Validator.kt",
+                    null,
+                    "modified",
+                    reviewPatch(targetBefore, targetAfter, listOf(LineChange(150, 150, 150, 154))),
+                    "Validator.kt",
+                    targetBefore,
+                    targetAfter,
+                ),
+            ).map { if (patchOnly) it.copy(before = null, after = null, textOmitted = true) else it }
+        val cards = DiffCanvasCards({}, project)
+        val canvas = NoteCanvas({}, {}, extension = cards)
+        try {
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = codeMoves(files)))
+
+            fun chart() = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
+
+            fun layOut(component: Container) {
+                component.doLayout()
+                component.components.filterIsInstance<Container>().forEach(::layOut)
+            }
+
+            fun awaitLine(
+                index: Int,
+                side: Side,
+                line: Int,
+            ) {
+                val file = detail(canvas).shown[index].file
+                val shownSide = if (patchOnly) Side.RIGHT else side
+                val row = if (patchOnly) rowsInPatch(file.patch, side == Side.LEFT, line..line).single() else line
+                // The viewers get their size only after they are created, as when the card is opened.
+                detail(canvas).let {
+                    it.setSize(900, 700)
+                    layOut(it)
+                }
+                PlatformTestUtil.waitWithEventsDispatching(
+                    "Diff $index does not show line $line",
+                    {
+                        val editor = detail(canvas).shown[index].editors(shownSide).single()
+                        val y = editor.logicalPositionToXY(LogicalPosition(row - 1, 0)).y
+                        val area = editor.scrollingModel.visibleArea
+                        area.height > 0 && editor.caretModel.logicalPosition.line == row - 1 && y in area.y until area.y + area.height
+                    },
+                    10,
+                )
+            }
+            awaitLine(0, Side.LEFT, 151)
+            awaitLine(1, Side.RIGHT, 151)
+
+            // Clicking the shown move again returns both diffs to it.
+            val shown = detail(canvas)
+            shown.shown.flatMap { it.editors }.forEach { it.scrollingModel.scrollVertically(0) }
+            val link = chart().links.single()
+            clickAt(chart(), (link.from.y + link.to.y) / 2)
+            assertSame(shown, detail(canvas))
+            awaitLine(0, Side.LEFT, 151)
+            awaitLine(1, Side.RIGHT, 151)
+
+            @Suppress("UNCHECKED_CAST")
+            (descendants(canvas).single { it.name == "move-focus" } as JComboBox<String?>).selectedItem = "Service.kt"
+            val removed = chart().links.single { it.to.label.endsWith("Removed") }
+            clickAt(chart(), (removed.from.y + removed.to.y) / 2)
+            assertEquals(SourcePart.REMOVED, chart().selected?.part)
+            awaitLine(0, Side.LEFT, 305)
         } finally {
             Disposer.dispose(canvas)
         }

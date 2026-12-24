@@ -276,7 +276,8 @@ class CodeMovesTest {
                 .label
                 .startsWith("50%"),
         )
-        assertEquals(MoveSelection("src/OrderService.kt", null), fan.nodes.single { it.label.endsWith("Stayed") }.selection)
+        val stayed = fan.nodes.single { it.label.endsWith("Stayed") }
+        assertEquals(MoveSelection("src/OrderService.kt", null, SourcePart.STAYED), stayed.selection)
         fan.selected = mapper
         listOf(all, fan).forEach { chart ->
             val graphics = BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics()
@@ -286,6 +287,14 @@ class CodeMovesTest {
                 graphics.dispose()
             }
         }
+    }
+
+    @Test fun testRowsInPatchFindLinesOfEitherSide() {
+        val patch = "--- a/A.kt\n+++ b/A.kt\n@@ -3,3 +3,3 @@\n three\n-four\n+FOUR\n five\n@@ -20,2 +20,1 @@\n-twenty\n last\n"
+        assertEquals(listOf(5, 7), rowsInPatch(patch, before = true, 4..5))
+        assertEquals(listOf(6), rowsInPatch(patch, before = false, 4..4))
+        assertEquals(listOf(9), rowsInPatch(patch, before = true, 20..20))
+        assertEquals(emptyList<Int>(), rowsInPatch(patch, before = true, 10..12))
     }
 
     @Test fun testKeyboardVisitsFilesThenLinesAndActivatesLikeAClick() {

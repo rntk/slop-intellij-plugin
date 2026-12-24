@@ -13,6 +13,11 @@ import com.intellij.diff.contents.DocumentContent
 import com.intellij.diff.requests.ContentDiffRequest
 import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.requests.SimpleDiffRequest
+import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
+import com.intellij.diff.tools.util.base.DiffViewerBase
+import com.intellij.diff.tools.util.base.DiffViewerListener
+import com.intellij.diff.tools.util.side.OnesideTextDiffViewer
+import com.intellij.diff.tools.util.side.TwosideTextDiffViewer
 import com.intellij.diff.util.DiffUserDataKeys
 import com.intellij.diff.util.Side
 import com.intellij.openapi.Disposable
@@ -33,6 +38,8 @@ import dev.insight.review.ui.LineTrace
 import dev.insight.review.ui.highlightLines
 import java.awt.BorderLayout
 import java.awt.Dimension
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
@@ -191,10 +198,58 @@ internal class DiffFileEditor(
     internal var isDisposed = false
         private set
 
+    /** The line still to scroll to: the viewer scrolls on creation, but that position is lost while it has no size. */
+    private var pendingScroll: Pair<Side, Int>? = scrollTo
+    private var observedViewer: DiffViewerBase? = null
+
     init {
         Disposer.register(this, panel)
-        panel.addViewerChangedListener(this) { applyZoom() }
+        panel.addViewerChangedListener(this) {
+            applyZoom()
+            observeViewer()
+        }
         add(panel.component, BorderLayout.CENTER)
+        observeViewer()
+        addComponentListener(
+            object : ComponentAdapter() {
+                override fun componentResized(e: ComponentEvent) = applyPendingScroll()
+            },
+        )
+    }
+
+    /** Scrolls to the zero-based [line] of [side], once the viewer is laid out and has computed its diff. */
+    fun scrollTo(
+        side: Side,
+        line: Int,
+    ) {
+        pendingScroll = Pair.create(side, line)
+        applyPendingScroll()
+    }
+
+    private fun observeViewer() {
+        val viewer = panel.activeViewer as? DiffViewerBase ?: return
+        if (viewer === observedViewer) return
+        observedViewer = viewer
+        viewer.addListener(
+            object : DiffViewerListener() {
+                override fun onAfterRediff() = applyPendingScroll()
+            },
+        )
+        applyPendingScroll()
+    }
+
+    private fun applyPendingScroll() {
+        val target = pendingScroll ?: return
+        val viewer = panel.activeViewer as? DiffViewerBase ?: return
+        if (isDisposed || viewer.isDisposed || viewer.hasPendingRediff()) return
+        val shown = (viewer as? EditorDiffViewer)?.editors.orEmpty()
+        if (shown.isEmpty() || shown.any { it.scrollingModel.visibleArea.height <= 0 }) return
+        pendingScroll = null
+        when (viewer) {
+            is TwosideTextDiffViewer -> viewer.scrollToLine(target.first, target.second)
+            is UnifiedDiffViewer -> viewer.scrollToLine(target.first, target.second)
+            is OnesideTextDiffViewer -> if (editors(target.first).isNotEmpty()) viewer.scrollToLine(target.second)
+        }
     }
 
     /** Scales only the viewer's text, for hosts that size the component themselves, such as the summary tree. */
