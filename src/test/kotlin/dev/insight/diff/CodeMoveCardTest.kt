@@ -11,11 +11,13 @@ import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.ReviewedFiles
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.testing.descendants
 import dev.insight.ui.FirstSizeSplitter
 import java.awt.Container
 import java.awt.event.MouseEvent
+import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JLabel
 
@@ -263,4 +265,143 @@ class CodeMoveCardTest : BasePlatformTestCase() {
     }
 
     private fun detail(canvas: Container) = descendants(canvas).filterIsInstance<CodeMoveDetail>().single()
+
+    fun testShowOnlyUnviewedFiltersMovesAndPreservesVerdicts() {
+        val files = files()
+        val reviewed = ReviewedFiles().apply { restore(files) }
+        val cards =
+            DiffCanvasCards(
+                {},
+                project,
+                metricActions =
+                    MetricCardActions(
+                        decisions = {
+                            { request ->
+                                DecisionResponse(
+                                    "jev",
+                                    request.questions.keys.associateWith { DecisionAnswer.Noul(0.82, 0.9) },
+                                    DecisionUsage(1, 1),
+                                )
+                            }
+                        },
+                    ),
+            )
+        val canvas = NoteCanvas({}, {}, reviewed = reviewed, extension = cards)
+        try {
+            val moves = codeMoves(files)
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = moves))
+            val initialChart = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
+            assertEquals(setOf("Validator.kt", "Format.kt"), initialChart.links.mapNotNull { it.selection.target }.toSet())
+
+            // Verify Format.kt before filtering so we confirm the verdict survives filter toggles.
+            val formatLink = initialChart.links.single { it.selection.target == "Format.kt" }
+            clickAt(initialChart, (formatLink.from.y + formatLink.to.y) / 2)
+            (descendants(canvas).single { it.name == "move-verify" } as ActionLink).doClick()
+            PlatformTestUtil.waitWithEventsDispatching("Format move verified", { verdict(canvas).text.startsWith("Likely") }, 10)
+            assertEquals("Likely moved · 82%", verdict(canvas).text)
+
+            // Mark Validator.kt viewed and enable "Show only unviewed": only Service.kt -> Format.kt remains.
+            reviewed.set(listOf("Validator.kt"), true)
+            (descendants(canvas).single { it.name == "move-only-unviewed" } as JCheckBox).doClick()
+            val filteredChart = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
+            assertEquals(listOf("Format.kt"), filteredChart.links.mapNotNull { it.selection.target })
+            assertEquals("Likely moved · 82%", verdict(canvas).text)
+            @Suppress("UNCHECKED_CAST")
+            val focusBox = descendants(canvas).single { it.name == "move-focus" } as JComboBox<String?>
+            assertEquals(listOf(null, "Format.kt", "Service.kt"), (0 until focusBox.itemCount).map(focusBox::getItemAt))
+
+            // Mark Format.kt viewed and sync: empty state shows, viewers are released, and toggle remains accessible.
+            val previousDetail = detail(canvas)
+            reviewed.set(listOf("Format.kt"), true)
+            cards.syncReviewed()
+            assertTrue(descendants(canvas).any { it.name == "moves-empty-unviewed" })
+            assertTrue(descendants(canvas).none { it is CodeMoveChart })
+            assertTrue("Viewers are released when all moves are hidden", previousDetail.shown.isEmpty())
+
+            // Toggle off: all moves reappear with the kept verdict on Format.kt.
+            val toggle = descendants(canvas).single { it.name == "move-only-unviewed" } as JCheckBox
+            assertTrue(toggle.isVisible)
+            assertTrue(toggle.isSelected)
+            toggle.doClick()
+            val restoredChart = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
+            assertEquals(setOf("Validator.kt", "Format.kt"), restoredChart.links.mapNotNull { it.selection.target }.toSet())
+            assertEquals("Likely moved · 82%", verdict(canvas).text)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testMultiBlockMoveShowsSelectedBlockVerdictBesideSelector() {
+        val gap = (1..10).joinToString("\n") { "val untouchedLine$it = $it * 2" }
+        val inserted = (1..5).joinToString("\n") { "val insertedLine$it = $it + 10" } + "\n"
+        val before = kept + code + gap + "\n" + other
+        val after = gap + "\n" + code + inserted + other
+        val files =
+            listOf(
+                ReviewFile(
+                    "Old.kt",
+                    "/Old.kt",
+                    null,
+                    "modified",
+                    reviewPatch(before, kept + gap + "\n", listOf(LineChange(3, 7, 3, 3), LineChange(17, 21, 13, 13))),
+                    "Old.kt",
+                    before,
+                    kept + gap + "\n",
+                ),
+                ReviewFile(
+                    "New.kt",
+                    "/New.kt",
+                    null,
+                    "modified",
+                    reviewPatch(gap + "\n", after, listOf(LineChange(10, 10, 10, 23))),
+                    "New.kt",
+                    gap + "\n",
+                    after,
+                ),
+            )
+        val moves = codeMoves(files)
+        assertEquals("Expected two separate moved blocks", 2, moves.blocks.size)
+
+        val cards =
+            DiffCanvasCards(
+                {},
+                project,
+                metricActions =
+                    MetricCardActions(
+                        decisions = {
+                            { request ->
+                                DecisionResponse(
+                                    "jev",
+                                    mapOf(
+                                        "block_1" to DecisionAnswer.Noul(0.87, 0.9),
+                                        "block_2" to DecisionAnswer.Noul(0.12, 0.8),
+                                    ).filterKeys { it in request.questions },
+                                    DecisionUsage(1, 1),
+                                )
+                            }
+                        },
+                    ),
+            )
+        val canvas = NoteCanvas({}, {}, extension = cards)
+        try {
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = moves))
+            @Suppress("UNCHECKED_CAST")
+            val picker = descendants(canvas).single { it.name == "move-block" } as JComboBox<MovedBlock>
+            assertEquals(2, picker.itemCount)
+            val blockVerdict = descendants(canvas).single { it.name == "move-block-verdict" } as JLabel
+            assertFalse("No per-block verdict before verifying", blockVerdict.isVisible)
+
+            (descendants(canvas).single { it.name == "move-verify" } as ActionLink).doClick()
+            PlatformTestUtil.waitWithEventsDispatching("Both blocks verified", { blockVerdict.isVisible }, 10)
+            assertEquals("Likely moved · 87%", blockVerdict.text)
+            assertEquals("(1 of 2 blocks likely moved)", verdict(canvas).text)
+
+            picker.selectedIndex = 1
+            assertTrue(blockVerdict.isVisible)
+            assertEquals("Likely not a move · 12%", blockVerdict.text)
+            assertEquals("(1 of 2 blocks likely moved)", verdict(canvas).text)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
 }

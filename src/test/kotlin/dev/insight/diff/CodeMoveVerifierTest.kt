@@ -241,6 +241,24 @@ class CodeMoveVerifierTest {
     }
 
     @Test
+    fun `block summary reports verdict, oversized, or no answer`() {
+        val moved = MovedBlock("a", "b", 1..3, 1..3, 3)
+        val rejected = MovedBlock("a", "b", 5..7, 5..7, 3)
+        val oversized = MovedBlock("a", "b", 10..12, 10..12, 3)
+        val unanswered = MovedBlock("a", "b", 15..17, 15..17, 3)
+        val check =
+            MoveCheck.Done(
+                verdicts = mapOf(moved to MoveVerdict(0.87, null), rejected to MoveVerdict(0.12, null)),
+                blocks = 4,
+                oversized = listOf(oversized),
+            )
+        assertEquals("Likely moved · 87%", moveBlockSummary(check, moved))
+        assertEquals("Likely not a move · 12%", moveBlockSummary(check, rejected))
+        assertEquals("Too large to verify", moveBlockSummary(check, oversized))
+        assertEquals("No answer", moveBlockSummary(check, unanswered))
+    }
+
+    @Test
     fun `evidence omits distant unchanged lines and marks only matches across hunks`() {
         val first = "val first = prepareOriginalPayload()"
         val second = "val second = calculateFinalResult()"

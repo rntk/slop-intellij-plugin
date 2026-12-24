@@ -212,6 +212,17 @@ internal fun moveCheckSummary(check: MoveCheck.Done): String {
     }
 }
 
+/** One block's verdict in a few words, e.g. "Likely moved · 87%", "Too large to verify", or "No answer". */
+internal fun moveBlockSummary(
+    check: MoveCheck.Done,
+    block: MovedBlock,
+): String =
+    when {
+        block in check.verdicts -> verdictText(check.verdicts.getValue(block))
+        block in check.oversized -> "Too large to verify"
+        else -> "No answer"
+    }
+
 internal fun describeMoveBlock(block: MovedBlock) =
     "${block.lines} lines · ${block.fromLines.first}–${block.fromLines.last} → ${block.toLines.first}–${block.toLines.last}"
 

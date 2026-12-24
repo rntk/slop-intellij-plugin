@@ -13,6 +13,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.WrapLayout
 import dev.insight.review.ui.highlightLines
 import dev.insight.ui.labelListCellRenderer
 import java.awt.BorderLayout
@@ -57,6 +58,14 @@ internal class CodeMoveDetail(
     internal var block: MovedBlock? = null
         private set
 
+    /** The verdict of the currently shown block when a selector picks among several blocks. */
+    private val blockVerdict =
+        JLabel().apply {
+            name = "move-block-verdict"
+            font = JBFont.small()
+            isVisible = false
+        }
+
     /** The verdict of the move, shown where the Verify action was. */
     private val verdict =
         JLabel().apply {
@@ -79,7 +88,7 @@ internal class CodeMoveDetail(
                 isOpaque = false
                 border = JBUI.Borders.emptyBottom(6)
                 add(
-                    JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                    JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(2))).apply {
                         isOpaque = false
                         if (blocks.size > 1) {
                             add(
@@ -89,8 +98,11 @@ internal class CodeMoveDetail(
                                         font = JBFont.small()
                                         renderer =
                                             labelListCellRenderer {
-                                                "Block ${blocks.indexOf(it) + 1} of ${blocks.size} · ${describeMoveBlock(it)}" +
-                                                    (blockVerdict(it)?.let { verdict -> " · ${verdictText(verdict)}" } ?: "")
+                                                val status =
+                                                    (checks?.get(selection) as? MoveCheck.Done)
+                                                        ?.let { check -> " · ${moveBlockSummary(check, it)}" }
+                                                        .orEmpty()
+                                                "Block ${blocks.indexOf(it) + 1} of ${blocks.size} · ${describeMoveBlock(it)}$status"
                                             }
                                         toolTipText = "The moved block shown in both diffs"
                                         addActionListener { (selectedItem as? MovedBlock)?.let(::show) }
@@ -108,6 +120,7 @@ internal class CodeMoveDetail(
                             )
                         }
                         if (unlisten != null) {
+                            add(blockVerdict)
                             add(verdict)
                             add(verifyLink)
                         }
@@ -137,7 +150,6 @@ internal class CodeMoveDetail(
         )
         add(viewers, BorderLayout.CENTER)
         show(blocks.firstOrNull())
-        if (unlisten != null) showCheck()
     }
 
     private fun show(block: MovedBlock?) {
@@ -148,15 +160,15 @@ internal class CodeMoveDetail(
         viewers.removeAll()
         viewers.add(section("Moved from", source, Side.LEFT, block?.fromLines))
         if (target != null) viewers.add(section("Moved to", target, Side.RIGHT, block?.toLines))
+        if (unlisten != null) showCheck()
         viewers.revalidate()
         viewers.repaint()
     }
 
-    private fun blockVerdict(block: MovedBlock): MoveVerdict? = (checks?.get(selection) as? MoveCheck.Done)?.verdicts?.get(block)
-
     /** The Verify action or the verdict of this move, as [checks] has it now. */
     private fun showCheck() {
         val check = checks?.get(selection)
+        blockVerdict.isVisible = false
         verifyLink.isVisible = check != MoveCheck.Checking
         verdict.isVisible = check != null
         verdict.icon = if (check == MoveCheck.Checking) AnimatedIcon.Default.INSTANCE else null
@@ -174,15 +186,34 @@ internal class CodeMoveDetail(
             }
             is MoveCheck.Done -> {
                 val likely = check.verdicts.values.count { it.likely }
-                verdict.text = moveCheckSummary(check)
+                val current = block?.takeIf { blocks.size > 1 }
+                val summary = moveCheckSummary(check)
+                val showPerBlock =
+                    current != null &&
+                        (check.verdicts.isNotEmpty() || (check.oversized.isNotEmpty() && check.oversized.size < check.blocks))
+                val tooltip = moveCheckTooltip(check)
+                if (showPerBlock) {
+                    val itemVerdict = check.verdicts[current]
+                    blockVerdict.text = moveBlockSummary(check, current)
+                    blockVerdict.foreground =
+                        when {
+                            itemVerdict == null -> UIUtil.getContextHelpForeground()
+                            itemVerdict.likely -> MOVED
+                            else -> NOT_MOVED
+                        }
+                    blockVerdict.toolTipText = tooltip
+                    blockVerdict.isVisible = true
+                }
+                verdict.text = if (showPerBlock) "($summary)" else summary
                 verdict.foreground =
                     when {
+                        showPerBlock -> UIUtil.getContextHelpForeground()
                         check.verdicts.isEmpty() -> UIUtil.getContextHelpForeground()
                         likely == check.verdicts.size -> MOVED
                         likely == 0 -> NOT_MOVED
                         else -> UIUtil.getLabelForeground()
                     }
-                verdict.toolTipText = moveCheckTooltip(check)
+                verdict.toolTipText = tooltip
                 verifyLink.text = "Check again"
                 verifyLink.toolTipText = "Ask the Decisions API again"
             }
@@ -194,6 +225,7 @@ internal class CodeMoveDetail(
                 verifyLink.toolTipText = check.message
             }
         }
+        blockPicker?.revalidate()
         blockPicker?.repaint()
         revalidate()
         repaint()

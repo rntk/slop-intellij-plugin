@@ -288,6 +288,7 @@ internal class DiffCanvasCards(
             ),
             project,
             diffSession,
+            reviewed = { reviewed },
         )
 
     override fun attach(refresh: (CanvasTabKey) -> Unit) {
@@ -304,6 +305,11 @@ internal class DiffCanvasCards(
 
     override fun syncReviewed() {
         if (wallView.isInitialized()) wall.syncReviewed()
+        metricsCards.syncReviewed()
+    }
+
+    internal fun setMoveFocus(path: String?) {
+        metricsCards.moveFocus = path
     }
 
     override fun update() {

@@ -19,13 +19,20 @@ import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.DiffService
+import dev.insight.callgraph.LineChange
 import dev.insight.chat.ChatPanel
 import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeHeatmapFile
 import dev.insight.codereview.CodeHeatmapSource
 import dev.insight.codereview.CodeMatchFile
 import dev.insight.codereview.CodeMatchSource
+import dev.insight.context.ContextActionRegistry
+import dev.insight.context.ContextData
+import dev.insight.context.ContextOrigin
+import dev.insight.context.ContextRequest
+import dev.insight.context.ContextScopeKind
 import dev.insight.context.ReviewDestination
+import dev.insight.context.reviewDiffPick
 import dev.insight.core.ProjectOpenedSignal
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmMessage
@@ -260,6 +267,79 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             )
             chooseView(tab, "Summaries")
             assertEquals("Words", shownView(tab))
+        } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
+    fun testMovesActionOpensThePickedFileAndFindsMovesInBothDirections() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        try {
+            val validate = "val orderTotal = order.items.sumOf { it.price }\ncheck(orderTotal >= 0)\nrecordTotal(orderTotal)"
+            val format =
+                """
+                val customerName = order.customer.name.trim()
+                val invoice = createInvoice(order)
+                sendInvoice(customerName, invoice)
+                """.trimIndent()
+
+            fun change(
+                path: String,
+                before: String,
+                after: String,
+            ): ReviewFile =
+                file(path).copy(
+                    patch = reviewPatch(before, after, listOf(LineChange(0, before.lines().size, 0, after.lines().size))),
+                    before = before,
+                    after = after,
+                )
+
+            val source = change("Source.kt", validate, "val valid = true")
+            val intermediate = change("Intermediate.kt", format, validate)
+            val destination = change("dest/Receiver.kt", "val ready = true", format)
+            val noMoves = change("other/Receiver.kt", "val old = 1", "val new = 2")
+            val files = listOf(source, intermediate, destination, noMoves)
+            tab.update(ReviewSnapshot(files, emptyList()))
+
+            fun openMoves(file: ReviewFile) {
+                val data = ContextData()
+                tab.diffSession().addPickerActions(data, file, null)
+                val pick = reviewDiffPick(project, ContextOrigin.IDE_DIFF, file, null, SourceSide.AFTER, files, data)
+                val picked = pick.candidates.single { it.kind == ContextScopeKind.FILE_DIFF }
+                val request = ContextRequest(project, picked, pick.candidates, pick.origin, pick.data, null)
+                val actions = ContextActionRegistry.getInstance().actions(request)
+                actions.single { it.id == "review.moves" }.perform(request)
+            }
+
+            fun chart() = pageDescendants(tab.canvas).filterIsInstance<CodeMoveChart>().single()
+
+            val firstMove = MoveSelection(source.path, intermediate.path)
+            val secondMove = MoveSelection(intermediate.path, destination.path)
+            openMoves(destination)
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Moves should be shown for the picked destination",
+                { pageDescendants(tab.canvas).any { it is CodeMoveChart } },
+                20,
+            )
+            assertEquals(CanvasTabKey.Moves, tab.canvas.selectedKey)
+            assertEquals(listOf(secondMove), chart().links.map { it.selection })
+            assertEquals(secondMove, chart().selected)
+
+            openMoves(intermediate)
+            assertEquals(setOf(firstMove, secondMove), chart().links.map { it.selection }.toSet())
+
+            openMoves(source)
+            assertEquals(source.path, chart().focus)
+            assertEquals(firstMove, chart().selected)
+
+            openMoves(noMoves)
+            assertTrue(pageDescendants(tab.canvas).none { it is CodeMoveChart })
+            assertTrue(pageDescendants(tab.canvas).filterIsInstance<JLabel>().any { it.text == "No moves found for other/Receiver.kt." })
+
+            val filter = pageDescendants(tab.canvas).filterIsInstance<JComboBox<*>>().single { it.name == "move-focus" }
+            assertEquals(noMoves.path, filter.selectedItem)
+            filter.selectedItem = null
+            assertEquals(setOf(firstMove, secondMove), chart().links.map { it.selection }.toSet())
         } finally {
             Disposer.dispose(tab)
         }

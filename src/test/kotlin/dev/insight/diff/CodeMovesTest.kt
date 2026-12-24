@@ -395,6 +395,48 @@ class CodeMovesTest {
         assertTrue(rightTargets.none { it.contains("packages/") })
     }
 
+    @Test fun testWithoutViewedFiltersSourcesAndDestinationsAndPreservesDeleted() {
+        val blockAB = MovedBlock("A.kt", "B.kt", 1..5, 1..5, 5)
+        val blockAC = MovedBlock("A.kt", "C.kt", 6..9, 1..4, 4)
+        val blockDA = MovedBlock("D.kt", "A.kt", 1..3, 1..3, 3)
+        val blockEB = MovedBlock("E.kt", "B.kt", 1..10, 6..15, 10)
+        val blockEF = MovedBlock("E.kt", "F.kt", 11..12, 1..2, 2)
+        val moves =
+            CodeMoves(
+                listOf(
+                    FileMoves(
+                        "E.kt",
+                        lines = 20,
+                        removed = 14,
+                        targets = listOf(MoveTarget("B.kt", listOf(blockEB)), MoveTarget("F.kt", listOf(blockEF))),
+                    ),
+                    FileMoves(
+                        "A.kt",
+                        lines = 15,
+                        removed = 11,
+                        targets = listOf(MoveTarget("B.kt", listOf(blockAB)), MoveTarget("C.kt", listOf(blockAC))),
+                    ),
+                    FileMoves("D.kt", lines = 6, removed = 3, targets = listOf(MoveTarget("A.kt", listOf(blockDA)))),
+                ),
+            )
+
+        // Hiding B keeps A->C and E->F with their original deleted counts, and re-sorts A (4 lines) ahead of E (2 lines).
+        val withoutB = moves.withoutViewed { it == "B.kt" }
+        assertEquals(listOf("A.kt", "D.kt", "E.kt"), withoutB.sources.map { it.path })
+        val a = withoutB.sources.single { it.path == "A.kt" }
+        assertEquals(listOf("C.kt"), a.targets.map { it.path })
+        assertEquals(4, a.moved)
+        assertEquals(2, a.deleted)
+        val e = withoutB.sources.single { it.path == "E.kt" }
+        assertEquals(listOf("F.kt"), e.targets.map { it.path })
+        assertEquals(2, e.moved)
+        assertEquals(2, e.deleted)
+
+        // Hiding source A drops A itself and removes D->A, leaving D with no targets so D is omitted too.
+        val withoutA = moves.withoutViewed { it == "A.kt" }
+        assertEquals(listOf("E.kt"), withoutA.sources.map { it.path })
+    }
+
     @Test fun testSetMovesAcceptsOnlyCurrentSnapshot() {
         val state = DiffReviewState()
         val firstFiles = listOf(deleted("Old.kt", validate), added("New.kt", validate))

@@ -42,6 +42,7 @@ import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ReviewDestination
+import dev.insight.context.ScopedReviewDestination
 import dev.insight.core.openedEditors
 import dev.insight.core.withCountProgress
 import dev.insight.core.withFractionProgress
@@ -892,13 +893,22 @@ internal class DiffReviewWorkspace(
     }
 
     override fun reviewDestinations(): Map<ReviewDestination, () -> Unit> {
-        val destinations = super.reviewDestinations()
-        if (ReviewDestination.WORDS !in destinations) return destinations
-        return destinations + (
-            ReviewDestination.DIFF_OVERVIEW to {
+        val destinations = super.reviewDestinations().toMutableMap()
+        if (ReviewDestination.WORDS in destinations) {
+            destinations[ReviewDestination.DIFF_OVERVIEW] = {
                 if (!disposed && !state.refreshing) openWords(CanvasTabKey.DiffOverview)
             }
-        )
+        }
+        if (ReviewDestination.MOVES in destinations) {
+            destinations[ReviewDestination.MOVES] =
+                ScopedReviewDestination({ it.files.size == 1 }) { context ->
+                    if (!disposed && !state.refreshing) {
+                        diffCards.setMoveFocus(context?.files?.singleOrNull())
+                        openMoves()
+                    }
+                }
+        }
+        return destinations
     }
 
     /** Counting parses both sides of every file, so it runs in a background read action and fills the card when done. */

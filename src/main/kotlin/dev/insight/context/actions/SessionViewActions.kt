@@ -86,7 +86,16 @@ internal class SessionDiffOverviewAction : SessionViewAction(ReviewDestination.D
 
 internal class SessionMetricsAction : SessionViewAction(ReviewDestination.METRICS, "context.action.review.metrics", 60)
 
-internal class SessionMovesAction : SessionViewAction(ReviewDestination.MOVES, "context.action.review.moves", 70)
+internal class SessionMovesAction : SessionViewAction(ReviewDestination.MOVES, "context.action.review.moves", 70) {
+    override fun perform(request: ContextRequest) {
+        val destination = request.data[ContextKeys.REVIEW_DESTINATIONS]?.get(ReviewDestination.MOVES)
+        if (destination is ScopedReviewDestination && destination.covers(request.context)) {
+            destination.open(request.context)
+        } else {
+            destination?.invoke()
+        }
+    }
+}
 
 internal class SessionReportViewerAction : SessionViewAction(ReviewDestination.REPORT_VIEWER, "context.action.review.report_viewer", 90)
 

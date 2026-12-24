@@ -29,10 +29,10 @@ internal data class FileMoves(
     val lines: Int,
     val removed: Int,
     val targets: List<MoveTarget>,
+    val deleted: Int = removed - targets.sumOf { it.lines },
 ) {
     val moved: Int get() = targets.sumOf { it.lines }
     val stayed: Int get() = lines - removed
-    val deleted: Int get() = removed - moved
 
     fun share(count: Int): Double = if (lines == 0) 0.0 else count.toDouble() / lines
 }
@@ -43,6 +43,25 @@ internal data class CodeMoves(
     val destinations: List<String> get() = sources.flatMap { source -> source.targets.map { it.path } }.distinct().sorted()
     val blocks: List<MovedBlock> get() = sources.flatMap { source -> source.targets.flatMap { it.blocks } }
 }
+
+/**
+ * Moves involving only files not marked [isViewed]: viewed sources and moves into viewed destinations are omitted,
+ * keeping each remaining source's original [FileMoves.deleted] count so hidden destinations do not appear as removed.
+ */
+internal fun CodeMoves.withoutViewed(isViewed: (String) -> Boolean): CodeMoves =
+    filterTargets { source, target -> !isViewed(source) && !isViewed(target) }
+
+/** All moves with [path] at either end, retaining each source's original deleted-line count. */
+internal fun CodeMoves.involving(path: String): CodeMoves = filterTargets { source, target -> source == path || target == path }
+
+private fun CodeMoves.filterTargets(keep: (source: String, target: String) -> Boolean): CodeMoves =
+    CodeMoves(
+        sources
+            .mapNotNull { source ->
+                val remaining = source.targets.filter { keep(source.path, it.path) }
+                if (remaining.isEmpty()) null else source.copy(targets = remaining)
+            }.sortedWith(compareByDescending<FileMoves> { it.moved }.thenBy { it.path }),
+    )
 
 /**
  * Finds code removed from one file and added to another, from the snapshot patches alone. Lines are compared trimmed

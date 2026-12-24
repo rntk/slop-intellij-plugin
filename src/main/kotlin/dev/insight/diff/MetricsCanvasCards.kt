@@ -13,6 +13,7 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
 import dev.insight.context.installContextKeys
@@ -21,8 +22,10 @@ import dev.insight.decisions.DecisionLimits
 import dev.insight.decisions.configuredDecisionLimits
 import dev.insight.decisions.configuredDecisions
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.ReviewedFiles
 import dev.insight.review.WordScope
 import dev.insight.review.ui.PillButton
+import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.pillToolbarRow
 import dev.insight.ui.FirstSizeSplitter
@@ -71,6 +74,8 @@ internal class MetricsCanvasCards(
     private val project: Project? = null,
     /** The review's session, so Context pickers offer its wall, canvas, walkthrough and Git actions; null outside a review. */
     private val diffSession: (() -> ReviewDiffSession?)? = null,
+    /** Supplies viewed-file marks for filtering moves; null hides the unviewed switcher. */
+    private val reviewed: () -> ReviewedFiles? = { null },
 ) {
     private var wordFiles = emptyList<ReviewFile>()
 
@@ -95,8 +100,11 @@ internal class MetricsCanvasCards(
     private var defaultTrendRange: String = DEFAULT_TREND_RANGE
     private var constructChart: WordChangeChart? = null
 
-    /** The source file the moved-code chart shows alone, or null for all of them; kept while it still has moves. */
-    private var moveFocus: String? = null
+    /** The file whose incoming and outgoing moves the chart shows, or null for all files. */
+    var moveFocus: String? = null
+
+    /** Whether the moved-code chart hides moves involving files marked as viewed. */
+    private var moveOnlyUnviewed: Boolean = false
 
     /** The move whose diffs sit beside the chart, and their viewers, kept across rebuilds while the moves are the same. */
     private var moveSelection: MoveSelection? = null
@@ -342,23 +350,32 @@ internal class MetricsCanvasCards(
     }
 
     /**
-     * Code removed from one file and added to another; all source files at once, or one of them fanning out by share.
+     * Code removed from one file and added to another, optionally limited to moves involving one file.
      * Beside the chart, the diffs of the chosen move show the code where it left and where it arrived.
      */
     fun movesCard(moves: CodeMoves?): JPanel {
         val width = scaled(MOVES_WIDTH)
-        if (moves != null && moves.sources.none { it.path == moveFocus }) moveFocus = null
+        val reviewedFiles = reviewed()
+        val onlyUnviewed = moveOnlyUnviewed && reviewedFiles != null
+        val focus = moveFocus
+        val availableMoves = if (moves != null && onlyUnviewed) moves.withoutViewed(reviewedFiles::isReviewed) else moves
+        val visibleMoves = if (focus == null) availableMoves else availableMoves?.involving(focus)
+        val focusPaths =
+            (availableMoves?.sources.orEmpty().map { it.path } + availableMoves?.destinations.orEmpty() + listOfNotNull(focus))
+                .toSortedSet()
         val header =
             JPanel(BorderLayout()).apply {
                 isOpaque = false
                 border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(8, 12, 8, 8))
                 add(
                     JLabel(
-                        if (moves == null || moves.sources.isEmpty()) {
-                            "Moved code"
-                        } else {
-                            "Moved code · ${filesText(moves.sources.size)} moved " +
-                                "${moves.blocks.sumOf { it.lines }} lines to ${filesText(moves.destinations.size)}"
+                        when {
+                            moves == null || moves.sources.isEmpty() -> "Moved code"
+                            visibleMoves == null || visibleMoves.sources.isEmpty() -> "Moved code · unviewed only"
+                            else ->
+                                "Moved code · ${filesText(visibleMoves.sources.size)} moved " +
+                                    "${visibleMoves.blocks.sumOf { it.lines }} lines to ${filesText(visibleMoves.destinations.size)}" +
+                                    if (onlyUnviewed) " · unviewed only" else ""
                         },
                     ).apply {
                         font = scaledFont(JBFont.small())
@@ -372,18 +389,31 @@ internal class MetricsCanvasCards(
                 add(
                     JPanel(FlowLayout(FlowLayout.LEFT, scaled(4), 0)).apply {
                         isOpaque = false
-                        if (moves != null && moves.sources.isNotEmpty()) {
+                        if (focusPaths.isNotEmpty()) {
                             add(
                                 PillComboBox(
-                                    listOf<String?>(null) + moves.sources.map { it.path },
+                                    listOf<String?>(null) + focusPaths,
                                     name = "move-focus",
-                                    prefix = "Source",
+                                    prefix = InsightBundle.message("diff.moves.fileFilter"),
                                 ).apply {
                                     font = scaledFont(JBFont.small())
                                     renderer = labelListCellRenderer<String?>("All files") { it }
-                                    toolTipText = "Show where the code of one file went"
-                                    selectedItem = moveFocus
+                                    toolTipText = InsightBundle.message("diff.moves.fileFilter.tooltip")
+                                    selectedItem = focus
                                     addActionListener { chooseMoveFocus(selectedItem as String?) }
+                                },
+                            )
+                        }
+                        if (moves != null && moves.sources.isNotEmpty() && reviewedFiles != null) {
+                            add(
+                                PillCheckBox(
+                                    "Show only unviewed",
+                                    "move-only-unviewed",
+                                    "Hide moves involving files already marked as viewed",
+                                    moveOnlyUnviewed,
+                                ).apply {
+                                    font = scaledFont(JBFont.small())
+                                    addActionListener { setMoveOnlyUnviewed(isSelected) }
                                 },
                             )
                         }
@@ -405,13 +435,28 @@ internal class MetricsCanvasCards(
                     add(metricNote("Finding moved code…").apply { name = "moves-loading" }, BorderLayout.CENTER)
                     return@apply
                 }
-                if (moves.sources.isEmpty()) {
+                if (visibleMoves == null || visibleMoves.sources.isEmpty()) {
+                    releaseMoveDetail()
+                    val unfiltered = if (focus == null) moves else moves.involving(focus)
+                    val emptyUnviewed = onlyUnviewed && unfiltered.sources.isNotEmpty()
                     add(
-                        JLabel("No code was moved between the changed files.").apply { foreground = UIUtil.getContextHelpForeground() },
+                        JLabel(
+                            when {
+                                focus != null && emptyUnviewed -> InsightBundle.message("diff.moves.empty.fileUnviewed", focus)
+                                focus != null -> InsightBundle.message("diff.moves.empty.file", focus)
+                                emptyUnviewed -> "No unviewed moved code."
+                                else -> "No code was moved between the changed files."
+                            },
+                        ).apply {
+                            if (emptyUnviewed) name = "moves-empty-unviewed"
+                            foreground = UIUtil.getContextHelpForeground()
+                        },
                         BorderLayout.CENTER,
                     )
                     return@apply
                 }
+                // The fan shows where code went. Use the two-column chart when the file also received code.
+                val fanFocus = focus?.takeUnless { it in visibleMoves.destinations }
                 val chartWidth = moveChartWidth ?: scaled(MOVES_CHART_WIDTH)
                 val height = scaled(MOVES_HEIGHT)
                 val slot =
@@ -432,12 +477,12 @@ internal class MetricsCanvasCards(
                 }
                 chart =
                     CodeMoveChart(
-                        moves,
-                        moveFocus,
+                        visibleMoves,
+                        fanFocus,
                         chartWidth,
                         ::show,
                         ::chooseMoveFocus,
-                        contextRequest { context, at, picker -> moveContext(moves, context, at, picker) },
+                        contextRequest { context, at, picker -> moveContext(visibleMoves, context, at, picker) },
                     )
                 add(
                     FirstSizeSplitter(
@@ -456,7 +501,7 @@ internal class MetricsCanvasCards(
                     },
                     BorderLayout.CENTER,
                 )
-                show(validSelection(moves))
+                show(validSelection(visibleMoves, allowSourceOnly = focus == null || fanFocus != null))
             }
         return JPanel(BorderLayout()).apply {
             background = UIUtil.getListBackground()
@@ -466,17 +511,20 @@ internal class MetricsCanvasCards(
         }
     }
 
-    /** The kept selection while it is still a move of the shown files; otherwise the largest move of the focused or first file. */
-    private fun validSelection(moves: CodeMoves): MoveSelection {
+    /** The kept selection while it is still shown, otherwise the largest move of the first source. */
+    private fun validSelection(
+        moves: CodeMoves,
+        allowSourceOnly: Boolean,
+    ): MoveSelection {
         val kept =
             moveSelection?.takeIf { selection ->
-                (moveFocus == null || selection.source == moveFocus) &&
-                    moves.sources.any { file ->
-                        file.path == selection.source && (selection.target == null || file.targets.any { it.path == selection.target })
-                    }
+                moves.sources.any { file ->
+                    file.path == selection.source &&
+                        (if (selection.target == null) allowSourceOnly else file.targets.any { it.path == selection.target })
+                }
             }
         if (kept != null) return kept
-        val file = moves.sources.firstOrNull { it.path == moveFocus } ?: moves.sources.first()
+        val file = moves.sources.first()
         return MoveSelection(file.path, file.targets.firstOrNull()?.path)
     }
 
@@ -567,6 +615,16 @@ internal class MetricsCanvasCards(
         if (path == moveFocus) return
         moveFocus = path
         actions.refresh(CanvasTabKey.Moves)
+    }
+
+    fun setMoveOnlyUnviewed(onlyUnviewed: Boolean) {
+        if (moveOnlyUnviewed == onlyUnviewed) return
+        moveOnlyUnviewed = onlyUnviewed
+        actions.refresh(CanvasTabKey.Moves)
+    }
+
+    fun syncReviewed() {
+        if (moveOnlyUnviewed) actions.refresh(CanvasTabKey.Moves)
     }
 
     private fun openMetricDiff(metric: Metric) {
