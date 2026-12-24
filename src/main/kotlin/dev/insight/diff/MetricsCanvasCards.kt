@@ -40,6 +40,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Cursor
@@ -118,6 +120,9 @@ internal class MetricsCanvasCards(
     private var checkedMoves: CodeMoves? = null
     private val moveScope = lazy { uiCoroutineScope(project) }
     private val moveJobs = mutableMapOf<MoveSelection, Job>()
+
+    /** Limits how many moves are verified at once, as the document asks about all moves of a file. */
+    private val moveSlots = Semaphore(4)
 
     fun update(
         files: List<ReviewFile>,
@@ -367,10 +372,26 @@ internal class MetricsCanvasCards(
                     isViewed = { reviewed()?.let { it::isReviewed } },
                     onlyUnviewed = { moveOnlyUnviewed },
                     setOnlyUnviewed = ::setMoveOnlyUnviewed,
+                    checks = moveChecks,
+                    verify = ::verifyDocumentMoves,
                     close = { actions.removePage(CanvasTabKey.MovePage.DOCUMENT) },
                 ),
             )
         }
+
+    /** Verifies the moves between whole files, like the chart does, so either view shows the other's verdicts. */
+    private fun verifyDocumentMoves(selections: List<MoveSelection>) {
+        val blocks = documentMoves?.blocks.orEmpty().groupBy { it.selection }
+        for (selection in selections) {
+            val source = wordFiles.firstOrNull { it.path == selection.source }
+            val target = wordFiles.firstOrNull { it.path == selection.target }
+            if (source == null || target == null) {
+                moveChecks[selection] = MoveCheck.Failed(InsightBundle.message("diff.moves.document.missing"))
+            } else {
+                verifyMove(selection, source, target, blocks[selection] ?: continue)
+            }
+        }
+    }
 
     fun movesDocumentCard(moves: CodeMoves?): JPanel {
         documentMoves = moves
@@ -637,7 +658,7 @@ internal class MetricsCanvasCards(
                             MoveCheck.Failed("The Decisions API is not configured. Set it up in Insight Chat settings.")
                         } else {
                             withContext(Dispatchers.Default) {
-                                CodeMoveVerifier(decide, actions.decisionLimits()).verify(source, target, blocks)
+                                moveSlots.withPermit { CodeMoveVerifier(decide, actions.decisionLimits()).verify(source, target, blocks) }
                             }
                         }
                     withContext(Dispatchers.EDT) { finish(check) }

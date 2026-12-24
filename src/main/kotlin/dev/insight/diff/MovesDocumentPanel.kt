@@ -9,6 +9,7 @@ import dev.insight.InsightBundle
 import dev.insight.codereview.DeepTopicsZoom
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.DocumentCamera
+import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.itemAnnouncement
 import java.awt.Color
@@ -85,7 +86,7 @@ internal class MovesDocumentPanel(
     source: FileMoves,
     files: Map<String, ReviewFile>,
     private val state: MovesDocumentState,
-    actions: MovesDocumentActions,
+    private val actions: MovesDocumentActions,
 ) : JPanel(null),
     MovesPaneHost,
     MovesGutterHost,
@@ -116,7 +117,17 @@ internal class MovesDocumentPanel(
     /** Where both cameras are or are flying to; what the panes show of it is [shown]. */
     private var cameras = state.cameras ?: overview()
     private var selected: Int? = state.selected?.let { block -> items.firstOrNull { it.block == block }?.index }
-    private var hovered: Int? = null
+    internal val hover =
+        MovesHover({ sourcePane.pointedMove() ?: targetPane.pointedMove() ?: gutter.pointedMove() }, ::highlightChanged)
+
+    /** How strongly each move is painted now, and what it fades from while [fade] runs. */
+    private var strengths = items.map { MoveEmphasis.IDLE.strength }
+    private var fadeFrom = strengths
+    private var fadeStarted = 0L
+    private val fade = Timer(1000 / 60) { fadeStep() }.apply { isCoalesce = true }
+
+    /** The checks as last read for each move; kept because they are asked for in every frame. */
+    private var checked: List<MoveCheck?> = readChecks()
     private var flight: MovesFlight? = null
     private var flightStarted = 0L
     private val timer = Timer(1000 / 60) { tick() }.apply { isCoalesce = true }
@@ -210,6 +221,7 @@ internal class MovesDocumentPanel(
         timer.stop()
         remember(settled(next))
         showInPanes(shown())
+        hover.viewMoved()
         gutter.settled()
     }
 
@@ -235,6 +247,7 @@ internal class MovesDocumentPanel(
         }
         flight = MovesFlight(from, to, sourcePane.width.toDouble(), viewHeight.toDouble())
         flightStarted = System.nanoTime()
+        hover.viewMoved()
         panes().forEach { it.historyChanged() }
         timer.start()
     }
@@ -312,6 +325,7 @@ internal class MovesDocumentPanel(
 
     override fun goBack() {
         val place = state.history.removeLastOrNull() ?: return
+        hover.clear()
         select(place.selected?.let { block -> items.firstOrNull { it.block == block }?.index })
         fly(place.cameras)
         panes().forEach { it.historyChanged() }
@@ -327,6 +341,8 @@ internal class MovesDocumentPanel(
             state.history.addLast(from)
             while (state.history.size > MAX_HISTORY) state.history.removeFirst()
         }
+        // The chosen move is what counts now, not what the pointer was on.
+        hover.clear()
         select(select)
         fly(next)
         panes().forEach { it.historyChanged() }
@@ -449,22 +465,52 @@ internal class MovesDocumentPanel(
 
     override fun hover(index: Int?) {
         // Moves passing under the pointer in flight are not what the reader points at.
-        if (hovered == index || (flight != null && index != null)) return
-        hovered = index
-        highlightChanged()
+        if (flight == null || index == null) hover.point(index)
     }
 
     override fun emphasis(index: Int): MoveEmphasis =
         when {
-            hovered == index -> MoveEmphasis.ACTIVE
-            hovered != null -> MoveEmphasis.DIMMED
+            hover.lit == index -> MoveEmphasis.ACTIVE
+            hover.lit != null -> MoveEmphasis.DIMMED
             selected == index -> MoveEmphasis.ACTIVE
             else -> MoveEmphasis.IDLE
         }
 
+    override fun strength(index: Int): MoveStrength = strengths[index]
+
+    /** Fades to the emphasis the moves have now, from whatever they show. */
     private fun highlightChanged() {
+        fadeFrom = strengths
+        fadeStarted = System.nanoTime()
+        if (panes().all { it.animates() }) fade.start() else showStrengths(1.0)
+    }
+
+    private fun fadeStep() = showStrengths(((System.nanoTime() - fadeStarted) / 1e6 / FADE_MS).coerceIn(0.0, 1.0))
+
+    private fun showStrengths(progress: Double) {
+        if (progress >= 1) fade.stop()
+        val eased = UiMotion.easeOutCubic(progress)
+        strengths = items.map { fadeFrom[it.index].towards(emphasis(it.index).strength, eased) }
         panes().forEach { it.updateBands() }
         gutter.refresh()
+    }
+
+    // Checks
+
+    private fun readChecks() = items.map { actions.checks?.get(it.block.selection) }
+
+    /** The Decisions API's checks changed. */
+    fun checksChanged() {
+        checked = readChecks()
+        gutter.refresh()
+    }
+
+    override fun verdict(index: Int): MoveVerdict? = (checked[index] as? MoveCheck.Done)?.verdicts?.get(items[index].block)
+
+    override fun describe(index: Int): String {
+        val item = items[index]
+        val check = checked[index] as? MoveCheck.Done ?: return item.description
+        return "${item.description} · ${moveBlockSummary(check, item.block)}"
     }
 
     // Gutter
@@ -513,11 +559,15 @@ internal class MovesDocumentPanel(
 
     override fun removeNotify() {
         if (flight != null) place(cameras)
+        hover.clear()
+        if (fade.isRunning) showStrengths(1.0)
         super.removeNotify()
     }
 
     override fun dispose() {
         timer.stop()
+        fade.stop()
+        hover.dispose()
         flight = null
         keys.dispose()
         panes().forEach { it.dispose() }
@@ -526,6 +576,7 @@ internal class MovesDocumentPanel(
     companion object {
         private const val GUTTER_WIDTH = 160
         private const val MAX_HISTORY = 50
+        private const val FADE_MS = 140
         private const val ZOOM_EPSILON = 1e-6
 
         /** The share of the view a tall move gets for its rows; less after a click, so what was clicked moves little. */

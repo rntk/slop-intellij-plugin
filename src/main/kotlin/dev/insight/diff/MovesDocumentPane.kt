@@ -52,7 +52,10 @@ internal class MoveItem(
     private fun lines(range: IntRange) = if (range.first == range.last) "${range.first}" else "${range.first}–${range.last}"
 }
 
-/** How strongly a move is painted, depending on what is hovered and selected. */
+/**
+ * How strongly a move is painted, depending on what is hovered and selected. Only links step back for another move: code
+ * covers most of the view, and dimming all of it would flash.
+ */
 internal enum class MoveEmphasis(
     val match: Double,
     val context: Double,
@@ -60,7 +63,27 @@ internal enum class MoveEmphasis(
 ) {
     IDLE(0.24, 0.10, 0.30),
     ACTIVE(0.40, 0.20, 0.50),
-    DIMMED(0.08, 0.04, 0.10),
+    DIMMED(0.24, 0.10, 0.10),
+    ;
+
+    val strength: MoveStrength get() = MoveStrength(match, context, ribbon)
+}
+
+/** The opacities a move is painted with now, which fade from one [MoveEmphasis] to another. */
+internal data class MoveStrength(
+    val match: Double,
+    val context: Double,
+    val ribbon: Double,
+) {
+    /** This strength on its way to [next], at [progress] from 0 to 1. */
+    fun towards(
+        next: MoveStrength,
+        progress: Double,
+    ) = MoveStrength(
+        match + (next.match - match) * progress,
+        context + (next.context - context) * progress,
+        ribbon + (next.ribbon - ribbon) * progress,
+    )
 }
 
 /** What the panes ask of the panel that keeps them in step. */
@@ -96,9 +119,13 @@ internal interface MovesPaneHost {
         y: Double,
     )
 
+    /** The reader moved the pointer onto move [index], or off all moves; not called when scrolling brings one there. */
     fun hover(index: Int?)
 
-    fun emphasis(index: Int): MoveEmphasis
+    fun strength(index: Int): MoveStrength
+
+    /** What move [index] is, with its verdict once it is verified. */
+    fun describe(index: Int): String
 
     fun selectedIndex(): Int?
 }
@@ -323,6 +350,9 @@ internal class MovesDocumentPane(
         return section.view.rowAt((y - section.bodyTop).toInt())?.let { section to it }
     }
 
+    /** The move under the pointer now, if the pointer is here. */
+    fun pointedMove(): Int? = pointer?.let(::moveAt)
+
     internal fun moveAt(screen: Point2D): Int? = rowAt(screen)?.let { (section, row) -> section.moveByRow[row] }
 
     private fun codeAt(screen: Point): ReviewCodeLocation? {
@@ -360,6 +390,8 @@ internal class MovesDocumentPane(
         document: Point2D.Double?,
         screen: Point?,
     ) {
+        // Also called when the document moves under a resting pointer.
+        val pointed = screen != pointer
         pointer = screen
         val move = screen?.let(::moveAt)
         cursor =
@@ -368,7 +400,7 @@ internal class MovesDocumentPane(
             } else {
                 Cursor.getDefaultCursor()
             }
-        host.hover(move)
+        if (pointed) host.hover(move)
     }
 
     override fun click(
@@ -409,7 +441,7 @@ internal class MovesDocumentPane(
             InsightBundle.message("diff.moves.document.open.tooltip", it.second.entry.path)
         }
             ?: headerAt(event.point)?.entry?.path
-            ?: moveAt(event.point)?.let { items[it].description }
+            ?: moveAt(event.point)?.let(host::describe)
 
     // Painting
 
@@ -418,13 +450,13 @@ internal class MovesDocumentPane(
         for (section in sections) {
             fun bands(
                 runs: (MoveRows) -> List<IntRange>,
-                strength: (MoveEmphasis) -> Double,
+                opacity: (MoveStrength) -> Double,
             ) = section.rows.flatMap { (move, rows) ->
-                val color = ColorUtil.withAlpha(items[move].color, strength(host.emphasis(move)))
+                val color = ColorUtil.withAlpha(items[move].color, opacity(host.strength(move)))
                 runs(rows).map { PatchView.RowBand(it, color) }
             }
             // Matched rows last, so they win over another move's context on the same row.
-            section.view.bands = bands(MoveRows::context, MoveEmphasis::context) + bands(MoveRows::matched, MoveEmphasis::match)
+            section.view.bands = bands(MoveRows::context, MoveStrength::context) + bands(MoveRows::matched, MoveStrength::match)
         }
         repaint()
     }
@@ -486,7 +518,7 @@ internal class MovesDocumentPane(
         for ((move, rows) in section.rows) {
             val span = spans.getValue(move)
             if (rows.first == null || span.top > visible.maxY || span.bottom < visible.y) continue
-            g.color = ColorUtil.withAlpha(items[move].color, host.emphasis(move).ribbon)
+            g.color = ColorUtil.withAlpha(items[move].color, host.strength(move).ribbon)
             g.fill(Rectangle2D.Double(from, span.top, to - from, span.height))
         }
     }

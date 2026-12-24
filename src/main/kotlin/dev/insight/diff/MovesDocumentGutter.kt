@@ -42,8 +42,18 @@ internal interface MovesGutterHost {
 
     fun emphasis(index: Int): MoveEmphasis
 
+    /** The opacities [emphasis] is fading to. */
+    fun strength(index: Int): MoveStrength
+
+    /** The Decisions API's judgment of move [index], once it is verified. */
+    fun verdict(index: Int): MoveVerdict?
+
+    /** What move [index] is, with its verdict once it is verified. */
+    fun describe(index: Int): String
+
     fun selectedIndex(): Int?
 
+    /** The reader moved the pointer onto move [index], or off all moves; not called when scrolling brings one there. */
     fun hover(index: Int?)
 
     /** The reader clicked the ribbon of move [index] at screen [y], nearer to [side]. */
@@ -66,7 +76,8 @@ internal interface MovesGutterHost {
 
 /**
  * The room between both documents, where a ribbon joins the two ends of each move. A ribbon with an end out of view leads
- * to a chip at that edge naming the file and line it goes to; more chips than fit share one.
+ * to a chip at that edge naming the file and line it goes to; more chips than fit share one. A verified move's ribbon
+ * carries how likely it is a move.
  */
 internal class MovesDocumentGutter(
     private val host: MovesGutterHost,
@@ -78,9 +89,19 @@ internal class MovesDocumentGutter(
         val area: Rectangle2D.Double,
     )
 
+    /** The verdict of a move on its ribbon. */
+    private class Badge(
+        val move: Int,
+        val verdict: MoveVerdict,
+        val area: Rectangle2D.Double,
+    ) {
+        val text: String get() = percentText(verdict)
+    }
+
     private class Frame(
         val ribbons: List<MovesRibbon>,
         val chips: List<PaintedChip>,
+        val badges: List<Badge>,
     )
 
     private val chipFont: Font = JBFont.small()
@@ -111,13 +132,16 @@ internal class MovesDocumentGutter(
                 }
 
                 override fun mouseMoved(e: MouseEvent) {
+                    if (e.point == pointer) return
                     pointer = e.point
-                    updateHover()
+                    updateCursor()
+                    host.hover(pointedMove())
                 }
 
                 override fun mouseExited(e: MouseEvent) {
                     pointer = null
-                    updateHover()
+                    updateCursor()
+                    host.hover(null)
                 }
 
                 override fun mouseWheelMoved(e: MouseWheelEvent) = host.wheel(e)
@@ -140,26 +164,28 @@ internal class MovesDocumentGutter(
 
     /** The view came to rest somewhere else, possibly with another ribbon under the pointer. */
     fun settled() {
-        if (pointer != null) updateHover()
+        if (pointer != null) updateCursor()
     }
 
-    private fun updateHover() {
+    /** The move under the pointer now, if the pointer is here. */
+    fun pointedMove(): Int? = pointer?.let(::moveAt)
+
+    private fun updateCursor() {
         val at = pointer
-        val move = at?.let(::moveAt)
+        val move = pointedMove()
         cursor =
             if (move != null || at?.let(::chipAt) != null) {
                 Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             } else {
                 Cursor.getDefaultCursor()
             }
-        host.hover(move)
     }
 
     private fun click(e: MouseEvent) {
         val chip = chipAt(e.point)?.chip
         when {
             chip == null -> {
-                val move = ribbonAt(e.point) ?: return
+                val move = moveAt(e.point) ?: return
                 host.activate(move, if (e.x < width / 2) MoveSide.SOURCE else MoveSide.TARGET, e.y.toDouble())
             }
             chip.collapsed -> hiddenMoves(chip).show(this, e.x, e.y)
@@ -177,7 +203,8 @@ internal class MovesDocumentGutter(
 
     private fun moveAt(point: Point): Int? {
         val chip = chipAt(point)
-        return if (chip != null) chip.chip.blocks.singleOrNull() else ribbonAt(point)
+        if (chip != null) return chip.chip.blocks.singleOrNull()
+        return frame().badges.firstOrNull { it.area.contains(point) }?.move ?: ribbonAt(point)
     }
 
     private fun chipAt(point: Point): PaintedChip? = frame().chips.lastOrNull { it.area.contains(point) }
@@ -194,7 +221,7 @@ internal class MovesDocumentGutter(
         return if (chip?.collapsed == true) {
             InsightBundle.message("diff.moves.document.chip.more.tooltip", chip.blocks.size)
         } else {
-            moveAt(event.point)?.let { host.items[it].description }
+            moveAt(event.point)?.let(host::describe)
         }
     }
 
@@ -246,7 +273,38 @@ internal class MovesDocumentGutter(
                     clamped = source.edge != null || target.edge != null,
                 )
             }
-        return Frame(ribbons, chips)
+        return Frame(ribbons, chips, badges(ribbons, chips, selected, bottom))
+    }
+
+    /**
+     * The verdicts there is room for, those of the selected and longest moves first. They stand where their ribbon leaves the
+     * source, or else where it arrives: ribbons cross between the two, where a verdict could belong to any of them.
+     */
+    private fun badges(
+        ribbons: List<MovesRibbon>,
+        chips: List<PaintedChip>,
+        selected: Int?,
+        bottom: Double,
+    ): List<Badge> {
+        val badges = mutableListOf<Badge>()
+        val height = metrics.height.toDouble()
+        for (ribbon in ribbons.sortedWith(compareBy({ it.block != selected }, { -host.items[it.block].block.lines }))) {
+            val verdict = host.verdict(ribbon.block) ?: continue
+            val badgeWidth = metrics.stringWidth(percentText(verdict)) + 2.0 * JBUI.scale(CHIP_PAD)
+            val gap = JBUI.scale(CHIP_GAP).toDouble()
+            val area =
+                listOf(gap, width - 1 - gap - badgeWidth).firstNotNullOfOrNull { x ->
+                    val span = ribbon.at(x + badgeWidth / 2, width.toDouble())
+                    val top = maxOf(span.top, 0.0)
+                    val end = minOf(span.bottom, bottom)
+                    val y = ((top + end - height) / 2).coerceIn(0.0, maxOf(0.0, bottom - height))
+                    Rectangle2D.Double(x, y, badgeWidth, height).takeIf { area ->
+                        top < end && chips.none { it.area.intersects(area) } && badges.none { it.area.intersects(area) }
+                    }
+                }
+            if (area != null) badges += Badge(ribbon.block, verdict, area)
+        }
+        return badges
     }
 
     private fun place(
@@ -281,6 +339,9 @@ internal class MovesDocumentGutter(
     /** The areas of the chips now, with the moves they stand for; for tests. */
     internal fun chipAreas(): List<Pair<MovesChip, Rectangle2D>> = frame().chips.map { it.chip to it.area }
 
+    /** The verdicts shown now by move, with their areas; for tests. */
+    internal fun badgeAreas(): Map<Int, Pair<String, Rectangle2D>> = frame().badges.associate { it.move to (it.text to it.area) }
+
     /** The ribbons now; for tests. */
     internal fun ribbons(): List<MovesRibbon> = frame().ribbons
 
@@ -309,7 +370,7 @@ internal class MovesDocumentGutter(
             // What the reader is after is drawn over the rest.
             for (ribbon in frame.ribbons.sortedWith(compareBy({ host.emphasis(it.block).ribbon }, { it.block == selected }))) {
                 val color = host.items[ribbon.block].color
-                val alpha = host.emphasis(ribbon.block).ribbon * if (ribbon.clamped) CLAMPED else 1.0
+                val alpha = host.strength(ribbon.block).ribbon * if (ribbon.clamped) CLAMPED else 1.0
                 val path = ribbon.path(width.toDouble())
                 g2.color = ColorUtil.withAlpha(color, alpha)
                 g2.fill(path)
@@ -319,10 +380,39 @@ internal class MovesDocumentGutter(
                     g2.draw(ribbon.edges(width.toDouble()))
                 }
             }
+            frame.badges.forEach { paintBadge(g2, it) }
             frame.chips.forEach { paintChip(g2, it) }
         } finally {
             g2.dispose()
         }
+    }
+
+    private fun paintBadge(
+        g: Graphics2D,
+        badge: Badge,
+    ) {
+        val dimmed = host.emphasis(badge.move) == MoveEmphasis.DIMMED
+        val color = if (badge.verdict.likely) MOVED else NOT_MOVED
+        val shape = badge.area.let { RoundRectangle2D.Double(it.x, it.y, it.width, it.height, it.height, it.height) }
+        g.color = UIUtil.getListBackground()
+        g.fill(shape)
+        g.color = ColorUtil.withAlpha(color, if (dimmed) 0.35 else 0.9)
+        // A dashed outline tells doubtful moves apart without relying on color.
+        val dash = JBUI.scale(3).toFloat()
+        g.stroke =
+            if (badge.verdict.likely) {
+                BasicStroke(JBUI.scale(1).toFloat())
+            } else {
+                BasicStroke(JBUI.scale(1).toFloat(), BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(dash, dash), 0f)
+            }
+        g.draw(shape)
+        g.font = chipFont
+        g.color = if (dimmed) UIUtil.getContextHelpForeground() else color
+        g.drawString(
+            badge.text,
+            (badge.area.x + JBUI.scale(CHIP_PAD)).toFloat(),
+            (badge.area.centerY + (metrics.ascent - metrics.descent) / 2.0).toFloat(),
+        )
     }
 
     private fun paintChip(
@@ -336,7 +426,7 @@ internal class MovesDocumentGutter(
         val shape = chip.area.let { RoundRectangle2D.Double(it.x, it.y, it.width, it.height, arc, arc) }
         g.color = UIUtil.getListBackground()
         g.fill(shape)
-        g.color = ColorUtil.withAlpha(color, emphasis.context)
+        g.color = ColorUtil.withAlpha(color, (single?.let(host::strength) ?: MoveEmphasis.IDLE.strength).context)
         g.fill(shape)
         g.color = ColorUtil.withAlpha(color, if (emphasis == MoveEmphasis.DIMMED) 0.35 else 0.9)
         g.stroke = BasicStroke(JBUI.scale(1).toFloat())

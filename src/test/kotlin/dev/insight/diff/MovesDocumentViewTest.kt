@@ -36,6 +36,8 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
     private val contexts = mutableListOf<MoveContext>()
     private val viewed = mutableSetOf<String>()
     private var onlyUnviewed = false
+    private val checks = MoveChecks()
+    private val asked = mutableListOf<List<MoveSelection>>()
     private val state = MovesDocumentState()
     private val actions =
         MovesDocumentActions(
@@ -44,6 +46,8 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
             isViewed = { { it in viewed } },
             onlyUnviewed = { onlyUnviewed },
             setOnlyUnviewed = { onlyUnviewed = it },
+            checks = checks,
+            verify = { asked += it },
         )
     private val views = mutableListOf<MovesDocumentView>()
 
@@ -572,16 +576,139 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertTrue(description, description.startsWith("OrderService.kt 77–100 → OrderValidator.kt 217–240"))
     }
 
-    fun testHoverHighlightsTheMoveEverywhere() {
+    private fun point(
+        canvas: Component,
+        x: Double,
+        y: Double,
+    ) = canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x.toInt(), y.toInt(), 0, false))
+
+    fun testRestingOnAMoveHighlightsItEverywhere() {
         val panel = view().shown
         val y = panel.top(0, MoveSide.SOURCE) + 5
-        panel.gutter.dispatchEvent(MouseEvent(panel.gutter, MouseEvent.MOUSE_MOVED, 0, 0, 5, y.toInt(), 0, false))
+        point(panel.gutter, 5.0, y)
+        assertEquals("Not at once", MoveEmphasis.IDLE, panel.emphasis(1))
+        assertTrue(panel.hover.isPending)
+        panel.hover.settle()
         assertEquals(MoveEmphasis.ACTIVE, panel.emphasis(0))
         assertEquals(MoveEmphasis.DIMMED, panel.emphasis(1))
+        assertEquals(MoveEmphasis.DIMMED.strength, panel.strength(1))
         val tooltip = panel.gutter.getToolTipText(MouseEvent(panel.gutter, MouseEvent.MOUSE_MOVED, 0, 0, 5, y.toInt(), 0, false))
         assertTrue(tooltip, tooltip!!.startsWith("OrderService.kt 1–") && tooltip.endsWith(" lines"))
         panel.gutter.dispatchEvent(MouseEvent(panel.gutter, MouseEvent.MOUSE_EXITED, 0, 0, -1, -1, 0, false))
+        assertEquals("Still lit on the way to another part of the move", MoveEmphasis.ACTIVE, panel.emphasis(0))
+        point(panel.sourcePane, 200.0, y)
+        assertFalse("Back on it", panel.hover.isPending)
+        panel.sourcePane.dispatchEvent(MouseEvent(panel.sourcePane, MouseEvent.MOUSE_EXITED, 0, 0, -1, -1, 0, false))
+        panel.hover.settle()
         assertEquals(MoveEmphasis.IDLE, panel.emphasis(1))
+    }
+
+    fun testScrollingNeverHighlights() {
+        val panel = view().shown
+        panel.align(1, null, null)
+        val y = panel.top(1, MoveSide.SOURCE) + 5
+        point(panel.sourcePane, 200.0, y)
+        wheel(panel.sourcePane, 1)
+        assertFalse("Scrolling drops what was about to light up", panel.hover.isPending)
+        assertNull(panel.hover.lit)
+
+        point(panel.sourcePane, 201.0, panel.top(1, MoveSide.SOURCE) + 30)
+        panel.hover.settle()
+        assertEquals(1, panel.hover.lit)
+        wheel(panel.sourcePane, 1)
+        assertEquals("Lit while scrolling", 1, panel.hover.lit)
+        panel.hover.settle()
+        assertEquals("Still under the pointer", 1, panel.hover.lit)
+        repeat(10) { wheel(panel.sourcePane, 10) }
+        panel.hover.settle()
+        assertNull("Scrolled away", panel.hover.lit)
+
+        point(panel.sourcePane, 200.0, 300.0)
+        panel.step(1)
+        assertNull(panel.hover.lit)
+        assertFalse("A chosen move is not outshone by the pointer", panel.hover.isPending)
+    }
+
+    fun testStartingAFlightDropsAPendingHighlight() {
+        val previous = UiMotion.reducedMotionOverride
+        val panel = view().shown
+        try {
+            point(panel.sourcePane, 200.0, panel.top(0, MoveSide.SOURCE) + 5)
+            assertTrue(panel.hover.isPending)
+            UiMotion.reducedMotionOverride = false
+            panel.sourcePane.animated = true
+            panel.targetPane.animated = true
+            panel.moveToEnd(MoveSide.SOURCE, last = true)
+            assertTrue(panel.isFlying)
+            assertFalse(panel.hover.isPending)
+            assertNull(panel.hover.lit)
+        } finally {
+            UiMotion.reducedMotionOverride = previous
+        }
+    }
+
+    fun testVerifyingShowsVerdictsOnTheLinksAndInTheBar() {
+        val view = view()
+        val panel = view.shown
+        val button = view.named<AbstractButton>("moves-document-verify")
+        val verdict = view.named<JLabel>("moves-document-verdict")
+        val validator = MoveSelection("app/orders/OrderService.kt", "app/orders/OrderValidator.kt")
+        val format = MoveSelection("app/orders/OrderService.kt", "app/orders/OrderFormat.kt")
+        assertEquals("Verify moves", button.text)
+        assertFalse(verdict.isVisible)
+        assertTrue(panel.gutter.badgeAreas().isEmpty())
+        button.doClick()
+        assertEquals(setOf(validator, format), asked.single().toSet())
+
+        checks[validator] = MoveCheck.Checking
+        assertEquals("Verifying…", button.text)
+        button.doClick()
+        assertEquals("Already asked", 1, asked.size)
+
+        val blocks = panel.items.map { it.block }.filter { it.to == validator.target }
+        checks[validator] =
+            MoveCheck.Done(
+                mapOf(
+                    blocks[0] to MoveVerdict(0.87, 0.9),
+                    blocks[1] to MoveVerdict(0.12, 0.9),
+                    blocks[2] to MoveVerdict(0.95, 0.9),
+                ),
+                3,
+            )
+        checks[format] = MoveCheck.Failed("No connection")
+        assertEquals("Likely moved · 87%", verdict.text)
+        assertEquals(
+            "87%",
+            panel.gutter
+                .badgeAreas()
+                .getValue(0)
+                .first,
+        )
+        assertTrue(panel.describe(1).endsWith("Likely not a move · 12%"))
+        assertEquals("Retry", button.text)
+        button.doClick()
+        assertEquals("Only what failed", listOf(format), asked.last())
+        panel.step(1)
+        assertEquals("Likely not a move · 12%", verdict.text)
+        panel.align(3, null, null)
+        assertEquals("Couldn't verify", verdict.text)
+        assertEquals("No connection", verdict.toolTipText)
+
+        checks[format] = MoveCheck.Done(mapOf(panel.items[3].block to MoveVerdict(1.0, 0.9)), 1)
+        assertEquals("Check again", button.text)
+        panel.sourcePane.zoomTo(0.25)
+        val areas = panel.gutter.badgeAreas()
+        assertEquals("Every link has its verdict, also where links cross", (0..3).toSet(), areas.keys)
+        layOut(view)
+        val image = BufferedImage(view.width, view.height, BufferedImage.TYPE_INT_ARGB)
+        view.paint(image.createGraphics())
+        val (move, badge) = areas.entries.first { it.key != panel.selectedIndex() }
+        clickAt(panel.gutter, Point2D.Double(badge.second.centerX, badge.second.centerY))
+        assertEquals("A badge leads to its move", move, panel.selectedIndex())
+
+        checks.clear()
+        assertTrue(panel.gutter.badgeAreas().isEmpty())
+        assertEquals("Verify moves", button.text)
     }
 
     fun testStatesWithoutMoves() {

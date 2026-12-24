@@ -240,7 +240,10 @@ internal fun moveCheckTooltip(check: MoveCheck.Done): String =
     }
 
 internal fun verdictText(verdict: MoveVerdict): String =
-    "${if (verdict.likely) "Likely moved" else "Likely not a move"} · ${(verdict.moved * 100).toInt()}%"
+    "${if (verdict.likely) "Likely moved" else "Likely not a move"} · ${percentText(verdict)}"
+
+/** How likely the block really moved, e.g. "87%". */
+internal fun percentText(verdict: MoveVerdict): String = "${(verdict.moved * 100).toInt()}%"
 
 private const val LIKELY = 0.5
 

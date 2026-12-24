@@ -18,6 +18,7 @@ import dev.insight.testing.descendants
 import dev.insight.ui.FirstSizeSplitter
 import java.awt.Container
 import java.awt.event.MouseEvent
+import javax.swing.AbstractButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JLabel
@@ -232,6 +233,41 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             clickAt(chart, (back.from.y + back.to.y) / 2)
             assertEquals("Likely not a move · 10%", verdict(canvas).text)
             assertEquals(1, requests)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testTheDocumentVerifiesAllMovesOfItsFileForTheChartToo() {
+        val files = files()
+        val cards =
+            DiffCanvasCards(
+                {},
+                project,
+                metricActions =
+                    MetricCardActions(
+                        decisions = {
+                            { request ->
+                                DecisionResponse(
+                                    "jev",
+                                    request.questions.keys.associateWith { DecisionAnswer.Noul(0.82, 0.9) },
+                                    DecisionUsage(1, 1),
+                                )
+                            }
+                        },
+                    ),
+            )
+        val canvas = NoteCanvas({}, {}, extension = cards)
+        try {
+            val pages = setOf(CanvasTabKey.MovePage.CHART, CanvasTabKey.MovePage.DOCUMENT)
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = codeMoves(files), movePages = pages))
+            val view = descendants(canvas).filterIsInstance<MovesDocumentView>().single()
+            val button = descendants(view).single { it.name == "moves-document-verify" } as AbstractButton
+            button.doClick()
+            PlatformTestUtil.waitWithEventsDispatching("Not verified", { button.text == "Check again" }, 10)
+            val panel = view.panel!!
+            assertTrue(panel.items.all { panel.verdict(it.index)?.moved == 0.82 })
+            assertEquals("Likely moved · 82%", verdict(canvas).text)
         } finally {
             Disposer.dispose(canvas)
         }

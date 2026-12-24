@@ -9,16 +9,19 @@ import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.util.Disposer
+import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import dev.insight.InsightBundle
 import dev.insight.review.ui.FILLS_VIEWPORT
+import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.ToolbarIconButton
@@ -44,6 +47,10 @@ internal class MovesDocumentActions(
     val isViewed: () -> ((String) -> Boolean)? = { null },
     val onlyUnviewed: () -> Boolean = { false },
     val setOnlyUnviewed: (Boolean) -> Unit = {},
+    /** The Decisions API's checks of the comparison's moves, shared with the chart. */
+    val checks: MoveChecks? = null,
+    /** Asks the Decisions API about these moves; the answers arrive in [checks]. Null leaves the Verify button out. */
+    val verify: ((List<MoveSelection>) -> Unit)? = null,
     /** Removes the view from its host; null leaves the button out. */
     val close: (() -> Unit)? = null,
 )
@@ -69,6 +76,7 @@ internal class MovesDocumentView(
     private var disposed = false
     private var filterable = false
     private var filterBox: PillCheckBox? = null
+    private var unlisten: (() -> Unit)? = null
 
     /** The file asked for with [focusFile], until its moves are shown; it stays while there are none to show. */
     private var requested: String? = null
@@ -280,6 +288,7 @@ internal class MovesDocumentView(
         return pillToolbarRow(
             listOfNotNull(sourceChoice),
             shown?.let(::moveControls).orEmpty(),
+            shown?.let(::checkControls).orEmpty(),
             listOfNotNull(together, filter),
             listOfNotNull(shown?.controls()),
             listOfNotNull(close),
@@ -336,7 +345,56 @@ internal class MovesDocumentView(
         return listOf(previous, label, next)
     }
 
+    /** `Verify moves` with the verdict of the selected move, kept in step with the selection and the checks. */
+    private fun checkControls(panel: MovesDocumentPanel): List<JComponent> {
+        val checks = actions.checks ?: return emptyList()
+        val verify = actions.verify ?: return emptyList()
+        val blocks = panel.items.map { it.block }
+
+        fun check() = MovesDocumentCheck.of(blocks, panel.selectedIndex()?.let(blocks::get), checks::get)
+        val verdict =
+            JLabel().apply {
+                name = "moves-document-verdict"
+                font = JBFont.small()
+            }
+        val button =
+            PillButton("", "moves-document-verify") {
+                val now = check()
+                if (!now.checking) verify(now.toVerify)
+            }
+
+        fun update() {
+            val now = check()
+            verdict.isVisible = now.text != null
+            verdict.text = now.text
+            verdict.toolTipText = now.tooltip
+            verdict.foreground =
+                when (now.tone) {
+                    CheckTone.MOVED -> MOVED
+                    CheckTone.NOT_MOVED -> NOT_MOVED
+                    CheckTone.NEUTRAL -> UIUtil.getContextHelpForeground()
+                    CheckTone.ERROR -> NamedColorUtil.getErrorForeground()
+                }
+            // It stays enabled while checking, so it doesn't lose the keyboard focus.
+            button.text = now.action
+            button.icon = if (now.checking) AnimatedIcon.Default.INSTANCE else null
+            button.toolTipText = now.actionTooltip
+            verdict.parent?.revalidate()
+            verdict.parent?.repaint()
+        }
+        panel.onSelectionChange(::update)
+        unlisten =
+            checks.listen {
+                panel.checksChanged()
+                update()
+            }
+        update()
+        return listOf(button, verdict)
+    }
+
     private fun releasePanel() {
+        unlisten?.invoke()
+        unlisten = null
         panel?.let(Disposer::dispose)
         panel = null
     }

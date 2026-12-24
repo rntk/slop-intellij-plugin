@@ -290,9 +290,8 @@ internal class CodeMoveDetail(
         editors.clear()
         targets.clear()
     }
-
-    private companion object {
-        val MOVED = JBColor(Color(0x2E7D32), Color(0x6FBF73))
-        val NOT_MOVED = JBColor(Color(0xC0392B), Color(0xE8836E))
-    }
 }
+
+/** The colors of verdicts for and against a move. */
+internal val MOVED = JBColor(Color(0x2E7D32), Color(0x6FBF73))
+internal val NOT_MOVED = JBColor(Color(0xC0392B), Color(0xE8836E))
