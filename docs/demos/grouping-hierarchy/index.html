@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grouping hierarchy: review a big change topic by topic | Insight Workbench</title>
+  <meta name="description" content="A guided demo of the Grouping hierarchy: changed files sorted by why they changed, with a summary for every group and viewed marks shared between views.">
+  <link rel="icon" href="../../mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+  <link rel="stylesheet" href="../player.css">
+</head>
+<body class="docs-page">
+
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="inner">
+    <a class="brand" href="../../index.html">
+      <img src="../../mark.svg" alt="" width="32" height="32">
+      <span>Insight Workbench</span>
+    </a>
+    <nav aria-label="Site">
+      <a href="../../views/install.html">Install</a>
+      <a href="../../views/tours.html">Demos</a>
+      <a class="github-link" href="https://github.com/rntk/slop-intellij-plugin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 .9a11.2 11.2 0 0 0-3.54 21.82c.56.1.76-.24.76-.54l-.02-2.08c-3.11.67-3.76-1.32-3.76-1.32-.51-1.29-1.24-1.63-1.24-1.63-1.01-.7.08-.69.08-.69 1.12.08 1.71 1.15 1.71 1.15 1 1.71 2.6 1.22 3.24.93.1-.72.39-1.22.71-1.5-2.48-.28-5.09-1.24-5.09-5.53 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15A10.7 10.7 0 0 1 12 6.32c.95 0 1.9.13 2.8.38 2.14-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.78 1.15 1.78 1.15 3 0 4.3-2.61 5.24-5.1 5.52.4.35.76 1.03.76 2.07l-.01 3.08c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+    </nav>
+  </div>
+</header>
+
+<main class="demo-page" id="main" tabindex="-1">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <ol>
+      <li><a href="../../index.html">Diff Review</a></li>
+      <li><a href="../../views/tours.html">Guided demos</a></li>
+      <li><span aria-current="page">Grouping hierarchy: review a big change topic by topic</span></li>
+    </ol>
+  </nav>
+  <h1>Grouping hierarchy: review a big change topic by topic</h1>
+  <p class="lead">
+    Grouping sorts the changed files by why they changed, not by folder. The Hierarchy view shows these
+    groups from broad topics on the left to single files on the right, with summaries along the way.
+  </p>
+
+  <div id="demo"></div>
+  <noscript>
+    <video src="grouping-hierarchy.mp4" controls muted playsinline style="width:100%"></video>
+  </noscript>
+
+  <h2 id="steps-title">The steps</h2>
+  <p>Select a step to jump to it in the demo.</p>
+  <ol class="demo-steps" id="steps"></ol>
+
+  <h2 id="when">When to use it</h2>
+  <dl>
+    <dt>A change has several goals</dt>
+    <dd>Review the refactoring, the cleanup and the dependency update one at a time.</dd>
+    <dt>You did not write the change</dt>
+    <dd>Read one summary per topic first, then unfold the topics that need a closer look.</dd>
+    <dt>The review takes several sittings</dt>
+    <dd>Mark files or whole groups as reviewed in any view, and show only what is left.</dd>
+  </dl>
+  <p>
+    The groups and summaries come from a language model and can be wrong, so check the important ones in
+    the diffs. The demo skips the wait for the summaries, which depends on the model and the size of the change.
+  </p>
+
+  <h2 id="try">Try it on your own change</h2>
+  <ol>
+    <li><a href="../../views/install.html">Install the plugin</a> and configure a model.</li>
+    <li>Start a diff review and open <strong>Grouping</strong>, then <strong>Hierarchy</strong>.</li>
+    <li>If groups show file names instead of a summary, select <strong>Fill summaries</strong>.</li>
+    <li>Set <strong>Level</strong> to 1 to see only the main topics, and unfold them one by one.</li>
+  </ol>
+  <p><a href="grouping-hierarchy.mp4">Watch or share this demo as a video file</a></p>
+
+  <h2 id="related">Views in this demo</h2>
+  <ul class="link-list">
+    <li><a href="../../views/grouping-hierarchy.html">Grouping: Hierarchy</a></li>
+    <li><a href="../../views/diffs-wall.html">Diffs wall</a></li>
+  </ul>
+</main>
+
+<footer class="site-footer">
+  <div class="inner">Insight Workbench · <a href="https://github.com/rntk/slop-intellij-plugin">Source on GitHub</a></div>
+</footer>
+
+<script src="demo.js"></script>
+<script src="../player.js"></script>
+<script>window.demo = InsightDemo.mount(document.getElementById('demo'), window.DEMO);</script>
+</body>
+</html>
