@@ -110,6 +110,9 @@ internal abstract class CameraCanvas(
     /** The document's size in document pixels. */
     protected abstract val contentSize: Dimension
 
+    /** How far down the camera can go at [zoom], in document pixels; more than [contentSize] leaves blank room below the document. */
+    protected open fun scrollableHeight(zoom: Double): Double = contentSize.height.toDouble()
+
     /** Paints the document into [g], which maps document pixels to the screen; [visible] is the area on screen. */
     protected abstract fun paintDocument(
         g: Graphics2D,
@@ -328,9 +331,10 @@ internal abstract class CameraCanvas(
     private fun fromUniform(at: DocumentCamera) = at.copy(x = documentX(at.x * at.zoom, at.zoom))
 
     private fun frame(zoom: Double): CameraFrame =
-        CameraFrame(width.toDouble(), height.toDouble(), layoutX(contentSize.width.toDouble(), zoom) / zoom, contentSize.height.toDouble())
+        CameraFrame(width.toDouble(), height.toDouble(), layoutX(contentSize.width.toDouble(), zoom) / zoom, scrollableHeight(zoom))
 
-    private fun clamp(at: DocumentCamera): DocumentCamera {
+    /** [at] with its zoom and position kept inside the document. */
+    protected fun clamp(at: DocumentCamera): DocumentCamera {
         val zoomed = at.copy(zoom = DeepTopicsZoom.clamp(at.zoom))
         if (width <= 0 || height <= 0) return zoomed
         return fromUniform(DocumentCameras.clamp(uniform(zoomed), frame(zoomed.zoom)))
@@ -350,11 +354,14 @@ internal abstract class CameraCanvas(
 
     // Camera moves
 
-    private fun moveTo(next: DocumentCamera) {
-        val clamped = clamp(next)
-        if (clamped == camera) return
-        camera = clamped
-        memory.camera = clamped
+    /** Moves to [next] (clamped) at once, as for scrolling, dragging and zooming with the wheel. */
+    protected open fun moveTo(next: DocumentCamera) = placeCamera(clamp(next))
+
+    /** Shows [next] without clamping it, such as a frame of a flight the subclass plays itself. */
+    protected fun placeCamera(next: DocumentCamera) {
+        if (next == camera) return
+        camera = next
+        memory.camera = next
         repaint()
         notifyChanged()
         if (!dragging) updateHover()
@@ -379,7 +386,7 @@ internal abstract class CameraCanvas(
     }
 
     /** Flies to [target] (clamped), or jumps there when not animating. */
-    protected fun flyTo(target: DocumentCamera) {
+    protected open fun flyTo(target: DocumentCamera) {
         val to = clamp(target)
         stopFlight()
         if (!isAnimated() || to == camera || width <= 0 || height <= 0) {
@@ -467,6 +474,14 @@ internal abstract class CameraCanvas(
         repaint()
     }
 
+    /** Outlines [target] (document pixels) briefly, for subclasses that move the camera themselves. */
+    protected fun outline(target: Rectangle2D) {
+        pulse = Rectangle2D.Double(target.x, target.y, target.width, target.height)
+        pulseFadeStarted = System.nanoTime()
+        if (isLive()) timer.start()
+        repaint()
+    }
+
     private fun remember() {
         if (history.lastOrNull() != camera) history.addLast(camera)
         while (history.size > MAX_HISTORY) history.removeFirst()
@@ -486,14 +501,17 @@ internal abstract class CameraCanvas(
         anchor: Point? = null,
     ) {
         val point = anchor ?: Point(width / 2, height / 2)
-        flyTo(zoomAround(flight?.to ?: camera, point, DeepTopicsZoom.clamp(next)))
+        flyTo(zoomAround(targetCamera, point, DeepTopicsZoom.clamp(next)))
     }
 
-    /** The zoom the camera shows or is flying to. */
-    val targetZoom: Double get() = (flight?.to ?: camera).zoom
+    /** What the camera shows or is flying to. */
+    open val targetCamera: DocumentCamera get() = flight?.to ?: camera
 
-    fun navigate(key: DeepTopicsKey) {
-        val from = flight?.to ?: camera
+    /** The zoom the camera shows or is flying to. */
+    val targetZoom: Double get() = targetCamera.zoom
+
+    open fun navigate(key: DeepTopicsKey) {
+        val from = targetCamera
         val step = JBUI.scale(KEY_STEP).toDouble()
         val page = height * 0.9
         val next =
@@ -575,7 +593,10 @@ internal abstract class CameraCanvas(
     // Scrollbars and controls
 
     /** The canvas with scrollbars that follow the camera. */
-    fun withScrollbars(): JComponent {
+    fun withScrollbars(): JComponent = withScrollbars(verticalOnLeft = false)
+
+    /** As above, with the vertical scrollbar on the left when [verticalOnLeft], as for the left one of two canvases. */
+    fun withScrollbars(verticalOnLeft: Boolean): JComponent {
         val vertical = JBScrollBar(JBScrollBar.VERTICAL)
         val horizontal = JBScrollBar(JBScrollBar.HORIZONTAL)
         var syncing = false
@@ -586,7 +607,7 @@ internal abstract class CameraCanvas(
                 val z = camera.zoom
                 val bars =
                     listOf(
-                        Bar(vertical, camera.y * z, contentSize.height * z, height.toDouble()),
+                        Bar(vertical, camera.y * z, scrollableHeight(z) * z, height.toDouble()),
                         Bar(horizontal, layoutX(camera.x, z), layoutX(contentSize.width.toDouble(), z), width.toDouble()),
                     )
                 for ((bar, position, content, extent) in bars) {
@@ -617,11 +638,17 @@ internal abstract class CameraCanvas(
             }
         }
         onCameraChange(::sync)
+        // What fits changes with the size, even when the camera can stay where it is.
+        addComponentListener(
+            object : ComponentAdapter() {
+                override fun componentResized(e: ComponentEvent) = sync()
+            },
+        )
         sync()
         return JPanel(BorderLayout()).apply {
             isOpaque = false
             add(this@CameraCanvas, BorderLayout.CENTER)
-            add(vertical, BorderLayout.EAST)
+            add(vertical, if (verticalOnLeft) BorderLayout.WEST else BorderLayout.EAST)
             add(horizontal, BorderLayout.SOUTH)
         }
     }

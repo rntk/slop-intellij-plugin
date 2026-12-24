@@ -93,7 +93,16 @@ internal sealed interface CanvasTabKey {
         TREND("Trend"),
     }
 
-    data object Moves : CanvasTabKey
+    data object Moves : CategoryKey
+
+    /** The Moves subviews; the Moves hub tile opens a screen with one tile per page. */
+    enum class MovePage(
+        val label: String,
+        val title: String,
+    ) : CanvasTabKey {
+        CHART("Chart", "Moved code"),
+        DOCUMENT("Document", "Moves · Document"),
+    }
 
     /** The Heatmap category: its hub tile opens a screen of heatmap subview tiles. */
     data object Heatmap : CategoryKey

@@ -38,6 +38,8 @@ internal sealed interface MoveContext {
 
     data class Move(
         val selection: MoveSelection,
+        /** The block pointed at; null where only the files are, as on a line of the chart. */
+        val block: MovedBlock? = null,
     ) : MoveContext
 }
 

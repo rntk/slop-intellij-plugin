@@ -528,10 +528,6 @@ internal class NoteCanvas(
         focusCard(CanvasTabKey.ReportViewer)
     }
 
-    internal fun focusMoves() {
-        focusCard(CanvasTabKey.Moves)
-    }
-
     internal fun focusWall() {
         focusCard(CanvasTabKey.Wall)
     }
@@ -586,7 +582,7 @@ internal class NoteCanvas(
             CanvasTabKey.Constructs -> "Constructs"
             CanvasTabKey.ReportViewer -> "Report viewer"
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
-            CanvasTabKey.Moves -> key.toString()
+            is CanvasTabKey.MovePage -> key.title
             is CanvasTabKey.MetricPage -> key.title
             is CanvasTabKey.CodeWordPage -> key.label
             CanvasTabKey.WordChanges -> "Word changes"
@@ -713,6 +709,8 @@ internal class NoteCanvas(
         card: JPanel,
     ) {
         val old = cards[key] ?: return
+        // The Moves document keeps one card and updates it in place; adding it again would drop its focus.
+        if (old === card && key == CanvasTabKey.MovePage.DOCUMENT) return
         val container = old.parent ?: return
         val hierarchyFocus = stickyTargets.remove(key)?.captureCardFocus()
         val horizontal = bodyScroll(old)?.horizontalScrollBar?.value
@@ -1046,7 +1044,7 @@ internal class NoteCanvas(
                 is CanvasTabKey.DiffWordPage,
                 is CanvasTabKey.CodeWordPage,
                 is CanvasTabKey.MetricPage,
-                CanvasTabKey.Moves,
+                is CanvasTabKey.MovePage,
                 CanvasTabKey.Wall,
                 CanvasTabKey.Walkthrough,
                 ->

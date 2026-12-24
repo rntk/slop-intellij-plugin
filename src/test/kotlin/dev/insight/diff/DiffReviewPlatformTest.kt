@@ -272,6 +272,77 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun testMovesTileOpensCategoryWithChartAndDocumentSubviewTiles() {
+        val tab = DiffReviewWorkspace(project, { emptyList() }, {})
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            val moved = "val orderTotal = order.items.sumOf { it.price }\ncheck(orderTotal >= 0)\nrecordTotal(orderTotal)"
+
+            fun change(
+                path: String,
+                before: String,
+                after: String,
+            ): ReviewFile =
+                file(path).copy(
+                    patch = reviewPatch(before, after, listOf(LineChange(0, before.lines().size, 0, after.lines().size))),
+                    before = before,
+                    after = after,
+                )
+
+            val files = listOf(change("Source.kt", moved, "val valid = true"), change("Target.kt", "val old = 1", moved))
+            tab.update(ReviewSnapshot(files, emptyList()))
+
+            fun cards(name: String) = pageDescendants(tab.canvas).filter { it.name == name }
+
+            fun charts() = pageDescendants(tab.canvas).filterIsInstance<CodeMoveChart>()
+
+            chooseView(tab, "Moves")
+            val category = tab.categoryScreen(CanvasTabKey.Moves)
+            assertTrue(manager.isFileOpen(category.file))
+            assertEquals("Diff Review: Moves", category.file.name)
+            assertEquals(listOf("Chart", "Document"), category.tileGrid.tiles.map { it.title })
+            assertTrue(
+                tab.state.pages.visibleMovePages
+                    .isEmpty(),
+            )
+            assertFalse(tab.state.movesWanted)
+
+            chooseCategorySubView(tab, "Moves", CanvasTabKey.Moves, "Document")
+            assertEquals(setOf(CanvasTabKey.MovePage.DOCUMENT), tab.state.pages.visibleMovePages)
+            assertEquals(CanvasTabKey.MovePage.DOCUMENT, tab.canvas.selectedKey)
+            assertEquals("Moves", shownView(tab))
+            PlatformTestUtil.waitWithEventsDispatching("Moves should be found", { tab.state.foundMoves != null }, 20)
+            assertEquals(1, cards("moves-document").size)
+            assertEquals(1, pageDescendants(tab.canvas).filterIsInstance<MovesDocumentPanel>().size)
+            assertTrue(charts().isEmpty())
+
+            chooseCategorySubView(tab, "Moves", CanvasTabKey.Moves, "Chart")
+            assertTrue(tab.state.isShown(CanvasTabKey.MovePage.CHART))
+            assertTrue(tab.state.isShown(CanvasTabKey.MovePage.DOCUMENT))
+            assertEquals(CanvasTabKey.MovePage.CHART, tab.canvas.selectedKey)
+            assertEquals(1, charts().size)
+            assertEquals(1, cards("moves-document").size)
+            val names = manager.openFiles.filterIsInstance<ReviewCanvasFile>().map { it.name }
+            assertTrue(names.toString(), names.containsAll(listOf("Diff Review: Moved code", "Diff Review: Moves · Document")))
+
+            pageDescendants(tab.canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove moved code" }.doClick()
+            assertEquals(setOf(CanvasTabKey.MovePage.DOCUMENT), tab.state.pages.visibleMovePages)
+            assertTrue(tab.state.movesWanted)
+            assertTrue(charts().isEmpty())
+            assertTrue(pageDescendants(tab.canvas).none { it is CodeMoveDetail })
+            assertEquals(1, cards("moves-document").size)
+
+            chooseCategorySubView(tab, "Moves", CanvasTabKey.Moves, "Chart")
+            (cards("moves-document-remove").single() as InplaceButton).doClick()
+            assertEquals(setOf(CanvasTabKey.MovePage.CHART), tab.state.pages.visibleMovePages)
+            assertEquals(1, charts().size)
+            assertTrue(cards("moves-document").isEmpty())
+        } finally {
+            Disposer.dispose(tab)
+        }
+        assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+    }
+
     fun testMovesActionOpensThePickedFileAndFindsMovesInBothDirections() {
         val tab = DiffReviewWorkspace(project, { emptyList() }, {})
         try {
@@ -301,14 +372,17 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             val files = listOf(source, intermediate, destination, noMoves)
             tab.update(ReviewSnapshot(files, emptyList()))
 
-            fun openMoves(file: ReviewFile) {
+            fun openMoves(
+                file: ReviewFile,
+                action: String = "review.moves",
+            ) {
                 val data = ContextData()
                 tab.diffSession().addPickerActions(data, file, null)
                 val pick = reviewDiffPick(project, ContextOrigin.IDE_DIFF, file, null, SourceSide.AFTER, files, data)
                 val picked = pick.candidates.single { it.kind == ContextScopeKind.FILE_DIFF }
                 val request = ContextRequest(project, picked, pick.candidates, pick.origin, pick.data, null)
                 val actions = ContextActionRegistry.getInstance().actions(request)
-                actions.single { it.id == "review.moves" }.perform(request)
+                actions.single { it.id == action }.perform(request)
             }
 
             fun chart() = pageDescendants(tab.canvas).filterIsInstance<CodeMoveChart>().single()
@@ -321,7 +395,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                 { pageDescendants(tab.canvas).any { it is CodeMoveChart } },
                 20,
             )
-            assertEquals(CanvasTabKey.Moves, tab.canvas.selectedKey)
+            assertEquals(CanvasTabKey.MovePage.CHART, tab.canvas.selectedKey)
             assertEquals(listOf(secondMove), chart().links.map { it.selection })
             assertEquals(secondMove, chart().selected)
 
@@ -340,6 +414,21 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(noMoves.path, filter.selectedItem)
             filter.selectedItem = null
             assertEquals(setOf(firstMove, secondMove), chart().links.map { it.selection }.toSet())
+
+            fun documentPanel() = pageDescendants(tab.canvas).filterIsInstance<MovesDocumentPanel>().single()
+
+            openMoves(destination, "review.moves_document")
+            assertEquals(CanvasTabKey.MovePage.DOCUMENT, tab.canvas.selectedKey)
+            assertEquals(listOf(intermediate.path), documentPanel().sourcePane.sectionPaths())
+            assertEquals(listOf(destination.path), documentPanel().targetPane.sectionPaths())
+            assertNull("The chart keeps its own file", chart().focus)
+
+            openMoves(source, "review.moves_document")
+            assertEquals(listOf(source.path), documentPanel().sourcePane.sectionPaths())
+
+            openMoves(noMoves, "review.moves_document")
+            val note = pageDescendants(tab.canvas).single { it.name == "moves-document-empty-file" } as JLabel
+            assertEquals("No moves found for other/Receiver.kt.", note.text)
         } finally {
             Disposer.dispose(tab)
         }

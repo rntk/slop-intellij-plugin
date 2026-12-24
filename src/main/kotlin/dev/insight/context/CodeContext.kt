@@ -117,6 +117,7 @@ enum class ReviewDestination {
     DIFF_OVERVIEW,
     METRICS,
     MOVES,
+    MOVES_DOCUMENT,
     WALKTHROUGH,
     REPORT_VIEWER,
     CODE_MATCH,

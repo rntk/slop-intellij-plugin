@@ -582,6 +582,27 @@ internal class PatchView(
 
     val rowHeight: Int get() = lineHeight
 
+    /**
+     * Patch rows ([rows] is 1-based) filled with [color] behind their text. A banded row has the band over the plain editor
+     * background instead of the added or removed one, so a color looks the same on both sides of a diff; the last band wins.
+     */
+    internal class RowBand(
+        val rows: IntRange,
+        val color: Color,
+    )
+
+    internal var bands: List<RowBand> = emptyList()
+        set(value) {
+            field = value
+            repaint()
+        }
+
+    /** The top of patch row [row] (1-based) in this view's pixels, for a view of the whole patch. */
+    internal fun rowTop(row: Int): Int = pad + (row - 1) * lineHeight
+
+    /** The patch row (1-based) at [y] in this view's pixels, if any, for a view of the whole patch. */
+    internal fun rowAt(y: Int): Int? = if (y < pad) null else ((y - pad) / lineHeight + 1).takeIf { it <= lines.size }
+
     /** Paints each line as a bar of its indentation and length instead of text, for overviews too small to read. */
     internal var simplified = false
 
@@ -648,10 +669,11 @@ internal class PatchView(
             val charWidth = metrics.charWidth('m').toDouble()
             val plain = scheme.defaultForeground
             val bar = Color(plain.red, plain.green, plain.blue, BAR_ALPHA)
+            val shownBands = bands.filter { it.rows.first <= to && it.rows.last > from }
             for (index in from until to) {
                 val line = lines[index]
                 val top = pad + index * lineHeight
-                background(line.kind)?.let {
+                (shownBands.lastOrNull { line.row in it.rows }?.color ?: background(line.kind))?.let {
                     g2.color = it
                     g2.fillRect(0, top, width, lineHeight)
                 }

@@ -86,9 +86,14 @@ internal class SessionDiffOverviewAction : SessionViewAction(ReviewDestination.D
 
 internal class SessionMetricsAction : SessionViewAction(ReviewDestination.METRICS, "context.action.review.metrics", 60)
 
-internal class SessionMovesAction : SessionViewAction(ReviewDestination.MOVES, "context.action.review.moves", 70) {
+/** A view of the review's moved code, about the picked file when the scope has exactly one. */
+internal abstract class SessionMovePageAction(
+    private val page: ReviewDestination,
+    titleKey: String,
+    order: Int,
+) : SessionViewAction(page, titleKey, order) {
     override fun perform(request: ContextRequest) {
-        val destination = request.data[ContextKeys.REVIEW_DESTINATIONS]?.get(ReviewDestination.MOVES)
+        val destination = request.data[ContextKeys.REVIEW_DESTINATIONS]?.get(page)
         if (destination is ScopedReviewDestination && destination.covers(request.context)) {
             destination.open(request.context)
         } else {
@@ -96,6 +101,11 @@ internal class SessionMovesAction : SessionViewAction(ReviewDestination.MOVES, "
         }
     }
 }
+
+internal class SessionMovesAction : SessionMovePageAction(ReviewDestination.MOVES, "context.action.review.moves", 70)
+
+internal class SessionMovesDocumentAction :
+    SessionMovePageAction(ReviewDestination.MOVES_DOCUMENT, "context.action.review.moves_document", 71)
 
 internal class SessionReportViewerAction : SessionViewAction(ReviewDestination.REPORT_VIEWER, "context.action.review.report_viewer", 90)
 

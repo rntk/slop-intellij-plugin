@@ -1,0 +1,558 @@
+package dev.insight.diff
+
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.project.Project
+import com.intellij.ui.JBColor
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
+import dev.insight.codereview.DeepTopicsZoom
+import dev.insight.review.ui.CameraKeys
+import dev.insight.review.ui.DocumentCamera
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.itemAnnouncement
+import java.awt.Color
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
+import java.awt.event.MouseWheelEvent
+import javax.swing.JComponent
+import javax.swing.JPanel
+import javax.swing.Timer
+import kotlin.math.abs
+
+/** What the reader was looking at, which Back returns to as one step. */
+internal class MovesPlace(
+    val cameras: MovesCameras,
+    val selected: MovedBlock?,
+)
+
+/** Where readers are in the moves document, kept by the host so a view built again opens where the last one was. */
+internal class MovesDocumentState {
+    var source: String? = null
+        private set
+    var selected: MovedBlock? = null
+    var cameras: MovesCameras? = null
+    val history = ArrayDeque<MovesPlace>()
+    var scrollTogether = true
+
+    /** The files the [cameras] and [history] were laid out for, with hashes of their patches so none is kept alive. */
+    private var layout: List<Pair<String, Int?>>? = null
+
+    /** Shows another source file, from its start. */
+    fun choose(path: String?) {
+        if (path != source) open(path, null)
+    }
+
+    /** Shows [path] afresh, opening at the move of [block], or at its first move when null. */
+    fun open(
+        path: String?,
+        block: MovedBlock?,
+    ) {
+        source = path
+        selected = block
+        forgetPlaces()
+    }
+
+    /**
+     * Tells which files [source] is about to be shown with. Places in documents that were put together differently mean
+     * nothing in these, so they are dropped, and the view opens at the [selected] move if it is still there.
+     */
+    fun layOut(
+        source: FileMoves,
+        files: Map<String, ReviewFile>,
+    ) {
+        val next = (listOf(source.path) + source.targets.map { it.path }).map { it to files[it]?.patch?.hashCode() }
+        if (next == layout) return
+        layout = next
+        forgetPlaces()
+    }
+
+    private fun forgetPlaces() {
+        cameras = null
+        history.clear()
+    }
+}
+
+/**
+ * A source file's diff on the left, the diffs of the files its code went to on the right, and ribbons between the moved
+ * blocks. Both documents share their zoom, and scroll together unless the reader turns that off. Clicking a move flies
+ * both so that its first rows stand at the same height; clicking it again, or Back, returns.
+ *
+ * This panel owns both cameras: the panes report where the reader wants to go, and it moves them in step.
+ */
+internal class MovesDocumentPanel(
+    project: Project?,
+    source: FileMoves,
+    files: Map<String, ReviewFile>,
+    private val state: MovesDocumentState,
+    actions: MovesDocumentActions,
+) : JPanel(null),
+    MovesPaneHost,
+    MovesGutterHost,
+    Disposable {
+    override val items: List<MoveItem> = moveItems(source)
+    val sourcePane =
+        MovesDocumentPane(
+            MoveSide.SOURCE,
+            listOf(MovesDocumentPane.FileEntry(source.path, files[source.path], source.moved)),
+            items,
+            project,
+            actions,
+            this,
+        )
+    val targetPane =
+        MovesDocumentPane(
+            MoveSide.TARGET,
+            source.targets.map { MovesDocumentPane.FileEntry(it.path, files[it.path], it.lines) },
+            items,
+            project,
+            actions,
+            this,
+        )
+    val gutter = MovesDocumentGutter(this, actions.context)
+    private val sourceView = sourcePane.withScrollbars(verticalOnLeft = true)
+    private val targetView = targetPane.withScrollbars()
+
+    /** Where both cameras are or are flying to; what the panes show of it is [shown]. */
+    private var cameras = state.cameras ?: overview()
+    private var selected: Int? = state.selected?.let { block -> items.firstOrNull { it.block == block }?.index }
+    private var hovered: Int? = null
+    private var flight: MovesFlight? = null
+    private var flightStarted = 0L
+    private val timer = Timer(1000 / 60) { tick() }.apply { isCoalesce = true }
+
+    /** Set until the move to open at could be aligned, which needs the panes' sizes. */
+    private var opening = state.cameras == null
+    private var gutterScroll = false
+    private var lastFocused = sourcePane
+    private val selectionListeners = mutableListOf<() -> Unit>()
+
+    internal val keys =
+        CameraKeys(
+            this,
+            listOf(
+                Triple("moves-document-next", listOf("N")) { step(1) },
+                Triple("moves-document-previous", listOf("P")) { step(-1) },
+                Triple("moves-document-align", listOf("ENTER", "SPACE")) { activateCurrent() },
+                Triple("moves-document-open", listOf("F4")) { openInView(actions) },
+            ),
+        )
+
+    init {
+        name = "moves-document-panel"
+        isOpaque = true
+        background = UIUtil.getPanelBackground()
+        add(sourceView)
+        add(gutter)
+        add(targetView)
+        keys.target = sourcePane
+        for (pane in panes()) {
+            pane.addFocusListener(
+                object : FocusAdapter() {
+                    override fun focusGained(e: FocusEvent) {
+                        lastFocused = pane
+                        keys.target = pane
+                    }
+                },
+            )
+        }
+        selectionChanged()
+    }
+
+    private fun panes() = listOf(sourcePane, targetPane)
+
+    private fun pane(side: MoveSide) = if (side == MoveSide.SOURCE) sourcePane else targetPane
+
+    override fun doLayout() {
+        val gutterWidth = JBUI.scale(GUTTER_WIDTH).coerceAtMost(width / 3)
+        val left = (width - gutterWidth) / 2
+        sourceView.setBounds(0, 0, left, height)
+        gutter.setBounds(left, 0, gutterWidth, height)
+        targetView.setBounds(left + gutterWidth, 0, width - left - gutterWidth, height)
+        sourceView.doLayout()
+        targetView.doLayout()
+        if (!sized()) return
+        if (opening) {
+            opening = false
+            place(overview())
+            if (items.isNotEmpty()) align(selected ?: 0, null, null)
+        } else if (flight == null) {
+            place(cameras)
+        }
+        gutter.refresh()
+    }
+
+    private fun sized() = panes().all { it.width > 0 && it.height > 0 }
+
+    // Cameras
+
+    private fun overview() = MovesCameras(START, START)
+
+    private fun last(zoom: Double): (MoveSide) -> Double = { side -> pane(side).last(zoom) }
+
+    private fun shown(at: MovesCameras = cameras): MovesCameras {
+        val inside = MovesScrolling.shown(at, last(at.zoom))
+        return inside.map { side, camera -> pane(side).within(camera) }
+    }
+
+    private fun settled(
+        at: MovesCameras,
+        together: Boolean = state.scrollTogether,
+    ): MovesCameras {
+        val limited = MovesScrolling.limit(at, together, last(at.zoom))
+        // Only the ys may lie outside their documents.
+        return limited.map { side, camera -> camera.copy(x = pane(side).within(camera).x) }
+    }
+
+    /** Shows [next] at once, ending a flight. */
+    private fun place(next: MovesCameras) {
+        flight = null
+        timer.stop()
+        remember(settled(next))
+        showInPanes(shown())
+        gutter.settled()
+    }
+
+    private fun remember(next: MovesCameras) {
+        cameras = next
+        // A panel that never had a size has not shown anything worth coming back to.
+        if (!opening) state.cameras = next
+    }
+
+    private fun showInPanes(at: MovesCameras) {
+        sourcePane.place(at.source)
+        targetPane.place(at.target)
+        gutter.refresh()
+    }
+
+    private fun fly(next: MovesCameras) {
+        val from = MovesCameras(sourcePane.camera, targetPane.camera)
+        remember(settled(next))
+        val to = shown()
+        if (from == to || !panes().all { it.animates() } || !sized()) {
+            place(cameras)
+            return
+        }
+        flight = MovesFlight(from, to, sourcePane.width.toDouble(), viewHeight.toDouble())
+        flightStarted = System.nanoTime()
+        panes().forEach { it.historyChanged() }
+        timer.start()
+    }
+
+    private fun tick() {
+        val flight = flight
+        if (flight == null) {
+            timer.stop()
+            return
+        }
+        val progress = (System.nanoTime() - flightStarted) / 1e6 / flight.durationMs
+        if (progress >= 1) place(cameras) else showInPanes(flight.at(progress))
+    }
+
+    /** Whether both documents are flying; for tests. */
+    internal val isFlying: Boolean get() = flight != null
+
+    override fun cameraOf(side: MoveSide): DocumentCamera = shown()[side]
+
+    override fun move(
+        pane: MovesDocumentPane,
+        next: DocumentCamera,
+        fly: Boolean,
+    ) {
+        val side = if (pane === sourcePane) MoveSide.SOURCE else MoveSide.TARGET
+        // A flown-to camera was computed from where the pane is heading, others from what it shows.
+        val from = if (fly) cameraOf(side) else pane.camera
+        if (next == from) {
+            // Resized: what fits may have changed.
+            if (flight == null && sized()) place(cameras)
+            return
+        }
+        val together = state.scrollTogether || gutterScroll
+        val moved =
+            if (abs(next.zoom / from.zoom - 1) > ZOOM_EPSILON) {
+                // The gesture as a zoom around a screen point, applied to where both documents are heading.
+                val gain = 1 / from.zoom - 1 / next.zoom
+                val zoom = DeepTopicsZoom.clamp(cameras.zoom * next.zoom / from.zoom)
+                MovesScrolling.zoom(cameras, (next.x - from.x) / gain, (next.y - from.y) / gain, zoom)
+            } else {
+                val sideways = cameras.with(side, cameras[side].let { it.copy(x = it.x + next.x - from.x) })
+                MovesScrolling.scroll(sideways, side, next.y - from.y, together, last(cameras.zoom))
+            }
+        if (fly) fly(moved) else place(moved)
+    }
+
+    override fun moveToEnd(
+        side: MoveSide,
+        last: Boolean,
+    ) {
+        val goal = if (last) pane(side).endY(cameras.zoom) else 0.0
+        val from = if (last) cameras else cameras.with(side, cameras[side].copy(x = 0.0))
+        fly(MovesScrolling.scroll(from, side, goal - cameras[side].y, state.scrollTogether, last(cameras.zoom)))
+    }
+
+    /** Turns scrolling together on from where both documents are now, or off. */
+    fun setScrollTogether(together: Boolean) {
+        val now = shown()
+        state.scrollTogether = together
+        remember(now)
+    }
+
+    /** Carries the reader's place over from [old], the same documents as laid out with other fonts. */
+    fun carryPlaces(old: MovesDocumentPanel) {
+        fun carried(at: MovesCameras) = at.map { side, camera -> pane(side).carried(old.pane(side), camera, old.selected) }
+        val history = state.history.map { MovesPlace(carried(it.cameras), it.selected) }
+        state.history.clear()
+        state.history.addAll(history)
+        remember(carried(old.cameras))
+    }
+
+    // Back
+
+    override fun canGoBack(): Boolean = state.history.isNotEmpty()
+
+    override fun goBack() {
+        val place = state.history.removeLastOrNull() ?: return
+        select(place.selected?.let { block -> items.firstOrNull { it.block == block }?.index })
+        fly(place.cameras)
+        panes().forEach { it.historyChanged() }
+    }
+
+    /** Flies to [next] as a step that Back undoes, if it leads anywhere. */
+    private fun jump(
+        next: MovesCameras,
+        select: Int? = selected,
+    ) {
+        val from = MovesPlace(cameras, selected?.let { items[it].block })
+        if (shown(settled(next)) != shown()) {
+            state.history.addLast(from)
+            while (state.history.size > MAX_HISTORY) state.history.removeFirst()
+        }
+        select(select)
+        fly(next)
+        panes().forEach { it.historyChanged() }
+    }
+
+    override fun focus(
+        side: MoveSide,
+        camera: DocumentCamera,
+    ) {
+        val now = shown()
+        val zoomed = abs(camera.zoom / now.zoom - 1) > ZOOM_EPSILON
+        val base = if (state.scrollTogether) cameras else now
+        val dy = camera.y - now[side].y
+        val other = base[side.other]
+        val followed =
+            DocumentCamera(
+                camera.zoom,
+                MovesAlignment.alignedX(other, camera.zoom),
+                if (state.scrollTogether || zoomed) other.y + dy else other.y,
+            )
+        val led = camera.copy(y = base[side].y + dy)
+        jump(base.with(side, led).with(side.other, followed))
+    }
+
+    // Moves
+
+    /** Selects move [index] and brings its first rows to the same height, near [clickY] or its end on [side] if in view. */
+    fun align(
+        index: Int,
+        side: MoveSide?,
+        clickY: Double?,
+    ) {
+        val item = items.getOrNull(index) ?: return
+        val source = sourcePane.spanOf(item.index) ?: return
+        val target = targetPane.spanOf(item.index) ?: return
+        val now = shown()
+        val zoom = DeepTopicsZoom.clamp(maxOf(now.zoom, DeepTopicsZoom.FOCUS))
+        val lookedAt =
+            listOfNotNull(side ?: MoveSide.SOURCE, (side ?: MoveSide.SOURCE).other)
+                .firstOrNull { pane(it).endOf(index, now[it])?.edge == null }
+        val row = lookedAt?.let { spanOf(index, it).toScreen(now[it]).top }
+        val lowest = sourcePane.clearTop(zoom)
+        val tallest = maxOf(source.height, target.height) * zoom
+        val clicked = clickY.takeIf { lookedAt == side }
+        val room = viewHeight * if (clicked != null) CLICKED_ROOM else ALIGNED_ROOM
+        val y = MovesAlignment.preferredY(row, clicked, zoom / now.zoom, lowest, viewHeight - minOf(tallest, room))
+        jump(MovesAlignment.align(now, source.top, target.top, y, zoom), index)
+    }
+
+    private fun spanOf(
+        index: Int,
+        side: MoveSide,
+    ): MoveSpan = pane(side).spanOf(index)!!
+
+    /** Whether move [index] is selected with both ends at the same height and readable. */
+    internal fun isAligned(index: Int): Boolean {
+        if (selected != index || cameras.zoom < DeepTopicsZoom.FOCUS - ZOOM_EPSILON) return false
+        return MovesAlignment.isAligned(shown(), spanOf(index, MoveSide.SOURCE).top, spanOf(index, MoveSide.TARGET).top)
+    }
+
+    override fun activate(
+        index: Int,
+        side: MoveSide,
+        y: Double,
+    ) {
+        if (isAligned(index)) goBack() else align(index, side, y)
+    }
+
+    override fun reveal(
+        index: Int,
+        side: MoveSide,
+    ) = align(index, side.other, null)
+
+    /** Aligns the move [by] places from the selected one, in source line order. */
+    fun step(by: Int) {
+        if (items.isEmpty()) return
+        val from = selected ?: if (by > 0) -1 else items.size
+        align((from + by).coerceIn(items.indices), null, null)
+    }
+
+    private fun activateCurrent() {
+        val index = selected ?: 0
+        if (isAligned(index)) goBack() else align(index, null, null)
+    }
+
+    private fun openInView(actions: MovesDocumentActions) {
+        lastFocused.fileInView()?.let(actions.open)
+    }
+
+    override fun selectedIndex(): Int? = selected
+
+    fun onSelectionChange(listener: () -> Unit) {
+        selectionListeners += listener
+    }
+
+    private fun select(index: Int?) {
+        if (selected == index) return
+        selected = index
+        state.selected = index?.let { items[it].block }
+        selectionChanged()
+    }
+
+    private fun selectionChanged() {
+        state.selected = selected?.let { items[it].block }
+        val current = selected
+        for ((pane, title) in listOf(sourcePane to "diff.moves.document.source", targetPane to "diff.moves.document.targets")) {
+            pane.accessibleAs(
+                InsightBundle.message(title),
+                itemAnnouncement(
+                    InsightBundle.message("diff.moves.document.description", items.size, pane.sectionPaths().joinToString(", ")),
+                    current?.let { items[it].description },
+                    current ?: -1,
+                    items.size,
+                ),
+            )
+        }
+        highlightChanged()
+        selectionListeners.forEach { it() }
+    }
+
+    override fun hover(index: Int?) {
+        // Moves passing under the pointer in flight are not what the reader points at.
+        if (hovered == index || (flight != null && index != null)) return
+        hovered = index
+        highlightChanged()
+    }
+
+    override fun emphasis(index: Int): MoveEmphasis =
+        when {
+            hovered == index -> MoveEmphasis.ACTIVE
+            hovered != null -> MoveEmphasis.DIMMED
+            selected == index -> MoveEmphasis.ACTIVE
+            else -> MoveEmphasis.IDLE
+        }
+
+    private fun highlightChanged() {
+        panes().forEach { it.updateBands() }
+        gutter.refresh()
+    }
+
+    // Gutter
+
+    override val viewHeight: Int get() = minOf(sourcePane.height, targetPane.height)
+
+    override fun endOf(
+        index: Int,
+        side: MoveSide,
+    ): MoveEnd? = pane(side).let { it.endOf(index, it.camera) }
+
+    /** Scrolling over the gutter moves both documents, whether they scroll together or not. */
+    override fun wheel(event: MouseWheelEvent) {
+        gutterScroll = true
+        try {
+            sourcePane.dispatchEvent(
+                MouseWheelEvent(
+                    sourcePane,
+                    event.id,
+                    event.`when`,
+                    event.modifiersEx,
+                    sourcePane.width / 2,
+                    event.y,
+                    event.xOnScreen,
+                    event.yOnScreen,
+                    0,
+                    false,
+                    event.scrollType,
+                    event.scrollAmount,
+                    event.wheelRotation,
+                    event.preciseWheelRotation,
+                ),
+            )
+        } finally {
+            gutterScroll = false
+        }
+        event.consume()
+    }
+
+    override fun focusPanes() {
+        lastFocused.requestFocusInWindow()
+    }
+
+    /** `Back | − 100% + | 100%` for both panes. */
+    fun controls(): JComponent = sourcePane.controls()
+
+    override fun removeNotify() {
+        if (flight != null) place(cameras)
+        super.removeNotify()
+    }
+
+    override fun dispose() {
+        timer.stop()
+        flight = null
+        keys.dispose()
+        panes().forEach { it.dispose() }
+    }
+
+    companion object {
+        private const val GUTTER_WIDTH = 160
+        private const val MAX_HISTORY = 50
+        private const val ZOOM_EPSILON = 1e-6
+
+        /** The share of the view a tall move gets for its rows; less after a click, so what was clicked moves little. */
+        private const val ALIGNED_ROOM = 0.75
+        private const val CLICKED_ROOM = 0.35
+        private val START = DocumentCamera(DeepTopicsZoom.INITIAL, 0.0, 0.0)
+
+        /** Hues apart from the red and green of the diff. */
+        internal val PALETTE: List<Color> =
+            listOf(
+                JBColor(0x2F6FDE, 0x6CA0FF),
+                JBColor(0xE07B00, 0xF0A04B),
+                JBColor(0x8A3FD1, 0xB98AF0),
+                JBColor(0x0B8F9C, 0x45C4D0),
+                JBColor(0xC7318F, 0xEE7FC2),
+                JBColor(0xA88400, 0xD9BC4A),
+                JBColor(0x4B4FC4, 0x9A9DF5),
+                JBColor(0x8C5A3C, 0xC99A7C),
+            )
+
+        /** The moved blocks of [source] in line order, colored so that neighbors in either document differ. */
+        internal fun moveItems(source: FileMoves): List<MoveItem> {
+            val blocks = source.targets.flatMap { it.blocks }.sortedWith(compareBy({ it.fromLines.first }, { it.fromLines.last }))
+            val files = source.targets.withIndex().associate { (index, target) -> target.path to index }
+            val targetOrder = blocks.indices.sortedWith(compareBy({ files[blocks[it].to] }, { blocks[it].toLines.first }))
+            val colors = MovesColors.assign(blocks.indices.toList(), targetOrder, PALETTE.size)
+            return blocks.mapIndexed { index, block -> MoveItem(index, block, PALETTE[colors.getValue(index)]) }
+        }
+    }
+}

@@ -123,6 +123,7 @@
         <contextAction implementation="dev.insight.context.actions.SessionDiffOverviewAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionMetricsAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionMovesAction"/>
+        <contextAction implementation="dev.insight.context.actions.SessionMovesDocumentAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionReportViewerAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionCodeMatchAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCodeWallContextAction"/>

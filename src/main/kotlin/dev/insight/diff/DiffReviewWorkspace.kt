@@ -442,6 +442,7 @@ internal class DiffReviewWorkspace(
                 CanvasTabKey.Moves,
                 "Moves",
                 "Find code removed from one file and added to another, and chart where each file's code went",
+                moveSubViews(),
             ) {
                 state.foundMoves?.let { listOf(countStat(it.blocks.size, "moved block")) }.orEmpty()
             },
@@ -484,11 +485,23 @@ internal class DiffReviewWorkspace(
             ReviewViewOption(page, page.mode.label, hint)
         }
 
+    /** Subviews of the Moves category. */
+    private fun moveSubViews(): List<ReviewViewOption> =
+        CanvasTabKey.MovePage.entries.map { page ->
+            val hint =
+                when (page) {
+                    CanvasTabKey.MovePage.CHART -> "Chart where each file's code went"
+                    CanvasTabKey.MovePage.DOCUMENT ->
+                        "Read a source file's diff beside its destinations' diffs, with links between the moved blocks"
+                }
+            ReviewViewOption(page, page.label, hint)
+        }
+
     override fun openView(key: CanvasTabKey) {
         when (key) {
             is CanvasTabKey.DiffWordPage -> openWords(key)
             is CanvasTabKey.MetricPage -> openMetrics(key)
-            CanvasTabKey.Moves -> openMoves()
+            is CanvasTabKey.MovePage -> openMoves(key)
             CanvasTabKey.Walkthrough -> openWalkthrough()
             CanvasTabKey.Wall -> openDiffsWall(state.snapshot.files, ALL_CHANGES)
             CanvasTabKey.HeatmapPage.HEATMAP -> openCodeHeatmapFiles(project, "diff-review", "Diff review", state.deepTopicsEvidence.files)
@@ -900,13 +913,15 @@ internal class DiffReviewWorkspace(
             }
         }
         if (ReviewDestination.MOVES in destinations) {
-            destinations[ReviewDestination.MOVES] =
+            fun movePage(page: CanvasTabKey.MovePage) =
                 ScopedReviewDestination({ it.files.size == 1 }) { context ->
                     if (!disposed && !state.refreshing) {
-                        diffCards.setMoveFocus(context?.files?.singleOrNull())
-                        openMoves()
+                        diffCards.setMoveFocus(page, context?.files?.singleOrNull())
+                        openMoves(page)
                     }
                 }
+            destinations[ReviewDestination.MOVES] = movePage(CanvasTabKey.MovePage.CHART)
+            destinations[ReviewDestination.MOVES_DOCUMENT] = movePage(CanvasTabKey.MovePage.DOCUMENT)
         }
         return destinations
     }
@@ -919,10 +934,10 @@ internal class DiffReviewWorkspace(
     }
 
     /** Matched from the snapshot patches by code, so the chart needs no chat turn. */
-    fun openMoves() {
-        state.show(CanvasTabKey.Moves)
+    fun openMoves(page: CanvasTabKey.MovePage = CanvasTabKey.MovePage.CHART) {
+        state.show(page)
         renderCanvas()
-        showCanvas { canvas.focusMoves() }
+        showCanvas { canvas.focusCard(page) }
     }
 
     override fun createAtomsMode(): AtomsMode<ReviewFile> =
@@ -1407,7 +1422,7 @@ internal class DiffReviewWorkspace(
                 metricTrend = state.metricTrend,
                 defaultTrendRange = defaultTrendRange(state.snapshot.comparison),
                 moves = if (state.movesWanted) state.foundMoves else null,
-                movesVisible = state.movesWanted,
+                movePages = state.pages.visibleMovePages,
                 wall = state.pages.wallScope?.let { DiffsWallContent(it, state.wallFiles, snapshot.files) },
                 walkthrough = walkthroughContent(),
                 deepTopics = if (state.pages.visibleDeepTopicsPages.isNotEmpty()) state.deepTopicsEvidence else null,

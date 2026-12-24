@@ -349,6 +349,41 @@ internal class MetricsCanvasCards(
         return if (chart.hasFunctions()) chart else metricNote("No functions in the changed files.")
     }
 
+    /** The comparison's moves as last shown in the Document page, unfiltered; its Context requests read them. */
+    private var documentMoves: CodeMoves? = null
+
+    /** One view for the review session, so the reader's place survives canvas rebuilds and closing the page. */
+    private val movesDocument =
+        lazy {
+            MovesDocumentView(
+                project,
+                MovesDocumentState(),
+                MovesDocumentActions(
+                    open = { actions.open(it) },
+                    context =
+                        contextRequest { context, at, picker ->
+                            documentMoves?.let { moveContext(it, context, at, picker) }
+                        },
+                    isViewed = { reviewed()?.let { it::isReviewed } },
+                    onlyUnviewed = { moveOnlyUnviewed },
+                    setOnlyUnviewed = ::setMoveOnlyUnviewed,
+                    close = { actions.removePage(CanvasTabKey.MovePage.DOCUMENT) },
+                ),
+            )
+        }
+
+    fun movesDocumentCard(moves: CodeMoves?): JPanel {
+        documentMoves = moves
+        return movesDocument.value.also { it.show(wordFiles, moves) }
+    }
+
+    fun focusMovesDocument(path: String?) = movesDocument.value.focusFile(path)
+
+    fun releaseMovesDocument() {
+        documentMoves = null
+        if (movesDocument.isInitialized()) movesDocument.value.release()
+    }
+
     /**
      * Code removed from one file and added to another, optionally limited to moves involving one file.
      * Beside the chart, the diffs of the chosen move show the code where it left and where it arrived.
@@ -420,7 +455,7 @@ internal class MetricsCanvasCards(
                         add(
                             InplaceButton(
                                 IconButton("Remove moved code", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
-                            ) { actions.removePage(CanvasTabKey.Moves) }
+                            ) { actions.removePage(CanvasTabKey.MovePage.CHART) }
                                 .apply { cursor = Cursor.getDefaultCursor() },
                         )
                     },
@@ -567,7 +602,7 @@ internal class MetricsCanvasCards(
         ).also { moveDetail = moves to it }
     }
 
-    private fun releaseMoveDetail() {
+    fun releaseMoveDetail() {
         moveDetail?.second?.let(Disposer::dispose)
         moveDetail = null
     }
@@ -621,24 +656,28 @@ internal class MetricsCanvasCards(
     fun dispose() {
         releaseMoveDetail()
         moveJobs.clear()
+        if (movesDocument.isInitialized()) Disposer.dispose(movesDocument.value)
         if (moveScope.isInitialized()) moveScope.value.cancel()
     }
 
     fun chooseMoveFocus(path: String?) {
         if (path == moveFocus) return
         moveFocus = path
-        actions.refresh(CanvasTabKey.Moves)
+        actions.refresh(CanvasTabKey.MovePage.CHART)
     }
 
     fun setMoveOnlyUnviewed(onlyUnviewed: Boolean) {
         if (moveOnlyUnviewed == onlyUnviewed) return
         moveOnlyUnviewed = onlyUnviewed
-        actions.refresh(CanvasTabKey.Moves)
+        refreshMovePages()
     }
 
     fun syncReviewed() {
-        if (moveOnlyUnviewed) actions.refresh(CanvasTabKey.Moves)
+        if (moveOnlyUnviewed) refreshMovePages()
     }
+
+    /** Refreshes every move page; the host builds no card for a page that is not shown. */
+    private fun refreshMovePages() = CanvasTabKey.MovePage.entries.forEach(actions.refresh)
 
     private fun openMetricDiff(metric: Metric) {
         val changes = (semantic as? SemanticResult.Ready)?.changes ?: return
@@ -753,7 +792,7 @@ internal class MetricsCanvasCards(
                 val selection = context.selection
                 val source = wordFiles.firstOrNull { it.path == selection.source } ?: return
                 val target = selection.target?.let { path -> wordFiles.firstOrNull { it.path == path } }
-                val block = target?.let { largestBlock(moves.blocks.filter { it.from == source.path && it.to == target.path }) }
+                val block = contextBlock(moves, context)
                 requestContext(at, picker) { project, session -> movePick(project, source, target, block, session) }
             }
         }
@@ -811,3 +850,13 @@ internal class MetricsCanvasCards(
         const val MOVES_HEIGHT = 760
     }
 }
+
+/** The block a Context request on a move is about: the one pointed at, else the largest between its files. */
+internal fun contextBlock(
+    moves: CodeMoves,
+    context: MoveContext.Move,
+): MovedBlock? =
+    context.block
+        ?: context.selection.let { selection ->
+            largestBlock(moves.blocks.filter { it.from == selection.source && it.to == selection.target })
+        }

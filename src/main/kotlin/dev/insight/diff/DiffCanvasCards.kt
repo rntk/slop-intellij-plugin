@@ -77,7 +77,7 @@ internal data class DiffCanvasContent(
     val metricTrend: MetricTrendResult = MetricTrendResult.Idle,
     val defaultTrendRange: String = "HEAD~10..HEAD",
     val moves: CodeMoves? = null,
-    val movesVisible: Boolean = moves != null,
+    val movePages: Set<CanvasTabKey.MovePage> = if (moves != null) setOf(CanvasTabKey.MovePage.CHART) else emptySet(),
     val wall: DiffsWallContent? = null,
     val walkthrough: WalkthroughContent? = null,
     val deepTopics: DiffDeepTopicsEvidence? = null,
@@ -308,8 +308,15 @@ internal class DiffCanvasCards(
         metricsCards.syncReviewed()
     }
 
-    internal fun setMoveFocus(path: String?) {
-        metricsCards.moveFocus = path
+    /** Makes [page] about the moves of the file at [path], or of the whole comparison when null; call before showing it. */
+    internal fun setMoveFocus(
+        page: CanvasTabKey.MovePage,
+        path: String?,
+    ) {
+        when (page) {
+            CanvasTabKey.MovePage.CHART -> metricsCards.moveFocus = path
+            CanvasTabKey.MovePage.DOCUMENT -> metricsCards.focusMovesDocument(path)
+        }
     }
 
     override fun update() {
@@ -321,6 +328,9 @@ internal class DiffCanvasCards(
             content.metricTrend,
             content.defaultTrendRange,
         )
+        // The moves stay while another move page needs them, so a closed chart releases its diffs here.
+        if (CanvasTabKey.MovePage.CHART !in content.movePages) metricsCards.releaseMoveDetail()
+        if (CanvasTabKey.MovePage.DOCUMENT !in content.movePages) metricsCards.releaseMovesDocument()
         val diffsByKey = content.diffs.associateBy { it.diffKey }
         diffEditors.entries.removeIf { (key, editor) ->
             (diffsByKey[key] != editor.file).also { if (it) Disposer.dispose(editor) }
@@ -333,7 +343,7 @@ internal class DiffCanvasCards(
             content.walkthrough?.let { CanvasTabKey.Walkthrough to walkthroughCard(it) },
         ).toMap() +
             content.semantic?.let { result -> content.metricPages.associateWith { metricsCards.semanticCard(it, result) } }.orEmpty() +
-            (if (content.movesVisible) mapOf(CanvasTabKey.Moves to metricsCards.movesCard(content.moves)) else emptyMap()) +
+            content.movePages.associateWith(::moveCard) +
             content.wordPages.mapValues { (_, page) -> metricsCards.wordsCard(page) } +
             content.deepTopics?.let { evidence -> content.deepTopicsPages.associateWith { deepTopicsCard(it, evidence) } }.orEmpty()
 
@@ -354,7 +364,7 @@ internal class DiffCanvasCards(
                         it,
                     )
                 }
-            CanvasTabKey.Moves -> if (content.movesVisible) metricsCards.movesCard(content.moves) else null
+            is CanvasTabKey.MovePage -> key.takeIf { it in content.movePages }?.let(::moveCard)
             CanvasTabKey.Wall -> content.wall?.let(::wallCard)
             CanvasTabKey.Walkthrough -> content.walkthrough?.let(::walkthroughCard)
             is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { diffCard(it, snapshots) }
@@ -364,11 +374,16 @@ internal class DiffCanvasCards(
     override fun title(key: CanvasTabKey): String? =
         when (key) {
             is CanvasTabKey.DiffWordPage -> key.toWordView().label
-            CanvasTabKey.Moves -> "Moved code"
             CanvasTabKey.Wall -> ReviewVocabulary.DIFF.wallName
             CanvasTabKey.Walkthrough -> "Walkthrough"
             is ReviewNoteKey -> content.diffs.firstOrNull { it.diffKey == key }?.let { "Diff · ${it.path.substringAfterLast('/')}" }
             else -> null
+        }
+
+    private fun moveCard(page: CanvasTabKey.MovePage): JPanel =
+        when (page) {
+            CanvasTabKey.MovePage.CHART -> metricsCards.movesCard(content.moves)
+            CanvasTabKey.MovePage.DOCUMENT -> metricsCards.movesDocumentCard(content.moves)
         }
 
     internal fun deepTopicsStats(): List<ReviewTileStat> = if (deepTopicsView.isInitialized()) deepTopicsView.value.stats() else emptyList()

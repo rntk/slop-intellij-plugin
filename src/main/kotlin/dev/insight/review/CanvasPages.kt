@@ -43,6 +43,8 @@ internal class CanvasPages {
 
     val visibleMetricPages: Set<CanvasTabKey.MetricPage> get() = visible()
 
+    val visibleMovePages: Set<CanvasTabKey.MovePage> get() = visible()
+
     val visibleWordPages: Set<CanvasTabKey.DiffWordPage> get() = visible()
 
     private inline fun <reified K : CanvasTabKey> visible(): Set<K> = shown.filterIsInstanceTo(linkedSetOf())

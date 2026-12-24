@@ -18,6 +18,8 @@ In Code Review, the Words hub tile opens a category tab with Words and Construct
 
 In both review hubs, the [Metrics](metrics.md) tile opens a category tab with Metrics, Complexity, and Trend tiles. Each opens its own editor tab.
 
+In Diff Review, the [Moves](diff-moves.md) hub tile opens a category tab with Chart and Document tiles. Each opens its own editor tab.
+
 In both review hubs, the [Heatmap](code-heatmap.md) tile opens a category tab with Heatmap and [Code match](code-match.md) subview tiles, each opening in its own editor tab.
 
 The review's state follows its source snapshot by revision: results of unchanged files are kept and saved per source, and the views read the same state. A scope has no file-count or total-size cap. Code Review keeps file metadata in memory and stores compressed captured text in temporary files. Code Review opens its hub on the scope's listing and reads the files only when a view, the chat, or a requested analysis needs them. Files whose disk modification time, size, and type match an earlier load supply metadata from the index. Their text is read on demand and must match the indexed fingerprint. If the text changed or became unavailable, using that file's evidence requires reloading the review. Analyses such as summaries, topics, and walkthroughs run as background pipelines started from the views, not as chat commands. Views are hosted on a shared canvas that also holds notes and single-file views; the chats of both reviews live in the side tool window. The Code heatmap is the exception: its subview tile opens an editor tab of its own, scoped to the review's files, which for a diff are only the changed files.

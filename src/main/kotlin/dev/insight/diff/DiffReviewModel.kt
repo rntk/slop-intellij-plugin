@@ -124,11 +124,11 @@ class DiffReviewState(
         metricTrend = result
     }
 
-    /** The moved-code chart's moves, computed off the EDT by the workspace when the Moves card is shown. */
+    /** The moved-code chart's moves, computed off the EDT by the workspace when a move page is shown. */
     private val found = SnapshotBound<CodeMoves> { snapshot.files }
 
-    /** Whether the moved-code chart is wanted by a visible card. */
-    internal val movesWanted: Boolean get() = isShown(CanvasTabKey.Moves)
+    /** Whether the moves are wanted by a visible move page. */
+    internal val movesWanted: Boolean get() = pages.visibleMovePages.isNotEmpty()
 
     /** [moves] when already found for the current snapshot, else null; it never searches, so the EDT and hub tiles stay quick. */
     internal val foundMoves: CodeMoves? get() = found.current

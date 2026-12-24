@@ -74,7 +74,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
                 { opened += it },
                 project,
                 openMovesOnWall = { wallScopes += it.map(ReviewFile::path) },
-                metricActions = MetricCardActions(removePage = { if (it == CanvasTabKey.Moves) removed++ }),
+                metricActions = MetricCardActions(removePage = { if (it == CanvasTabKey.MovePage.CHART) removed++ }),
             )
         val canvas = NoteCanvas({}, {}, extension = cards)
         try {
@@ -348,14 +348,76 @@ class CodeMoveCardTest : BasePlatformTestCase() {
         val cards = DiffCanvasCards({}, project)
         val canvas = NoteCanvas({}, {}, extension = cards)
         try {
-            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = null, movesVisible = true))
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = null, movePages = setOf(CanvasTabKey.MovePage.CHART)))
             assertEquals("Moved code", canvas.tabs.getTitleAt(0))
             assertTrue(descendants(canvas).any { it.name == "moves-loading" })
             assertTrue(descendants(canvas).none { it is CodeMoveChart })
 
-            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = codeMoves(files), movesVisible = true))
+            val content = DiffCanvasContent(wordFiles = files, moves = codeMoves(files), movePages = setOf(CanvasTabKey.MovePage.CHART))
+            canvas.showNotes(cards, content)
             assertTrue(descendants(canvas).none { it.name == "moves-loading" })
             assertEquals(1, descendants(canvas).count { it is CodeMoveChart })
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testTheMovePagesCloseSeparatelyAndShareTheUnviewedFilter() {
+        val files = files()
+        val removed = mutableListOf<CanvasTabKey>()
+        val reviewed = ReviewedFiles().apply { restore(files) }
+        val cards = DiffCanvasCards({}, project, metricActions = MetricCardActions(removePage = { removed += it }))
+        val canvas = NoteCanvas({}, {}, reviewed = reviewed, extension = cards)
+        try {
+            val moves = codeMoves(files)
+            val both = setOf(CanvasTabKey.MovePage.CHART, CanvasTabKey.MovePage.DOCUMENT)
+
+            fun show(pages: Set<CanvasTabKey.MovePage>) {
+                canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = moves, movePages = pages))
+                canvas.setSize(1400, 800)
+
+                fun layOut(component: Container) {
+                    component.doLayout()
+                    component.components.filterIsInstance<Container>().forEach(::layOut)
+                }
+                layOut(canvas)
+            }
+
+            fun charts() = descendants(canvas).filterIsInstance<CodeMoveChart>()
+
+            fun documents() = descendants(canvas).filterIsInstance<MovesDocumentPanel>()
+
+            fun box(name: String) = descendants(canvas).single { it.name == name } as JCheckBox
+            show(both)
+            assertEquals(1, charts().size)
+            val view = descendants(canvas).filterIsInstance<MovesDocumentView>().single()
+
+            // Toggled in either page, both follow, also while no file is viewed yet.
+            box("moves-document-only-unviewed").doClick()
+            assertTrue(box("move-only-unviewed").isSelected)
+            box("move-only-unviewed").doClick()
+            assertFalse(box("moves-document-only-unviewed").isSelected)
+
+            view.panel!!.align(1, null, null)
+            val source = descendants(canvas).single { it.name == "moves-document-file" } as JComboBox<*>
+            val shown = (source.selectedItem as FileMoves).path
+
+            (descendants(canvas).single { it.name == "moves-document-remove" } as InplaceButton).doClick()
+            descendants(canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove moved code" }.doClick()
+            assertEquals(listOf(CanvasTabKey.MovePage.DOCUMENT, CanvasTabKey.MovePage.CHART), removed)
+
+            show(setOf(CanvasTabKey.MovePage.CHART))
+            assertEquals(1, charts().size)
+            assertTrue(documents().isEmpty())
+            assertNull("The closed page holds no documents", view.panel)
+
+            show(setOf(CanvasTabKey.MovePage.DOCUMENT))
+            assertTrue(charts().isEmpty())
+            assertTrue(descendants(canvas).none { it is CodeMoveDetail })
+            assertSame(view, descendants(canvas).filterIsInstance<MovesDocumentView>().single())
+            assertEquals(1, documents().single().selectedIndex())
+            val again = descendants(canvas).single { it.name == "moves-document-file" } as JComboBox<*>
+            assertEquals(shown, (again.selectedItem as FileMoves).path)
         } finally {
             Disposer.dispose(canvas)
         }
