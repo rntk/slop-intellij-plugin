@@ -24,6 +24,8 @@ import dev.insight.graph.ControlText
 import dev.insight.graph.ExitSite
 import dev.insight.graph.SourceSite
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
 import dev.insight.graph.sourceOrder
 
 /**
@@ -51,7 +53,7 @@ object CallSiteAnalyzer {
 
         fun target(call: PsiElement): Int? {
             // Synthetic targets (such as implicit constructors) map to the nearest enclosing declaration.
-            var current: PsiElement? = ProjectGraphAnalyzer.source(call)
+            var current: PsiElement? = declarationSource(call)
             while (current != null && current !is PsiFile) {
                 ProjectGraphAnalyzer.key(current)?.let { return targets[it] }
                 current = current.parent
@@ -144,7 +146,7 @@ object CallSiteAnalyzer {
     private fun isNested(
         element: PsiElement,
         supports: List<CallGraphLanguageSupport>,
-    ) = ProjectGraphAnalyzer.kind(element, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS }
+    ) = declarationKind(element, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS }
 
     /** Control structures between [call] and [function], outermost first. */
     internal fun frames(

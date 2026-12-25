@@ -17,6 +17,7 @@ import dev.insight.diff.MetricTrendPoint
 import dev.insight.diff.MetricTrendResult
 import dev.insight.diff.SemanticResult
 import dev.insight.llm.CompletionFn
+import dev.insight.model.CodeFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.FileSummaries
 import dev.insight.review.ReviewSummaryTree

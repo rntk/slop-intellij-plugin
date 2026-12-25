@@ -4,12 +4,13 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.UiInterceptors
-import dev.insight.review.PatchSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewFile
+import dev.insight.model.SourceChunk
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
-import dev.insight.review.SourceChunk
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeSummariesViewState

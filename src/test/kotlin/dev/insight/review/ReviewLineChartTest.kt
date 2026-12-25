@@ -1,6 +1,10 @@
 package dev.insight.review
 
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
+import dev.insight.model.ReviewSource
+import dev.insight.model.SourceChunk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -105,7 +109,7 @@ class ReviewLineChartTest {
         fun patch(
             path: String,
             rows: String,
-        ) = dev.insight.diff.ReviewFile(
+        ) = dev.insight.model.ReviewFile(
             path,
             "/repo/$path",
             null,

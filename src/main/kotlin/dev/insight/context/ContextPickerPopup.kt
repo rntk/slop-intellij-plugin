@@ -25,11 +25,11 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
+import dev.insight.linkedtext.ContextualLinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.linkedtext.openReportFile
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
-import dev.insight.review.ui.ContextualLinkedTextNavigator
-import dev.insight.review.ui.LinkedTextPane
-import dev.insight.review.ui.openReportFile
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
 import java.awt.BorderLayout

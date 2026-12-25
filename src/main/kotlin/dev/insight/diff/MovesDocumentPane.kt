@@ -13,14 +13,15 @@ import dev.insight.InsightBundle
 import dev.insight.callgraph.elide
 import dev.insight.codereview.DeepTopicsKey
 import dev.insight.codereview.DeepTopicsZoom
-import dev.insight.context.installContextKeys
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ui.CameraCanvas
 import dev.insight.review.ui.DocumentCamera
 import dev.insight.review.ui.PatchLineIndex
 import dev.insight.review.ui.PatchView
+import dev.insight.review.ui.ReviewCodeNavigation
 import dev.insight.review.ui.forReviewName
+import dev.insight.ui.installContextKeys
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor

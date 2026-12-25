@@ -1,13 +1,9 @@
 package dev.insight.settings
 
-import dev.insight.codereview.CODE_WALL_LABELS
-import dev.insight.diff.DIFFS_WALL_LABELS
-import dev.insight.review.ReviewVocabulary
-
 /**
  * `PropertiesComponent` keys; all plugins share that namespace, so every key carries the plugin id.
  *
- * Every key a call site can build is registered here, which is what the Storage page lists.
+ * The Storage page lists the keys that features register through [PreferenceContributor]; register every new key there.
  */
 internal object PreferenceKeys {
     const val PREFIX = "dev.insight.workbench."
@@ -24,26 +20,13 @@ internal object PreferenceKeys {
         val description: String,
     )
 
-    fun allProjectPreferences(): List<KnownPreference> =
-        listOf(ReviewVocabulary.DIFF, ReviewVocabulary.CODE).map {
-            KnownPreference(
-                startPipelines(it.canvasTitle),
-                "${it.canvasTitle} start pipelines",
-                "Remembered pipeline checkboxes on the ${it.canvasTitle} Start page",
-            )
-        } +
-            KnownPreference(
-                CONSTRUCT_IGNORE_PATTERNS,
-                "Constructs ignore patterns",
-                "Gitignore-style path ignore rules for the Constructs view",
-            )
+    fun wallModePreference(
+        wallId: String,
+        wallName: String,
+    ) = KnownPreference(wallMode(wallId), "$wallName view mode", "Last selected view mode (Cards or Skim) for $wallName")
+
+    fun allProjectPreferences(): List<KnownPreference> = PreferenceContributor.EP_NAME.extensionList.flatMap { it.projectPreferences() }
 
     fun allApplicationPreferences(): List<KnownPreference> =
-        listOf(DIFFS_WALL_LABELS to ReviewVocabulary.DIFF, CODE_WALL_LABELS to ReviewVocabulary.CODE).map { (labels, vocabulary) ->
-            KnownPreference(
-                wallMode(labels.id),
-                "${vocabulary.wallName} view mode",
-                "Last selected view mode (Cards or Skim) for ${vocabulary.wallName}",
-            )
-        }
+        PreferenceContributor.EP_NAME.extensionList.flatMap { it.applicationPreferences() }
 }

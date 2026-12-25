@@ -19,11 +19,11 @@ import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
 import dev.insight.core.runWithEvents
 import dev.insight.diff.DiffReviewWorkspace
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.diff.diffReviewPrompt
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.ReviewFile
 import dev.insight.review.ChatFocus
 import kotlinx.coroutines.withContext
 

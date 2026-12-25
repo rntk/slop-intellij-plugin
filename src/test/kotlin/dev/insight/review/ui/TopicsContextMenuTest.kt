@@ -4,7 +4,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.codeFile
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary

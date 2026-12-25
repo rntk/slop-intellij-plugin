@@ -52,15 +52,15 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.defaultScopeIndex
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
+import dev.insight.core.ProjectPaths
 import dev.insight.core.openInEditor
 import dev.insight.core.withCountProgress
 import dev.insight.graph.CallGraphNode
+import dev.insight.linkedtext.LinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
-import dev.insight.review.ui.LinkedTextNavigator
-import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.ui.ApplicationUiCoroutineScope
 import dev.insight.ui.CanvasZoomAnchor
@@ -70,6 +70,7 @@ import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.keyboardReachable
@@ -1235,7 +1236,7 @@ internal class CanvasSessionPanel(
                             capturedSourcePick(
                                 project,
                                 ContextOrigin.OTHER,
-                                relativePath(project, resolvedFile.path),
+                                ProjectPaths.relative(project, resolvedFile.path),
                                 resolvedFile.path,
                                 it.text,
                                 line?.coerceIn(1, it.lineCount),
@@ -1243,7 +1244,7 @@ internal class CanvasSessionPanel(
                         }
                     }
                     resolvedFile != null && resolvedFile.isDirectory -> {
-                        val dirPath = relativePath(project, resolvedFile.path)
+                        val dirPath = ProjectPaths.relative(project, resolvedFile.path)
                         val dirScope =
                             CodeContext(
                                 ContextScopeKind.DIRECTORY,

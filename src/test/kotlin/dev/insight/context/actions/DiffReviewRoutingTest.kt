@@ -3,8 +3,8 @@ package dev.insight.context.actions
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
-import dev.insight.diff.REVIEW_CONTEXT_FILES
-import dev.insight.diff.ReviewFile
+import dev.insight.context.REVIEW_CONTEXT_FILES
+import dev.insight.model.ReviewFile
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

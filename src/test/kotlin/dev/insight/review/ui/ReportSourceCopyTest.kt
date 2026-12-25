@@ -1,10 +1,11 @@
 package dev.insight.review.ui
 
-import dev.insight.review.RenderedReport
-import dev.insight.review.ReportProjectIndex
-import dev.insight.review.ReportThemeColors
-import dev.insight.review.renderMarkdownReport
-import dev.insight.review.renderPlainTextReport
+import dev.insight.linkedtext.RenderedReport
+import dev.insight.linkedtext.ReportProjectIndex
+import dev.insight.linkedtext.ReportTextSelection
+import dev.insight.linkedtext.ReportThemeColors
+import dev.insight.linkedtext.renderMarkdownReport
+import dev.insight.linkedtext.renderPlainTextReport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

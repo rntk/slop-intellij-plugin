@@ -8,6 +8,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiReference
 import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.ResolveResult
+import dev.insight.graph.DeclarationSupport
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
 import dev.insight.graph.SymbolTrait
@@ -17,7 +18,7 @@ import dev.insight.graph.SymbolTrait
  * plugin descriptors, so the plugin still loads in IDEs without a given language.
  * All methods are called inside a read action on a background thread.
  */
-interface CallGraphLanguageSupport {
+interface CallGraphLanguageSupport : DeclarationSupport {
     /** True for declarations that are shown as call graph nodes (methods, functions, constructors…). */
     fun isFunction(element: PsiElement): Boolean
 
@@ -26,9 +27,6 @@ interface CallGraphLanguageSupport {
 
     /** A syntactic call or callable reference, including occurrences with no resolvable destination. */
     fun callSite(element: PsiElement): CallResolution? = resolveCall(element)?.let { CallResolution(element, listOf(it)) }
-
-    /** Maps synthetic elements (for example Kotlin light methods seen from Java) to their source declaration. */
-    fun unwrap(element: PsiElement): PsiElement? = null
 
     /** Follows an import binding or alias returned by reference resolution to the imported declaration. */
     fun unwrapImport(element: PsiElement): PsiElement? = null
@@ -58,7 +56,7 @@ interface CallGraphLanguageSupport {
      */
     fun supportsLanguage(language: Language): Boolean = true
 
-    fun symbolKind(element: PsiElement): SymbolKind? = if (isFunction(element)) SymbolKind.FUNCTION else null
+    override fun symbolKind(element: PsiElement): SymbolKind? = if (isFunction(element)) SymbolKind.FUNCTION else null
 
     /** Syntactic [SymbolTrait]s of [element], such as an interface or a test function; no reference resolution. */
     fun symbolTraits(element: PsiElement): Set<SymbolTrait> = emptySet()

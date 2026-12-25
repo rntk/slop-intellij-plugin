@@ -1,6 +1,7 @@
 package dev.insight.review.wall
 
 import com.intellij.openapi.util.SystemInfo
+import dev.insight.review.WallChatText
 
 /**
  * The words and component names of one client's wall, so the same [WallView] shows diffs or plain source files. The view's own

@@ -1,5 +1,7 @@
 package dev.insight.review
 
+import dev.insight.model.ReviewSource
+
 /**
  * Which rows the Tree board shows and which files its actions reach, kept out of Swing: focus on a file's links,
  * Show only unviewed, folding (separate while focused, so leaving focus restores the reader's folds), the cursor's

@@ -12,23 +12,23 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.canvas.SymbolSummaryCache
-import dev.insight.canvas.relativePath
 import dev.insight.canvas.summarySource
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.codeStructure
 import dev.insight.context.ContextSummaryActions
+import dev.insight.core.ProjectPaths
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.ChartSearchResult
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SourceOutlines
 import dev.insight.review.SourceStructure
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.testing.runBlockingWithTimeout
 import dev.insight.testing.selfAndDescendants
@@ -109,7 +109,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                     if (vocabulary == ReviewVocabulary.CODE) {
                         CodeFile(path, "/repo/$path", "captured source")
                     } else {
-                        dev.insight.diff.ReviewFile(
+                        dev.insight.model.ReviewFile(
                             path,
                             "/repo/$path",
                             null,
@@ -194,7 +194,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         val path = "src/a.kt"
         val files =
             listOf(path, "readme.md").map {
-                dev.insight.diff.ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1,2 @@\n-old\n+new\n+extra", it)
+                dev.insight.model.ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1,2 @@\n-old\n+new\n+extra", it)
             }
         val opened = mutableListOf<String>()
         val canvas = NoteCanvas({ opened += it }, {}, vocabulary = ReviewVocabulary.DIFF)
@@ -229,7 +229,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                     if (vocabulary == ReviewVocabulary.CODE) {
                         CodeFile(path, "/repo/$path", "val file = \"$path\"\n")
                     } else {
-                        dev.insight.diff.ReviewFile(
+                        dev.insight.model.ReviewFile(
                             path,
                             "/repo/$path",
                             null,
@@ -294,7 +294,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                     if (vocabulary == ReviewVocabulary.CODE) {
                         CodeFile(it, "/repo/$it", "val captured = 1")
                     } else {
-                        dev.insight.diff.ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1 @@\n-old\n+captured", it)
+                        dev.insight.model.ReviewFile(it, "/repo/$it", null, "modified", "@@ -1 +1 @@\n-old\n+captured", it)
                     }
                 }
             val tree = buildSummaryTree(files)
@@ -485,32 +485,32 @@ class LineChartViewTest : BasePlatformTestCase() {
         val text = "class Worker {\n    const val LIMIT = 1\n    fun run() {\n        work()\n    }\n}\n"
         val run =
             dev.insight.review.OutlineDeclaration(
-                dev.insight.review.RadarSymbolKind.FUNCTION,
+                dev.insight.model.RadarSymbolKind.FUNCTION,
                 "run",
                 3..5,
                 30,
-                dev.insight.review.RadarSymbols(mapOf(dev.insight.review.RadarSymbolKind.FUNCTION to 1)),
+                dev.insight.model.RadarSymbols(mapOf(dev.insight.model.RadarSymbolKind.FUNCTION to 1)),
             )
         val worker =
             dev.insight.review.OutlineDeclaration(
-                dev.insight.review.RadarSymbolKind.CLASS,
+                dev.insight.model.RadarSymbolKind.CLASS,
                 "Worker",
                 1..6,
                 70,
-                dev.insight.review.RadarSymbols(
+                dev.insight.model.RadarSymbols(
                     mapOf(
-                        dev.insight.review.RadarSymbolKind.CLASS to 1,
-                        dev.insight.review.RadarSymbolKind.FUNCTION to 1,
+                        dev.insight.model.RadarSymbolKind.CLASS to 1,
+                        dev.insight.model.RadarSymbolKind.FUNCTION to 1,
                     ),
                 ),
                 listOf(run),
             )
         val counts =
-            dev.insight.review.RadarSymbols(
+            dev.insight.model.RadarSymbols(
                 mapOf(
-                    dev.insight.review.RadarSymbolKind.CLASS to 1,
-                    dev.insight.review.RadarSymbolKind.FUNCTION to 1,
-                    dev.insight.review.RadarSymbolKind.COMMENT to 0,
+                    dev.insight.model.RadarSymbolKind.CLASS to 1,
+                    dev.insight.model.RadarSymbolKind.FUNCTION to 1,
+                    dev.insight.model.RadarSymbolKind.COMMENT to 0,
                 ),
             )
         val files = listOf(CodeFile("a.kt", "/repo/a.kt", text, symbolCounts = counts), CodeFile("notes.md", "/repo/notes.md", "x"))
@@ -519,11 +519,11 @@ class LineChartViewTest : BasePlatformTestCase() {
             object : dev.insight.review.SourceOutlines {
                 var ready = false
 
-                override fun cached(file: dev.insight.review.ReviewSource) =
+                override fun cached(file: dev.insight.model.ReviewSource) =
                     if (ready && file.path == "a.kt") dev.insight.review.SourceOutline(listOf(worker)) else null
 
                 override fun load(
-                    file: dev.insight.review.ReviewSource,
+                    file: dev.insight.model.ReviewSource,
                     done: () -> Unit,
                 ) {
                     pending = {
@@ -691,7 +691,7 @@ class LineChartViewTest : BasePlatformTestCase() {
         val psi = myFixture.configureByText("ChartSymbols.kt", text)
         val virtualFile = psi.virtualFile
         val path = virtualFile.name
-        val canvasPath = relativePath(project, virtualFile.path)
+        val canvasPath = ProjectPaths.relative(project, virtualFile.path)
         val structure =
             ReadAction.compute<SourceStructure, Throwable> {
                 checkNotNull(codeStructure(project, path, psi.fileType, text))

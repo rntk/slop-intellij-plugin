@@ -5,6 +5,7 @@ import dev.insight.context.CodeContext
 import dev.insight.context.ContextScopeKind
 import dev.insight.diff.walk.WalkScope
 import dev.insight.diff.walk.WalkedFixture
+import dev.insight.model.ReviewFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

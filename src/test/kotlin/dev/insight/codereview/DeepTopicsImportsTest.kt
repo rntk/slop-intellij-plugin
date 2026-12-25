@@ -1,8 +1,9 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
 import dev.insight.review.OutlineDeclaration
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
 import dev.insight.review.SourceOutline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -16,6 +16,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ContextSymbol
 import dev.insight.context.LinkedFile
+import dev.insight.context.REVIEW_CONTEXT_FILES
 import dev.insight.context.ReviewDestination
 import dev.insight.context.SymbolSpan
 import dev.insight.context.capContext
@@ -25,13 +26,12 @@ import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
 import dev.insight.context.reviewFilesPreview
 import dev.insight.context.sourceSymbolScope
-import dev.insight.diff.REVIEW_CONTEXT_FILES
-import dev.insight.diff.ReviewFile
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.review.OutlineDeclaration
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeRailCard
 import dev.insight.review.constructs.ConstructRange

@@ -2,6 +2,7 @@ package dev.insight.canvas
 
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.core.ProjectPaths
 
 /** Follows real source links through cards, including bindings whose PSI excludes their initializer. */
 class PythonCanvasExplorationTest : BasePlatformTestCase() {
@@ -20,7 +21,7 @@ class PythonCanvasExplorationTest : BasePlatformTestCase() {
             )
         val file = myFixture.configureByText("entry.py", "def main():\n    pass\n")
         val opened = runInCanvasBackground { openCanvasSessionFile(project, file.virtualFile, store = null) }!!
-        val path = relativePath(project, other.virtualFile.path)
+        val path = ProjectPaths.relative(project, other.virtualFile.path)
         val saved =
             CanvasCard(
                 "method",

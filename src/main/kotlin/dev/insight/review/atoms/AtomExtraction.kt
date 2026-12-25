@@ -1,9 +1,9 @@
 package dev.insight.review.atoms
 
-import dev.insight.codereview.CodeFile
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.walkHunks
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.findSourceGaps
 import dev.insight.review.isTrivialSourceLine
 

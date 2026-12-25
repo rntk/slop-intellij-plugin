@@ -1,5 +1,7 @@
 package dev.insight.review.wall
 
+import dev.insight.review.WallBlock
+
 /*
  * Which of a wall's files are loaded onto it, and which blocks it shows, as plain functions of the wall's content and its previous
  * state, so [WallView.show] only applies the result to its views.

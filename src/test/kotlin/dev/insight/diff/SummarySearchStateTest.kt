@@ -1,12 +1,13 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.buildSummaryTree
+import dev.insight.review.fuzzyMatches
 import dev.insight.review.summarize
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.SummaryMatch
 import dev.insight.review.ui.SummaryTrace
-import dev.insight.review.ui.fuzzyMatches
 import dev.insight.review.ui.selectionContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

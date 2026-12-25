@@ -3,9 +3,10 @@ package dev.insight.review.wall
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.diffsWallHighlighter
 import dev.insight.diff.wallBlock
+import dev.insight.model.ReviewFile
+import dev.insight.review.WallBlock
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
 import java.awt.Color

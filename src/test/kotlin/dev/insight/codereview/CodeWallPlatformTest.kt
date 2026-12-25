@@ -6,10 +6,10 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBTextArea
 import dev.insight.agent.ChatRole
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
-import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.chooseView
 import dev.insight.review.ui.shownView
 import dev.insight.review.wall.WallBlockView

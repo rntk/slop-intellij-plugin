@@ -3,7 +3,7 @@ package dev.insight.review.ui
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.util.ui.UIUtil
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics

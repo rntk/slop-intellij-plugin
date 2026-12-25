@@ -10,6 +10,9 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextScopeKind
+import dev.insight.model.CodeFile
+import dev.insight.model.SkipReason
+import dev.insight.model.SkippedFile
 import dev.insight.testing.awaitOnEdt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

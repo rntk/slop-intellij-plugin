@@ -2,6 +2,7 @@ package dev.insight.codereview
 
 import dev.insight.agent.ChatTool
 import dev.insight.agent.projectContextPrompt
+import dev.insight.model.CodeFile
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.numberedRows
 

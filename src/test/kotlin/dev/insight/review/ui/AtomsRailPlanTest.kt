@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
-import dev.insight.codereview.CodeFile
-import dev.insight.diff.ReviewFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.AtomGrouping
 import dev.insight.review.ReviewTopics
 import dev.insight.review.atoms.AtomEntry

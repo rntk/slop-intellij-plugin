@@ -10,12 +10,14 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolRegistry
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
+import dev.insight.model.ReviewSource
+import dev.insight.model.reviewFingerprint
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.OUTLINE_CONTAINER_KINDS
 import dev.insight.review.OutlineDeclaration
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopicGenerator
@@ -26,7 +28,6 @@ import dev.insight.review.SummarySegment
 import dev.insight.review.TopicEvidence
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.findSourceGaps
-import dev.insight.review.reviewFingerprint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext

@@ -8,8 +8,8 @@ import dev.insight.InsightBundle
 import dev.insight.core.withFractionProgress
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewAtoms
-import dev.insight.review.ReviewSource
 import dev.insight.review.atoms.AtomPhase
 import dev.insight.review.atoms.AtomRunPlan
 import dev.insight.review.atoms.AtomSummaries

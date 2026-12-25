@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.WordScope
 

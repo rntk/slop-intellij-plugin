@@ -11,9 +11,8 @@ import dev.insight.codereview.DeepTopicsFile
 import dev.insight.codereview.DeepTopicsTarget
 import dev.insight.context.actions.declarationAt
 import dev.insight.context.actions.selectLines
-import dev.insight.diff.REVIEW_CONTEXT_FILES
-import dev.insight.diff.ReviewFile
-import dev.insight.review.SummaryKind
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 
 /** Summary lookup of a picker, where Pick Context is offered, and the declarations and views its actions resolve. */
 class ContextLookupPlatformTest : BasePlatformTestCase() {

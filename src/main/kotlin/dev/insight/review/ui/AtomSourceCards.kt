@@ -16,8 +16,8 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.atoms.AtomUnit
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled

@@ -1,8 +1,8 @@
 package dev.insight.review.ui
 
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.deepTopicExtraction
-import dev.insight.review.reviewFingerprint
+import dev.insight.model.CodeFile
+import dev.insight.model.reviewFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

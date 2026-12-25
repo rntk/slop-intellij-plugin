@@ -4,6 +4,7 @@ import dev.insight.agent.SourceSide
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
+import dev.insight.model.ReviewFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame

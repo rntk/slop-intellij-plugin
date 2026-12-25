@@ -9,11 +9,12 @@ import com.intellij.ui.components.JBTextArea
 import dev.insight.agent.ChatRole
 import dev.insight.canvas.relayout
 import dev.insight.chat.ChatTranscriptPanel
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
+import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ui.LinkedTextPane
 import dev.insight.review.ui.chooseView
 import dev.insight.review.wall.WallBlockView
 import dev.insight.review.wall.WallChatPanel

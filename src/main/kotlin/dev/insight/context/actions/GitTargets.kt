@@ -5,8 +5,8 @@ import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
-import dev.insight.diff.REVIEW_CONTEXT_FILES
-import dev.insight.diff.ReviewFile
+import dev.insight.context.REVIEW_CONTEXT_FILES
+import dev.insight.model.ReviewFile
 
 /**
  * A whole file or directory a Git action stages or commits: [path] is project-relative, [absolutePath] the path on disk when the host

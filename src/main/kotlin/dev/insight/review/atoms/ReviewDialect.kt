@@ -2,9 +2,9 @@ package dev.insight.review.atoms
 
 import dev.insight.agent.projectContextPrompt
 import dev.insight.llm.CODE_AS_DATA
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
 
 /**
  * The shared dialect of a diff or source-code review across atom summarization, merging, caching, and chat.

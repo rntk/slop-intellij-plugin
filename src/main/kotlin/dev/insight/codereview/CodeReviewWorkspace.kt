@@ -37,7 +37,12 @@ import dev.insight.diff.projectMetricTrendController
 import dev.insight.diff.selectedEditorPath
 import dev.insight.diff.showDirectoryDiff
 import dev.insight.graph.SymbolKind
+import dev.insight.linkedtext.findReportSourceFileSuspending
 import dev.insight.llm.CompletionFn
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SummaryKind
+import dev.insight.review.CONFIRM_REQUESTS
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
@@ -53,10 +58,10 @@ import dev.insight.review.ReviewSymbols
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedMarkStore
-import dev.insight.review.SummaryKind
 import dev.insight.review.SymbolFile
 import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
+import dev.insight.review.WallScope
 import dev.insight.review.WordScope
 import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.ReviewDialect
@@ -86,7 +91,6 @@ import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.SymbolSummaryActions
 import dev.insight.review.ui.TopicCanvasActions
 import dev.insight.review.ui.countStat
-import dev.insight.review.ui.findReportSourceFileSuspending
 import dev.insight.review.ui.installScopeLabelContext
 import dev.insight.review.ui.openHighlightedLines
 import dev.insight.review.ui.readPsiThen
@@ -98,7 +102,6 @@ import dev.insight.review.ui.topicStats
 import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
-import dev.insight.review.wall.WallScope
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredContextChars
@@ -1290,6 +1293,3 @@ internal class CodeReviewWorkspace(
         const val ALL_FILES = "All files in scope"
     }
 }
-
-/** Runs estimated above this many model requests ask before they start. */
-internal const val CONFIRM_REQUESTS = 500

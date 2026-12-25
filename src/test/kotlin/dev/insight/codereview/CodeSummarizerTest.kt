@@ -6,11 +6,13 @@ import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmTruncatedException
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.SUMMARY_JSON_SHAPE
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySource
 import dev.insight.review.fillSummaryRequest

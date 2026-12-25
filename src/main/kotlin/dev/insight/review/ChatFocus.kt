@@ -1,5 +1,7 @@
 package dev.insight.review
 
+import dev.insight.model.SummaryKind
+
 /** One summary on the way from the root to a focused entry: where it sits and what it says. */
 internal data class SummaryLevel(
     val label: String,

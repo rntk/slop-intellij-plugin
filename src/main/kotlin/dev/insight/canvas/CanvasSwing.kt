@@ -5,8 +5,8 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
-import dev.insight.context.installContextKeys
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.showFocusRing
 import java.awt.Component
 import java.awt.Container

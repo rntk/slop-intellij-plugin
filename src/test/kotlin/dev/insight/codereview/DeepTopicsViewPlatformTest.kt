@@ -9,6 +9,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
+import dev.insight.model.CodeFile
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JLabel

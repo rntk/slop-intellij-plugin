@@ -1,10 +1,10 @@
 package dev.insight.review.ui
 
+import dev.insight.model.ReviewSource
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartSearchResult
 import dev.insight.review.LineChartMetric
 import dev.insight.review.ReviewLineChart
-import dev.insight.review.ReviewSource
 import dev.insight.review.matchChartPaths
 
 /** The chart a Charts page shows. */

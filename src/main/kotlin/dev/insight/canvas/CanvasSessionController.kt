@@ -140,7 +140,7 @@ internal class CanvasSessionController(
         val openPaths = openFilePaths()
         pendingDirectory +=
             files.filter { file ->
-                val rel = relativePath(project, file.path)
+                val rel = ProjectPaths.relative(project, file.path)
                 rel > cursor && rel !in openPaths
             }
     }
@@ -159,7 +159,7 @@ internal class CanvasSessionController(
     val root: CanvasSource? get() = sources[CANVAS_ROOT]
 
     /** The project-relative form of an absolute [path]; other paths stay as they are. */
-    fun relative(path: String?): String? = path?.let { relativePath(project, it) }
+    fun relative(path: String?): String? = path?.let { ProjectPaths.relative(project, it) }
 
     private fun normalizePath(path: String): String = relative(path) ?: path
 
@@ -255,7 +255,7 @@ internal class CanvasSessionController(
         val batch = if (limit > 0) files.take(limit) else emptyList()
         val remaining = files.drop(batch.size)
         val prepared = buildDirectoryCards(project, batch, onProgress)
-        val cursor = if (remaining.isNotEmpty() && batch.isNotEmpty()) relativePath(project, batch.last().path) else null
+        val cursor = if (remaining.isNotEmpty() && batch.isNotEmpty()) ProjectPaths.relative(project, batch.last().path) else null
         withContext(Dispatchers.EDT) {
             exploration = prepared.exploration
             lifted = null
@@ -1122,12 +1122,6 @@ internal suspend fun openExploration(
             ?: return ProgressiveSchematic.empty(project) to null
     return exploration to root.id
 }
-
-/** [path] relative to the first matching project scope root, or unchanged when it lies elsewhere. */
-internal fun relativePath(
-    project: Project,
-    path: String,
-): String = ProjectPaths.relative(project, path)
 
 internal fun schematicSource(
     schematic: Schematic,

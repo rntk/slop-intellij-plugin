@@ -1,6 +1,6 @@
 package dev.insight.review
 
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

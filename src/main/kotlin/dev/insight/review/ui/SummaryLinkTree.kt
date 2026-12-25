@@ -1,8 +1,8 @@
 package dev.insight.review.ui
 
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySource
 

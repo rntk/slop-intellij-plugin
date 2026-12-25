@@ -1,5 +1,7 @@
 package dev.insight.review.wall
 
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -16,7 +16,6 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.CheckedTreeNode
 import dev.insight.agent.SourceSide
 import dev.insight.agent.projectContextTools
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewWorkspace
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
@@ -29,14 +28,15 @@ import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.diff.DiffFileEditor
 import dev.insight.diff.DiffReviewWorkspace
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReviewSource
 import dev.insight.review.SummaryNode
 import dev.insight.review.constructs.CategoryCheckState
 import dev.insight.review.constructs.ConstructAnalyzer

@@ -4,6 +4,10 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SkipReason
+import dev.insight.model.SkippedFile
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewSummaries

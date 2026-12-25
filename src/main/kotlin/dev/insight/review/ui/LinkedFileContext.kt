@@ -9,11 +9,11 @@ import dev.insight.context.ContextPick
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
 import dev.insight.context.ReviewDestination
-import dev.insight.diff.ReviewFile
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
+import dev.insight.linkedtext.formatLinkLocation
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.TreeConnectionSite
-import dev.insight.review.formatLinkLocation
 
 /** A Tree link opens both endpoints in source-to-target order. */
 internal fun treeConnectionPick(

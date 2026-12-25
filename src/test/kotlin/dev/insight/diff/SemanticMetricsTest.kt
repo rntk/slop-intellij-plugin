@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.graph.SymbolKind
+import dev.insight.model.ReviewFile
 
 class SemanticMetricsTest : BasePlatformTestCase() {
     private fun file(

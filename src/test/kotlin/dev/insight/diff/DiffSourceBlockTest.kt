@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.google.gson.JsonParser
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.testing.runBlockingWithTimeout

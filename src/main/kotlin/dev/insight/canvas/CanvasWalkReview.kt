@@ -2,15 +2,15 @@ package dev.insight.canvas
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import dev.insight.codereview.CodeFile
-import dev.insight.codereview.CodeLimits
 import dev.insight.codereview.CodeReviewLoader
-import dev.insight.codereview.CodeScope
-import dev.insight.codereview.CodeSnapshot
-import dev.insight.codereview.SkipReason
-import dev.insight.codereview.SkippedFile
-import dev.insight.codereview.commonFolder
 import dev.insight.core.ProjectPaths
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeLimits
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SkipReason
+import dev.insight.model.SkippedFile
+import dev.insight.model.commonFolder
 
 /** Reads the current source of exactly the files visited on a Canvas walk. */
 internal suspend fun loadCanvasWalk(

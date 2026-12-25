@@ -15,7 +15,6 @@ import dev.insight.agent.objectsArg
 import dev.insight.agent.optionalStringArg
 import dev.insight.agent.pathsArg
 import dev.insight.agent.stringArg
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.diffSourceResult
 import dev.insight.diff.wallLines
 import dev.insight.llm.CODE_AS_DATA
@@ -24,8 +23,9 @@ import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTool
 import dev.insight.llm.clipLine
+import dev.insight.model.ReviewFile
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.wall.WallLine
+import dev.insight.review.WallLine
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.PatternSyntaxException
 

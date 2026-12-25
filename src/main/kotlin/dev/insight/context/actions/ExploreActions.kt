@@ -5,7 +5,6 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import dev.insight.InsightBundle
-import dev.insight.agent.codeScopeRoots
 import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.openCallGraph
 import dev.insight.canvas.openCanvasSession
@@ -30,6 +29,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.ReviewDestination
 import dev.insight.context.ScopedReviewDestination
 import dev.insight.context.location
+import dev.insight.core.codeScopeRoots
 import dev.insight.ui.SourceChainLocation
 import dev.insight.ui.openSourceChain
 import kotlinx.coroutines.Dispatchers

@@ -16,9 +16,11 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import dev.insight.review.WallLine
 import dev.insight.review.ui.ChangeSummariesViewState
 import dev.insight.review.ui.ChangeSummaryActions
 import dev.insight.review.ui.SummariesCard
@@ -29,7 +31,6 @@ import dev.insight.review.ui.forSummaryText
 import dev.insight.review.ui.summaryEntryMenu
 import dev.insight.review.ui.summaryNodeIcon
 import dev.insight.review.ui.summaryNodeTitle
-import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.wallPinsSummary
 import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.firstFocus

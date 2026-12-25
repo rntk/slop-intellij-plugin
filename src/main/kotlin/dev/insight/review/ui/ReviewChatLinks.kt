@@ -4,12 +4,16 @@ import com.intellij.openapi.project.Project
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
+import dev.insight.linkedtext.ContextualLinkedTextNavigator
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.linkTooltip
+import dev.insight.linkedtext.openReportFile
+import dev.insight.linkedtext.summaryPreferredFile
+import dev.insight.linkedtext.summaryRankFiles
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
-import dev.insight.review.ReportLink
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.linkTooltip
 
 /** What a review's chat links to: the review's files, summaries and views, read live as the review refreshes. */
 internal class ReviewChatScope(

@@ -7,10 +7,10 @@ import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.focusOnPress
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import java.awt.BasicStroke

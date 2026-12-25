@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.model.ReviewFile
 
 /** The counting engine feeding the views, without hand-built metrics. */
 class SemanticChangesIntegrationTest : BasePlatformTestCase() {

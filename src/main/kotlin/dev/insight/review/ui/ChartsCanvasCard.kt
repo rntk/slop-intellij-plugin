@@ -20,12 +20,16 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.canvas.CanvasSummaryException
 import dev.insight.canvas.SymbolSummarySource
-import dev.insight.canvas.relativePath
 import dev.insight.canvas.summarySource
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.showContextPicker
+import dev.insight.core.ProjectPaths
 import dev.insight.core.withFractionProgress
+import dev.insight.linkedtext.SummaryTextLinkContext
+import dev.insight.linkedtext.summaryTextNavigator
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartSearchResult
 import dev.insight.review.LineChartMetric
@@ -33,7 +37,6 @@ import dev.insight.review.OutlineDeclaration
 import dev.insight.review.RadarChart
 import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewLineChart
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTree
@@ -41,7 +44,6 @@ import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.SourceOutlines
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeBriefer
 import dev.insight.review.TreeBriefs
@@ -561,9 +563,8 @@ internal class ChartsCanvasCard(
                                     }
                                 SummaryTextLinkContext(
                                     navigator = nav,
-                                    reviewDestinations = reviewDestinations,
-                                    reviewFiles = treeContextSources,
-                                    openOnWall = openOnWall,
+                                    captureSelectionPick =
+                                        reviewSelectionPick(ownerProject, reviewDestinations, treeContextSources, openOnWall),
                                     fileItems = summaryFileItems ?: { _, _ -> emptyList() },
                                 )
                             }
@@ -667,7 +668,7 @@ internal class ChartsCanvasCard(
             activePreview?.takeIf { it.kind == LineChartPreviewKind.SUMMARY }?.let { selection ->
                 if (declaration != null) {
                     val (file, symbol) = declaration
-                    val path = project?.let { relativePath(it, file.absolutePath) } ?: file.path
+                    val path = project?.let { ProjectPaths.relative(it, file.absolutePath) } ?: file.path
                     val source = file.text?.let { symbol.summarySpan?.summarySource(path, it) }
                     if (source != null && symbolSummaries != null) {
                         symbolSummaryPreview(source, "${symbol.name} · ${file.path}:${symbol.lines.first}", symbolSummaries)
@@ -930,7 +931,7 @@ internal class ChartsCanvasCard(
     /** The project-relative path the model's file tools understand for a review [path]. */
     private fun projectPath(path: String): String {
         val absolute = chartsContent.value?.connectionSources?.get(path)
-        return if (project != null && !absolute.isNullOrBlank()) relativePath(project, absolute) else path
+        return if (project != null && !absolute.isNullOrBlank()) ProjectPaths.relative(project, absolute) else path
     }
 
     private fun resetTreeConnections() {

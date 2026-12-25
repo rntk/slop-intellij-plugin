@@ -1,9 +1,9 @@
 package dev.insight.review
 
 import com.intellij.testFramework.ApplicationRule
-import dev.insight.codereview.CodeFile
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.directoryScope
+import dev.insight.model.CodeFile
 import dev.insight.review.atoms.AtomKind
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit

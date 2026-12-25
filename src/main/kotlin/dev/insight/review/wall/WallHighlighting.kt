@@ -1,6 +1,7 @@
 package dev.insight.review.wall
 
 import com.intellij.openapi.progress.ProgressManager
+import dev.insight.review.WallLine
 import java.awt.Color
 import java.awt.Font
 

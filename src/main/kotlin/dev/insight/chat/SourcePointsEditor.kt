@@ -27,11 +27,11 @@ import dev.insight.agent.CapturedText
 import dev.insight.agent.CapturedTextPool
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.ToolInputException
-import dev.insight.codereview.projectTextSpill
 import dev.insight.context.ContextData
 import dev.insight.core.openInEditor
+import dev.insight.model.projectTextSpill
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
+import dev.insight.review.ui.ReviewCodeNavigation
 import dev.insight.ui.ColumnSource
 import dev.insight.ui.SourceColumnStrip
 import dev.insight.ui.SourceColumnViewer

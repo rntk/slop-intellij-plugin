@@ -1,7 +1,7 @@
 package dev.insight.context
 
 import dev.insight.agent.SourceSide
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame

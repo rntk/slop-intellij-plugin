@@ -8,6 +8,8 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font

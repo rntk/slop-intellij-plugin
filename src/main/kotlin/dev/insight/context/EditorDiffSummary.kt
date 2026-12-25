@@ -16,12 +16,12 @@ import com.intellij.openapi.vfs.VirtualFile
 import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.callgraph.DiffService
-import dev.insight.canvas.relativePath
+import dev.insight.core.ProjectPaths
 import dev.insight.core.captureDiffSelection
 import dev.insight.core.resolveDiffCaret
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.reviewPatch
-import dev.insight.review.reviewFingerprint
+import dev.insight.model.ReviewFile
+import dev.insight.model.reviewFingerprint
 
 internal val EDITOR_DIFF_SUMMARY = ContextKey<EditorDiffSummary>("editorDiffSummary")
 
@@ -100,7 +100,7 @@ internal fun captureStandaloneDiffPick(
     val after = right.capturedText() ?: return fallback()
     val file = sourceFiles[1].firstOrNull() ?: sourceFiles[0].firstOrNull()
     val name = request.getUserData(DiffUserDataKeysEx.FILE_NAME) ?: request.title?.substringAfterLast('/') ?: "Diff"
-    val path = file?.path?.let { relativePath(project, it) } ?: name
+    val path = file?.path?.let { ProjectPaths.relative(project, it) } ?: name
     val status =
         when {
             left is EmptyContent -> "added"

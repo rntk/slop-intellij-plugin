@@ -1,6 +1,6 @@
 package dev.insight.codereview
 
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.countStat

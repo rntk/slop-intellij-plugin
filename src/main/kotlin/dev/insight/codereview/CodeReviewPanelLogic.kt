@@ -1,5 +1,7 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
+import dev.insight.model.SkippedFile
 import java.util.Locale
 import javax.swing.tree.DefaultMutableTreeNode
 

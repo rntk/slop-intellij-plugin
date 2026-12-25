@@ -1,5 +1,7 @@
 package dev.insight.review
 
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

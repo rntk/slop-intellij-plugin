@@ -6,12 +6,12 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.ChatTool
 import dev.insight.agent.TraceFile
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewState
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
+import dev.insight.model.CodeFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.atoms.AtomKind
 import dev.insight.review.atoms.AtomSummaries

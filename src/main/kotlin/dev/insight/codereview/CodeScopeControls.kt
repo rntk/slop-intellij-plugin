@@ -9,6 +9,8 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import dev.insight.core.readSynchronously
+import dev.insight.model.CodeExclusions
+import dev.insight.model.CodeScope
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.GridBagConstraints

@@ -1,6 +1,11 @@
 package dev.insight.review
 
-import dev.insight.codereview.CodeFile
+import dev.insight.linkedtext.LineLinkMatch
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.ReportTargetKind
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

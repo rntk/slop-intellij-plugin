@@ -3,7 +3,6 @@ package dev.insight.review.ui
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.util.ui.JBFont
-import dev.insight.codereview.CodeFile
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextActionRegistry
 import dev.insight.context.ContextKeys
@@ -11,14 +10,15 @@ import dev.insight.context.ContextPick
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ReviewDestination
-import dev.insight.diff.ReviewFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewLineChart
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.TreeRailCard
 import dev.insight.review.TreeRailMode
 import dev.insight.review.buildSummaryTree

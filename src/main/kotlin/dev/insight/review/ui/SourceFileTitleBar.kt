@@ -5,11 +5,11 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.PatchSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
+import dev.insight.model.sourceLineCount
 import dev.insight.review.RadarSeries
-import dev.insight.review.ReviewSource
 import dev.insight.review.patchLineCounts
-import dev.insight.review.sourceLineCount
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed

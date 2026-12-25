@@ -2,13 +2,14 @@ package dev.insight.codereview
 
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
+import dev.insight.model.SummaryKind
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.LineChartMetric
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
-import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
 import dev.insight.review.summarizeTopics
 import org.junit.Assert.assertEquals

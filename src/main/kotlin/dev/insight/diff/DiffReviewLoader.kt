@@ -17,7 +17,8 @@ import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.ProjectSandbox
 import dev.insight.callgraph.DiffService
 import dev.insight.core.ProjectPaths
-import dev.insight.review.reviewFingerprint
+import dev.insight.model.ReviewFile
+import dev.insight.model.reviewFingerprint
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.IOException

@@ -8,3 +8,4 @@ Entry points for further exploration:
 
 - [ApiTrafficLog.kt](../src/main/kotlin/dev/insight/core/ApiTrafficLog.kt) — request logging and persistence
 - [ApiLogPanel.kt](../src/main/kotlin/dev/insight/apilog/ApiLogPanel.kt) — log inspection panel
+- [ApiLogs.kt](../src/main/kotlin/dev/insight/apilog/ApiLogs.kt) — the IDE-wide traffic logs and their file names

@@ -1,20 +1,10 @@
 package dev.insight.review
 
-enum class SummaryKind(
-    val id: String,
-) {
-    ROOT("root"),
-    DIRECTORY("directory"),
-    GROUP("group"),
-    FILE("file"),
-    CHUNK("chunk"),
-}
-
-/** Maps an empty directory path to [SummaryKind.ROOT], leaving all other kinds unchanged. */
-internal fun normalizeSummaryKind(
-    path: String,
-    kind: SummaryKind,
-): SummaryKind = if (kind == SummaryKind.DIRECTORY && path.isEmpty()) SummaryKind.ROOT else kind
+import dev.insight.model.ReviewSource
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
+import dev.insight.model.normalizeSummaryKind
+import dev.insight.model.reviewFingerprint
 
 /** One level of the summary tree. Code builds the structure from the reviewed paths; only the text is the model's. */
 data class SummaryNode(
@@ -48,13 +38,6 @@ data class SummaryNode(
             else -> if (path.isEmpty()) "./" else "$path/"
         }
 }
-
-/** One part of a large file: contiguous 1-based [lines] and a [hash] of their text. */
-data class SourceChunk(
-    val index: Int,
-    val lines: IntRange,
-    val hash: String,
-)
 
 /** Pre-order: the root is node 0 and parents precede their children. */
 class ReviewSummaryTree(

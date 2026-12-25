@@ -5,7 +5,6 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.util.ui.JBUI
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReviewCanvasEditor
 import dev.insight.review.ReviewVocabulary
 import java.awt.event.ActionEvent
 import java.awt.event.InputEvent

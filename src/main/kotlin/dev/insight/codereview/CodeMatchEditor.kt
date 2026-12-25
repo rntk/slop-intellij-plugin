@@ -15,6 +15,8 @@ import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import dev.insight.core.openInEditor
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeSnapshot
 import dev.insight.ui.firstItem
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException

@@ -4,7 +4,10 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import dev.insight.review.SourceChunk
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeLimits
+import dev.insight.model.SkipReason
+import dev.insight.model.SourceChunk
 import dev.insight.storage.InsightPaths
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream

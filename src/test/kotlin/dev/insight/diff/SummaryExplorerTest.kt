@@ -2,16 +2,18 @@ package dev.insight.diff
 
 import com.intellij.ui.components.ActionLink
 import dev.insight.context.ContextSummaryActions
+import dev.insight.model.ReviewFile
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SourceChunk
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
+import dev.insight.review.SummaryWord
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
 import dev.insight.review.ui.CanvasState
@@ -23,7 +25,6 @@ import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.SummaryLinks
 import dev.insight.review.ui.SummaryMatch
 import dev.insight.review.ui.SummaryTrace
-import dev.insight.review.ui.SummaryWord
 import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

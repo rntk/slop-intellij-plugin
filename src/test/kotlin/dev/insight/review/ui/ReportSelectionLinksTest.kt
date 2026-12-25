@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
-import dev.insight.review.ReportLink
-import dev.insight.review.ReportTargetKind
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.ReportTargetKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
-import dev.insight.review.ReferencedFile
-import dev.insight.review.RenderedReport
+import dev.insight.linkedtext.ReferencedFile
+import dev.insight.linkedtext.RenderedReport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,7 +17,7 @@ class ReportViewerTextTest {
         html = "",
         links =
             List(links) {
-                dev.insight.review.ReportLink(it, "x", dev.insight.review.ReportTargetKind.FILE, listOf("a"))
+                dev.insight.linkedtext.ReportLink(it, "x", dev.insight.linkedtext.ReportTargetKind.FILE, listOf("a"))
             },
         referencedFiles = List(files) { ReferencedFile("f$it", 1, false) },
         ambiguousCount = ambiguous,

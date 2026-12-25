@@ -3,17 +3,15 @@ package dev.insight.review.ui
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.ActionLink
-import dev.insight.codereview.CodeFile
-import dev.insight.review.ReviewCanvasFile
-import dev.insight.review.ReviewCanvasOwner
-import dev.insight.review.ReviewSource
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewSource
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SourceChunk
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
@@ -116,7 +114,7 @@ class ReviewVocabularyTest {
                 if (vocabulary == ReviewVocabulary.CODE) {
                     Source("src/a.kt")
                 } else {
-                    dev.insight.diff.ReviewFile(
+                    dev.insight.model.ReviewFile(
                         "src/a.kt",
                         "/repo/src/a.kt",
                         null,

@@ -6,13 +6,13 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.ui.FocusRingBorder
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled

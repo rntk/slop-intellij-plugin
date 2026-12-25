@@ -1,13 +1,13 @@
 package dev.insight.review.ui
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.codereview.CodeFile
 import dev.insight.context.ContextPick
 import dev.insight.context.actions.GitTarget
 import dev.insight.context.actions.canTargetGit
 import dev.insight.context.actions.gitTargets
-import dev.insight.diff.ReviewFile
-import dev.insight.review.ReviewSource
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.TreeRailCard
 
 /** Multi-file Topic and Group picks from the Tree board and Atoms carry their review files through to Git eligibility and targets. */

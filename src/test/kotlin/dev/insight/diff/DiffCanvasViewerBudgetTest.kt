@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.callgraph.LineChange
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.SnapshotCanvasCards
 import dev.insight.review.ui.SourceCanvasActions

@@ -4,9 +4,9 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
 import dev.insight.agent.SourceSide
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
-import dev.insight.review.SummaryKind
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 
 /**
  * What a context covers, narrow to wide: [CHANGE] is a whole comparison, [FILE_DIFF] one file's diff, [HUNK] one diff hunk, and
@@ -204,6 +204,8 @@ class ContextData {
     /** A shallow copy, for one request's view of shared data that must not leak into the others. */
     internal fun copy(): ContextData = ContextData().also { it.values.putAll(values) }
 }
+
+internal val REVIEW_CONTEXT_FILES = ContextKey<List<ReviewFile>>("reviewContextFiles")
 
 /** Keys hosts commonly fill; plugin views may declare their own. */
 object ContextKeys {

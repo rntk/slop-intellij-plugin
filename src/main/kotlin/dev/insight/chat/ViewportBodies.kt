@@ -1,6 +1,6 @@
 package dev.insight.chat
 
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextPane
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension

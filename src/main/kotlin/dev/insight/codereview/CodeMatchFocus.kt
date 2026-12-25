@@ -3,7 +3,7 @@ package dev.insight.codereview
 import dev.insight.agent.SourceSide
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextScopeKind
-import dev.insight.review.RadarSymbolKind
+import dev.insight.model.RadarSymbolKind
 
 /**
  * Where a Code match tab scrolls when opened from a picked context: the file at [absolutePath] or [path] (the first file

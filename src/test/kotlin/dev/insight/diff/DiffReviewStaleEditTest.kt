@@ -5,6 +5,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.model.ReviewFile
 
 /** An edit to a reviewed file blocks stale-data actions at once, while stopping and redrawing the review waits for the callback to end. */
 @Suppress("ktlint:standard:function-naming")

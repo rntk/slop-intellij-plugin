@@ -6,7 +6,6 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTextArea
 import dev.insight.agent.SourceSide
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeMatchEditor
 import dev.insight.codereview.CodeMatchFile
 import dev.insight.codereview.CodeMatchSource
@@ -30,8 +29,9 @@ import dev.insight.context.directoryScope
 import dev.insight.context.location
 import dev.insight.context.reviewDiffPick
 import dev.insight.context.toMarkdown
-import dev.insight.diff.ReviewFile
-import dev.insight.review.SummaryKind
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.testing.selfAndDescendants
 import java.awt.datatransfer.DataFlavor
 
@@ -348,7 +348,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val text = (1..5000).joinToString("\n") { "report line $it" }
         val pick =
             dev.insight.review.ui.reportSelectionContextPick(
-                dev.insight.review.ui
+                dev.insight.linkedtext
                     .ReportTextSelection(0, text.length, text),
                 dev.insight.context.ReportSelectionActions({}),
                 emptyMap(),
@@ -384,7 +384,7 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val change = dev.insight.context.changeScope(listOf(first, second), SourceSide.AFTER)
         val summary =
             CodeContext(ContextScopeKind.SUMMARY, "Change summary", null, null, null, SourceSide.AFTER, "Adds c.", files = change.files)
-        val data = ContextData().put(dev.insight.diff.REVIEW_CONTEXT_FILES, listOf(first, second))
+        val data = ContextData().put(dev.insight.context.REVIEW_CONTEXT_FILES, listOf(first, second))
         val request = ContextRequest(project, change, listOf(change, summary), ContextOrigin.OTHER, data, null)
         val copied = copyAndWait("copy.markdownWithSummaries", request)!!
         assertTrue(copied, copied.indexOf("Adds c.") < copied.indexOf("**Diff of A.java** `src/A.java`"))

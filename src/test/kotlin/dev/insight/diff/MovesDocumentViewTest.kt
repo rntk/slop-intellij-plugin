@@ -7,6 +7,7 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import dev.insight.callgraph.LineChange
 import dev.insight.codereview.DeepTopicsKey
+import dev.insight.model.ReviewFile
 import dev.insight.review.ui.CameraCanvas
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.clickAt

@@ -10,14 +10,13 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
-import dev.insight.diff.ReviewFile
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.PatchLineKind
-import dev.insight.review.PatchSource
 import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
@@ -30,6 +29,7 @@ import dev.insight.review.TopicOutline
 import dev.insight.review.TopicRailSummaries
 import dev.insight.review.TreeRailMode
 import dev.insight.review.buildTopicSummaryTree
+import dev.insight.review.fuzzyMatches
 import dev.insight.review.topicOutline
 import dev.insight.review.topicReadingSummaries
 import java.awt.Color

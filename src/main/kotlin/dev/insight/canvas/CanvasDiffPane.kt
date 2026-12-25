@@ -15,7 +15,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.InsightBundle
-import dev.insight.context.installContextKeys
+import dev.insight.ui.installContextKeys
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Rectangle

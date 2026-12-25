@@ -1,8 +1,8 @@
 package dev.insight.review.atoms
 
-import dev.insight.codereview.CodeFile
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
+import dev.insight.model.CodeFile
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 
 /**
  * Reads evidence rows from the captured text a file already keeps, so atoms need no copy of it. A [CodeFile] may read its

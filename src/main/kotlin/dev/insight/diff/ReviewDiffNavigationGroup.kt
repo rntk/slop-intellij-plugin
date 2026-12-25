@@ -19,8 +19,9 @@ import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.hunkAt
 import dev.insight.core.resolveDiffCaret
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
+import dev.insight.review.ui.ReviewCodeNavigation
 
 /** Only our captured comparisons participate; other IDE diffs keep their usual menus. */
 internal class ReviewDiffNavigationGroup : ActionGroup() {
@@ -42,7 +43,6 @@ internal val REVIEW_DIFF_SESSION = Key.create<() -> ReviewDiffSession?>("insight
 /** The 1-based lines, before side then after side, that [ReviewDiffHighlighter] highlights once the diff viewer exists. */
 internal val REVIEW_DIFF_HIGHLIGHTS = Key.create<List<List<Int>>>("insight.review.diff.highlights")
 
-internal val REVIEW_CONTEXT_FILES = ContextKey<List<ReviewFile>>("reviewContextFiles")
 internal val REVIEW_CONTEXT_SESSION = ContextKey<() -> ReviewDiffSession?>("reviewContextSession")
 
 internal class ReviewDiffSession(

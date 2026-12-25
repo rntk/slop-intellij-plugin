@@ -10,8 +10,8 @@ import dev.insight.context.ContextPick
 import dev.insight.context.directoryScope
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.reviewDiffPick
-import dev.insight.diff.ReviewFile
-import dev.insight.review.SummaryKind
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JComponent

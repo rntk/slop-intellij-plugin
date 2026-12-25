@@ -5,9 +5,9 @@ import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBUI
-import dev.insight.codereview.CodeFile
-import dev.insight.diff.ReviewFile
-import dev.insight.review.ReviewSource
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.atoms.AtomKind
 import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals

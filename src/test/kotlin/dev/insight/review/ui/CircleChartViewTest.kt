@@ -3,7 +3,7 @@ package dev.insight.review.ui
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.util.ui.JBUI
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary

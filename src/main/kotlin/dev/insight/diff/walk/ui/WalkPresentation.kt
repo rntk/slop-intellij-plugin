@@ -2,7 +2,6 @@ package dev.insight.diff.walk.ui
 
 import com.intellij.openapi.util.text.StringUtil
 import dev.insight.core.WHITESPACE_RUN
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.LinkDirection
 import dev.insight.diff.walk.WalkCoverage
@@ -16,11 +15,12 @@ import dev.insight.diff.walk.WalkStep
 import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.wallBlock
+import dev.insight.model.ReviewFile
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.countStat
 import dev.insight.review.ui.tileCount
-import dev.insight.review.wall.WallBlock
-import dev.insight.review.wall.WallLine
 import java.util.Locale
 
 /*

@@ -9,13 +9,13 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
-import dev.insight.review.ReportTargetKind
-import dev.insight.review.ReviewSource
+import dev.insight.linkedtext.ReportTargetKind
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.pixelBorder
 import java.awt.BorderLayout
 import java.awt.Dimension

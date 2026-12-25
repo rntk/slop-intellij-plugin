@@ -52,17 +52,20 @@ import dev.insight.chat.WidthPropagatingStackLayout
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
 import dev.insight.chat.scrollBarCanScroll
-import dev.insight.context.installContextKeys
 import dev.insight.core.WHITESPACE_RUN
-import dev.insight.diff.ReviewFile
+import dev.insight.linkedtext.ContextualLinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.openReportFile
+import dev.insight.linkedtext.summaryPreferredFile
+import dev.insight.linkedtext.summaryRankFiles
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
 import dev.insight.llm.CompletionFn
-import dev.insight.review.PatchSource
-import dev.insight.review.ReportLink
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
-import dev.insight.review.ReviewSource
 import dev.insight.review.constructs.BatchChatAnswer
 import dev.insight.review.constructs.BatchChatCase
 import dev.insight.review.constructs.BatchChatCaseOutcome
@@ -89,6 +92,7 @@ import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.paintFocusRing
@@ -902,7 +906,7 @@ internal class ConstructAnswersTab(
                 summaryRankFiles(candidates, case.file.path, entrySet, scopeSet)
 
             override fun linkTooltip(link: ReportLink): String =
-                dev.insight.review.linkTooltip(link, inReviewScope = link.primaryPath in scopeSet, isDiffReview = isDiff)
+                dev.insight.linkedtext.linkTooltip(link, inReviewScope = link.primaryPath in scopeSet, isDiffReview = isDiff)
 
             override fun openFile(
                 path: String,

@@ -1,13 +1,14 @@
 package dev.insight.diff
 
 import dev.insight.agent.SourceSide
+import dev.insight.model.ReviewFile
 import dev.insight.review.FileSummaries
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
+import dev.insight.review.WallScope
 import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
-import dev.insight.review.wall.WallBlock
-import dev.insight.review.wall.WallLine
-import dev.insight.review.wall.WallScope
 
 /**
  * The wall's scope, ordered snapshot files, and its file summaries.

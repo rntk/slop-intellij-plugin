@@ -1,7 +1,5 @@
 package dev.insight.review
 
-import dev.insight.review.wall.WallScope
-
 /** The view pages on a review's canvas, in the order they were opened; the Wall shows while [wallScope] is set. EDT only. */
 internal class CanvasPages {
     private val shown = linkedSetOf<CanvasTabKey>()

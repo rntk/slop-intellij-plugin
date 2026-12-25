@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
-import dev.insight.review.RenderedReport
-import dev.insight.review.looksLikeMarkdown
+import dev.insight.linkedtext.RenderedReport
+import dev.insight.linkedtext.looksLikeMarkdown
 
 /** Text for the empty-state file list based on how far project indexing has progressed. */
 internal fun reportFileListEmptyText(

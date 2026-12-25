@@ -9,7 +9,6 @@ import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
 import com.intellij.openapi.project.Project
 import com.intellij.util.ui.JBUI
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSourceBlock
 import java.awt.BorderLayout
 import java.awt.Dimension

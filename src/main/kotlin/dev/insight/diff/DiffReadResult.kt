@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
+import dev.insight.model.ReviewFile
 import dev.insight.review.numberedRows
 import dev.insight.review.reviewJson
 

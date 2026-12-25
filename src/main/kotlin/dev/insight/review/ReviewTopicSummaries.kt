@@ -1,5 +1,10 @@
 package dev.insight.review
 
+import dev.insight.model.ReviewSource
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
+import dev.insight.model.reviewFingerprint
+
 internal const val TOPIC_ROOT_IDENTITY = "topic-root"
 internal const val GROUPING_ROOT_IDENTITY = "grouping-root"
 

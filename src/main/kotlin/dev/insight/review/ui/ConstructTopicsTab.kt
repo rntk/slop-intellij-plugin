@@ -16,8 +16,8 @@ import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.llm.CompletionFn
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles

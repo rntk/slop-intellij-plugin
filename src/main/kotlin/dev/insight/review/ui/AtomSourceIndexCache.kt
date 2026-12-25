@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 
 /** Keeps a bounded set of line indexes across rebuilds of the same Atoms document. */
 internal class AtomSourceIndexCache(

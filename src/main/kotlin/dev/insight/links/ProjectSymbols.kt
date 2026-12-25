@@ -22,8 +22,9 @@ import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.util.indexing.FindSymbolParameters
 import com.intellij.util.indexing.IdFilter
-import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.core.ProjectPaths
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
 
 /**
  * The project's declarations as the IDE's Go to Class and Go to Symbol find them, so mentions link in every language the IDE
@@ -130,7 +131,7 @@ object ProjectSymbols {
         name: String,
     ): SymbolCandidate? {
         val raw = (item as? PsiElement) ?: (item as? PsiElementNavigationItem)?.targetElement ?: return null
-        val element = ProjectGraphAnalyzer.source(raw).takeIf { it.isValid } ?: return null
+        val element = declarationSource(raw).takeIf { it.isValid } ?: return null
         if (element is PsiFile) return null
         val file = element.containingFile ?: return null
         val virtual = file.virtualFile ?: return null
@@ -154,7 +155,7 @@ object ProjectSymbols {
         val path = ProjectPaths.relative(project, virtual.path)
         return SymbolCandidate(
             name = (element as? PsiNamedElement)?.name ?: item.name ?: name,
-            kind = ProjectGraphAnalyzer.kind(element),
+            kind = declarationKind(element),
             container = container,
             path = path,
             absolutePath = virtual.path,

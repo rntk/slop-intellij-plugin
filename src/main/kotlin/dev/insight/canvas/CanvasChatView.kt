@@ -24,7 +24,7 @@ import dev.insight.chat.ConversationModelTarget
 import dev.insight.chat.TranscriptRows
 import dev.insight.chat.containWheel
 import dev.insight.chat.createCopyMessageButton
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled

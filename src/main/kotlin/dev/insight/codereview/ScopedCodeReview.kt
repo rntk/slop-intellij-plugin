@@ -13,6 +13,13 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.InsightBundle
 import dev.insight.agent.findSourceFile
 import dev.insight.core.ProjectPaths
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeLimits
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SkipReason
+import dev.insight.model.SkippedFile
+import dev.insight.model.commonFolder
 import dev.insight.ui.WORKBENCH_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException

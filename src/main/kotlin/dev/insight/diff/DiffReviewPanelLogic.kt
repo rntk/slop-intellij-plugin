@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
 import javax.swing.tree.DefaultMutableTreeNode
 
 /** The changed [files] as a tree of folder-name nodes holding file nodes, and the nodes of the files whose paths are in [selection]. */

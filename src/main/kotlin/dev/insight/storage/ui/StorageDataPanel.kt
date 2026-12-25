@@ -7,6 +7,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.options.ex.Settings
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -25,13 +26,12 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
-import dev.insight.context.installContextKeys
-import dev.insight.settings.ChatSettingsConfigurable
 import dev.insight.storage.StorageDeleteResult
 import dev.insight.storage.StoredDataItem
 import dev.insight.storage.formatStorageDeleteFailures
 import dev.insight.storage.summarizeStorage
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
@@ -61,6 +61,9 @@ import javax.swing.table.DefaultTableCellRenderer
 import javax.swing.table.TableRowSorter
 
 private val LOG = logger<StorageDataPanel>()
+
+/** The id of the Insight Chat settings page in plugin.xml; the settings package is above this one. */
+internal const val CHAT_SETTINGS_ID = "dev.insight.workbench.chat"
 
 /** Asks with the item's own action text, Cancel and a warning icon; a strong confirmation defaults to Cancel. */
 internal val DIALOG_STORAGE_CONFIRM =
@@ -443,11 +446,11 @@ internal class StorageDataPanel(
     /** Selects Insight Chat settings in the Settings dialog showing this page, or opens them in their own dialog. */
     private fun openChatSettings() {
         val settings = Settings.KEY.getData(DataManager.getInstance().getDataContext(component))
-        val chat = settings?.find(ChatSettingsConfigurable::class.java)
+        val chat = settings?.find(CHAT_SETTINGS_ID)
         if (settings != null && chat != null) {
             settings.select(chat) // This page rescans when shown again.
         } else {
-            ShowSettingsUtil.getInstance().showSettingsDialog(project, ChatSettingsConfigurable::class.java)
+            ShowSettingsUtil.getInstance().showSettingsDialog(project, { (it as? SearchableConfigurable)?.id == CHAT_SETTINGS_ID }, null)
             refresh()
         }
     }

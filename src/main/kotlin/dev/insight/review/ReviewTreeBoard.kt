@@ -1,5 +1,6 @@
 package dev.insight.review
 
+import dev.insight.linkedtext.LineLinkMatch
 import kotlin.math.max
 import kotlin.math.min
 

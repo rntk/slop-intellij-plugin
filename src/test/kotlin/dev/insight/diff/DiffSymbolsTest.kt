@@ -15,6 +15,7 @@ import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewNote
 import dev.insight.review.ui.changeFlow
 import kotlinx.coroutines.CoroutineScope

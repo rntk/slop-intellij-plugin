@@ -9,10 +9,10 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiManager
 import dev.insight.callgraph.CallGraphAnalyzer
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
-import dev.insight.review.ui.LineSide
-import dev.insight.review.ui.patchLines
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
+import dev.insight.review.LineSide
+import dev.insight.review.patchLines
 
 /**
  * Deterministic PSI-based scanner for code constructs (error handling, control flow, resources, concurrency, comments) across Code Review and Diff Review files.

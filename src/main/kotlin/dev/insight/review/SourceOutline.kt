@@ -2,6 +2,9 @@ package dev.insight.review
 
 import dev.insight.callgraph.DeclarationSpan
 import dev.insight.graph.SymbolKind
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
+import dev.insight.model.ReviewSource
 
 /**
  * One declaration of a parsed file. [kind] is the most specific [RadarSymbolKind] (an interface rather than a class);

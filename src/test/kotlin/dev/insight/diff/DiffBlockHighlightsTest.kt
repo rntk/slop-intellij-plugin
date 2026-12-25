@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.model.ReviewFile
 
 class DiffBlockHighlightsTest : BasePlatformTestCase() {
     private val file =

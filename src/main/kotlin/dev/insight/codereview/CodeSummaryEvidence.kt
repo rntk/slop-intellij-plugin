@@ -2,6 +2,10 @@ package dev.insight.codereview
 
 import com.google.gson.JsonObject
 import dev.insight.llm.CODE_AS_DATA
+import dev.insight.model.ChunkOptions
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.commonFolder
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.BRANCH_CITATION_GUIDANCE
 import dev.insight.review.LEAF_CITATION_GUIDANCE
@@ -116,17 +120,6 @@ internal class CodeSummaryEvidence(
                 ?.let {
                     "\nEntry file: ${it.path}. Other files in scope are reached through imports, calls and references."
                 }.orEmpty()
-}
-
-/** The deepest folder that holds every path, "" when they share none. */
-internal fun commonFolder(paths: List<String>): String {
-    if (paths.isEmpty()) return ""
-    var prefix = paths.first().substringBeforeLast('/', "")
-    for (path in paths) {
-        while (prefix.isNotEmpty() && path != prefix && !path.startsWith("$prefix/")) prefix = prefix.substringBeforeLast('/', "")
-        if (prefix.isEmpty()) break
-    }
-    return prefix
 }
 
 /** A display language for a file name, from its extension; null when unknown. */

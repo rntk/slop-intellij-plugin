@@ -3,6 +3,7 @@ package dev.insight.diff
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.project.Project
 import dev.insight.graph.SymbolKind
+import dev.insight.model.ReviewFile
 import java.util.IdentityHashMap
 
 /** What a semantic metric measures; [group] orders the rows of the metrics table. */

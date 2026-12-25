@@ -5,7 +5,10 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
 import dev.insight.canvas.relayout
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.LineTrace
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
@@ -16,7 +19,6 @@ import dev.insight.review.ReviewSymbolEvidence
 import dev.insight.review.ReviewSymbolLinks
 import dev.insight.review.ReviewTopics
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
 import dev.insight.review.buildSummaryTree
@@ -34,7 +36,6 @@ import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.DiffSymbolDiagram
 import dev.insight.review.ui.DocumentColumnsPanel
 import dev.insight.review.ui.FileViewCard
-import dev.insight.review.ui.LineTrace
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.PatchView
 import dev.insight.review.ui.SourceCanvasActions
@@ -1895,7 +1896,7 @@ class NoteCanvasTest : BasePlatformTestCase() {
     private fun coloredWords(area: javax.swing.text.JTextComponent): List<String> {
         assertTrue("Hover must not add background highlights", area.highlighter.highlights.isEmpty())
         val document = area.document as javax.swing.text.StyledDocument
-        return dev.insight.review.ui.SummaryWord
+        return dev.insight.review.SummaryWord
             .split(area.text)
             .filter { word ->
                 (word.start until word.end).all { offset ->

@@ -4,11 +4,11 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import javax.swing.Icon
 import javax.swing.JComponent

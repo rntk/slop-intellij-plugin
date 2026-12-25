@@ -1,6 +1,6 @@
 package dev.insight.review.ui
 
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree

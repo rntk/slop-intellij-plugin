@@ -5,9 +5,9 @@ import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
-import dev.insight.codereview.SkipReason
 import dev.insight.context.ContextScopeKind
 import dev.insight.core.readSynchronously
+import dev.insight.model.SkipReason
 import dev.insight.testing.descendants
 import java.nio.file.Files
 import javax.swing.JButton

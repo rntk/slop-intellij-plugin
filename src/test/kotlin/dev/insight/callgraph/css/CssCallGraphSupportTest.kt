@@ -9,7 +9,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.codereview.codeStructure
 import dev.insight.graph.RelationKind
-import dev.insight.review.RadarSymbolKind
+import dev.insight.model.RadarSymbolKind
 import dev.insight.review.SourceStructure
 
 class CssCallGraphSupportTest : BasePlatformTestCase() {

@@ -1,15 +1,15 @@
 package dev.insight.review.wall
 
 import com.intellij.ui.awt.RelativePoint
+import dev.insight.linkedtext.ContextualLinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextNavigator
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.openReportFile
+import dev.insight.linkedtext.openReportFileAsync
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
 import dev.insight.links.SymbolHints
 import dev.insight.links.SymbolMention
-import dev.insight.review.ReportLink
-import dev.insight.review.ui.ContextualLinkedTextNavigator
-import dev.insight.review.ui.LinkedTextNavigator
-import dev.insight.review.ui.openReportFile
-import dev.insight.review.ui.openReportFileAsync
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap

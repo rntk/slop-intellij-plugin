@@ -1,9 +1,10 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
+import dev.insight.review.WallLine
 import dev.insight.review.wall.WALL_MAX_LINES
-import dev.insight.review.wall.WallLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

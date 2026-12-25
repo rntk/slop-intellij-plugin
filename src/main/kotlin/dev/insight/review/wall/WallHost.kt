@@ -3,9 +3,11 @@ package dev.insight.review.wall
 import com.intellij.openapi.project.Project
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
+import dev.insight.linkedtext.LinkedTextNavigator
 import dev.insight.links.SymbolCandidate
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import dev.insight.review.ui.AtomRowTransitions
-import dev.insight.review.ui.LinkedTextNavigator
 import kotlinx.coroutines.CoroutineScope
 import java.awt.Point
 import java.awt.Rectangle

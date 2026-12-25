@@ -1,6 +1,6 @@
 package dev.insight.review.ui
 
-import dev.insight.review.SummaryKind
+import dev.insight.model.SummaryKind
 import dev.insight.review.constructs.ConstructDirectoryNode
 import dev.insight.review.constructs.ConstructFileNode
 import dev.insight.review.constructs.ConstructKind

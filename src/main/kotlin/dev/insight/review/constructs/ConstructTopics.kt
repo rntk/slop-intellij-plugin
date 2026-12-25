@@ -4,14 +4,14 @@ import com.google.gson.JsonObject
 import dev.insight.agent.ChatTool
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySegment
 import dev.insight.review.TopicEvidence
 import dev.insight.review.buildSummaryTree
@@ -31,7 +31,7 @@ class ConstructSiteSource internal constructor(
     override val fingerprint: String,
     /** 1-based line number where [text] begins in [fileText]. */
     val firstLine: Int = 1,
-    /** Original file source (e.g. [dev.insight.diff.ReviewFile] or code file), if available. */
+    /** Original file source (e.g. [dev.insight.model.ReviewFile] or code file), if available. */
     val sourceFile: ReviewSource? = null,
 ) : ReviewSource {
     override val absolutePath: String get() = file.absolutePath

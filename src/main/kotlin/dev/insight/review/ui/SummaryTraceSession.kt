@@ -5,10 +5,16 @@ import com.intellij.ui.ClientProperty
 import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.InsightBundle
+import dev.insight.linkedtext.SELECTION_MENU
+import dev.insight.linkedtext.SUMMARY_ENTRY_MENU
+import dev.insight.linkedtext.summaryEntryMenu
+import dev.insight.linkedtext.summaryTextLinks
+import dev.insight.model.SummaryKind
+import dev.insight.review.LineTrace
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import dev.insight.review.SummaryWord
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Point
@@ -611,17 +617,6 @@ internal fun installWordTracing(
 
 /** Files or folders a To file or To directory submenu names; a menu cannot scroll. */
 private const val GO_TO_LIMIT = 25
-
-private val SELECTION_MENU = Key.create<(Point?) -> JPopupMenu?>("insight.summary.selectionMenu")
-private val SUMMARY_ENTRY_MENU = Key.create<() -> JPopupMenu>("insight.summary.entryMenu")
-
-private fun summaryEntryMenu(area: JComponent): (() -> JPopupMenu)? = ClientProperty.get(area, SUMMARY_ENTRY_MENU)
-
-/** A fresh copy of the entry menu given to [area], or null when it has none. */
-internal fun summaryEntryMenuItems(area: JComponent): JPopupMenu? = summaryEntryMenu(area)?.invoke()?.takeIf { it.componentCount > 0 }
-
-/** Whether [area] shows a traced summary's word menu, which includes its link items. */
-internal fun hasSelectionMenu(area: JComponent): Boolean = ClientProperty.get(area, SELECTION_MENU) != null
 
 /** Gives [component] and everything in it the entry's [menu]; a traced summary puts it above its own word actions. */
 internal fun installSummaryEntryMenu(

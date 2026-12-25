@@ -10,7 +10,7 @@ import dev.insight.agent.ChatConversation
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.FileTrace
 import dev.insight.agent.FileTraceContext
-import dev.insight.codereview.projectTextSpill
+import dev.insight.model.projectTextSpill
 import dev.insight.settings.ChatModelSelection
 import dev.insight.settings.ChatSettings
 import kotlinx.coroutines.CancellationException

@@ -1,9 +1,10 @@
 package dev.insight.diff
 
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.SourceChunk
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.ui.SummaryWordWeights
 import dev.insight.review.ui.cloudHtml

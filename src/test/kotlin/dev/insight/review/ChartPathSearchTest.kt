@@ -2,11 +2,11 @@ package dev.insight.review
 
 import com.google.gson.JsonParser
 import dev.insight.agent.objectTool
-import dev.insight.codereview.CodeFile
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.CodeFile
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

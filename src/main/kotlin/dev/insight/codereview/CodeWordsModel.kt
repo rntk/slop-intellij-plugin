@@ -1,5 +1,6 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
 import dev.insight.review.WordScope
 import dev.insight.review.pathWordScopes
 

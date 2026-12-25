@@ -3,6 +3,7 @@ package dev.insight.codereview
 import com.intellij.openapi.diagnostic.logger
 import dev.insight.core.LatestRun
 import dev.insight.decisions.DecisionFn
+import dev.insight.model.CodeFile
 import dev.insight.review.constructs.ConstructRankingCache
 import dev.insight.review.constructs.RankBatchResult
 import dev.insight.review.constructs.normalizeRankQuestion

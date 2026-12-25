@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.openapi.Disposable
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
 import java.awt.Dimension
 import javax.swing.JPanel
 

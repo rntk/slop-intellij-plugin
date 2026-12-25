@@ -1,6 +1,8 @@
 package dev.insight.review
 
 import dev.insight.core.describeFailure
+import dev.insight.model.SummaryKind
+import dev.insight.model.normalizeSummaryKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 

@@ -1,13 +1,13 @@
 package dev.insight.canvas
 
 import dev.insight.core.WHITESPACE_RUN
+import dev.insight.linkedtext.CARD_LINK_PREFIX
+import dev.insight.linkedtext.ContextualLinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextNavigator
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.ReportTargetKind
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
-import dev.insight.review.CARD_LINK_PREFIX
-import dev.insight.review.ReportLink
-import dev.insight.review.ReportTargetKind
-import dev.insight.review.ui.ContextualLinkedTextNavigator
-import dev.insight.review.ui.LinkedTextNavigator
 
 /**
  * What [canvasLinkCardMentions] looks for, alternatives tried in turn at each position: spans that are left alone

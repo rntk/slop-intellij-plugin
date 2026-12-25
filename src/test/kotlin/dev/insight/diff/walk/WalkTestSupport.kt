@@ -7,11 +7,11 @@ import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
-import dev.insight.diff.ReviewFile
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.ReviewFile
 
 internal fun reviewFile(
     path: String,

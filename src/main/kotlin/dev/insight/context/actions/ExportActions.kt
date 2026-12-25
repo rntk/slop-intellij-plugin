@@ -17,7 +17,6 @@ import dev.insight.InsightBundle
 import dev.insight.agent.ProjectDataPaths
 import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
-import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.findSourceFile
 import dev.insight.context.CAPTURED_SOURCES
 import dev.insight.context.CodeContext
@@ -28,6 +27,7 @@ import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.MAX_EXPORT_CHARS
 import dev.insight.context.MAX_EXPORT_FILES
+import dev.insight.context.REVIEW_CONTEXT_FILES
 import dev.insight.context.SUMMARY_SOURCE_TEXT
 import dev.insight.context.hasReferences
 import dev.insight.context.isCappedText
@@ -38,8 +38,8 @@ import dev.insight.context.sliceLines
 import dev.insight.context.suggestedContextFileName
 import dev.insight.context.toMarkdown
 import dev.insight.context.toReferences
-import dev.insight.diff.REVIEW_CONTEXT_FILES
-import dev.insight.diff.ReviewFile
+import dev.insight.core.codeScopeRoots
+import dev.insight.model.ReviewFile
 import dev.insight.ui.chooseExportFile
 import dev.insight.ui.copyText
 import dev.insight.ui.projectDisposable

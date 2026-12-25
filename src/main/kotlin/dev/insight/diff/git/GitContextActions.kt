@@ -15,7 +15,6 @@ import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
 import com.intellij.vcsUtil.VcsFileUtil
 import com.intellij.vcsUtil.VcsUtil
 import dev.insight.InsightBundle
-import dev.insight.agent.codeScopeRoots
 import dev.insight.context.ContextAction
 import dev.insight.context.ContextRequest
 import dev.insight.context.actions.GitTarget
@@ -23,6 +22,7 @@ import dev.insight.context.actions.canTargetGit
 import dev.insight.context.actions.gitTargetList
 import dev.insight.context.actions.gitTargets
 import dev.insight.context.actions.report
+import dev.insight.core.codeScopeRoots
 import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler

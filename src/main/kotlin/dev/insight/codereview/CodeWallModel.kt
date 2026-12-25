@@ -1,11 +1,12 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
 import dev.insight.review.FileSummaries
+import dev.insight.review.WallBlock
+import dev.insight.review.WallScope
 import dev.insight.review.wall.MAX_ADDED_BLOCK_LINES
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
-import dev.insight.review.wall.WallBlock
-import dev.insight.review.wall.WallScope
 import dev.insight.review.wall.wallExpandBlockForLine
 import dev.insight.review.wall.wallSourceLines
 import dev.insight.review.wall.wallTargetRow

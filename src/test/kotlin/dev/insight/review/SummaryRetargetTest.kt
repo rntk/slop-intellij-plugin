@@ -1,5 +1,6 @@
 package dev.insight.review
 
+import dev.insight.model.SummaryKind
 import dev.insight.review.SummarySource.Claim
 import org.junit.Assert.assertEquals
 import org.junit.Test

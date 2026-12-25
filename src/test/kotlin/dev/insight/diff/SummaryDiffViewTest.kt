@@ -5,11 +5,13 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBScrollPane
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
+import dev.insight.review.WallLine
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeSummariesViewState
@@ -18,7 +20,6 @@ import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryReviewPresentation
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
-import dev.insight.review.wall.WallLine
 import dev.insight.testing.selfAndDescendants
 import java.awt.Component
 import java.awt.Container

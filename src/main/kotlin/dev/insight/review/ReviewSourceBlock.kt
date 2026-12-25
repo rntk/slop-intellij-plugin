@@ -1,7 +1,8 @@
 package dev.insight.review
 
 import dev.insight.agent.SourceSide
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 
 /** One-based inclusive coordinates in an immutable side of the review snapshot. */
 data class ReviewSourceRange(

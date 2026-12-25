@@ -17,6 +17,10 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import dev.insight.agent.findSourceFile
 import dev.insight.core.openInEditor
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SkipReason
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

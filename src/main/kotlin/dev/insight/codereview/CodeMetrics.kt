@@ -7,6 +7,8 @@ import dev.insight.diff.FileMetrics
 import dev.insight.diff.SemanticChanges
 import dev.insight.diff.SemanticMetrics
 import dev.insight.diff.SourceMetrics
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeSnapshot
 
 /**
  * Parses [files] and counts [dev.insight.diff.Metric]s per file and per declaration.

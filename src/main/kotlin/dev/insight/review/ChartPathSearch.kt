@@ -7,6 +7,7 @@ import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.parseJsonObjectLeniently
+import dev.insight.model.ReviewSource
 
 /**
  * Finds the files and folders of a review that match a short query. The model explores with the review's own

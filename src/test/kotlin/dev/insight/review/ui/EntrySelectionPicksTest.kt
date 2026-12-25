@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
-import dev.insight.codereview.CodeFile
 import dev.insight.context.ContextScopeKind
+import dev.insight.model.CodeFile
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

@@ -8,9 +8,9 @@ import dev.insight.context.ContextAction
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
+import dev.insight.context.REVIEW_CONTEXT_FILES
 import dev.insight.context.location
 import dev.insight.core.openInTextEditor
-import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.ReviewDiffSession
 import dev.insight.diff.createDiffRequest
 import dev.insight.diff.showDiffLines

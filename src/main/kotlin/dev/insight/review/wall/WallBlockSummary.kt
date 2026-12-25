@@ -4,7 +4,8 @@ import com.intellij.ui.ColorUtil
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.review.WallBlock
 import dev.insight.ui.pixelBorder
 import java.awt.Graphics
 import java.awt.Rectangle

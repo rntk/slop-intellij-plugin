@@ -5,7 +5,7 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.ui.AtomSourceCards.Companion.FILES_PAGE
 import dev.insight.review.ui.AtomSourceCards.Companion.FILE_BLOCK_MAX_HEIGHT
 import dev.insight.review.ui.AtomSourceCards.Companion.INITIAL_FILES

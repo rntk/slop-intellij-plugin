@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.model.ReviewFile
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryRun

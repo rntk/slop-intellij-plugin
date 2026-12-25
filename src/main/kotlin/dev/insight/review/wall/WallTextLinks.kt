@@ -4,13 +4,15 @@ import com.intellij.openapi.project.Project
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
 import dev.insight.core.SLASH_RUN
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.ReportTargetKind
+import dev.insight.linkedtext.formatLinkLocation
+import dev.insight.linkedtext.linkTooltip
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolCandidateFile
 import dev.insight.links.symbolCandidateSiteLabel
-import dev.insight.review.ReportLink
-import dev.insight.review.ReportTargetKind
-import dev.insight.review.formatLinkLocation
-import dev.insight.review.linkTooltip
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import kotlinx.coroutines.CoroutineScope
 import java.awt.Point
 import kotlin.math.abs
@@ -560,7 +562,7 @@ internal fun readAddedWallSource(
     lines: IntRange?,
 ): AddedWallSource? {
     val vf =
-        dev.insight.review.ui
+        dev.insight.linkedtext
             .findReportSourceFile(project, path, absolutePath) ?: return null
     if (!vf.isValid || vf.isDirectory || vf.fileType.isBinary || vf.length > MAX_ADDED_FILE_BYTES) return null
     val text =

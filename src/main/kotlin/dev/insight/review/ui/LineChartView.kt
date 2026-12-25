@@ -11,14 +11,14 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.ReviewSource
 import dev.insight.review.LineChartMetric
 import dev.insight.review.OutlineDeclaration
-import dev.insight.review.RadarSymbolKind
 import dev.insight.review.ReviewLineChart
-import dev.insight.review.ReviewSource
 import dev.insight.review.dotLeader
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.showFocusRing
 import java.awt.BorderLayout

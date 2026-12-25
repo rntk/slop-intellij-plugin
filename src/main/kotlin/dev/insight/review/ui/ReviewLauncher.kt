@@ -8,9 +8,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.ui.JBSplitter
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.ReviewCanvasFile
-import dev.insight.review.ReviewCanvasOwner
-import dev.insight.review.openReviewCanvas
 import java.awt.BorderLayout
 import javax.swing.JComponent
 import javax.swing.JLabel

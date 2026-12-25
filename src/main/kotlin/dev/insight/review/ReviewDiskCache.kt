@@ -10,7 +10,10 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
+import dev.insight.model.ReviewSource
+import dev.insight.model.reviewFingerprint
 import dev.insight.storage.InsightPaths
+import dev.insight.storage.clearDirectory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -434,25 +437,6 @@ class ReviewDiskCache internal constructor(
         private val RESULT_KINDS = listOf(SUMMARIES, TOPICS, FILLED, GROUPING, GROUPING_FILLED, ATOMS, LEGACY_REVIEWED)
 
         fun forProject(project: Project): ReviewDiskCache = project.service<ProjectReviewDiskCache>().cache
-
-        /**
-         * Deletes a review cache directory without importing marks: one of a closed project, whose workspace state is not
-         * loaded, or a legacy project-local one, which never held marks the plugin reads. A symbolic link is removed
-         * without touching its target, and links inside are never followed.
-         */
-        @Throws(IOException::class)
-        fun clearDirectory(directory: Path) {
-            if (Files.isSymbolicLink(directory)) {
-                Files.deleteIfExists(directory)
-                return
-            }
-            if (Files.notExists(directory, NOFOLLOW_LINKS)) return
-            try {
-                Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
-            } catch (e: UncheckedIOException) {
-                throw e.cause ?: e
-            }
-        }
 
         private fun readJsonObject(file: Path): JsonObject? =
             try {

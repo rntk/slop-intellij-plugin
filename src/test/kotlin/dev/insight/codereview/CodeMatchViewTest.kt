@@ -11,6 +11,7 @@ import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
+import dev.insight.model.CodeFile
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.ThresholdSliderPanel
 import dev.insight.testing.descendants

@@ -1,6 +1,9 @@
 package dev.insight.codereview
 
 import dev.insight.agent.SourceSide
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
 import dev.insight.review.ChatFocus
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewTopics

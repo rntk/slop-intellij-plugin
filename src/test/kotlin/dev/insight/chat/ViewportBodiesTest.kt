@@ -2,7 +2,7 @@ package dev.insight.chat
 
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextPane
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import java.awt.Dimension

@@ -19,6 +19,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.codereview.DeepTopicSource
 import dev.insight.codereview.DeepTopicTexts
 import dev.insight.context.prepareContextPicker
+import dev.insight.review.LineTrace
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewVocabulary

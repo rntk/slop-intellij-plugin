@@ -1,7 +1,7 @@
 package dev.insight.review.constructs
 
 import dev.insight.core.WHITESPACE_RUN
-import dev.insight.review.ui.fuzzyMatches
+import dev.insight.review.fuzzyMatches
 
 /** Parts of an occurrence that the Constructs search box can look in. */
 enum class ConstructSearchField(

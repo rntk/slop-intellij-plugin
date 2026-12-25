@@ -6,6 +6,10 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.EscapingProject
 import dev.insight.agent.findSourceFile
+import dev.insight.model.CodeLimits
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SkippedFile
 import org.junit.Assert
 import java.nio.file.Files
 import java.nio.file.Path

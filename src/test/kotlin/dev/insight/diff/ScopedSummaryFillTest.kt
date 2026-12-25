@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ContextSummaryLauncher
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewDiskCache
@@ -8,7 +10,6 @@ import dev.insight.review.ReviewSummaryRun
 import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ScopedSummaryFill
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals

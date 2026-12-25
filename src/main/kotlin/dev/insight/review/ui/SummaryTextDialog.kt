@@ -11,12 +11,11 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import dev.insight.agent.SourceSide
 import dev.insight.diff.DiffFileEditor
-import dev.insight.diff.ReviewFile
-import dev.insight.review.ReviewCodeNavigation
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import java.awt.BorderLayout
 import java.awt.Component

@@ -1,10 +1,10 @@
 package dev.insight.agent
 
-import dev.insight.codereview.CodeTextStore
-import dev.insight.codereview.spill
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmMessage
+import dev.insight.model.CodeTextStore
+import dev.insight.model.spill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking

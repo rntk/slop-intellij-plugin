@@ -4,7 +4,9 @@ import com.intellij.ide.ui.AntialiasingType
 import com.intellij.ide.ui.UISettings
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Font

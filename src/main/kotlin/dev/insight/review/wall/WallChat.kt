@@ -28,8 +28,9 @@ import dev.insight.chat.absorbWheel
 import dev.insight.chat.containWheel
 import dev.insight.chat.isScrollAtBottom
 import dev.insight.core.WHITESPACE_RUN
-import dev.insight.review.ui.LinkedTextNavigator
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.review.WallChatText
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
@@ -221,15 +222,6 @@ internal class WallChats(
         listeners.clear()
     }
 }
-
-/** A chat window's accessible title, context tooltip, input placeholder, and action tips. */
-internal data class WallChatText(
-    val title: String,
-    val titleTooltip: String,
-    val placeholder: String,
-    val historyTooltip: String,
-    val newChatTooltip: String,
-)
 
 /**
  * The chat window a wall block unfolds, or the wall's own chat about all its files: the key's conversations to pick from, the

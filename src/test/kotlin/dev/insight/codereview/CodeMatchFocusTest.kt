@@ -4,7 +4,7 @@ import dev.insight.agent.SourceSide
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSymbol
-import dev.insight.review.RadarSymbolKind
+import dev.insight.model.RadarSymbolKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

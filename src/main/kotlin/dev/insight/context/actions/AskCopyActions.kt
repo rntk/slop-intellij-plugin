@@ -10,10 +10,10 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
+import dev.insight.context.REVIEW_CONTEXT_FILES
 import dev.insight.context.toMarkdown
 import dev.insight.diff.DIFF_REVIEW_TOOL_WINDOW
 import dev.insight.diff.DiffReviewPanel
-import dev.insight.diff.REVIEW_CONTEXT_FILES
 
 /** Adds the context as Markdown to the review shell's chat input and focuses it; the user sends it. */
 internal class AskInChatAction : ContextAction {

@@ -6,13 +6,13 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
 import dev.insight.review.LineChartMetric
 import dev.insight.review.PackedCircle
 import dev.insight.review.RadarSeries
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.packCircles
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import java.awt.BasicStroke
 import java.awt.BorderLayout

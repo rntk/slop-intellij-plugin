@@ -3,7 +3,7 @@ package dev.insight.canvas
 import com.intellij.openapi.project.Project
 import dev.insight.context.ContextPick
 import dev.insight.core.ProjectPaths
-import dev.insight.review.ReportTargetKind
+import dev.insight.linkedtext.ReportTargetKind
 import dev.insight.review.ui.captureReportLinkContextPick
 
 /**
@@ -19,7 +19,7 @@ internal fun sessionRootContextPick(
     return captureReportLinkContextPick(
         project,
         kind,
-        relativePath(project, file.path),
+        ProjectPaths.relative(project, file.path),
         lines = null,
         reviewFiles = emptyList(),
         summaryTree = null,

@@ -4,13 +4,16 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.prepareContextPicker
+import dev.insight.linkedtext.SummaryTextLinkContext
+import dev.insight.linkedtext.installSummaryTextLinks
+import dev.insight.linkedtext.summaryTextNavigator
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import java.awt.Font
 import javax.swing.JComponent
@@ -111,7 +114,7 @@ internal class ChangeSummaryActions(
     val openOnWallLabel: String = ReviewVocabulary.DIFF.openOnWall,
     val openOnWallTooltip: String = ReviewVocabulary.DIFF.openOnWallTooltip,
     val contextProject: com.intellij.openapi.project.Project? = null,
-    val contextSources: List<dev.insight.review.ReviewSource> = emptyList(),
+    val contextSources: List<dev.insight.model.ReviewSource> = emptyList(),
     val reviewDestinations: () -> Map<dev.insight.context.ReviewDestination, () -> Unit> = { emptyMap() },
     val fillEntry: (SummaryNode) -> SummaryEntryFill? = { null },
     val contextSummaryActions: ContextSummaryActions? = null,
@@ -163,7 +166,7 @@ internal class ChangeSummaryActions(
             area,
             text,
             project,
-            SummaryTextLinkContext(navigator, reviewDestinations, contextSources, wall) { path, _ ->
+            SummaryTextLinkContext(navigator, reviewSelectionPick(project, reviewDestinations, contextSources, wall)) { path, _ ->
                 val target = matchingReviewSource(contextSources, path, null)?.let { summaryTree?.scopeNode(it.path, SummaryKind.FILE) }
                 if (!diff || target == null) {
                     emptyList()

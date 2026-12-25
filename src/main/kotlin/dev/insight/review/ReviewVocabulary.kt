@@ -1,6 +1,7 @@
 package dev.insight.review
 
 import com.intellij.icons.AllIcons
+import dev.insight.model.ReviewSource
 import javax.swing.Icon
 
 /**

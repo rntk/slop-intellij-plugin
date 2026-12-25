@@ -8,10 +8,11 @@ import com.intellij.util.ui.JBUI
 import dev.insight.agent.ChatTool
 import dev.insight.agent.projectContextTools
 import dev.insight.decisions.DecisionFn
-import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
+import dev.insight.model.CodeFile
 import dev.insight.review.ui.PillButton
 import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredDecisions
 import dev.insight.ui.firstFocus
 import dev.insight.ui.moveDownTo
 import java.awt.BorderLayout

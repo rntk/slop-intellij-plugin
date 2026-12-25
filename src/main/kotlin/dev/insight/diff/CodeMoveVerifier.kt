@@ -2,7 +2,6 @@ package dev.insight.diff
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
-import dev.insight.codereview.numberedCode
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionApiException
 import dev.insight.decisions.DecisionBackend
@@ -13,6 +12,8 @@ import dev.insight.decisions.DecisionLimits
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.isTooLarge
+import dev.insight.model.ReviewFile
+import dev.insight.review.numberedCode
 import java.io.IOException
 
 /** The Decisions API's judgment of one moved block: the probability that it is the same code relocated. */

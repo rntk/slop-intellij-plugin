@@ -1,7 +1,7 @@
 package dev.insight.apilog
 
+import com.intellij.openapi.components.service
 import dev.insight.InsightBundle
-import dev.insight.settings.ChatSettings
 import dev.insight.storage.StorageContext
 import dev.insight.storage.StorageContributor
 import dev.insight.storage.StorageDelete
@@ -18,7 +18,7 @@ internal class ApiLogStorageContributor : StorageContributor {
     override suspend fun scan(context: StorageContext): List<StoredDataItem> {
         val recording =
             InsightBundle.message(
-                if (ChatSettings.getInstance().recordApiTraffic) "storage.apilog.recording.on" else "storage.apilog.recording.off",
+                if (service<ApiTrafficRecording>().recordApiTraffic) "storage.apilog.recording.on" else "storage.apilog.recording.off",
             )
         return ApiLogKind.entries.mapNotNull { kind ->
             val file = ApiLogs.file(kind)

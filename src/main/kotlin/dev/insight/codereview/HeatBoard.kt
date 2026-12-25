@@ -18,6 +18,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.findSourceFile
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
+import dev.insight.model.CodeFile
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores

@@ -5,8 +5,9 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.diff.DiffsWallContent
 import dev.insight.diff.DiffsWallView
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.FileSummaries
+import dev.insight.review.WallScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

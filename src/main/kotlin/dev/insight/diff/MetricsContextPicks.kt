@@ -12,10 +12,11 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.changeScope
 import dev.insight.context.directoryScope
 import dev.insight.context.reviewDiffPick
+import dev.insight.model.ReviewFile
+import dev.insight.review.WallLine
 import dev.insight.review.WordScope
 import dev.insight.review.reviewWordTokens
 import dev.insight.review.ui.putReviewSources
-import dev.insight.review.wall.WallLine
 
 /*
  * Context picks for the Diff Metrics page (word charts, overview, moves, metrics table, complexity chart). The builders here are

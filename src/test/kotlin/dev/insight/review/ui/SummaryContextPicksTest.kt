@@ -8,9 +8,9 @@ import dev.insight.context.CodeContext
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
-import dev.insight.diff.ReviewFile
-import dev.insight.review.PatchSource
-import dev.insight.review.RadarSymbolKind
+import dev.insight.model.PatchSource
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.ReviewFile
 import dev.insight.review.SummaryNode
 import dev.insight.review.TreeRailCard
 import dev.insight.review.buildSummaryTree

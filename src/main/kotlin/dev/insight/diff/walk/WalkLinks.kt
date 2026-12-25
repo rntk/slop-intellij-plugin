@@ -1,8 +1,8 @@
 package dev.insight.diff.walk
 
 import dev.insight.core.SLASH_RUN
-import dev.insight.diff.ReviewFile
-import dev.insight.review.ReportProjectIndex
+import dev.insight.linkedtext.ReportProjectIndex
+import dev.insight.model.ReviewFile
 
 /** A file path as links and hunks compare it: forward slashes, no `./` or surrounding slashes. */
 private fun walkLinkPath(path: String): String =

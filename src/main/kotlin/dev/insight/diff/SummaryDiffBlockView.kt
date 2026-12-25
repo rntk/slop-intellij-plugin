@@ -19,10 +19,10 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
 import dev.insight.core.runCatchingReported
-import dev.insight.review.wall.WallBlock
-import dev.insight.review.wall.WallLine
+import dev.insight.model.ReviewFile
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import dev.insight.review.wall.WallSpan
 import dev.insight.review.wall.WallSyntax
 import dev.insight.review.wall.wallLoadMoreLines
@@ -32,6 +32,7 @@ import dev.insight.review.wall.wallSideExtents
 import dev.insight.review.wall.wallSkimBlock
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.zoomScaled
 import kotlinx.coroutines.CoroutineScope

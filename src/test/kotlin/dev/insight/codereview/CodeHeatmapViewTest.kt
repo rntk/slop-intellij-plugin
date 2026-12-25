@@ -8,6 +8,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
+import dev.insight.model.CodeFile
 import dev.insight.review.ui.CodeHeatmapDocumentPanel
 import dev.insight.review.ui.HeatScores
 import dev.insight.testing.descendants

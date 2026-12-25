@@ -3,10 +3,10 @@ package dev.insight.review.constructs
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.insight.agent.ChatTool
-import dev.insight.codereview.CodeFile
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.CodeFile
 import dev.insight.review.ReviewTopics
 import dev.insight.review.topicOutline
 import dev.insight.testing.runBlockingWithTimeout

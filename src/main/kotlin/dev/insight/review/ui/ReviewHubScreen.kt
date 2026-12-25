@@ -9,10 +9,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.ReviewCanvasFile
-import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.openReviewCanvas
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
 import dev.insight.ui.keepFocusWithin

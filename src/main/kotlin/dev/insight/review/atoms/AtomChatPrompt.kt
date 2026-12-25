@@ -1,12 +1,12 @@
 package dev.insight.review.atoms
 
 import dev.insight.core.WHITESPACE_RUN
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
+import dev.insight.model.evidenceText
+import dev.insight.model.sourceLineCount
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
 import dev.insight.review.Summary
-import dev.insight.review.evidenceText
-import dev.insight.review.sourceLineCount
 
 /**
  * The system prompt of an Atoms chat about [focus]: the chat's opening and the review's tool policy, then the focus as data.

@@ -2,10 +2,10 @@ package dev.insight.codereview
 
 import com.google.gson.JsonParser
 import dev.insight.llm.Completion
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
-import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.delay

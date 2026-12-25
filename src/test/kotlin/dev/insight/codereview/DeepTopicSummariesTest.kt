@@ -3,10 +3,10 @@ package dev.insight.codereview
 import com.google.gson.JsonObject
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.reviewJson
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals

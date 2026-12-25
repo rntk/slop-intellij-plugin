@@ -13,6 +13,7 @@ import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.callGraphSupports
 import dev.insight.core.WHITESPACE_RUN
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
 
 /**
  * A declaration on one side of a file, PSI-free. [text] is the declaration's own text with nested functions and classes
@@ -36,7 +37,7 @@ internal fun sideDeclarations(
     val kinds = setOf(SymbolKind.FUNCTION, SymbolKind.CLASS, SymbolKind.PROPERTY)
     return ProjectGraphAnalyzer.declarations(file, supports).mapNotNull { element ->
         ProgressManager.checkCanceled()
-        val kind = ProjectGraphAnalyzer.kind(element, supports)?.takeIf { it in kinds } ?: return@mapNotNull null
+        val kind = declarationKind(element, supports)?.takeIf { it in kinds } ?: return@mapNotNull null
         if (element is PsiFile || element !is PsiNamedElement || element.name == null) return@mapNotNull null
         val start = element.textRange.startOffset
         val nested = nestedDeclarations(element, supports)
@@ -71,7 +72,7 @@ private fun nestedDeclarations(
         object : PsiRecursiveElementWalkingVisitor() {
             override fun visitElement(child: PsiElement) {
                 if (child !== element &&
-                    ProjectGraphAnalyzer.kind(child, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS } &&
+                    declarationKind(child, supports).let { it == SymbolKind.FUNCTION || it == SymbolKind.CLASS } &&
                     child.textRange.length > 0
                 ) {
                     result += child
@@ -108,7 +109,7 @@ private fun qualifiedName(
     val owners =
         generateSequence(element.parent) { it.parent }
             .takeWhile { it !is PsiFile }
-            .filter { ProjectGraphAnalyzer.kind(it, supports).let { kind -> kind == SymbolKind.CLASS || kind == SymbolKind.FUNCTION } }
+            .filter { declarationKind(it, supports).let { kind -> kind == SymbolKind.CLASS || kind == SymbolKind.FUNCTION } }
             .mapNotNull { (it as? PsiNamedElement)?.name }
             .toList()
             .asReversed()

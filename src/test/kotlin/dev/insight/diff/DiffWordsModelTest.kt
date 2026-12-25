@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
 import dev.insight.review.WordScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

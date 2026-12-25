@@ -1,5 +1,11 @@
 package dev.insight.review
 
+import dev.insight.model.PatchSource
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
+
 /** Right-aligns [text] in a monospace row of [columns] cells, filling the leading cells with dots. */
 internal fun dotLeader(
     text: String,

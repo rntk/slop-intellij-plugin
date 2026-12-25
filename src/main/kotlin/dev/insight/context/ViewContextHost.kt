@@ -5,7 +5,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElement
 import com.intellij.ui.awt.RelativePoint
 import dev.insight.agent.ProjectSandbox
-import dev.insight.canvas.relativePath
+import dev.insight.core.ProjectPaths
 import javax.swing.JComponent
 
 /** Opens a picker at a source element, using the live document when it is available; anchored at [at]. */
@@ -27,7 +27,7 @@ internal fun showElementContext(
         capturedSourcePick(
             project,
             ContextOrigin.OTHER,
-            relativePath(project, file.path),
+            ProjectPaths.relative(project, file.path),
             file.path,
             document.text,
             document.getLineNumber(offset) + 1,

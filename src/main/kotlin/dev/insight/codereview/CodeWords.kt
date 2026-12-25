@@ -1,5 +1,6 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
 import dev.insight.review.reviewWordTokens
 
 /** How often a word occurs in the source in scope, and how often in each file it occurs in. */

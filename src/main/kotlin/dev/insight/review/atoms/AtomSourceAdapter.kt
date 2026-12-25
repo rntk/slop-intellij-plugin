@@ -5,8 +5,8 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.codeStructure
+import dev.insight.model.CodeFile
 import dev.insight.review.OUTLINE_CONTAINER_KINDS
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.SourceOutline

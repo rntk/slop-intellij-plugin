@@ -1,10 +1,12 @@
 package dev.insight.review.wall
 
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.codeWallBlock
 import dev.insight.codereview.codeWallExpandBlock
+import dev.insight.model.CodeFile
+import dev.insight.model.PatchSource
 import dev.insight.review.FileSummaries
-import dev.insight.review.PatchSource
+import dev.insight.review.WallBlock
+import dev.insight.review.WallScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

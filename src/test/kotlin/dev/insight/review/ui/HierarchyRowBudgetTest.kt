@@ -1,7 +1,7 @@
 package dev.insight.review.ui
 
 import com.intellij.ui.components.ActionLink
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.buildSummaryTree

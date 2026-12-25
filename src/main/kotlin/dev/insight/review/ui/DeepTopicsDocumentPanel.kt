@@ -19,11 +19,10 @@ import dev.insight.codereview.DeepTopicTexts
 import dev.insight.codereview.deepTopicDocument
 import dev.insight.context.ContextData
 import dev.insight.context.ContextPick
-import dev.insight.context.installContextKeys
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
-import dev.insight.review.ReviewSource
 import dev.insight.review.TopicOutline
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.pixelBorder
 import java.awt.Color
 import java.awt.Cursor

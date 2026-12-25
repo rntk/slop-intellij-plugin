@@ -7,8 +7,8 @@ import dev.insight.agent.SourceSide
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.reviewFilesPreview
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 import java.awt.Point
 import javax.swing.JTree
 

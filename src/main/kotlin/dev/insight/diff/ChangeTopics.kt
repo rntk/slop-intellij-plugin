@@ -3,8 +3,9 @@ package dev.insight.diff
 import dev.insight.agent.ChatTool
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
 import dev.insight.review.TopicEvidence

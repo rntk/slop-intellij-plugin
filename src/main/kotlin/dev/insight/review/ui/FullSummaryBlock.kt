@@ -8,8 +8,8 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled

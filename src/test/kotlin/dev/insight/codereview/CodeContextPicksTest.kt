@@ -3,6 +3,7 @@ package dev.insight.codereview
 import dev.insight.diff.FileMetrics
 import dev.insight.diff.Metric
 import dev.insight.diff.SemanticChanges
+import dev.insight.model.CodeFile
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

@@ -24,10 +24,10 @@ import dev.insight.diff.walk.reviewFile
 import dev.insight.diff.walk.scopedTo
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.FileSummaries
+import dev.insight.review.WallLine
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
-import dev.insight.review.wall.WallLine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

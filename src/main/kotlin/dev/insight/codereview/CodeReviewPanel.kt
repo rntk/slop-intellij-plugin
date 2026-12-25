@@ -56,10 +56,15 @@ import dev.insight.core.runCatchingReported
 import dev.insight.core.withPhaseProgress
 import dev.insight.diff.DiffReviewPanel
 import dev.insight.llm.CompletionFn
+import dev.insight.model.CodeExclusions
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeScopeListing
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen

@@ -20,7 +20,6 @@ import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vfs.ReadonlyStatusHandler
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.ui.ColorUtil
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
@@ -35,43 +34,56 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
-import dev.insight.canvas.relativePath
 import dev.insight.chat.openReportSelectionChat
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
+import dev.insight.core.ProjectPaths
 import dev.insight.core.readSynchronously
 import dev.insight.diff.ReviewDiffSession
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.createDiffRequest
 import dev.insight.diff.showDiffLines
+import dev.insight.linkedtext.MAX_REPORT_CHARS
+import dev.insight.linkedtext.ProjectReportFiles
+import dev.insight.linkedtext.ProjectReportSnapshot
+import dev.insight.linkedtext.ReferencedFile
+import dev.insight.linkedtext.RenderedReport
+import dev.insight.linkedtext.ReportIndexedEntry
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.ReportProjectIndex
+import dev.insight.linkedtext.ReportTargetKind
+import dev.insight.linkedtext.ReportTextSelection
+import dev.insight.linkedtext.copiedLinkPath
+import dev.insight.linkedtext.copiedSymbolName
+import dev.insight.linkedtext.findReportSourceFile
+import dev.insight.linkedtext.findReportSourceFileSuspending
+import dev.insight.linkedtext.isMarkdownFileName
+import dev.insight.linkedtext.linkTooltip
+import dev.insight.linkedtext.looksLikeMarkdown
+import dev.insight.linkedtext.openReportFile
+import dev.insight.linkedtext.parseReportLinkHref
+import dev.insight.linkedtext.renderMarkdownReport
+import dev.insight.linkedtext.renderPlainTextReport
+import dev.insight.linkedtext.reportLinkAtOffset
+import dev.insight.linkedtext.reportLinksIn
+import dev.insight.linkedtext.reportThemeColors
 import dev.insight.links.ProjectSymbols
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolHints
 import dev.insight.links.SymbolLinkNavigator
 import dev.insight.links.SymbolNames
-import dev.insight.review.MAX_REPORT_CHARS
-import dev.insight.review.ReferencedFile
-import dev.insight.review.RenderedReport
-import dev.insight.review.ReportIndexedEntry
-import dev.insight.review.ReportLink
-import dev.insight.review.ReportProjectIndex
-import dev.insight.review.ReportTargetKind
-import dev.insight.review.ReportThemeColors
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
+import dev.insight.review.EvidenceLine
+import dev.insight.review.LineSide
+import dev.insight.review.LineTrace
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.SummaryNode
-import dev.insight.review.isMarkdownFileName
-import dev.insight.review.linkTooltip
-import dev.insight.review.looksLikeMarkdown
-import dev.insight.review.parseReportLinkHref
-import dev.insight.review.renderMarkdownReport
-import dev.insight.review.renderPlainTextReport
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.onThemeChange
 import dev.insight.ui.runOnEdtWithWriteIntent
 import dev.insight.ui.uiCoroutineScope
@@ -82,7 +94,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
-import java.awt.Color
 import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dimension
@@ -381,7 +392,7 @@ internal class ReportViewerCanvasCard(
         val rel =
             indexedRel ?: if (proj != null) {
                 readSynchronously {
-                    val candidate = relativePath(proj, file.path)
+                    val candidate = ProjectPaths.relative(proj, file.path)
                     if (candidate != file.path && findReportSourceFile(proj, candidate, file.path) != null) candidate else null
                 }
             } else {
@@ -1656,32 +1667,6 @@ internal class ReportViewerCanvasCard(
     private companion object {
         const val SELECT_REPORT_ITEM = "Select project report…"
     }
-}
-
-/** The current IDE theme's colors for rendered report text. */
-internal fun reportThemeColors(): ReportThemeColors {
-    val bg = UIUtil.getListBackground()
-    val fg = UIUtil.getLabelForeground()
-    val muted = UIUtil.getContextHelpForeground()
-    val border = JBColor.border()
-    val linkFg = JBUI.CurrentTheme.Link.Foreground.ENABLED
-    val codeBg = JBColor(Color(0xF2F4F7), Color(0x2B2D30))
-    val codeBlockBg = JBColor(Color(0xF6F8FA), Color(0x26282E))
-    val linkBg = JBColor(Color(0xEEF4FF), Color(0x263449))
-    val ambigBg = JBColor(Color(0xFFF4E5), Color(0x453520))
-    val tableHeaderBg = JBColor(Color(0xF5F7FA), Color(0x32343A))
-    return ReportThemeColors(
-        text = "#${ColorUtil.toHex(fg)}",
-        muted = "#${ColorUtil.toHex(muted)}",
-        background = "#${ColorUtil.toHex(bg)}",
-        codeBg = "#${ColorUtil.toHex(codeBg)}",
-        codeBlockBg = "#${ColorUtil.toHex(codeBlockBg)}",
-        border = "#${ColorUtil.toHex(border)}",
-        linkFg = "#${ColorUtil.toHex(linkFg)}",
-        linkBg = "#${ColorUtil.toHex(linkBg)}",
-        ambiguousLinkBg = "#${ColorUtil.toHex(ambigBg)}",
-        tableHeaderBg = "#${ColorUtil.toHex(tableHeaderBg)}",
-    )
 }
 
 /**

@@ -1,7 +1,10 @@
 package dev.insight.review
 
-import dev.insight.codereview.CodeFile
-import dev.insight.diff.ReviewFile
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

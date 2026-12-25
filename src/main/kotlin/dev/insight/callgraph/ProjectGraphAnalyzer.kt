@@ -32,6 +32,8 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOccurrence
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
 
 /** Builds a complete snapshot of supported project source, including disconnected declarations. Read action only. */
 object ProjectGraphAnalyzer {
@@ -52,7 +54,7 @@ object ProjectGraphAnalyzer {
             object : PsiRecursiveElementWalkingVisitor() {
                 override fun visitElement(element: PsiElement) {
                     ProgressManager.checkCanceled()
-                    if (element !is PsiFile && kind(element, supports) != null) elements += element
+                    if (element !is PsiFile && declarationKind(element, supports) != null) elements += element
                     super.visitElement(element)
                 }
             },
@@ -60,14 +62,7 @@ object ProjectGraphAnalyzer {
         return elements
     }
 
-    internal fun kind(
-        element: PsiElement,
-        supports: List<CallGraphLanguageSupport> = this.supports,
-    ): SymbolKind? = if (element is PsiFile) SymbolKind.FILE else supports.firstNotNullOfOrNull { it.symbolKind(element) }
-
     internal fun relationKind(element: PsiElement): RelationKind? = supports.firstNotNullOfOrNull { it.relationKind(element) }
-
-    internal fun source(element: PsiElement): PsiElement = supports.firstNotNullOfOrNull { it.unwrap(element) } ?: element.navigationElement
 
     internal data class FileSyntax(
         val declarations: List<PsiElement>,
@@ -99,7 +94,7 @@ object ProjectGraphAnalyzer {
 
                         override fun visitElement(element: PsiElement) {
                             ProgressManager.checkCanceled()
-                            val symbol = kind(element, languageSupports)
+                            val symbol = declarationKind(element, languageSupports)
                             if (element !is PsiFile && symbol != null) declarations += element
                             if (element is PsiComment) commentDepth++
                             val parent = parents.lastOrNull()
@@ -145,11 +140,11 @@ object ProjectGraphAnalyzer {
     internal fun extensionStamp(): Long = supports.fold(1L) { stamp, support -> 31 * stamp + System.identityHashCode(support) }
 
     internal fun key(element: PsiElement): Triple<String, Int, SymbolKind>? {
-        val target = source(element)
+        val target = declarationSource(element)
         return target.containingFile
             ?.virtualFile
             ?.path
-            ?.let { Triple(it, target.textOffset, kind(target) ?: return null) }
+            ?.let { Triple(it, target.textOffset, declarationKind(target) ?: return null) }
     }
 
     /** References are attributed to the nearest declaration, including property initializers and local functions. */
@@ -184,7 +179,7 @@ object ProjectGraphAnalyzer {
             if (inRange && element !== file && kind != null) emit(enclosingDeclaration, element, RelationKind.CONTAINS, element)
             if (inRange && kind == SymbolKind.FUNCTION) {
                 for (method in supports.flatMap { it.superMethods(element) }) {
-                    emit(element, source(method), RelationKind.INHERITS, element)
+                    emit(element, declarationSource(method), RelationKind.INHERITS, element)
                 }
             }
             val from = if (relation == RelationKind.IMPORT || element is PsiFile) file else site.owner
@@ -197,11 +192,15 @@ object ProjectGraphAnalyzer {
             if (call != null) {
                 occurrence(from, element, call)
                 val callKind = relationOf(call.operation)
-                if (!inferredOnly || !call.byName) call.targets.forEach { emit(from, source(it), relation ?: callKind, call.callee) }
+                if (!inferredOnly ||
+                    !call.byName
+                ) {
+                    call.targets.forEach { emit(from, declarationSource(it), relation ?: callKind, call.callee) }
+                }
             }
             if (inRange && relation == RelationKind.IMPORT && element !is PsiFile) {
                 supports.firstNotNullOfOrNull { it.unwrapImport(element) }?.let { imported ->
-                    emit(from, source(imported), RelationKind.IMPORT, element)
+                    emit(from, declarationSource(imported), RelationKind.IMPORT, element)
                 }
             }
             for (reference in element.navigationReferences(supports)) {
@@ -211,7 +210,7 @@ object ProjectGraphAnalyzer {
                 }
                 val targets = resolveTargets(reference, inferredOnly)
                 onReference(reference, targets)
-                for (target in targets) emit(from, source(target), relation ?: RelationKind.REFERENCE, reference.element)
+                for (target in targets) emit(from, declarationSource(target), relation ?: RelationKind.REFERENCE, reference.element)
             }
         }
         if (syntax != null) {
@@ -225,7 +224,7 @@ object ProjectGraphAnalyzer {
         fun owner(element: PsiElement?): PsiElement {
             var current = element
             while (current != null && current !is PsiFile) {
-                if (kind(current, supports) != null) return current
+                if (declarationKind(current, supports) != null) return current
                 current = current.parent
             }
             return file
@@ -241,9 +240,12 @@ object ProjectGraphAnalyzer {
                     ) {
                         return
                     }
-                    val kind = kind(element, supports)
+                    val kind = declarationKind(element, supports)
                     if (foldFunctions && element !== scope && kind == SymbolKind.FUNCTION) {
-                        headlineReferences(element, supports) { target -> emit(element, source(target), RelationKind.REFERENCE, element) }
+                        headlineReferences(
+                            element,
+                            supports,
+                        ) { target -> emit(element, declarationSource(target), RelationKind.REFERENCE, element) }
                         return
                     }
                     var context: PsiElement? = element
@@ -280,7 +282,7 @@ object ProjectGraphAnalyzer {
                         if (range.startOffset < start || range.endOffset > end) continue
                         resolveTargets(reference)
                             .filter {
-                                kind(source(it)) in setOf(SymbolKind.CLASS, SymbolKind.PROPERTY, SymbolKind.SYMBOL)
+                                declarationKind(declarationSource(it)) in setOf(SymbolKind.CLASS, SymbolKind.PROPERTY, SymbolKind.SYMBOL)
                             }.forEach(emit)
                     }
                     super.visitElement(element)
@@ -572,11 +574,11 @@ internal class ProjectGraphBuilder(
         unresolved: String? = null,
     ): Int {
         val id = nodes.size
-        val type = analyzer.kind(element) ?: SymbolKind.SYMBOL
+        val type = declarationKind(element) ?: SymbolKind.SYMBOL
         var level = 0
         var parent = element.parent
         while (parent != null) {
-            if (analyzer.kind(parent) != null) level++
+            if (declarationKind(parent) != null) level++
             parent = parent.parent
         }
         val node =
@@ -627,7 +629,7 @@ internal class ProjectGraphBuilder(
         if (selected) {
             for (element in declarations) {
                 if (element is PsiFile) continue
-                val parent = generateSequence(element.parent) { it.parent }.firstOrNull { analyzer.kind(it) != null }
+                val parent = generateSequence(element.parent) { it.parent }.firstOrNull { declarationKind(it) != null }
                 val from = parent?.let(::id)
                 val to = id(element)
                 if (from != null && to != null) edge(CallGraphEdge(from, to, RelationKind.CONTAINS))
@@ -641,7 +643,7 @@ internal class ProjectGraphBuilder(
         element: PsiElement,
         boundary: Boolean = false,
     ): Int? {
-        val target = analyzer.source(element)
+        val target = declarationSource(element)
         id(target)?.let { existing ->
             target.containingFile
                 ?.virtualFile
@@ -651,7 +653,7 @@ internal class ProjectGraphBuilder(
             return existing
         }
         // Implicit constructors may have no declaration node; use their source class.
-        if (!boundary && analyzer.kind(target) == null) {
+        if (!boundary && declarationKind(target) == null) {
             var parent = target.parent
             while (parent != null && parent !is PsiFile) {
                 id(parent)?.let { existing ->
@@ -667,7 +669,7 @@ internal class ProjectGraphBuilder(
         if (!boundary || !target.isValid) return null
         val path = target.containingFile?.virtualFile?.path ?: return null
         fileRefListener?.invoke(path)
-        val targetKey = Triple(path, target.textOffset, analyzer.kind(target) ?: SymbolKind.SYMBOL)
+        val targetKey = Triple(path, target.textOffset, declarationKind(target) ?: SymbolKind.SYMBOL)
         ids[targetKey]?.let { existing ->
             if (targetKey in boundaryKeys) boundaryKeyListener?.invoke(existing, targetKey)
             return existing
@@ -676,7 +678,7 @@ internal class ProjectGraphBuilder(
         if (boundaryKeys.add(targetKey)) boundaryKeyLog += targetKey
         // Retain the declaration's owners, without scanning sibling declarations or library bodies.
         if (target !is PsiFile) {
-            generateSequence(target.parent) { it.parent }.firstOrNull { analyzer.kind(it) != null }?.let { parent ->
+            generateSequence(target.parent) { it.parent }.firstOrNull { declarationKind(it) != null }?.let { parent ->
                 targetId(parent, boundary = true)?.let { parentId ->
                     nodeKeys[parentId]?.let { parentKey -> boundaryParents[targetKey] = parentKey }
                     edge(CallGraphEdge(parentId, id, RelationKind.CONTAINS))
@@ -744,7 +746,7 @@ internal class ProjectGraphBuilder(
                     val owner = id(from) ?: return@relationsWithSites
                     val scopeElement =
                         generateSequence(site.parent) { it.parent }.firstOrNull {
-                            it is PsiFile || analyzer.kind(it, supports) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
+                            it is PsiFile || declarationKind(it, supports) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
                         } ?: file
                     val scopeId = id(scopeElement) ?: owner
                     val targets = resolution.targets.mapNotNull { targetId(it, boundary = true) }.distinct()

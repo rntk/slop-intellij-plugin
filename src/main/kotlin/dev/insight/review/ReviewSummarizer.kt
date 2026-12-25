@@ -15,6 +15,7 @@ import dev.insight.llm.clipLine
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
 import dev.insight.llm.parseJsonObjectLeniently
+import dev.insight.model.SummaryKind
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.ReviewSummaryCodec.Citations
 import kotlinx.coroutines.CancellationException

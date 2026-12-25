@@ -15,6 +15,8 @@ import dev.insight.graph.CallGraphResult
 import dev.insight.graph.CallOperation
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
 
 internal data class SchematicUsage(
     val owner: Int,
@@ -45,7 +47,7 @@ internal fun findSchematicUsages(
             ?.takeIf { it.isValid }
             ?: error("Source is no longer available. Refresh the canvas.")
     val scope = GlobalSearchScope.projectScope(project)
-    val targetSource = ProjectGraphAnalyzer.source(target)
+    val targetSource = declarationSource(target)
     val sites = linkedMapOf<Pair<String, Int>, Pair<PsiElement, RelationKind>>()
 
     fun searchReferences(
@@ -60,7 +62,7 @@ internal fun findSchematicUsages(
             if (path != null && parents.none { it is PsiComment }) {
                 val referenceRange = reference.rangeInElement.shiftRight(site.textRange.startOffset)
                 // A language's reference search can also return calls resolved to an override.
-                val referenceSources by lazy { resolveTargets(reference).map(ProjectGraphAnalyzer::source) }
+                val referenceSources by lazy { resolveTargets(reference).map(::declarationSource) }
                 val call =
                     parents
                         .asSequence()
@@ -70,7 +72,7 @@ internal fun findSchematicUsages(
                         }.firstOrNull { resolution ->
                             resolution.callee.textRange.contains(referenceRange) &&
                                 resolution.targets.any { resolved ->
-                                    val source = ProjectGraphAnalyzer.source(resolved)
+                                    val source = declarationSource(resolved)
                                     source == currentSource || source == targetSource || source in referenceSources
                                 }
                         }
@@ -85,7 +87,7 @@ internal fun findSchematicUsages(
         val searched = hashSetOf(targetSource)
         DefinitionsScopedSearch.search(target, scope, true).forEach { definition ->
             ProgressManager.checkCanceled()
-            val override = ProjectGraphAnalyzer.source(definition)
+            val override = declarationSource(definition)
             if (override.isValid && CallGraphAnalyzer.isFunction(override) && searched.add(override)) {
                 searchReferences(override, override)
             }
@@ -135,7 +137,7 @@ internal fun findSchematicUsages(
             val (site, kind) = value
             val owner =
                 generateSequence(site) { it.parent }
-                    .firstOrNull { ProjectGraphAnalyzer.kind(it) != null }
+                    .firstOrNull { declarationKind(it) != null }
                     ?.let(ProjectGraphAnalyzer::key)
                     ?.let(ids::get) ?: return@mapNotNull null
             SchematicUsage(owner, location.first, location.second, PsiLines.lineOf(site.containingFile, location.second) + 1, kind)

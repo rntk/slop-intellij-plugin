@@ -11,6 +11,7 @@ import dev.insight.callgraph.LineChange
 import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
+import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.ui.NoteCanvas

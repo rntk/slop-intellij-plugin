@@ -11,6 +11,7 @@ import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import dev.insight.canvas.CANVAS_ROOT
 import dev.insight.canvas.CanvasSessionController
 import dev.insight.canvas.CanvasSessionModel
+import dev.insight.model.ReviewFile
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

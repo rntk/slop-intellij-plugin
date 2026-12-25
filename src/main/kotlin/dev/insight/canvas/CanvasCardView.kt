@@ -11,7 +11,7 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
-import dev.insight.review.ui.LinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextNavigator
 import dev.insight.ui.CardChrome
 import dev.insight.ui.RoundedCardBorder
 import dev.insight.ui.accessibleAs

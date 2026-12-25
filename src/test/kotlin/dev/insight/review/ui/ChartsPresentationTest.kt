@@ -1,10 +1,10 @@
 package dev.insight.review.ui
 
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
 import dev.insight.review.ChartSearchResult
 import dev.insight.review.LineChartMetric
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.buildSummaryTree
 import org.junit.Assert.assertEquals

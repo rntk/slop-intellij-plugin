@@ -4,10 +4,9 @@ import com.intellij.openapi.project.Project
 import dev.insight.agent.SourceSide
 import dev.insight.codereview.findCodeDirectorySummary
 import dev.insight.codereview.findCodeFileSummary
-import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.findDiffChangeSummary
 import dev.insight.diff.findDiffFileSummary
-import dev.insight.review.SummaryKind
+import dev.insight.model.SummaryKind
 
 /** Existing summaries available for the scopes shown in a context picker. */
 internal interface ContextSummaryLookup {

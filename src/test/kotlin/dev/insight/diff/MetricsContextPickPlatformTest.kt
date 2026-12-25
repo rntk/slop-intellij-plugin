@@ -4,6 +4,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextScopeKind
 import dev.insight.core.readSynchronously
+import dev.insight.model.ReviewFile
 import dev.insight.review.WordScope
 
 /** The picker's scopes for what the metric charts point at: words, chart scopes and moved blocks. */

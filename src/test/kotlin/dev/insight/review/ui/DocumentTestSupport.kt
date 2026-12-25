@@ -1,6 +1,6 @@
 package dev.insight.review.ui
 
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewSource
 import dev.insight.testing.descendants
 import java.awt.Component
 import java.awt.Container

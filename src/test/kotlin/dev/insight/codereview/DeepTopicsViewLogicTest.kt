@@ -1,5 +1,6 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import org.junit.Assert.assertEquals

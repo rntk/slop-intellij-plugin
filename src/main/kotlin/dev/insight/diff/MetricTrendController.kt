@@ -9,6 +9,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.VcsException
 import dev.insight.core.LatestRun
 import dev.insight.core.ProjectPaths
+import dev.insight.model.ReviewFile
 import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

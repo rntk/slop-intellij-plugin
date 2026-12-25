@@ -8,6 +8,7 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.diffScopes
+import dev.insight.model.ReviewFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

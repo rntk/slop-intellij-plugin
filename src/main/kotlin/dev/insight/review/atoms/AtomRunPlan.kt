@@ -1,7 +1,7 @@
 package dev.insight.review.atoms
 
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewAtoms
-import dev.insight.review.ReviewSource
 
 /**
  * What an Atoms run over [files] works from: the [previous] summaries the workflow may reuse, the [planned] units of

@@ -1,5 +1,7 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
+
 /** A group of matched lines removed from [from] and added to [to]; line ranges are one-based and inclusive. */
 internal data class MovedBlock(
     val from: String,

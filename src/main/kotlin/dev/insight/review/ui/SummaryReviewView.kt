@@ -5,10 +5,11 @@ import com.intellij.ui.ClientProperty
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.UIUtil
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewedFiles
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
+import dev.insight.review.SummaryWord
 import java.awt.Font
 import javax.swing.JComponent
 import javax.swing.JMenuItem

@@ -6,6 +6,6 @@ Readers can inspect or discuss selected excerpts and use linked context to conti
 
 Entry points for further exploration:
 
-- [ReportLinkParser.kt](../src/main/kotlin/dev/insight/review/ReportLinkParser.kt) — resolving project references
+- [ReportLinkParser.kt](../src/main/kotlin/dev/insight/linkedtext/ReportLinkParser.kt) — resolving project references
 - [links](../src/main/kotlin/dev/insight/links/) — shared symbol detection and lookup
 - [ReportViewerCanvasCard.kt](../src/main/kotlin/dev/insight/review/ui/ReportViewerCanvasCard.kt) — viewer and review integration

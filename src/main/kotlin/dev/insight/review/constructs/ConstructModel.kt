@@ -1,6 +1,6 @@
 package dev.insight.review.constructs
 
-import dev.insight.codereview.CodeExclusions
+import dev.insight.model.CodeExclusions
 
 /** Top-level groups of [ConstructKind]s; the view lets users pick whole groups or single kinds. */
 enum class ConstructCategory(

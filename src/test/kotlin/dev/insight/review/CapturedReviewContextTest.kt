@@ -3,10 +3,11 @@ package dev.insight.review
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.ToolInputException
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewState
 import dev.insight.codereview.codeFile
 import dev.insight.codereview.codeSnapshot
+import dev.insight.model.CodeFile
+import dev.insight.model.SummaryKind
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

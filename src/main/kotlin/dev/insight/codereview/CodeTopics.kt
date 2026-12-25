@@ -1,12 +1,14 @@
 package dev.insight.codereview
 
 import dev.insight.llm.CODE_AS_DATA
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.TopicEvidence
 

@@ -13,10 +13,11 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.concurrency.AppExecutorUtil
 import dev.insight.agent.SourceSide
 import dev.insight.agent.findSourceFile
-import dev.insight.canvas.relativePath
+import dev.insight.core.ProjectPaths
 import dev.insight.core.readSynchronously
 import dev.insight.core.vcsHunkLines
-import dev.insight.diff.ReviewFile
+import dev.insight.linkedtext.LinkContextPick
+import dev.insight.model.ReviewFile
 import java.awt.Component
 import java.util.concurrent.Callable
 
@@ -37,7 +38,7 @@ internal class ContextPick(
     val candidates: List<CodeContext>,
     val data: ContextData,
     val defaultIndex: Int = defaultScopeIndex(candidates),
-)
+) : LinkContextPick
 
 /** Opens the picker for [pick] over [owner] at [at]; does nothing for an empty pick. */
 internal fun showContextPicker(
@@ -112,7 +113,7 @@ internal fun reviewDiffPick(
             emptyList()
         }
     data.put(ContextKeys.REVIEW_FILE, file)
-    data.put(dev.insight.diff.REVIEW_CONTEXT_FILES, allFiles ?: listOf(file))
+    data.put(dev.insight.context.REVIEW_CONTEXT_FILES, allFiles ?: listOf(file))
     return ContextPick(origin, diffScopes(file, line, side, symbols, allFiles, selection), data)
 }
 
@@ -127,7 +128,7 @@ internal fun reviewDataFor(
     val lead = data[ContextKeys.REVIEW_FILE] ?: return data
     val path = context.path ?: return data
     if (lead.path == path || lead.previousPath == path) return data
-    val files = data[dev.insight.diff.REVIEW_CONTEXT_FILES].orEmpty()
+    val files = data[dev.insight.context.REVIEW_CONTEXT_FILES].orEmpty()
     val own = files.firstOrNull { it.path == path } ?: files.firstOrNull { it.previousPath == path } ?: return data
     return data.copy().put(ContextKeys.REVIEW_FILE, own)
 }
@@ -188,7 +189,7 @@ internal fun captureEditorPick(
     val text = document.immutableCharSequence
     val hunk = vcsHunk(project, editor, line)
     val absolutePath = file.path
-    val path = relativePath(project, absolutePath)
+    val path = ProjectPaths.relative(project, absolutePath)
     return {
         val snapshot = text.toString()
         val psi =

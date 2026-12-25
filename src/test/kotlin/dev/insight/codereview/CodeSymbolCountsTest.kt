@@ -3,25 +3,25 @@ package dev.insight.codereview
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.review.RadarSymbolKind.ASYNC
-import dev.insight.review.RadarSymbolKind.CLASS
-import dev.insight.review.RadarSymbolKind.COMMENT
-import dev.insight.review.RadarSymbolKind.CONSTANT
-import dev.insight.review.RadarSymbolKind.CONSTRUCTOR
-import dev.insight.review.RadarSymbolKind.ENUM
-import dev.insight.review.RadarSymbolKind.FUNCTION
-import dev.insight.review.RadarSymbolKind.IMPL
-import dev.insight.review.RadarSymbolKind.IMPORT
-import dev.insight.review.RadarSymbolKind.INTERFACE
-import dev.insight.review.RadarSymbolKind.LAMBDA
-import dev.insight.review.RadarSymbolKind.OBJECT
-import dev.insight.review.RadarSymbolKind.PARAMETER
-import dev.insight.review.RadarSymbolKind.PROPERTY
-import dev.insight.review.RadarSymbolKind.STRUCT
-import dev.insight.review.RadarSymbolKind.TEST
-import dev.insight.review.RadarSymbolKind.TYPE_ALIAS
-import dev.insight.review.RadarSymbolKind.VARIABLE
-import dev.insight.review.RadarSymbols
+import dev.insight.model.RadarSymbolKind.ASYNC
+import dev.insight.model.RadarSymbolKind.CLASS
+import dev.insight.model.RadarSymbolKind.COMMENT
+import dev.insight.model.RadarSymbolKind.CONSTANT
+import dev.insight.model.RadarSymbolKind.CONSTRUCTOR
+import dev.insight.model.RadarSymbolKind.ENUM
+import dev.insight.model.RadarSymbolKind.FUNCTION
+import dev.insight.model.RadarSymbolKind.IMPL
+import dev.insight.model.RadarSymbolKind.IMPORT
+import dev.insight.model.RadarSymbolKind.INTERFACE
+import dev.insight.model.RadarSymbolKind.LAMBDA
+import dev.insight.model.RadarSymbolKind.OBJECT
+import dev.insight.model.RadarSymbolKind.PARAMETER
+import dev.insight.model.RadarSymbolKind.PROPERTY
+import dev.insight.model.RadarSymbolKind.STRUCT
+import dev.insight.model.RadarSymbolKind.TEST
+import dev.insight.model.RadarSymbolKind.TYPE_ALIAS
+import dev.insight.model.RadarSymbolKind.VARIABLE
+import dev.insight.model.RadarSymbols
 
 class CodeSymbolCountsTest : BasePlatformTestCase() {
     private fun counts(

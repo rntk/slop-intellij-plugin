@@ -1,14 +1,14 @@
 package dev.insight.review.atoms
 
 import com.google.gson.JsonParser
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewSource
+import dev.insight.model.reviewFingerprint
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.ReviewDiskCache
-import dev.insight.review.ReviewSource
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource.Rows
-import dev.insight.review.reviewFingerprint
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

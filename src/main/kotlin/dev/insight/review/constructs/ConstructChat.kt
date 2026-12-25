@@ -6,10 +6,10 @@ import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
 import dev.insight.chat.LlmChatBackend
 import dev.insight.llm.CompletionFn
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.PatchSource
-import dev.insight.review.ReviewSource
-import dev.insight.review.wall.WallChatText
+import dev.insight.review.WallChatText
 
 internal const val CONSTRUCT_CHAT_CONTEXT_LINES = 25
 internal const val CONSTRUCT_CHAT_HEAD_LINES = 30

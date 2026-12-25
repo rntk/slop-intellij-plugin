@@ -8,6 +8,7 @@ import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.fileTypes.UnknownFileType
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import dev.insight.review.WallBlock
 import java.awt.Font
 
 /**

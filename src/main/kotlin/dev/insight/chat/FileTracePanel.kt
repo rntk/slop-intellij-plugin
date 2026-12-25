@@ -17,9 +17,9 @@ import dev.insight.agent.mergeRanges
 import dev.insight.agent.traceCoverage
 import dev.insight.agent.traceLineRanges
 import dev.insight.agent.traceLines
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.showFocusRing
 import java.awt.BorderLayout
 import java.awt.Component

@@ -11,8 +11,8 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.context.ContextData
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.LineTrace
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewNoteKey
 import dev.insight.review.ReviewSourceBlock

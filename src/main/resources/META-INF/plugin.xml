@@ -45,12 +45,19 @@
                         interface="dev.insight.context.ContextAction" dynamic="true"/>
         <extensionPoint qualifiedName="dev.insight.reviewDiffProvider"
                         interface="dev.insight.diff.ReviewDiffProvider" dynamic="true"/>
+        <!-- The preferences each feature remembers, listed on the Storage page. -->
+        <extensionPoint qualifiedName="dev.insight.preferenceContributor"
+                        interface="dev.insight.settings.PreferenceContributor" dynamic="true"/>
+        <!-- Clears the stores an open project keeps loaded, when the Storage page deletes their files. -->
+        <extensionPoint qualifiedName="dev.insight.liveStoreCleaner"
+                        interface="dev.insight.storage.LiveStoreCleaner" dynamic="true"/>
         <!-- Each feature reports its stored data to the Storage page; see dev.insight.storage.StorageContributor. -->
         <extensionPoint qualifiedName="dev.insight.storageContributor"
                         interface="dev.insight.storage.StorageContributor" dynamic="true"/>
     </extensionPoints>
     <extensions defaultExtensionNs="com.intellij">
         <postStartupActivity implementation="dev.insight.core.ProjectOpenedActivity"/>
+        <postStartupActivity implementation="dev.insight.storage.InsightCachePruningActivity"/>
         <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
         <notificationGroup id="Insight Canvas Session" displayType="BALLOON" isLogByDefault="true"
                            key="notification.group.insight.canvas.session"/>
@@ -67,15 +74,19 @@
         <projectConfigurable parentId="tools" id="dev.insight.workbench.storage"
                              bundle="messages.InsightBundle" key="configurable.insight.storage.display.name"
                              instance="dev.insight.storage.ui.StorageConfigurable"/>
-        <fileEditorProvider implementation="dev.insight.review.ReviewCanvasEditorProvider"/>
+        <fileEditorProvider implementation="dev.insight.review.ui.ReviewCanvasEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.callgraph.CallGraphEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.callgraph.SourceCallChainEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.ui.SourceChainEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.canvas.CanvasSessionEditorProvider"/>
         <diff.DiffExtension implementation="dev.insight.diff.ReviewDiffHighlighter"/>
+        <applicationService serviceInterface="dev.insight.apilog.ApiTrafficRecording"
+                            serviceImplementation="dev.insight.settings.ChatSettingsApiTrafficRecording"/>
         <projectService serviceInterface="dev.insight.links.SymbolIdFilter"
                         serviceImplementation="dev.insight.links.ProjectSymbolIdFilter"
                         testServiceImplementation="dev.insight.links.UnfilteredSymbolIdFilter"/>
+        <projectService serviceInterface="dev.insight.linkedtext.LinkedTextActions"
+                        serviceImplementation="dev.insight.review.ui.ReviewLinkedTextActions"/>
         <fileEditorProvider implementation="dev.insight.chat.SourcePointsEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.codereview.DeepTopicsEditorProvider"/>
         <fileEditorProvider implementation="dev.insight.codereview.CodeHeatmapEditorProvider"/>
@@ -97,6 +108,13 @@
         <storageContributor implementation="dev.insight.apilog.ApiLogStorageContributor"/>
         <storageContributor implementation="dev.insight.settings.ChatSettingsStorageContributor"/>
         <storageContributor implementation="dev.insight.storage.OtherProjectsStorageContributor"/>
+        <preferenceContributor implementation="dev.insight.review.ReviewPreferenceContributor"/>
+        <preferenceContributor implementation="dev.insight.diff.DiffPreferenceContributor"/>
+        <preferenceContributor implementation="dev.insight.codereview.CodePreferenceContributor"/>
+        <liveStoreCleaner implementation="dev.insight.review.ReviewCacheCleaner"/>
+        <liveStoreCleaner implementation="dev.insight.codereview.DeepTopicsCleaner"/>
+        <liveStoreCleaner implementation="dev.insight.enrichment.EnrichmentCacheCleaner"/>
+        <liveStoreCleaner implementation="dev.insight.enrichment.EnrichmentReportCleaner"/>
         <contextAction implementation="dev.insight.context.actions.OpenInEditorAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenInIdeDiffAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCanvasSessionContextAction"/>

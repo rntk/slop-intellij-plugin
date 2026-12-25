@@ -23,6 +23,8 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.core.withFractionProgress
 import dev.insight.graph.RelationKind
+import dev.insight.linkedtext.LinkedTextLinks
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.review.CodeSnippet
 import dev.insight.review.PreviewPlacement
 import dev.insight.review.PreviewSide

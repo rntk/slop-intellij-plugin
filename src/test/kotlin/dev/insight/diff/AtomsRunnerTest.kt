@@ -4,6 +4,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.llm.Completion
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource

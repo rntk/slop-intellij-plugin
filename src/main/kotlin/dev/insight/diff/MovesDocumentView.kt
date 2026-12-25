@@ -20,6 +20,7 @@ import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import dev.insight.InsightBundle
+import dev.insight.model.ReviewFile
 import dev.insight.review.ui.FILLS_VIEWPORT
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillCheckBox

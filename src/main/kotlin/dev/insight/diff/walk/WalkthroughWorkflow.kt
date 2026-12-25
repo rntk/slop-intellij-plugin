@@ -8,13 +8,13 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolRegistry
 import dev.insight.decisions.DecisionFn
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmMessage
+import dev.insight.model.ReviewFile
 import dev.insight.prompts.PromptTemplates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable

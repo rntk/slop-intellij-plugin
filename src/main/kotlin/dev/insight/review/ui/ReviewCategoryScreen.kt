@@ -11,10 +11,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReviewCanvasFile
-import dev.insight.review.ReviewCanvasOwner
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.openReviewCanvas
 import java.awt.BorderLayout
 import java.awt.event.ActionEvent
 import java.awt.event.InputEvent

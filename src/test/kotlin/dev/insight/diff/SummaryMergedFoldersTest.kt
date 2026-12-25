@@ -1,8 +1,10 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
-import dev.insight.review.SummaryKind
+import dev.insight.review.SummaryWord
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.summarize
 import dev.insight.review.ui.CanvasState
@@ -12,7 +14,6 @@ import dev.insight.review.ui.SearchCrumb
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.SummaryContext
 import dev.insight.review.ui.SummaryLinks
-import dev.insight.review.ui.SummaryWord
 import dev.insight.review.ui.levelsBelow
 import dev.insight.review.ui.summaryNodeTitle
 import dev.insight.testing.descendants

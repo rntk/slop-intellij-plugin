@@ -1,8 +1,8 @@
 package dev.insight.review.ui
 
+import dev.insight.model.ReviewSource
 import dev.insight.review.AtomGrouping
 import dev.insight.review.AtomScope
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.atoms.AtomSummaries

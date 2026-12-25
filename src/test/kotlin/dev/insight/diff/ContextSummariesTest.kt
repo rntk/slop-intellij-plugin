@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.runInEdtAndWait
+import dev.insight.model.ReviewFile
 import dev.insight.review.ChatFocus
 import dev.insight.review.ContextSummaryLauncher
 import dev.insight.review.ContextSummaryRequest

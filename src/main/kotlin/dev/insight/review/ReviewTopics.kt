@@ -17,6 +17,7 @@ import dev.insight.llm.LlmTruncatedException
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
 import dev.insight.llm.parseJsonObjectLeniently
+import dev.insight.model.ReviewSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

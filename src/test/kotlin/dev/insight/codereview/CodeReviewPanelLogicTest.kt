@@ -1,5 +1,8 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
+import dev.insight.model.SkipReason
+import dev.insight.model.SkippedFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

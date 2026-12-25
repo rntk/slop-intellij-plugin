@@ -1,10 +1,11 @@
 package dev.insight.codereview
 
 import dev.insight.core.WHITESPACE_RUN
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
+import dev.insight.model.reviewFingerprint
 import dev.insight.review.normalizeTopic
-import dev.insight.review.reviewFingerprint
 
 /*
  * Import sections get their topics without a model. Each import line is its own atom labeled by the path it imports;

@@ -5,10 +5,11 @@ import com.google.gson.JsonPrimitive
 import dev.insight.decisions.DecisionContextLimitException
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
-import dev.insight.review.RadarSymbolKind
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.reviewFingerprint
 import dev.insight.review.constructs.RankBatchResult
 import dev.insight.review.constructs.normalizeRankQuestion
-import dev.insight.review.reviewFingerprint
+import dev.insight.review.numberedCode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -208,7 +209,10 @@ internal class CodeMatchRanker(
                         reference.filePath?.takeIf { it.isNotBlank() }?.let { addProperty("file", it) }
                         reference.label?.takeIf { it.isNotBlank() }?.let { addProperty("declaration", it) }
                         reference.kind?.let { addProperty("kind", it.unit) }
-                        addProperty("code", numberedCode(reference.trimmedCode, reference.lines?.first ?: 1))
+                        addProperty(
+                            "code",
+                            numberedCode(reference.trimmedCode, reference.lines?.first ?: 1, maxChars = HEAT_MAX_CODE_CHARS),
+                        )
                     },
                 )
             }
@@ -222,7 +226,7 @@ internal class CodeMatchRanker(
                         addProperty("file", block.filePath)
                         addProperty("declaration", block.name)
                         block.kind?.let { addProperty("kind", it.unit) }
-                        addProperty("code", numberedCode(block.code, block.lines.first))
+                        addProperty("code", numberedCode(block.code, block.lines.first, maxChars = HEAT_MAX_CODE_CHARS))
                     },
                 )
             }

@@ -180,7 +180,7 @@ internal class ReviewHost<T : ReviewWorkspace<*, *>>(
 }
 
 /** The paths of the [F] files beneath the selected nodes of a file tree. */
-internal inline fun <reified F : dev.insight.review.ReviewSource> Tree.selectedFilePaths(): List<String> =
+internal inline fun <reified F : dev.insight.model.ReviewSource> Tree.selectedFilePaths(): List<String> =
     selectionPaths
         .orEmpty()
         .flatMap { path ->

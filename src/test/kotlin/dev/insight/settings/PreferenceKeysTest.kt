@@ -1,24 +1,21 @@
 package dev.insight.settings
 
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CODE_WALL_LABELS
 import dev.insight.diff.DIFFS_WALL_LABELS
 import dev.insight.review.ReviewVocabulary
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
-class PreferenceKeysTest {
+@Suppress("ktlint:standard:function-naming")
+class PreferenceKeysTest : BasePlatformTestCase() {
     private val all get() = PreferenceKeys.allProjectPreferences() + PreferenceKeys.allApplicationPreferences()
 
-    @Test
-    fun registeredKeysAreUniqueAndCarryThePluginPrefix() {
+    fun `test registered keys are unique and carry the plugin prefix`() {
         val keys = all.map { it.key }
         assertEquals(keys.distinct(), keys)
         assertTrue(keys.all { it.startsWith(PreferenceKeys.PREFIX) })
     }
 
-    @Test
-    fun keysBuiltByCallSitesAreRegistered() {
+    fun `test keys built by call sites are registered`() {
         val project = PreferenceKeys.allProjectPreferences().map { it.key }
         listOf(ReviewVocabulary.DIFF, ReviewVocabulary.CODE).forEach {
             assertTrue(PreferenceKeys.startPipelines(it.canvasTitle) in project)
@@ -26,5 +23,20 @@ class PreferenceKeysTest {
         assertTrue(PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS in project)
         val application = PreferenceKeys.allApplicationPreferences().map { it.key }
         listOf(DIFFS_WALL_LABELS, CODE_WALL_LABELS).forEach { assertTrue(PreferenceKeys.wallMode(it.id) in application) }
+    }
+
+    fun `test features are listed in the order of the storage page`() {
+        assertEquals(
+            listOf(
+                PreferenceKeys.startPipelines(ReviewVocabulary.DIFF.canvasTitle),
+                PreferenceKeys.startPipelines(ReviewVocabulary.CODE.canvasTitle),
+                PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS,
+            ),
+            PreferenceKeys.allProjectPreferences().map { it.key },
+        )
+        assertEquals(
+            listOf(PreferenceKeys.wallMode(DIFFS_WALL_LABELS.id), PreferenceKeys.wallMode(CODE_WALL_LABELS.id)),
+            PreferenceKeys.allApplicationPreferences().map { it.key },
+        )
     }
 }

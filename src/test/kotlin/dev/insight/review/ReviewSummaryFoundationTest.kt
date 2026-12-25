@@ -2,6 +2,9 @@ package dev.insight.review
 
 import com.google.gson.JsonParser
 import dev.insight.context.ContextSummaryActions
+import dev.insight.model.ReviewSource
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
 import dev.insight.review.ui.ChartsCard
 import dev.insight.review.ui.SummariesCard
 import dev.insight.review.ui.summaryEntryFill

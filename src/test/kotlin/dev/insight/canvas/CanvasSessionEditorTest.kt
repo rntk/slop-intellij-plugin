@@ -15,6 +15,7 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
+import dev.insight.core.ProjectPaths
 import dev.insight.storage.IdeStoredDataManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +39,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
 
     fun testClosedTabReleasesItsContentAndTheSourceOpensInANewTab() {
         val source = myFixture.configureByText("Release.java", "class Release {}").virtualFile
-        val session = CanvasSession.new(relativePath(project, source.path))
+        val session = CanvasSession.new(ProjectPaths.relative(project, source.path))
         val manager = FileEditorManager.getInstance(project)
         val provider = CanvasSessionEditorProvider()
 
@@ -69,7 +70,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
 
     fun testOpeningSavedSessionsUsesTheSelectedSessionAndReusesTheFileTab() {
         val source = myFixture.configureByText("Flow.java", "class Flow { void entry() {} }").virtualFile
-        val first = CanvasSession.new(relativePath(project, source.path))
+        val first = CanvasSession.new(ProjectPaths.relative(project, source.path))
         val second = first.copy(id = newCanvasId(), title = "Another exploration")
         val manager = FileEditorManager.getInstance(project)
         try {
@@ -184,7 +185,7 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
 
     fun testStorageDeletionDiscardsOpenSessionBeforeReturning() {
         val source = myFixture.configureByText("Discard.java", "class Discard {}").virtualFile
-        val session = CanvasSession.new(relativePath(project, source.path))
+        val session = CanvasSession.new(ProjectPaths.relative(project, source.path))
         val store = CanvasSessionStore.forProject(project)!!
         val fileEditors = FileEditorManager.getInstance(project)
         val storage = IdeStoredDataManager(project)
@@ -233,9 +234,9 @@ class CanvasSessionEditorTest : FileEditorManagerTestCase() {
         val second = myFixture.addFileToProject("Second.java", "class Second {}").virtualFile
         val store = CanvasSessionStore.forProject(project)!!
         val fileEditors = FileEditorManager.getInstance(project)
-        val firstA = CanvasSession.new(relativePath(project, first.path), title = "First A")
+        val firstA = CanvasSession.new(ProjectPaths.relative(project, first.path), title = "First A")
         val firstB = firstA.copy(id = newCanvasId(), title = "First B")
-        val secondSession = CanvasSession.new(relativePath(project, second.path), title = "Second")
+        val secondSession = CanvasSession.new(ProjectPaths.relative(project, second.path), title = "Second")
         assertTrue(runInCanvasBackground { store.save(firstA) })
         assertTrue(runInCanvasBackground { store.save(firstB) })
         assertTrue(runInCanvasBackground { store.save(secondSession) })

@@ -1,6 +1,7 @@
 package dev.insight.review.wall
 
 import dev.insight.diff.wallLines
+import dev.insight.review.WallLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

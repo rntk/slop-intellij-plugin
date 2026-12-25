@@ -4,11 +4,11 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
-import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.API_LOGS_TOOL
 import dev.insight.review.ui.CANVAS_SESSIONS_TOOL
 import dev.insight.review.ui.REPORT_VIEWER_TOOL
+import dev.insight.review.ui.ReviewCanvasFile
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.settings.ChatSettings

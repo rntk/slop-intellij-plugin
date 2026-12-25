@@ -1,7 +1,7 @@
 package dev.insight.review.atoms
 
-import dev.insight.codereview.CodeFile
-import dev.insight.diff.ReviewFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource

@@ -1,9 +1,10 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
-import dev.insight.review.SourceChunk
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource

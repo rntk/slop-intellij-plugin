@@ -17,6 +17,8 @@ import dev.insight.core.PsiLines
 import dev.insight.core.refreshLocalFiles
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
 
 /** Immutable source evidence; the canvas never holds PSI or accepts model-authored edges. */
 data class ReviewSymbol(
@@ -94,8 +96,8 @@ internal class ReviewSymbols(
         element: PsiElement,
         path: String,
     ): ReviewSymbol? {
-        val target = ProjectGraphAnalyzer.source(element)
-        val kind = ProjectGraphAnalyzer.kind(target) ?: return null
+        val target = declarationSource(element)
+        val kind = declarationKind(target) ?: return null
         if (target is PsiFile) return null
         val name = (target as? PsiNamedElement)?.name ?: return null
         val file = target.containingFile ?: return null
@@ -104,7 +106,7 @@ internal class ReviewSymbols(
         val owners =
             generateSequence(target.parent) { it.parent }
                 .takeWhile { it !is PsiFile }
-                .filter { ProjectGraphAnalyzer.kind(it) != null }
+                .filter { declarationKind(it) != null }
                 .mapNotNull { (it as? PsiNamedElement)?.name }
                 .toList()
                 .asReversed()

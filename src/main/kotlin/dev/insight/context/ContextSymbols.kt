@@ -10,10 +10,10 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiNamedElement
 import dev.insight.callgraph.CallGraphLanguageSupport
-import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.core.readSynchronously
 import dev.insight.diff.LineIndex
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
 
 /** Declarations a context can cover; parameters and locals are part of their function. */
 private val SYMBOL_KINDS = setOf(SymbolKind.CLASS, SymbolKind.FUNCTION, SymbolKind.PROPERTY, SymbolKind.SYMBOL)
@@ -34,7 +34,7 @@ fun enclosingSymbols(
         while (current != null && current !is PsiFile) {
             ProgressManager.checkCanceled()
             if (supported) {
-                ProjectGraphAnalyzer.kind(current)?.takeIf { it in SYMBOL_KINDS }?.let { found += current!! to it }
+                declarationKind(current)?.takeIf { it in SYMBOL_KINDS }?.let { found += current!! to it }
             } else if (current is PsiNamedElement && current.name != null && current.textContains('\n')) {
                 found += current to null
             }

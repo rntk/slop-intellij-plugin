@@ -13,9 +13,6 @@ import com.intellij.ui.components.JBTabbedPane
 import dev.insight.apilog.ApiLogPanel
 import dev.insight.apilog.ApiLogs
 import dev.insight.canvas.CanvasSessionsPanel
-import dev.insight.review.ReviewCanvasFile
-import dev.insight.review.ReviewCanvasOwner
-import dev.insight.review.openReviewCanvas
 import javax.swing.JComponent
 
 /**

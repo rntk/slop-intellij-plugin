@@ -7,6 +7,7 @@ import dev.insight.diff.walk.WalkScope
 import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.scopedTo
+import dev.insight.model.ReviewFile
 import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.countStat
 import dev.insight.review.ui.pluralCount

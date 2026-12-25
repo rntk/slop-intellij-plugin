@@ -2,7 +2,7 @@ package dev.insight.review.constructs
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.codeFile
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
 import dev.insight.testing.runBlockingWithTimeout
 
 @Suppress("ktlint:standard:function-naming")

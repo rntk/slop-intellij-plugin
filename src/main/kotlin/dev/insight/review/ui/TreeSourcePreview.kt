@@ -11,10 +11,10 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.PatchSource
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.PreviewPlacement
 import dev.insight.review.PreviewSide
-import dev.insight.review.ReviewSource
 import dev.insight.review.headingToPreview
 import dev.insight.review.treePreviewPlacement
 import java.awt.BorderLayout

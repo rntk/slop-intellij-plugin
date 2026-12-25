@@ -3,13 +3,14 @@ package dev.insight.diff
 import com.google.gson.JsonArray
 import com.google.gson.JsonParser
 import dev.insight.llm.Completion
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.fillSummaryRequest

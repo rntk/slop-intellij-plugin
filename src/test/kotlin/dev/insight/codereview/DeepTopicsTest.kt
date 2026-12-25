@@ -6,10 +6,10 @@ import dev.insight.agent.ChatTool
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
 import dev.insight.review.DEFAULT_GAP_MAX_LINES
 import dev.insight.review.OutlineDeclaration
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import dev.insight.testing.runBlockingWithTimeout

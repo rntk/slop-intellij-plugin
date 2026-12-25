@@ -2,13 +2,13 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.application.ReadAction
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.codeStructure
 import dev.insight.context.ContextData
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.defaultScopeIndex
+import dev.insight.model.CodeFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.SourceStructure
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 
 class SummaryContextPickerTest : BasePlatformTestCase() {

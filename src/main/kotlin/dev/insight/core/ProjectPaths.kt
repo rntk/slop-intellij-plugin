@@ -8,8 +8,6 @@ import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
-import dev.insight.agent.codeScopeRoots
-import dev.insight.core.readSynchronously
 import java.nio.file.Path
 
 /** Maps project-relative paths to virtual files and back. Call inside a read action unless noted otherwise. */

@@ -1,11 +1,13 @@
 package dev.insight.review.wall
 
 import dev.insight.graph.SymbolKind
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.ReportTargetKind
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
 import dev.insight.links.symbolCandidateFiles
-import dev.insight.review.ReportLink
-import dev.insight.review.ReportTargetKind
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

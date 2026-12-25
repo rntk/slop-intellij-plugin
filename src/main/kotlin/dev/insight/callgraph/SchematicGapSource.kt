@@ -19,6 +19,7 @@ import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.util.PsiTreeUtil
 import dev.insight.core.ProjectPaths
 import dev.insight.graph.RelationKind
+import dev.insight.graph.declarationKind
 
 /** Read action only. [unit] of [schematic], as the file is now. */
 internal fun schematicGapSource(
@@ -53,7 +54,7 @@ internal fun schematicGapSource(
 
     fun describe(element: PsiElement): String? {
         val name = (element as? PsiNamedElement)?.name ?: return null
-        val kind = ProjectGraphAnalyzer.kind(element) ?: return null
+        val kind = declarationKind(element) ?: return null
         if (element is PsiFile) return null
         return "${kind.name.lowercase()} ${name.take(160)}"
     }

@@ -1,9 +1,9 @@
 package dev.insight.canvas
 
+import dev.insight.linkedtext.CARD_LINK_PREFIX
+import dev.insight.linkedtext.LinkedTextNavigator
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolMention
-import dev.insight.review.CARD_LINK_PREFIX
-import dev.insight.review.ui.LinkedTextNavigator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

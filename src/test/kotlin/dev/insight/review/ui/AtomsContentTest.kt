@@ -1,6 +1,6 @@
 package dev.insight.review.ui
 
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.AtomGrouping
 import dev.insight.review.AtomScope
 import dev.insight.review.ReviewSummaries

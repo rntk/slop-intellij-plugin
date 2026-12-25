@@ -1,9 +1,9 @@
 package dev.insight.context
 
 import dev.insight.agent.SourceSide
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewSource
 
 /** Associates an embedded source location with the review only while its evidence matches. */
 internal fun embeddedPickerEvidence(

@@ -2,7 +2,8 @@ package dev.insight.diff
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.canvas.relayout
-import dev.insight.review.ReviewSource
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.ReviewTopics

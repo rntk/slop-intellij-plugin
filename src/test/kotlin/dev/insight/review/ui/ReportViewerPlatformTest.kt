@@ -26,11 +26,16 @@ import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.buildContextPicker
 import dev.insight.diff.DiffReviewWorkspace
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
+import dev.insight.linkedtext.ProjectReportFiles
+import dev.insight.linkedtext.ProjectReportSnapshot
+import dev.insight.linkedtext.ReportTargetKind
+import dev.insight.linkedtext.ReportTextSelection
+import dev.insight.linkedtext.openReportFile
+import dev.insight.linkedtext.openReportFileAsync
+import dev.insight.linkedtext.reportLinksIn
+import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReportTargetKind
-import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.SummaryNode
 import dev.insight.testing.pageDescendants
 import kotlinx.coroutines.async
@@ -200,7 +205,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                     summaryTree = codeTab.state.summaries.tree,
                     reviewDestinations = codeTab.reviewDestinations(),
                     summaryActions = codeTab.contextSummaryActions,
-                    openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
+                    openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.model.CodeFile>(), title) },
                     openOnCanvas = null,
                 ).invoke()!!
             val kinds = filePick.candidates.map { it.kind }
@@ -229,7 +234,7 @@ class ReportViewerPlatformTest : FileEditorManagerTestCase() {
                     summaryTree = codeTab.state.summaries.tree,
                     reviewDestinations = codeTab.reviewDestinations(),
                     summaryActions = codeTab.contextSummaryActions,
-                    openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.codereview.CodeFile>(), title) },
+                    openOnWall = { files, title -> codeTab.openCodeWall(files.filterIsInstance<dev.insight.model.CodeFile>(), title) },
                     openOnCanvas = null,
                 ).invoke()!!
             assertEquals(ContextScopeKind.DIRECTORY, dirPick.candidates.single().kind)

@@ -2,9 +2,9 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.codereview.CodeFile
 import dev.insight.diff.DiffFileEditor
-import dev.insight.diff.ReviewFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary

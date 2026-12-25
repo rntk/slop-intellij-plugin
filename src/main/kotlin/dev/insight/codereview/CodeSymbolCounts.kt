@@ -20,9 +20,10 @@ import dev.insight.callgraph.DeclarationSpan
 import dev.insight.callgraph.explorationSource
 import dev.insight.graph.RelationKind
 import dev.insight.graph.SymbolKind
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.RadarSymbols
 import dev.insight.review.OutlineDeclaration
-import dev.insight.review.RadarSymbolKind
-import dev.insight.review.RadarSymbols
 import dev.insight.review.SourceOutline
 import dev.insight.review.SourceStructure
 import kotlinx.coroutines.CancellationException

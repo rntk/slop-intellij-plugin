@@ -5,6 +5,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
+import dev.insight.model.reviewFingerprint
 
 /** Evidence keyed review marks in project workspace state. One operation changes only its targeted keys. */
 @Service(Service.Level.PROJECT)

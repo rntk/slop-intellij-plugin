@@ -13,13 +13,15 @@ import dev.insight.agent.ChatRole
 import dev.insight.context.actions.openContextSummaries
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
+import dev.insight.model.CodeExclusions
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SummaryKind
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReviewCanvasEditorProvider
-import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSourceRange
-import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChangeSummaryTreePanel
@@ -27,6 +29,8 @@ import dev.insight.review.ui.ChangeTopicHierarchyPanel
 import dev.insight.review.ui.DeepTopicsDocumentPanel
 import dev.insight.review.ui.LineChartPanel
 import dev.insight.review.ui.RadarChartPanel
+import dev.insight.review.ui.ReviewCanvasEditorProvider
+import dev.insight.review.ui.ReviewCanvasFile
 import dev.insight.review.ui.chooseCategorySubView
 import dev.insight.review.ui.chooseSummarySubView
 import dev.insight.review.ui.chooseView
@@ -1192,7 +1196,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val app = tree.nodes.single { it.location == "app/" }
             val text = original.text(tree.root.id)!!
             val word =
-                dev.insight.review.ui.SummaryWord
+                dev.insight.review.SummaryWord
                     .split(text)
                     .first()
             val trace =

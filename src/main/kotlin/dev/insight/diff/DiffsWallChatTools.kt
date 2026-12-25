@@ -13,13 +13,14 @@ import dev.insight.agent.pathsArg
 import dev.insight.agent.stringArg
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.clipLine
+import dev.insight.model.ReviewFile
 import dev.insight.prompts.PromptTemplates
+import dev.insight.review.WallLine
 import dev.insight.review.contentLineCount
 import dev.insight.review.linesBetween
 import dev.insight.review.numberedRows
 import dev.insight.review.pathListSchema
 import dev.insight.review.reviewJson
-import dev.insight.review.wall.WallLine
 import java.util.regex.PatternSyntaxException
 
 /** Which patch rows a diff search looks at: every file line of the hunks, or only added or removed ones. */

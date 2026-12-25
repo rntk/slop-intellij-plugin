@@ -1,5 +1,7 @@
 package dev.insight.review
 
+import dev.insight.model.ReviewSource
+
 /**
  * Summaries over the tree of a topic assignment. The tree covers the whole review, so [follow] only notes the new topics
  * and the next read of [value] rebuilds it once, however many files were assigned in between. EDT only.

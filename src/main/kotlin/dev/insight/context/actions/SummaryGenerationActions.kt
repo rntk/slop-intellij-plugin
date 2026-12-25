@@ -6,7 +6,7 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.EDITOR_DIFF_SUMMARY
-import dev.insight.review.SummaryKind
+import dev.insight.model.SummaryKind
 
 /** Generation always fills the selected directory or the containing file of a source or diff scope. */
 internal abstract class SummaryGenerationAction(

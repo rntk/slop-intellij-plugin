@@ -33,8 +33,9 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.ui.JBUI
 import dev.insight.core.EmbeddedDiffPanel
 import dev.insight.core.createEmbeddedDiffPanel
-import dev.insight.review.sourceLineCount
-import dev.insight.review.ui.LineTrace
+import dev.insight.model.ReviewFile
+import dev.insight.model.sourceLineCount
+import dev.insight.review.LineTrace
 import dev.insight.review.ui.highlightLines
 import java.awt.BorderLayout
 import java.awt.Dimension

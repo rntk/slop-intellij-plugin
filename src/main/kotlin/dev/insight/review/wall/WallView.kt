@@ -21,12 +21,14 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
-import dev.insight.context.installContextKeys
+import dev.insight.linkedtext.LinkedTextNavigator
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolLinkNavigator
 import dev.insight.review.FileSummaries
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
+import dev.insight.review.WallScope
 import dev.insight.review.ui.AtomRowTransitions
-import dev.insight.review.ui.LinkedTextNavigator
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.AccessibleCanvas
@@ -34,6 +36,7 @@ import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.paintFocusRing

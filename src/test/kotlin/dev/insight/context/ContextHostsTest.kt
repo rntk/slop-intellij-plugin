@@ -25,8 +25,8 @@ import dev.insight.context.actions.SessionWalkthroughAction
 import dev.insight.core.createEmbeddedDiffPanel
 import dev.insight.diff.ReviewDiffCaret
 import dev.insight.diff.ReviewDiffSession
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.createDiffRequest
+import dev.insight.model.ReviewFile
 
 /** The scopes the walls and the diff viewer hand the picker, from captured text. */
 class ContextHostsTest : BasePlatformTestCase() {

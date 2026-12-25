@@ -1,10 +1,12 @@
 package dev.insight.review.ui
 
 import com.intellij.xml.util.XmlStringUtil
-import dev.insight.review.PatchSource
+import dev.insight.model.PatchSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.SummaryNode
+import dev.insight.review.SummaryWord
 import dev.insight.review.linesBetween
+import dev.insight.review.patchLines
 import java.awt.Dimension
 import java.awt.Font
 import javax.swing.JTextPane

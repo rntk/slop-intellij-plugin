@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.runInEdtAndWait
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummariesMode
 import dev.insight.review.buildSummaryTree

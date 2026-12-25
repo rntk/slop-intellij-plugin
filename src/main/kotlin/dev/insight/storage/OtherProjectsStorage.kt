@@ -1,10 +1,6 @@
 package dev.insight.storage
 
-import com.intellij.openapi.components.service
 import dev.insight.InsightBundle
-import dev.insight.codereview.DeepTopicsIndex
-import dev.insight.enrichment.EnrichmentService
-import dev.insight.review.ReviewDiskCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -86,19 +82,19 @@ private fun projectCacheItem(
                     val live = context.openProject(hash)
                     reviewCacheDir?.let { dir ->
                         val path = validateStoragePath(systemDir, dir)
-                        if (live != null) ReviewDiskCache.forProject(live).clear() else ReviewDiskCache.clearDirectory(path)
+                        if (live != null) LiveStoreCleaner.clear(LiveStore.REVIEW_CACHE, live) else clearDirectory(path)
                     }
                     deepTopicsDir?.let { dir ->
                         val path = validateStoragePath(systemDir, dir)
-                        if (live != null) live.service<DeepTopicsIndex>().clear() else ReviewDiskCache.clearDirectory(path)
+                        if (live != null) LiveStoreCleaner.clear(LiveStore.DEEP_TOPICS, live) else clearDirectory(path)
                     }
                     enrichmentFile?.let { file ->
                         val path = validateStoragePath(systemDir, file)
-                        if (live != null) live.service<EnrichmentService>().clearCache() else Files.deleteIfExists(path)
+                        if (live != null) LiveStoreCleaner.clear(LiveStore.ENRICHMENT_CACHE, live) else Files.deleteIfExists(path)
                     }
                     reportFile?.let { file ->
                         val path = validateStoragePath(systemDir, file)
-                        if (live != null) live.service<EnrichmentService>().deleteReport() else Files.deleteIfExists(path)
+                        if (live != null) LiveStoreCleaner.clear(LiveStore.ENRICHMENT_REPORT, live) else Files.deleteIfExists(path)
                     }
                     projectDir?.let { pruneEmptyDirectory(validateStoragePath(systemDir, it)) }
                 }

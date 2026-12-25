@@ -20,6 +20,7 @@ import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.callGraphSupports
 import dev.insight.graph.RelationKind
+import dev.insight.model.CodeFile
 import kotlinx.coroutines.CancellationException
 
 private val LOG = logger<DeepTopicImport>()

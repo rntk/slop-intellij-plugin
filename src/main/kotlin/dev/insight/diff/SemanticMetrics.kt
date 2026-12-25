@@ -19,11 +19,13 @@ import dev.insight.callgraph.CallGraphAnalyzer
 import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.CallGraphPsiSupport
 import dev.insight.callgraph.CallSiteAnalyzer
-import dev.insight.callgraph.ProjectGraphAnalyzer
 import dev.insight.callgraph.callGraphSupports
 import dev.insight.callgraph.leadingDocComment
 import dev.insight.graph.ControlText
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
+import dev.insight.model.ReviewFile
 import java.util.BitSet
 import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
@@ -379,7 +381,7 @@ internal class SemanticMetrics(
                 return
             }
             val words = words(element)
-            val kind = ProjectGraphAnalyzer.kind(element, supports)
+            val kind = declarationKind(element, supports)
             if (kind == SymbolKind.PROPERTY) property(element)
             if (kind == SymbolKind.VARIABLE) variable(element, words)
             if (kind == SymbolKind.PARAMETER || kind == SymbolKind.PROPERTY) parameter(element, words)
@@ -453,7 +455,7 @@ internal class SemanticMetrics(
         }
 
         private fun declaration(element: PsiElement) {
-            val function = ProjectGraphAnalyzer.kind(element, supports) == SymbolKind.FUNCTION
+            val function = declarationKind(element, supports) == SymbolKind.FUNCTION
             val outer = scope
             val modifiers = modifiers(element)
             val public = !outer.function && (outer.element === file || outer.public) && visible(element, modifiers)
@@ -515,7 +517,7 @@ internal class SemanticMetrics(
         /** Resolved calls; resolution must not fail the count, so whatever does not resolve is left out. */
         private fun calls(element: PsiElement) {
             if (resolved >= MAX_RESOLVED) return
-            val target = safely { supports.firstNotNullOfOrNull { it.resolveCall(element) }?.let(ProjectGraphAnalyzer::source) } ?: return
+            val target = safely { supports.firstNotNullOfOrNull { it.resolveCall(element) }?.let(::declarationSource) } ?: return
             resolved++
             scope.callees += target
             val targetFile = safely { target.containingFile }

@@ -6,12 +6,12 @@ import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
-import dev.insight.codereview.CodeFile
-import dev.insight.diff.ReviewFile
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

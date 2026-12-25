@@ -14,6 +14,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
+import dev.insight.model.ReviewFile
 import dev.insight.review.ui.highlightLines
 import dev.insight.ui.labelListCellRenderer
 import java.awt.BorderLayout

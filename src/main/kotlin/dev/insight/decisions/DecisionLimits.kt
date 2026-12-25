@@ -1,7 +1,5 @@
 package dev.insight.decisions
 
-import dev.insight.settings.ChatSettings
-
 /** Input a Decisions backend accepts, in tokens: the state with all questions, and the state with any one question. */
 internal data class DecisionLimits(
     val requestTokens: Int,
@@ -24,10 +22,6 @@ internal data class DecisionLimits(
         }
     }
 }
-
-/** The limits of the backend chosen in the settings. */
-internal fun configuredDecisionLimits(): DecisionLimits =
-    ChatSettings.getInstance().state.let { DecisionLimits.of(it.decisionsBackend, it.decisionsContextWindowTokens) }
 
 private val TOO_LARGE =
     Regex(

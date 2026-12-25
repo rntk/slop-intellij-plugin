@@ -1,13 +1,13 @@
 package dev.insight.review.atoms
 
+import dev.insight.model.ReviewSource
+import dev.insight.model.evidenceText
+import dev.insight.model.reviewFingerprint
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.ReviewCacheSession
 import dev.insight.review.ReviewDiskCache
-import dev.insight.review.ReviewSource
 import dev.insight.review.Summary
 import dev.insight.review.SummarySource
-import dev.insight.review.evidenceText
-import dev.insight.review.reviewFingerprint
 import dev.insight.review.reviewJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive

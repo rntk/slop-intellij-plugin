@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import dev.insight.model.ReviewFile
 import java.util.concurrent.ConcurrentHashMap
 
 /**

@@ -2,7 +2,9 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
-import dev.insight.review.ReportLink
+import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.reportLinkAtOffset
 import kotlinx.coroutines.CoroutineScope
 import java.awt.Point
 import javax.swing.JComponent

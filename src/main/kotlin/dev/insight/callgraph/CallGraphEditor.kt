@@ -29,7 +29,6 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
-import dev.insight.context.installContextKeys
 import dev.insight.context.showElementContext
 import dev.insight.core.describeFailure
 import dev.insight.core.openInEditor
@@ -38,6 +37,7 @@ import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphResult
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.heading
+import dev.insight.ui.installContextKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch

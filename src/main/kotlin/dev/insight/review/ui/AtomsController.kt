@@ -16,12 +16,11 @@ import dev.insight.agent.TraceFile
 import dev.insight.agent.tracedFileCompletion
 import dev.insight.chat.LlmChatBackend
 import dev.insight.core.withFractionProgress
-import dev.insight.decisions.configuredDecisions
 import dev.insight.llm.CompletionFn
+import dev.insight.model.ReviewSource
 import dev.insight.review.AtomGrouping
 import dev.insight.review.AtomScope
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewState
 import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomTopicWorkflow
@@ -29,6 +28,7 @@ import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.atomChatPrompt
 import dev.insight.settings.configuredChatBudget
+import dev.insight.settings.configuredDecisions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

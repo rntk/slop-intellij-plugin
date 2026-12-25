@@ -5,7 +5,6 @@ import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
 import dev.insight.review.RadarAxis
 import dev.insight.review.RadarChart
 import dev.insight.review.RadarSeries
@@ -15,6 +14,7 @@ import dev.insight.review.radarScale
 import dev.insight.review.radarValueText
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import dev.insight.ui.paintFocusRing
@@ -549,7 +549,7 @@ internal fun radarStatus(
 }
 
 /** Missing PSI is reported as unavailable instead of implying a measured zero. */
-private fun radarSymbolCoverage(files: List<dev.insight.review.ReviewSource>): String {
+private fun radarSymbolCoverage(files: List<dev.insight.model.ReviewSource>): String {
     val parsed = files.count { it.symbolCounts != null }
     return "Symbols available for $parsed of ${files.size} files"
 }

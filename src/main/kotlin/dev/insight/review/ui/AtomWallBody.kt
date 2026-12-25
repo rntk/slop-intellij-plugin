@@ -6,7 +6,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
-import dev.insight.review.ReportLink
+import dev.insight.linkedtext.ReportLink
 import dev.insight.review.atoms.AtomEntry
 import dev.insight.review.atoms.AtomRef
 import java.awt.AlphaComposite

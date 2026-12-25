@@ -6,7 +6,7 @@ import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
-import dev.insight.review.RadarSymbolKind
+import dev.insight.model.RadarSymbolKind
 import dev.insight.review.constructs.RankBatchResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

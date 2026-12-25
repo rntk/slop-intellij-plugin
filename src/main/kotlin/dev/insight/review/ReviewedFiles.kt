@@ -1,5 +1,8 @@
 package dev.insight.review
 
+import dev.insight.model.ReviewSource
+import dev.insight.model.reviewFingerprint
+
 /** Review marks describe evidence, so changed source or patches automatically become unreviewed. */
 class ReviewedFiles {
     private var fileKeys: Map<String, String> = emptyMap()

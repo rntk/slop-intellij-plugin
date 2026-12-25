@@ -10,6 +10,8 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.core.WHITESPACE_RUN
+import dev.insight.linkedtext.SummaryTextLinkContext
+import dev.insight.linkedtext.installSummaryTextLinks
 import dev.insight.review.TreeRailModel
 import dev.insight.review.TreeRailPlacement
 import dev.insight.review.treeRailColumnLefts

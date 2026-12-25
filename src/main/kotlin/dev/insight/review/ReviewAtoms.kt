@@ -1,6 +1,7 @@
 package dev.insight.review
 
 import dev.insight.InsightBundle
+import dev.insight.model.ReviewSource
 import dev.insight.review.atoms.AtomSummaries
 import java.util.IdentityHashMap
 

@@ -3,8 +3,8 @@ package dev.insight.storage
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.components.service
 import com.intellij.testFramework.FileEditorManagerTestCase
-import dev.insight.codereview.CodeFile
 import dev.insight.core.runWithEvents
+import dev.insight.model.CodeFile
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.Summary

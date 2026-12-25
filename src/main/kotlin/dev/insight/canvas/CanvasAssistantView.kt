@@ -16,8 +16,8 @@ import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
 import dev.insight.chat.ConversationModelTarget
-import dev.insight.review.ui.LinkedTextNavigator
-import dev.insight.review.ui.LinkedTextPane
+import dev.insight.linkedtext.LinkedTextNavigator
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.ui.accessibleAs
 import kotlinx.coroutines.CoroutineScope
 import java.awt.BorderLayout

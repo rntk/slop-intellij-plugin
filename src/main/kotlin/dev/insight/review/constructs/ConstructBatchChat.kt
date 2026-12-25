@@ -12,8 +12,8 @@ import dev.insight.core.describeFailure
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmMessage
+import dev.insight.model.ReviewSource
 import dev.insight.prompts.PromptTemplates
-import dev.insight.review.ReviewSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

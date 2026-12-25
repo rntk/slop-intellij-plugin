@@ -9,10 +9,12 @@ import dev.insight.decisions.DecisionContextLimitException
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
-import dev.insight.review.RadarSymbolKind
+import dev.insight.model.CodeFile
+import dev.insight.model.RadarSymbolKind
+import dev.insight.model.reviewFingerprint
 import dev.insight.review.constructs.RankBatchResult
 import dev.insight.review.constructs.normalizeRankQuestion
-import dev.insight.review.reviewFingerprint
+import dev.insight.review.numberedCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -59,7 +61,7 @@ internal class HeatBlock(
     val key: String = "$absolutePath:${lines.first}"
 }
 
-/** A shown file: its blocks top to bottom, reading its text lazily when backed by a [CodeFile] or [dev.insight.review.ReviewSource]. */
+/** A shown file: its blocks top to bottom, reading its text lazily when backed by a [CodeFile] or [dev.insight.model.ReviewSource]. */
 internal class HeatFile(
     val filePath: String,
     val absolutePath: String,
@@ -338,7 +340,7 @@ internal class CodeHeatmapRanker(
             )
         }
 
-        private fun numbered(block: HeatBlock): String = numberedCode(block.code, block.lines.first)
+        private fun numbered(block: HeatBlock): String = numberedCode(block.code, block.lines.first, maxChars = HEAT_MAX_CODE_CHARS)
     }
 }
 
@@ -384,25 +386,4 @@ internal suspend fun evaluateHeatBatch(
         }
     }
     return RankBatchResult(scores, failures)
-}
-
-internal fun numberedCode(
-    code: String,
-    startLine: Int = 1,
-    maxChars: Int = HEAT_MAX_CODE_CHARS,
-): String {
-    val lines = code.split('\n')
-    val lastLine = startLine + (lines.size - 1).coerceAtLeast(0)
-    val width = lastLine.toString().length
-    val out = StringBuilder()
-    for ((index, line) in lines.withIndex()) {
-        val formatted = "${(startLine + index).toString().padStart(width)} | $line"
-        if (out.isNotEmpty() && out.length + formatted.length + 1 > maxChars) {
-            out.append("\n… (cut at line ${startLine + index})")
-            break
-        }
-        if (out.isNotEmpty()) out.append('\n')
-        out.append(formatted.take(maxChars))
-    }
-    return out.toString()
 }

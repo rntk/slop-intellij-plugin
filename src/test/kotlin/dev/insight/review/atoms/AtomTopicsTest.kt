@@ -1,8 +1,8 @@
 package dev.insight.review.atoms
 
 import com.google.gson.JsonParser
-import dev.insight.diff.ReviewFile
 import dev.insight.llm.Completion
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewDiskCache
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals

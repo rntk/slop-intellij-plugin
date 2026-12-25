@@ -5,10 +5,12 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
+import dev.insight.linkedtext.LinkedTextFollower
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.summaryTextNavigator
+import dev.insight.model.PatchSource
+import dev.insight.model.ReviewSource
 import dev.insight.review.AtomGrouping
-import dev.insight.review.PatchSource
-import dev.insight.review.ReportLink
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.TopicOutline

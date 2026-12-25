@@ -1,7 +1,7 @@
 package dev.insight.diff.walk
 
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.ReviewSnapshot
+import dev.insight.model.ReviewFile
 
 /**
  * One hunk of a changed file: the unit a walkthrough links. [id] is `path#index` with a one-based [index], such as

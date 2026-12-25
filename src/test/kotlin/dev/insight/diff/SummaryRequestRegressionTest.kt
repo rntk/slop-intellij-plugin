@@ -5,10 +5,11 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmApiException
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySource.Claim
 import dev.insight.review.SummarySource.Rows
 import dev.insight.review.buildSummaryTree

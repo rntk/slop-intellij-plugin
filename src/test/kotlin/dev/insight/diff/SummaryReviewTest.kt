@@ -1,9 +1,10 @@
 package dev.insight.diff
 
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewState
-import dev.insight.codereview.CodeScope
-import dev.insight.codereview.CodeSnapshot
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.ReviewedMarkStore

@@ -13,6 +13,7 @@ import dev.insight.agent.pathsArg
 import dev.insight.agent.sourcePointTool
 import dev.insight.agent.stringArg
 import dev.insight.llm.JsonSchemas
+import dev.insight.model.CodeSnapshot
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.ReviewContext
 import dev.insight.review.ReviewSourceRange

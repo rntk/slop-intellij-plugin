@@ -1,5 +1,7 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeFile
+
 /** Each extraction attempt is a distinct token, even when the same scope is revisited. */
 internal class HeatScopeRequest internal constructor(
     val files: List<CodeFile>,

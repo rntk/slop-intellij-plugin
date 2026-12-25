@@ -2,6 +2,8 @@ package dev.insight.codereview
 
 import com.intellij.openapi.application.ReadAction
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
 
 @Suppress("ktlint:standard:function-naming")
 class CodeFileStructureTest : BasePlatformTestCase() {

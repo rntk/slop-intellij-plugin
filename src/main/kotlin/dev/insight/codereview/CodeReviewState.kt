@@ -2,9 +2,11 @@ package dev.insight.codereview
 
 import dev.insight.diff.MetricTrendResult
 import dev.insight.diff.SemanticSlot
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.ReviewSource
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewDiskCache
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewState

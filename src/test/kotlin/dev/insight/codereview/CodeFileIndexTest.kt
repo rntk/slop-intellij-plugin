@@ -1,6 +1,8 @@
 package dev.insight.codereview
 
-import dev.insight.review.SourceChunk
+import dev.insight.model.CodeLimits
+import dev.insight.model.SkipReason
+import dev.insight.model.SourceChunk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

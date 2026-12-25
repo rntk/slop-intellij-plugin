@@ -49,7 +49,6 @@ import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.context.ContextOrigin
 import dev.insight.context.captureEditorPick
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.context.showElementContext
 import dev.insight.core.openInEditor
@@ -58,6 +57,8 @@ import dev.insight.graph.CallDirection
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphResult
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
 import dev.insight.graph.hierarchy
 import dev.insight.ui.ColumnSource
 import dev.insight.ui.SourceColumnStrip
@@ -65,6 +66,7 @@ import dev.insight.ui.SourceColumnViewer
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.firstFocus
 import dev.insight.ui.focusTarget
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.runOnEdtWithWriteIntent
 import kotlinx.coroutines.CancellationException
@@ -176,7 +178,7 @@ abstract class GraphSymbolAction : AnAction() {
     private fun declaration(element: PsiElement): PsiElement? {
         var current: PsiElement? = element.navigationElement
         while (current != null && current !is PsiFile) {
-            if (ProjectGraphAnalyzer.kind(current) in CHART_KINDS) return current
+            if (declarationKind(current) in CHART_KINDS) return current
             current = current.parent
         }
         return null
@@ -511,7 +513,7 @@ internal class SourceCallChainPanel(
         element: PsiElement,
         enclosing: Boolean,
     ): Int? {
-        var current: PsiElement? = ProjectGraphAnalyzer.source(element)
+        var current: PsiElement? = declarationSource(element)
         while (current != null && current !is PsiFile) {
             ProjectGraphAnalyzer.key(current)?.let { key ->
                 nodesByPath[key.first]

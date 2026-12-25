@@ -1,10 +1,10 @@
 package dev.insight.review.ui
 
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
+import dev.insight.model.SourceChunk
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
-import dev.insight.review.SourceChunk
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.topicOutline
 import org.junit.Assert.assertEquals

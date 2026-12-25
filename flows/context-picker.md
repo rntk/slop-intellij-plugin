@@ -15,5 +15,5 @@ Use Up and Down to move between contexts and see the selected code, diff, or lin
 Entry points for further exploration:
 
 - [context](../src/main/kotlin/dev/insight/context/) — scopes, picker, and action registry
-- [ContextKeyBindings.kt](../src/main/kotlin/dev/insight/context/ContextKeyBindings.kt) — keyboard access for views that draw their own items
+- [ContextKeyBindings.kt](../src/main/kotlin/dev/insight/ui/ContextKeyBindings.kt) — keyboard access for views that draw their own items
 - [context/actions](../src/main/kotlin/dev/insight/context/actions/) — built-in actions

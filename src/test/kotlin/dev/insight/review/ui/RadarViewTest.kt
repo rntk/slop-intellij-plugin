@@ -1,8 +1,8 @@
 package dev.insight.review.ui
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import dev.insight.codereview.CodeFile
-import dev.insight.diff.ReviewFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
@@ -95,10 +95,10 @@ class RadarViewTest : BasePlatformTestCase() {
 
     fun testSymbolSeriesAndLineSwitchInChartsAndTopics() {
         val symbols =
-            dev.insight.review.RadarSymbols(
+            dev.insight.model.RadarSymbols(
                 mapOf(
-                    dev.insight.review.RadarSymbolKind.FUNCTION to 2,
-                    dev.insight.review.RadarSymbolKind.COMMENT to 1,
+                    dev.insight.model.RadarSymbolKind.FUNCTION to 2,
+                    dev.insight.model.RadarSymbolKind.COMMENT to 1,
                 ),
             )
         val files =

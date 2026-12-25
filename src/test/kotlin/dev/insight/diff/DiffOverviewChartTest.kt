@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
+import dev.insight.model.ReviewFile
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals

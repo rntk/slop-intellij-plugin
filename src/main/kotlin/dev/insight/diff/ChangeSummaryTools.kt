@@ -4,10 +4,11 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.intArg
 import dev.insight.agent.objectTool
 import dev.insight.llm.JsonSchemas
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SummaryKind
 import dev.insight.review.reviewSummariesJson
 
 /** Reads the summary tree in chat. Code writes it on /summaries (see [ReviewSummarizer]); the model never pages or tracks it. */

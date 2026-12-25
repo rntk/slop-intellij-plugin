@@ -7,6 +7,8 @@ import dev.insight.context.ContextData
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
 import dev.insight.context.capturedSourcePick
+import dev.insight.model.SkipReason
+import dev.insight.model.SkippedFile
 
 /**
  * The skipped file shown in row [index] of the Skipped list, whose [rows] are the listing of [skipped] files (up to its

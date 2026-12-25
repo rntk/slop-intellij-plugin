@@ -1,9 +1,9 @@
 package dev.insight.review.ui
 
-import dev.insight.review.PatchSource
+import dev.insight.model.PatchSource
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 
 /** Cards a hierarchy places at first and adds per "show more"; each one is a live component tree. */

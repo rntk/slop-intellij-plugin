@@ -7,10 +7,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.agent.SourceSide
-import dev.insight.diff.ReviewFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
-import dev.insight.review.ReviewSource
 import dev.insight.review.wall.WallSpan
 import dev.insight.review.wall.wallSegments
 import java.awt.Color

@@ -15,11 +15,8 @@ import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import dev.insight.agent.SourceSide
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeFileFullText
 import dev.insight.codereview.CodeReviewWorkspace
-import dev.insight.codereview.CodeScope
-import dev.insight.codereview.CodeSnapshot
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
@@ -27,13 +24,17 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.embeddedPickerEvidence
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.ReviewFile
+import dev.insight.model.reviewFingerprint
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
 import dev.insight.review.ReviewSourceBlock
 import dev.insight.review.ReviewSourceRange
-import dev.insight.review.reviewFingerprint
 import dev.insight.review.ui.DiffSourceEditor
+import dev.insight.review.ui.ReviewCodeNavigation
 import javax.swing.JPanel
 
 class ReviewCodeNavigationTest : FileEditorManagerTestCase() {

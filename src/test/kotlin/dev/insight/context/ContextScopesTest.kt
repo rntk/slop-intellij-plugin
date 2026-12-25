@@ -1,9 +1,9 @@
 package dev.insight.context
 
 import dev.insight.agent.SourceSide
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.wallLineSide
-import dev.insight.review.wall.WallLine
+import dev.insight.model.ReviewFile
+import dev.insight.review.WallLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

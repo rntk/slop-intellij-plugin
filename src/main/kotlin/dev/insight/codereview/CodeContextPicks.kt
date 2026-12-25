@@ -14,6 +14,7 @@ import dev.insight.context.capturedSourcePick
 import dev.insight.context.reviewFilesPreview
 import dev.insight.diff.Metric
 import dev.insight.diff.SemanticChanges
+import dev.insight.model.CodeFile
 import dev.insight.review.ui.putReviewSources
 import dev.insight.review.ui.putReviewWallOpeners
 import dev.insight.review.ui.singleFilePickerScopes
@@ -68,7 +69,7 @@ internal fun codeFilesContextPick(
     host.summaryActions?.let { data.put(ContextKeys.SUMMARY_GENERATION, it) }
     val opener =
         host.openOnWall?.let { open ->
-            { opened: List<dev.insight.review.ReviewSource>, title: String -> open(opened.filterIsInstance<CodeFile>(), title) }
+            { opened: List<dev.insight.model.ReviewSource>, title: String -> open(opened.filterIsInstance<CodeFile>(), title) }
         }
     putReviewWallOpeners(data, files, opener)
     val file = files.singleOrNull()

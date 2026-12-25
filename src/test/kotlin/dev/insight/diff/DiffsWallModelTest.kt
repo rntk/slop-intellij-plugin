@@ -1,11 +1,12 @@
 package dev.insight.diff
 
 import dev.insight.agent.SourceSide
-import dev.insight.review.ui.EvidenceLine
-import dev.insight.review.ui.LineSide
+import dev.insight.model.ReviewFile
+import dev.insight.review.EvidenceLine
+import dev.insight.review.LineSide
+import dev.insight.review.WallLine
 import dev.insight.review.wall.WALL_MAX_LINES
 import dev.insight.review.wall.WALL_MAX_SKIM_LINES
-import dev.insight.review.wall.WallLine
 import dev.insight.review.wall.wallLoadMoreLines
 import dev.insight.review.wall.wallSkimBlock
 import dev.insight.review.wall.wallTargetRow

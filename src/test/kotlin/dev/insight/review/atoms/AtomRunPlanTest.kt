@@ -1,6 +1,6 @@
 package dev.insight.review.atoms
 
-import dev.insight.codereview.CodeFile
+import dev.insight.model.CodeFile
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.Summary
 import org.junit.Assert.assertEquals

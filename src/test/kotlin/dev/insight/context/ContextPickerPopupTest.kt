@@ -4,7 +4,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SourceSide
-import dev.insight.review.ReportTargetKind
+import dev.insight.linkedtext.ReportTargetKind
 import dev.insight.testing.descendants
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent

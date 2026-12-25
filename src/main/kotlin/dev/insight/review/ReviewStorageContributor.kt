@@ -8,6 +8,7 @@ import dev.insight.storage.StorageDelete
 import dev.insight.storage.StorageKind
 import dev.insight.storage.StorageScope
 import dev.insight.storage.StoredDataItem
+import dev.insight.storage.clearDirectory
 import dev.insight.storage.measurePath
 import dev.insight.storage.pathItem
 import dev.insight.storage.pruneEmptyDirectory
@@ -88,7 +89,7 @@ internal class ReviewStorageContributor : StorageContributor {
                     StorageDelete { context ->
                         withContext(Dispatchers.IO) {
                             val path = validateStoragePath(projectRoot, dir)
-                            ReviewDiskCache.clearDirectory(path)
+                            clearDirectory(path)
                             path.parent.takeIf(InsightPaths::isProjectLocalDir)?.let(::pruneEmptyDirectory)
                             context.refreshVfs(dir)
                         }

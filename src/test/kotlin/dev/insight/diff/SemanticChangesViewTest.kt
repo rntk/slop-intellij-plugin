@@ -2,6 +2,7 @@ package dev.insight.diff
 
 import com.intellij.openapi.util.Disposer
 import dev.insight.graph.SymbolKind
+import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.testing.descendants

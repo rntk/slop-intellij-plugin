@@ -8,6 +8,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.agent.SEARCH_TOOLS
 import dev.insight.agent.projectContextTools
 import dev.insight.codereview.codeFile
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest

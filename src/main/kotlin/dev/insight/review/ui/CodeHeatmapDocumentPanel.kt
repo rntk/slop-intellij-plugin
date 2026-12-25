@@ -26,12 +26,11 @@ import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextPick
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.capturedSourcePick
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
 import dev.insight.ui.SearchPopupItem
 import dev.insight.ui.SearchPopupText
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.showSearchPopup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

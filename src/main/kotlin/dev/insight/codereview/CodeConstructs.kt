@@ -3,6 +3,7 @@ package dev.insight.codereview
 import com.intellij.openapi.project.Project
 import dev.insight.diff.Metric
 import dev.insight.diff.SourceMetrics
+import dev.insight.model.CodeFile
 import dev.insight.review.CanvasTabKey
 
 /** What a Words subview counts: the words of the source, or its source constructs. */

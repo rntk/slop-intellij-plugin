@@ -6,10 +6,10 @@ import dev.insight.agent.ToolRegistry
 import dev.insight.agent.intArg
 import dev.insight.agent.objectTool
 import dev.insight.agent.optionalStringArg
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.wallLines
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.clipLine
+import dev.insight.model.ReviewFile
 import dev.insight.prompts.PromptTemplates
 import java.util.Locale
 

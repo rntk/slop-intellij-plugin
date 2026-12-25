@@ -9,9 +9,12 @@ import com.intellij.ui.components.ActionLink
 import dev.insight.diff.DIFFS_WALL_LABELS
 import dev.insight.diff.DiffsWallContent
 import dev.insight.diff.DiffsWallView
-import dev.insight.diff.ReviewFile
 import dev.insight.diff.wallBlock
+import dev.insight.model.ReviewFile
 import dev.insight.review.FileSummaries
+import dev.insight.review.WallBlock
+import dev.insight.review.WallLine
+import dev.insight.review.WallScope
 import dev.insight.review.ui.AtomRowTransitions
 import dev.insight.testing.descendants
 import org.junit.Assert.assertEquals

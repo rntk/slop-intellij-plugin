@@ -25,14 +25,13 @@ import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourceSide
 import dev.insight.core.ProjectPaths
 import dev.insight.core.captureDiffSelection
-import dev.insight.diff.REVIEW_CONTEXT_FILES
 import dev.insight.diff.REVIEW_CONTEXT_SESSION
 import dev.insight.diff.REVIEW_DIFF_SESSION
 import dev.insight.diff.ReviewDiffCaret
 import dev.insight.diff.reviewDiffCaret
 import dev.insight.diff.reviewDiffLocation
 import dev.insight.review.ReviewCodeLocation
-import dev.insight.review.ReviewCodeNavigation
+import dev.insight.review.ui.ReviewCodeNavigation
 import java.awt.Point
 
 /**

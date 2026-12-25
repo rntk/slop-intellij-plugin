@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import dev.insight.agent.ChatTool
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
+import dev.insight.model.ReviewFile
 import dev.insight.prompts.PromptTemplates
 import dev.insight.review.BRANCH_CITATION_GUIDANCE
 import dev.insight.review.LEAF_CITATION_GUIDANCE

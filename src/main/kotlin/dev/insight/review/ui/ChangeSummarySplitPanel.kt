@@ -7,13 +7,14 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
+import dev.insight.linkedtext.summaryTextLinks
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.paintFocusRing

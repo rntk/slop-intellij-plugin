@@ -45,10 +45,11 @@ import dev.insight.context.reviewDiffPick
 import dev.insight.core.ProjectPaths
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen

@@ -18,12 +18,12 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.callgraph.CallGraphService
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.core.ProjectPaths
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.firstFocus
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.labelListCellRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

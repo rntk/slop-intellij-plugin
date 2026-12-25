@@ -3,6 +3,7 @@ package dev.insight.codereview
 import dev.insight.diff.DeclarationMetrics
 import dev.insight.diff.Metric
 import dev.insight.graph.SymbolKind
+import dev.insight.model.CodeScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

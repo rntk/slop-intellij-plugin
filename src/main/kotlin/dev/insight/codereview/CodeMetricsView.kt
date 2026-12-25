@@ -11,7 +11,6 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.context.ContextPick
-import dev.insight.context.installContextKeys
 import dev.insight.context.prepareContextPicker
 import dev.insight.diff.COMPLEXITY_METRICS
 import dev.insight.diff.DEFAULT_TREND_RANGE
@@ -35,6 +34,7 @@ import dev.insight.review.ui.addReviewContextItem
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.focusOnPress
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.itemNavigation
 import dev.insight.ui.labelListCellRenderer

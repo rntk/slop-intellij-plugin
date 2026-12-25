@@ -2,10 +2,10 @@ package dev.insight.review.ui
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.awt.RelativePoint
-import dev.insight.codereview.CodeFile
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextScopeKind
-import dev.insight.diff.ReviewFile
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
 import java.awt.Point
 import javax.swing.JLabel
 import javax.swing.JMenuItem

@@ -4,11 +4,11 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import dev.insight.review.LineLinkMatch
-import dev.insight.review.RenderedReport
-import dev.insight.review.parseReportLinkHref
-import dev.insight.review.ui.LinkedTextFollower
-import dev.insight.review.ui.LinkedTextLinks
+import dev.insight.linkedtext.LineLinkMatch
+import dev.insight.linkedtext.LinkedTextFollower
+import dev.insight.linkedtext.LinkedTextLinks
+import dev.insight.linkedtext.RenderedReport
+import dev.insight.linkedtext.parseReportLinkHref
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job

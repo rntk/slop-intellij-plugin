@@ -14,10 +14,10 @@ import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
 import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.ToolCallEvent
+import dev.insight.linkedtext.CARD_LINK_PREFIX
+import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.llm.Completion
 import dev.insight.llm.FinishReason
-import dev.insight.review.CARD_LINK_PREFIX
-import dev.insight.review.ui.LinkedTextPane
 import dev.insight.testing.descendants
 import dev.insight.ui.layoutZoomContent
 import kotlinx.coroutines.CompletableDeferred

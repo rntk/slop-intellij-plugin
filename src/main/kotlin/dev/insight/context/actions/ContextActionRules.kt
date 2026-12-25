@@ -6,9 +6,9 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextRequest
 import dev.insight.context.ContextScopeKind
-import dev.insight.review.ui.EvidenceLine
-import dev.insight.review.ui.LineSide
-import dev.insight.review.ui.LineTrace
+import dev.insight.review.EvidenceLine
+import dev.insight.review.LineSide
+import dev.insight.review.LineTrace
 
 /**
  * What the built-in actions decide availability on, read from a request without any lookup: [hasFile] means the host named a project

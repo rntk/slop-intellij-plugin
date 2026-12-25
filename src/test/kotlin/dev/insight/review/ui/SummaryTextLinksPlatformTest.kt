@@ -6,12 +6,17 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.codereview.codeFile
-import dev.insight.review.ReportTargetKind
+import dev.insight.linkedtext.ReportTargetKind
+import dev.insight.linkedtext.SummaryTextLinkContext
+import dev.insight.linkedtext.installSummaryTextLinks
+import dev.insight.linkedtext.summaryEntryMenuItems
+import dev.insight.linkedtext.summaryTextLinks
+import dev.insight.linkedtext.summaryTextNavigator
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import java.awt.Point
 import java.awt.event.MouseEvent
@@ -106,7 +111,7 @@ class SummaryTextLinksPlatformTest : BasePlatformTestCase() {
 
     private fun waitForLinks(
         area: WrappedSummaryText,
-        predicate: (List<dev.insight.review.LineLinkMatch>) -> Boolean,
+        predicate: (List<dev.insight.linkedtext.LineLinkMatch>) -> Boolean,
     ) {
         PlatformTestUtil.waitWithEventsDispatching("Summary links should resolve", {
             summaryTextLinks(area)?.links?.invoke()?.let(predicate) == true

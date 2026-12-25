@@ -16,11 +16,9 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.agent.SourceSide
 import dev.insight.context.ContextPick
-import dev.insight.context.installContextKeys
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionLimits
-import dev.insight.decisions.configuredDecisionLimits
-import dev.insight.decisions.configuredDecisions
+import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.WordScope
@@ -28,7 +26,10 @@ import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.pillToolbarRow
+import dev.insight.settings.configuredDecisionLimits
+import dev.insight.settings.configuredDecisions
 import dev.insight.ui.FirstSizeSplitter
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.zoomScaled

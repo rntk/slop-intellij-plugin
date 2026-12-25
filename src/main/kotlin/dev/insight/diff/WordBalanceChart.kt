@@ -4,10 +4,10 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.context.installContextKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.contrastTextOn
+import dev.insight.ui.installContextKeys
 import dev.insight.ui.keyboardReachable
 import java.awt.BasicStroke
 import java.awt.Color

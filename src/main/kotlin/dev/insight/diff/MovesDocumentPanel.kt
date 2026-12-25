@@ -7,6 +7,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.codereview.DeepTopicsZoom
+import dev.insight.model.ReviewFile
 import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.DocumentCamera
 import dev.insight.ui.UiMotion

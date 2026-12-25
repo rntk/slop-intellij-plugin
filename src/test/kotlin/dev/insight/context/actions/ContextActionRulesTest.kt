@@ -5,7 +5,7 @@ import dev.insight.context.CodeContext
 import dev.insight.context.ContextOrigin
 import dev.insight.context.ContextScopeKind
 import dev.insight.context.ContextSymbol
-import dev.insight.review.ui.LineSide
+import dev.insight.review.LineSide
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -10,7 +10,7 @@ enum class AtomKind(
     /** The request's name for the kind. */
     val wire: String,
 ) {
-    /** A diff hunk; rows are rows of [dev.insight.diff.ReviewFile.patch]. */
+    /** A diff hunk; rows are rows of [dev.insight.model.ReviewFile.patch]. */
     HUNK("diff hunk"),
 
     /** A source declaration such as a method, property or class without members; rows are file lines. */

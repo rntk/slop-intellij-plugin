@@ -1,8 +1,8 @@
 package dev.insight.review.ui
 
 import dev.insight.InsightBundle
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewVocabulary
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummaryNode
 import javax.swing.JMenuItem
 import javax.swing.JPopupMenu

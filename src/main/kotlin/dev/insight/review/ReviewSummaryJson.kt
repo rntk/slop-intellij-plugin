@@ -2,6 +2,7 @@ package dev.insight.review
 
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
+import dev.insight.model.SummaryKind
 
 /**
  * Shared paginated JSON serializer for review summary trees (used by both diff and code review tools).

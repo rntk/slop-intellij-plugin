@@ -7,6 +7,13 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.model.ChunkOptions
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeLimits
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.SkipReason
+import dev.insight.model.SkippedFile
 
 @Suppress("ktlint:standard:function-naming")
 class CodeReviewLoaderTest : BasePlatformTestCase() {
@@ -19,8 +26,8 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
         assertFalse(file.symbolsCounted)
         assertNull(file.symbolCounts)
         runOnEdtPumping { countCodeSymbols(project, first.files) }
-        assertEquals(1, file.symbolCounts!![dev.insight.review.RadarSymbolKind.FUNCTION])
-        assertEquals(1, file.symbolCounts!![dev.insight.review.RadarSymbolKind.CONSTANT])
+        assertEquals(1, file.symbolCounts!![dev.insight.model.RadarSymbolKind.FUNCTION])
+        assertEquals(1, file.symbolCounts!![dev.insight.model.RadarSymbolKind.CONSTANT])
         val notes = first.byPath.getValue("scope/notes.txt")
         assertTrue(notes.symbolsCounted)
         assertNull(notes.symbolCounts)
@@ -47,7 +54,7 @@ class CodeReviewLoaderTest : BasePlatformTestCase() {
                 store = null,
                 fileTypeName = "DifferentType",
             ).apply {
-                setSymbolCounts(dev.insight.review.RadarSymbols())
+                setSymbolCounts(dev.insight.model.RadarSymbols())
             }
         assertEquals(virtual.path, stale.absolutePath)
         val reloaded = load(scope, initial.copy(files = listOf(stale))).byPath.getValue("retyped/a.kt")

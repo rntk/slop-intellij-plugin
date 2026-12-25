@@ -21,7 +21,6 @@ import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.DiffService
 import dev.insight.callgraph.LineChange
 import dev.insight.chat.ChatPanel
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeHeatmapFile
 import dev.insight.codereview.CodeHeatmapSource
 import dev.insight.codereview.CodeMatchFile
@@ -38,15 +37,15 @@ import dev.insight.llm.Completion
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.CodeFile
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.AtomScope
 import dev.insight.review.CanvasTabKey
-import dev.insight.review.ReviewCanvasEditorProvider
-import dev.insight.review.ReviewCanvasFile
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSourceRange
-import dev.insight.review.SummaryKind
 import dev.insight.review.summarize
 import dev.insight.review.ui.ChangeSummaryTreePanel
 import dev.insight.review.ui.ChangeTopicHierarchyPanel
@@ -54,6 +53,8 @@ import dev.insight.review.ui.ChangeTopicsPanel
 import dev.insight.review.ui.DiffSourceEditor
 import dev.insight.review.ui.NoteCanvas
 import dev.insight.review.ui.RadarChartPanel
+import dev.insight.review.ui.ReviewCanvasEditorProvider
+import dev.insight.review.ui.ReviewCanvasFile
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.SourcePreviewViewers
 import dev.insight.review.ui.chooseCategorySubView
@@ -66,6 +67,7 @@ import dev.insight.review.ui.viewLabels
 import dev.insight.review.ui.viewTileId
 import dev.insight.review.ui.viewsEnabled
 import dev.insight.review.wall.WallBlockView
+import dev.insight.storage.clearDirectory
 import dev.insight.testing.pageDescendants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1519,7 +1521,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             }
         } finally {
             Disposer.dispose(tab)
-            ReviewDiskCache.clearDirectory(directory)
+            clearDirectory(directory)
         }
     }
 
@@ -1588,7 +1590,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertNull(tab.state.atoms.shownFor(tab.state.snapshot.files))
         } finally {
             Disposer.dispose(tab)
-            ReviewDiskCache.clearDirectory(directory)
+            clearDirectory(directory)
         }
     }
 

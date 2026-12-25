@@ -3,6 +3,7 @@ package dev.insight.codereview
 import com.intellij.codeInsight.codeVision.ui.model.ClickableTextCodeVisionEntry
 import com.intellij.openapi.application.ReadAction
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.model.CodeFile
 
 class DeepTopicsCodeVisionTest : BasePlatformTestCase() {
     private val source =

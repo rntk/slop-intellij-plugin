@@ -62,6 +62,8 @@ kover {
 val disableBase64Intrinsics = "-XX:-UseBASE64Intrinsics"
 tasks.withType<Test>().configureEach {
     jvmArgs(disableBase64Intrinsics)
+    // PackageLayeringTest reads the main sources, so an edit that leaves the classes unchanged must rerun it.
+    inputs.dir("src/main/kotlin").withPathSensitivity(PathSensitivity.RELATIVE)
     // Live tests require external servers; exclude them unless INSIGHT_LIVE=1.
     if (System.getenv("INSIGHT_LIVE") != "1") exclude("**/*LiveTest.class")
 }

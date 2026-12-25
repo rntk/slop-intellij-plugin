@@ -1,5 +1,6 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeScope
 import dev.insight.review.ChatFocus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

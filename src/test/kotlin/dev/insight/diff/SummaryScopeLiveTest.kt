@@ -2,9 +2,10 @@ package dev.insight.diff
 
 import dev.insight.llm.LLAMA_CPP_DEFAULT_BASE_URL
 import dev.insight.llm.LlamaCppClient
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
-import dev.insight.review.SummaryKind
 import dev.insight.review.SummarySource
 import dev.insight.review.buildSummaryTree
 import dev.insight.testing.runBlockingWithTimeout

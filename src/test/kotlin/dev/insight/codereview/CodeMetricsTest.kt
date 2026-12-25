@@ -5,6 +5,9 @@ import dev.insight.diff.Metric
 import dev.insight.diff.SideDeclaration
 import dev.insight.diff.SourceMetrics
 import dev.insight.graph.SymbolKind
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

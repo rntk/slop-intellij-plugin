@@ -1,9 +1,11 @@
 package dev.insight.review.ui
 
-import dev.insight.diff.ReviewFile
+import dev.insight.linkedtext.ReportLink
+import dev.insight.linkedtext.ReportTargetKind
+import dev.insight.linkedtext.copiedLinkPath
+import dev.insight.linkedtext.copiedSymbolName
 import dev.insight.links.SymbolMention
-import dev.insight.review.ReportLink
-import dev.insight.review.ReportTargetKind
+import dev.insight.model.ReviewFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

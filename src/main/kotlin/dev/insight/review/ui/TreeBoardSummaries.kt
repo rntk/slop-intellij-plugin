@@ -6,7 +6,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import dev.insight.review.LineLinkMatch
+import dev.insight.linkedtext.ContextualLinkedTextNavigator
+import dev.insight.linkedtext.LineLinkMatch
+import dev.insight.linkedtext.LinkedTextFollower
+import dev.insight.linkedtext.LinkedTextLinks
+import dev.insight.linkedtext.PlainTextLinks
 import dev.insight.review.SummaryLinkSpan
 import dev.insight.review.TreeBoardNode
 import dev.insight.review.WrappedSummaryLine

@@ -8,9 +8,10 @@ import dev.insight.callgraph.LineChange
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmToolCall
+import dev.insight.model.ReviewFile
+import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
-import dev.insight.review.SummaryKind
 import dev.insight.review.buildSummaryTree
 import dev.insight.review.reviewJson
 import dev.insight.testing.runBlockingWithTimeout

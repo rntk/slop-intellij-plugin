@@ -1,6 +1,6 @@
 package dev.insight.review.ui
 
-import dev.insight.review.SummaryKind
+import dev.insight.model.SummaryKind
 import dev.insight.review.SummaryNode
 import dev.insight.review.constructs.ConstructDirectoryNode
 import dev.insight.review.constructs.ConstructFileNode
@@ -54,7 +54,7 @@ internal fun JPopupMenu.runContextItem(
 /** What the Answers tab needs to offer Context… for an occurrence or file, as the Browse tab does. */
 internal class ConstructContextHost(
     val openOnCanvas: ((SummaryNode) -> Unit)? = null,
-    val openOnWall: ((List<dev.insight.review.ReviewSource>, String) -> Unit)? = null,
+    val openOnWall: ((List<dev.insight.model.ReviewSource>, String) -> Unit)? = null,
     val reviewDestinations: () -> Map<dev.insight.context.ReviewDestination, () -> Unit> = { emptyMap() },
     val summaryActions: dev.insight.context.ContextSummaryActions? = null,
 )

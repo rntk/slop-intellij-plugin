@@ -10,11 +10,12 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
+import dev.insight.linkedtext.LinkedTextNavigator
+import dev.insight.review.WallChatText
 import dev.insight.review.atoms.AtomChatFocus
 import dev.insight.review.atoms.AtomChatLevel
 import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
-import dev.insight.review.wall.WallChatText
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Graphics

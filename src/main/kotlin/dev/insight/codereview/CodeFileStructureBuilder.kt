@@ -17,11 +17,15 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.DefinitionsScopedSearch
 import com.intellij.util.Processor
 import dev.insight.agent.ProjectSandbox
-import dev.insight.agent.codeScopeRoots
 import dev.insight.agent.findSourceFile
 import dev.insight.callgraph.CallGraphLanguageSupport
 import dev.insight.callgraph.ProjectGraphAnalyzer
+import dev.insight.core.codeScopeRoots
 import dev.insight.graph.SymbolKind
+import dev.insight.graph.declarationKind
+import dev.insight.graph.declarationSource
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeSnapshot
 import dev.insight.review.ui.FileBlock
 import dev.insight.review.ui.FileStructure
 import java.util.concurrent.CancellationException
@@ -225,7 +229,7 @@ internal class CodeFileStructureBuilder(
     }
 
     private fun callee(element: PsiElement): PsiElement? =
-        supports.firstNotNullOfOrNull { it.resolveCall(element) }?.let(ProjectGraphAnalyzer::source)
+        supports.firstNotNullOfOrNull { it.resolveCall(element) }?.let(::declarationSource)
 
     /** Project implementations of an interface or abstract function; empty when the language has no definitions search. */
     private fun implementations(function: PsiElement): List<PsiElement> =
@@ -233,7 +237,7 @@ internal class CodeFileStructureBuilder(
             val found = mutableListOf<PsiElement>()
             DefinitionsScopedSearch.search(function, GlobalSearchScope.projectScope(project)).forEach(
                 Processor { definition ->
-                    val source = ProjectGraphAnalyzer.source(definition)
+                    val source = declarationSource(definition)
                     if (source != function && source.containingFile?.virtualFile?.let(::followed) == true) found += source
                     found.size < MAX_IMPLEMENTATIONS
                 },
@@ -260,7 +264,7 @@ internal class CodeFileStructureBuilder(
     private fun reviewPath(file: VirtualFile): String =
         scopePaths[file.path] ?: roots.firstNotNullOfOrNull { VfsUtilCore.getRelativePath(file, it) } ?: file.path
 
-    private fun kind(element: PsiElement) = ProjectGraphAnalyzer.kind(element)
+    private fun kind(element: PsiElement) = declarationKind(element)
 
     private fun title(element: PsiElement): String? {
         val name = (element as? PsiNamedElement)?.name ?: return null

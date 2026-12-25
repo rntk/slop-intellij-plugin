@@ -4,30 +4,32 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import com.intellij.util.xmlb.XmlSerializer
-import dev.insight.codereview.CodeFile
 import dev.insight.codereview.CodeReviewState
-import dev.insight.codereview.CodeScope
-import dev.insight.codereview.CodeSnapshot
 import dev.insight.codereview.reviewCacheContext
+import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
+import dev.insight.model.CodeSnapshot
+import dev.insight.model.ReviewFile
+import dev.insight.model.ReviewSource
+import dev.insight.model.SummaryKind
+import dev.insight.model.reviewFingerprint
 import dev.insight.review.ReviewCacheSession
 import dev.insight.review.ReviewDiskCache
-import dev.insight.review.ReviewSource
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.ReviewedFiles
 import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.Summary
-import dev.insight.review.SummaryKind
 import dev.insight.review.TopicTreeSummaries
 import dev.insight.review.buildTopicSummaryTree
 import dev.insight.review.chatFocus
 import dev.insight.review.current
-import dev.insight.review.reviewFingerprint
 import dev.insight.review.reviewJson
 import dev.insight.review.summarize
 import dev.insight.review.summarizeGrouping
 import dev.insight.review.summarizeTopics
 import dev.insight.review.topicReadingSummaries
+import dev.insight.storage.clearDirectory
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -524,7 +526,7 @@ class ReviewDiskCacheTest {
         Files.createDirectories(directory.parent)
         Files.createSymbolicLink(directory, target)
 
-        ReviewDiskCache.clearDirectory(directory)
+        clearDirectory(directory)
 
         assertFalse(Files.exists(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS))
         assertTrue(Files.exists(kept))
