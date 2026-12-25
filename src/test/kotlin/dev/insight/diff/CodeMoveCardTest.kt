@@ -71,12 +71,17 @@ class CodeMoveCardTest : BasePlatformTestCase() {
         var removed = 0
         val opened = mutableListOf<String>()
         val wallScopes = mutableListOf<List<String>>()
+        val documents = mutableListOf<Pair<String, MovedBlock?>>()
         val cards =
             DiffCanvasCards(
                 { opened += it },
                 project,
                 openMovesOnWall = { wallScopes += it.map(ReviewFile::path) },
-                metricActions = MetricCardActions(removePage = { if (it == CanvasTabKey.MovePage.CHART) removed++ }),
+                metricActions =
+                    MetricCardActions(
+                        removePage = { if (it == CanvasTabKey.MovePage.CHART) removed++ },
+                        openMovesDocument = { source, block -> documents += source to block },
+                    ),
             )
         val canvas = NoteCanvas({}, {}, extension = cards)
         try {
@@ -112,6 +117,8 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             assertEquals(listOf("Service.kt", "Format.kt"), second.shown.map { it.file.path })
             (descendants(canvas).single { it.name == "move-open-wall" } as ActionLink).doClick()
             assertEquals(listOf("Service.kt", "Format.kt"), wallScopes.last())
+            (descendants(canvas).single { it.name == "move-open-document" } as ActionLink).doClick()
+            assertEquals("Service.kt" to second.block, documents.last())
             assertTrue("The replaced viewers are released", first.shown.isEmpty())
             assertEquals("In place, without another tab", 1, canvas.tabs.tabCount)
 
@@ -131,6 +138,8 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             assertEquals(listOf("Service.kt"), detail(canvas).shown.map { it.file.path })
             (descendants(canvas).single { it.name == "move-open-wall" } as ActionLink).doClick()
             assertEquals(listOf("Service.kt"), wallScopes.last())
+            (descendants(canvas).single { it.name == "move-open-document" } as ActionLink).doClick()
+            assertEquals("Service.kt" to null, documents.last())
 
             descendants(canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove moved code" }.doClick()
             assertEquals(1, removed)
@@ -557,6 +566,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             )
         val moves = codeMoves(files)
         assertEquals("Expected two separate moved blocks", 2, moves.blocks.size)
+        var documentBlock: MovedBlock? = null
 
         val cards =
             DiffCanvasCards(
@@ -564,6 +574,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
                 project,
                 metricActions =
                     MetricCardActions(
+                        openMovesDocument = { _, block -> documentBlock = block },
                         decisions = {
                             { request ->
                                 DecisionResponse(
@@ -593,6 +604,8 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             assertEquals("(1 of 2 blocks likely moved)", verdict(canvas).text)
 
             picker.selectedIndex = 1
+            (descendants(canvas).single { it.name == "move-open-document" } as ActionLink).doClick()
+            assertEquals("The document opens at the shown block", picker.selectedItem, documentBlock)
             assertTrue(blockVerdict.isVisible)
             assertEquals("Likely not a move · 12%", blockVerdict.text)
             assertEquals("(1 of 2 blocks likely moved)", verdict(canvas).text)

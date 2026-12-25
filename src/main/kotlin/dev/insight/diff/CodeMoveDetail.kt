@@ -14,6 +14,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
+import dev.insight.InsightBundle
 import dev.insight.model.ReviewFile
 import dev.insight.review.ui.highlightLines
 import dev.insight.ui.labelListCellRenderer
@@ -54,6 +55,8 @@ internal class CodeMoveDetail(
     /** Opens the diffs of the given paths in their own tabs. */
     open: (List<String>) -> Unit,
     openOnWall: (List<ReviewFile>) -> Unit,
+    /** Opens the Document view at the block shown here, or at the source file's moves when no block is shown. */
+    openDocument: (source: String, block: MovedBlock?) -> Unit,
     /** The review's session, so the embedded diffs' Context picker offers its wall, canvas, walkthrough and Git actions. */
     private val session: (() -> ReviewDiffSession?)? = null,
     /** The checks of the review's moves, which outlive this panel; null leaves the move without a Verify action. */
@@ -146,6 +149,13 @@ internal class CodeMoveDetail(
                         add(
                             ActionLink("Open on diffs wall") { openOnWall(listOfNotNull(source, target).distinctBy { it.path }) }.apply {
                                 name = "move-open-wall"
+                                font = JBFont.small()
+                            },
+                        )
+                        add(
+                            ActionLink(InsightBundle.message("diff.moves.openDocument")) { openDocument(source.path, block) }.apply {
+                                name = "move-open-document"
+                                toolTipText = InsightBundle.message("diff.moves.openDocument.tooltip")
                                 font = JBFont.small()
                             },
                         )

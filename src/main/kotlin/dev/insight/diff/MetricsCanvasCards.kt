@@ -61,6 +61,8 @@ internal data class MetricsCanvasActions(
     val open: (String) -> Unit,
     val openDirectoryDiff: ((List<ReviewFile>) -> Unit)? = null,
     val openOnWall: (List<ReviewFile>) -> Unit = {},
+    /** Shows the moves Document page at a block of the source file, or at the file's moves when null. */
+    val openMovesDocument: (source: String, block: MovedBlock?) -> Unit = { _, _ -> },
     val removePage: (CanvasTabKey) -> Unit = {},
     val chooseWordScope: (WordScope) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
@@ -401,6 +403,8 @@ internal class MetricsCanvasCards(
 
     fun focusMovesDocument(path: String?) = movesDocument.value.focusFile(path)
 
+    fun focusMovesDocument(block: MovedBlock) = movesDocument.value.focusMove(block)
+
     fun releaseMovesDocument() {
         documentMoves = null
         if (movesDocument.isInitialized()) movesDocument.value.release()
@@ -618,6 +622,7 @@ internal class MetricsCanvasCards(
             },
             { paths -> openPaths(paths.toSet()) },
             actions.openOnWall,
+            actions.openMovesDocument,
             diffSession,
             moveChecks,
             target?.takeIf { blocks.isNotEmpty() }?.let { { verifyMove(selection, source, it, blocks) } },

@@ -233,6 +233,7 @@ internal class DiffReviewWorkspace(
                     chooseWordScope = ::chooseWordScope,
                     loadMetricTrend = { trends.load(it) },
                     openTrendCommit = { trends.openCommit(it) },
+                    openMovesDocument = ::openMovesDocument,
                 ),
             openWallDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
             showAllChanges = { openDiffsWall(state.snapshot.files, ALL_CHANGES) },
@@ -940,6 +941,28 @@ internal class DiffReviewWorkspace(
         state.show(page)
         renderCanvas()
         showCanvas { canvas.focusCard(page) }
+    }
+
+    /** Shows the moves Document at [block], or at the moves of the file at [source] when null. */
+    private fun openMovesDocument(
+        source: String,
+        block: MovedBlock?,
+    ) {
+        if (disposed) return
+        if (state.refreshing) {
+            notifyWorkbench(
+                project,
+                InsightBundle.message("diff.moves.openDocument"),
+                InsightBundle.message("diff.moves.openDocument.refreshing"),
+            )
+            return
+        }
+        if (block != null) {
+            diffCards.setDocumentMove(block)
+        } else {
+            diffCards.setMoveFocus(CanvasTabKey.MovePage.DOCUMENT, source)
+        }
+        openMoves(CanvasTabKey.MovePage.DOCUMENT)
     }
 
     override fun createAtomsMode(): AtomsMode<ReviewFile> =

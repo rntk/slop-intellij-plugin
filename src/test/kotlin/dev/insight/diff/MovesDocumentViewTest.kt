@@ -791,6 +791,31 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertNotNull(view.panel)
     }
 
+    fun testFocusingAMoveOpensItsSourceAtTheMove() {
+        val files = movesDocumentFiles()
+        val moves = codeMoves(files)
+        val firstMove = moves.blocks.first()
+        val lastMove = moves.blocks.last()
+        val view = view(files, null)
+
+        fun assertShows(block: MovedBlock) {
+            layOut(view)
+            assertEquals(block.from, state.source)
+            val index = view.shown.selectedIndex()!!
+            assertEquals(block, view.shown.items[index].block)
+            assertAligned(view.shown, index)
+        }
+
+        // Asked for before the moves are found, as when the page opens for the first time.
+        view.focusMove(lastMove)
+        view.show(files, moves)
+        assertShows(lastMove)
+
+        view.focusFile("Other.kt")
+        view.focusMove(firstMove)
+        assertShows(firstMove)
+    }
+
     fun testHundredsOfMovesInLongFiles() {
         val blocks = (1..300).map { n -> n to body("task$n", n) }
 

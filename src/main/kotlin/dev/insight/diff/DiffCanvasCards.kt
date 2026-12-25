@@ -58,6 +58,8 @@ internal data class MetricCardActions(
     val chooseWordScope: (WordScope) -> Unit = {},
     val loadMetricTrend: (String) -> Unit = {},
     val openTrendCommit: ((MetricTrendPoint) -> Unit)? = null,
+    /** Shows the moves Document page at a block of the source file, or at the file's moves when null. */
+    val openMovesDocument: (source: String, block: MovedBlock?) -> Unit = { _, _ -> },
     /** The Decisions API that verifies moved code. */
     val decisions: suspend () -> DecisionFn? = { configuredDecisions() },
 )
@@ -280,6 +282,7 @@ internal class DiffCanvasCards(
                 open = open,
                 openDirectoryDiff = openDirectoryDiff,
                 openOnWall = openMovesOnWall,
+                openMovesDocument = metricActions.openMovesDocument,
                 removePage = metricActions.removePage,
                 chooseWordScope = metricActions.chooseWordScope,
                 loadMetricTrend = metricActions.loadMetricTrend,
@@ -319,6 +322,9 @@ internal class DiffCanvasCards(
             CanvasTabKey.MovePage.DOCUMENT -> metricsCards.focusMovesDocument(path)
         }
     }
+
+    /** Turns the moves Document page to [block]; call before showing it. */
+    internal fun setDocumentMove(block: MovedBlock) = metricsCards.focusMovesDocument(block)
 
     override fun update() {
         if (deepTopicsView.isInitialized()) deepTopicsView.value.retainPages(content.deepTopicsPages)

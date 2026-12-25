@@ -177,6 +177,13 @@ internal class MovesDocumentView(
         if (built && !disposed) rebuild()
     }
 
+    /** Shows the moves of [block]'s source file, opened at [block]. */
+    fun focusMove(block: MovedBlock) {
+        requested = null
+        state.open(block.from, block)
+        if (built && !disposed) rebuild()
+    }
+
     /** Turns to the [requested] file if [sources] have moves of it. */
     private fun openRequested(sources: List<FileMoves>) {
         val path = requested ?: return
