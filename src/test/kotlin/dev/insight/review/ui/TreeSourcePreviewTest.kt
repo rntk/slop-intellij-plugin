@@ -40,7 +40,7 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
 
             // On: the hovered file shows beside its row, docked right, inside the board.
             toggle.doClick()
-            assertTrue(builder.view.treeSourcePreview)
+            assertTrue(builder.view.tree.sourcePreview)
             hover(board, "src/a.kt")
             board.sourcePreview.flush()
             val shown = checkNotNull(board.sourcePreview.shown)
@@ -74,7 +74,7 @@ class TreeSourcePreviewTest : BasePlatformTestCase() {
             val eye = checkNotNull(board.canvas.previewButtonBounds(board.board.nodes.single { it.entry.path == "src/a.kt" }))
             board.clickOnBoard(eye)
             assertEquals("src/a.kt", board.pinnedPreviewPath)
-            assertEquals("src/a.kt", builder.view.treePinnedPreview)
+            assertEquals("src/a.kt", builder.view.tree.pinnedPreview)
             assertEquals(
                 "src/a.kt",
                 board.sourcePreview.shown

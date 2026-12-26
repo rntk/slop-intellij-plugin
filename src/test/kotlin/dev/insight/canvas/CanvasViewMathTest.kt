@@ -95,4 +95,11 @@ class CanvasViewMathTest {
         assertEquals(-32L, canvasScrollTarget(at = 40, delta = -72, max = 100, edge = false))
         assertEquals(Int.MAX_VALUE + 40L, canvasScrollTarget(at = 40, delta = Int.MAX_VALUE, max = 100, edge = false))
     }
+
+    @Test
+    fun `the view moves as little as it can to show a target`() {
+        assertEquals(100, canvasNearestScroll(start = 120, length = 50, viewStart = 100, viewLength = 200))
+        assertEquals("Before the view", 40, canvasNearestScroll(start = 40, length = 50, viewStart = 100, viewLength = 200))
+        assertEquals("Past its end", 170, canvasNearestScroll(start = 320, length = 50, viewStart = 100, viewLength = 200))
+    }
 }

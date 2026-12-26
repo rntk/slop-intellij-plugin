@@ -309,7 +309,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val a = CodeFile("a.kt", "/src/a.kt", "val a = 1")
         val b = CodeFile("b.kt", "/src/b.kt", "val b = a")
         val chart = ReviewLineChart(buildSummaryTree(listOf(a, b)))
-        val board = TreeBoardPanel(chart, "Project", {}, sourcePreview = true)
+        val board = TreeBoardPanel(TreeBoardContent(chart, "Project"), TreeBoardViewState().apply { sourcePreview = true })
         val canvas = board.canvas
         canvas.setSize(1000, 500)
         board.connectionSelection =
@@ -390,7 +390,15 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val incoming = TreeConnectionSite(3, 7)
         val outgoing = TreeConnectionSite(4, 9)
         val opened = mutableListOf<Triple<String, String, TreeConnectionSite>>()
-        val board = TreeBoardPanel(chart, "Project", {}, openConnection = { from, to, site, _ -> opened += Triple(from, to, site) })
+        val board =
+            TreeBoardPanel(
+                TreeBoardContent(chart, "Project"),
+                actions =
+                    TreeBoardActions(openConnection = { from, to, site, _ ->
+                        opened +=
+                            Triple(from, to, site)
+                    }),
+            )
         val canvas = board.canvas
         canvas.setSize(800, 400)
         board.connectionSelection =
@@ -456,16 +464,17 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val site = TreeConnectionSite(1, 1)
         val board =
             TreeBoardPanel(
-                chart,
-                "Project",
-                {},
-                fileSummaries =
-                    mapOf(
-                        a.path to
-                            "Adds a detailed diff summary explaining the validation and formatting changes across the file so the summary block extends well past the file row.",
-                    ),
-                expandedSummaries = setOf(a.path),
-                diffMode = true,
+                TreeBoardContent(
+                    chart,
+                    "Project",
+                    fileSummaries =
+                        mapOf(
+                            a.path to
+                                "Adds a detailed diff summary explaining the validation and formatting changes across the file so the summary block extends well past the file row.",
+                        ),
+                    diffMode = true,
+                ),
+                TreeBoardViewState().apply { expandedSummaries = setOf(a.path) },
             )
         val canvas = board.canvas
         canvas.setSize(1000, 500)
@@ -551,7 +560,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
 
             // Collapse `unrelated` beforehand; exiting focus mode should restore prior collapsed folders.
             initial.toggleCollapsed("unrelated")
-            assertEquals(setOf("unrelated"), canvas.chartsView.treeCollapsed)
+            assertEquals(setOf("unrelated"), canvas.chartsView.tree.collapsed)
 
             // Focus on file `api/Api.java`: keeps api, client, model and their parent folders; hides helper and unrelated.
             clickFocus(initial, api)
@@ -592,7 +601,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue(paths(afterTab).containsAll(listOf("api", api, "model", model, helper, "unrelated")))
             // Prior collapsed directory `unrelated` is restored (its child `Other.java` remains hidden).
             assertFalse(unrelated in paths(afterTab))
-            assertEquals(setOf("unrelated"), canvas.chartsView.treeCollapsed)
+            assertEquals(setOf("unrelated"), canvas.chartsView.tree.collapsed)
 
             // Focus on directory `model`: includes `model/Model.java`, `model/Helper.java`, and incoming `api/Api.java`.
             clickFocus(afterTab, "model")
@@ -978,7 +987,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val targetA = CodeFile("dirA/target.kt", "/src/dirA/target.kt", "val t = 1")
         val shortB = CodeFile("dirB/b.kt", "/src/dirB/b.kt", "val b = 1")
         val chart = ReviewLineChart(buildSummaryTree(listOf(shortA, longA, targetA, shortB)))
-        val board = TreeBoardPanel(chart, "Project", {})
+        val board = TreeBoardPanel(TreeBoardContent(chart, "Project"))
         board.setSize(1200, 600)
         board.doLayout()
         board.canvas.setSize(1200, 600)
@@ -1037,7 +1046,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
         val a = CodeFile("src/a.kt", "/src/dir/a.kt", "one\ntwo\nthree\n")
         val b = CodeFile("b.kt", "/src/b.kt", "four\n")
         val chart = ReviewLineChart(buildSummaryTree(listOf(a, b)))
-        val board = TreeBoardPanel(chart, "Project", {})
+        val board = TreeBoardPanel(TreeBoardContent(chart, "Project"))
         board.setSize(900, 400)
         board.doLayout()
         board.canvas.setSize(900, 400)

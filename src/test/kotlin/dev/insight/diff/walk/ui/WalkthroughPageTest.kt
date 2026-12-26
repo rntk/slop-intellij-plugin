@@ -92,7 +92,7 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             page.card.setSize(1400, 900)
             page.show(WalkthroughContent(WalkedFixture.finished, files, built = true, runs = listOf(WalkRunChoice.WHOLE_CHANGE)))
             assertFalse(page.runSelector.isVisible)
-            page.activate(page.listRows().first())
+            page.activate(page.steps.rows().first())
             assertTrue(
                 page.canvas.board.cards
                     .isNotEmpty(),
@@ -127,7 +127,7 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             page.card.setSize(1400, 900)
             page.show(WalkthroughContent(Walkthrough.pending(WalkedFixture.hunks), files))
             layout(page.card)
-            assertEquals(1 + WalkedFixture.hunks.size, page.listRows().size)
+            assertEquals(1 + WalkedFixture.hunks.size, page.steps.rows().size)
             assertTrue(page.messageLabel.isVisible)
             assertTrue(page.messageLabel.text.contains("Not built yet"))
             val coverage = page.coverageBar
@@ -136,20 +136,26 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             assertTrue(pending.isFocusable)
             assertTrue(pending.width > 0)
             assertTrue(pending.accessibleContext.accessibleAction.doAccessibleAction(0))
-            assertEquals(WalkListFilter.of(HunkStatus.PENDING), page.filter.selectedItem)
-            page.filter.selectedItem = WalkListFilter.ALL
+            assertEquals(WalkListFilter.of(HunkStatus.PENDING), page.steps.filter.selectedItem)
+            page.steps.filter.selectedItem = WalkListFilter.ALL
 
             page.show(WalkthroughContent(WalkedFixture.running, files, running = true, progress = "Walking · 5 / 7 handled", built = true))
             assertEquals("Walking · 5 / 7 handled", page.progressLabel.text)
-            assertEquals(listOf("S1", "S2", WALK_PENDING_GROUP), page.listRows().filterIsInstance<WalkListRow.Group>().map { it.id })
+            assertEquals(
+                listOf("S1", "S2", WALK_PENDING_GROUP),
+                page.steps
+                    .rows()
+                    .filterIsInstance<WalkListRow.Group>()
+                    .map { it.id },
+            )
 
-            page.activate(page.listRows().first())
+            page.activate(page.steps.rows().first())
             val board = page.canvas.board
             assertEquals(listOf(walkNoteId("S1"), WalkedFixture.DECL), board.cards.map { it.id })
             assertEquals(WalkedFixture.DECL, board.focused)
             assertTrue(
                 "The step's hunks unfold under it",
-                page.listRows().filterIsInstance<WalkListRow.Hunk>().any {
+                page.steps.rows().filterIsInstance<WalkListRow.Hunk>().any {
                     it.hunk.id ==
                         WalkedFixture.A
                 },
@@ -167,7 +173,8 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             assertEquals(4, board.cards.size)
             assertTrue(
                 page
-                    .listRows()
+                    .steps
+                    .rows()
                     .filterIsInstance<WalkListRow.Group>()
                     .last()
                     .flagged,
@@ -278,8 +285,12 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         try {
             val walkthrough = WalkedFixture.finished
             page.show(WalkthroughContent(walkthrough, files, built = true))
-            page.activate(page.listRows().first())
-            val rows = page.listRows().filterIsInstance<WalkListRow.Hunk>().associateBy { it.hunk.id }
+            page.activate(page.steps.rows().first())
+            val rows =
+                page.steps
+                    .rows()
+                    .filterIsInstance<WalkListRow.Hunk>()
+                    .associateBy { it.hunk.id }
             page.activate(rows.getValue(WalkedFixture.A))
             val board = page.canvas.board
             assertEquals(listOf(WalkEdge(WalkedFixture.DECL, WalkedFixture.A, null)), board.edges)
@@ -511,9 +522,21 @@ class WalkthroughPageTest : BasePlatformTestCase() {
             assertTrue(CanvasTabKey.Walkthrough in canvas.pageKeys)
             assertEquals("Walkthrough", canvas.pageTitle(CanvasTabKey.Walkthrough))
             val page = cards.walkthroughPage
-            assertEquals(listOf("unlinked"), page.listRows().filterIsInstance<WalkListRow.Group>().map { it.id })
+            assertEquals(
+                listOf("unlinked"),
+                page.steps
+                    .rows()
+                    .filterIsInstance<WalkListRow.Group>()
+                    .map { it.id },
+            )
             assertTrue(cards.updateWalkthrough(content.copy(walkthrough = WalkedFixture.finished, message = null, built = true)))
-            assertEquals(3, page.listRows().filterIsInstance<WalkListRow.Group>().size)
+            assertEquals(
+                3,
+                page.steps
+                    .rows()
+                    .filterIsInstance<WalkListRow.Group>()
+                    .size,
+            )
             page.openStep("S1")
             cards.updateWalkthroughSummaries(FileSummaries(texts = mapOf("src/User.kt" to "Declares the helper.")))
             assertTrue(page.summariesLink.isVisible)
@@ -653,19 +676,19 @@ class WalkthroughPageTest : BasePlatformTestCase() {
         try {
             page.card.setSize(1400, 900)
             page.show(WalkthroughContent(WalkedFixture.finished, files, built = true))
-            val firstGroup = page.listRows().first() as WalkListRow.Group
+            val firstGroup = page.steps.rows().first() as WalkListRow.Group
             assertFalse(firstGroup.expanded)
-            page.list.selectedIndex = 0
-            val event = java.awt.event.ActionEvent(page.list, 0, null)
-            page.list.actionMap
+            page.steps.list.selectedIndex = 0
+            val event = java.awt.event.ActionEvent(page.steps.list, 0, null)
+            page.steps.list.actionMap
                 .get("walkthrough-list-expand")
                 .actionPerformed(event)
-            assertTrue((page.listRows().first() as WalkListRow.Group).expanded)
-            page.list.actionMap
+            assertTrue((page.steps.rows().first() as WalkListRow.Group).expanded)
+            page.steps.list.actionMap
                 .get("walkthrough-list-collapse")
                 .actionPerformed(event)
-            assertFalse((page.listRows().first() as WalkListRow.Group).expanded)
-            page.list.actionMap
+            assertFalse((page.steps.rows().first() as WalkListRow.Group).expanded)
+            page.steps.list.actionMap
                 .get("walkthrough-list-activate-enter")
                 .actionPerformed(event)
             assertTrue(

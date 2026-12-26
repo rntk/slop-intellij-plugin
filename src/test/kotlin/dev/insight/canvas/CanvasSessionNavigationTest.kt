@@ -20,7 +20,7 @@ import javax.swing.KeyStroke
 class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
     fun testZoomedCardOutlineRetainsItsInsetsAndDistinguishesRevealFromFocus() =
         withLongPanel { panel, cards, _ ->
-            panel.zoomTo(2.0)
+            panel.viewport.zoomTo(2.0)
             val card = cards.first()
             val insets = card.insets
             val thickEdgeY = zoomScaled(2, panel.zoom) - 1
@@ -334,7 +334,7 @@ class CanvasSessionNavigationTest : LightJavaCodeInsightFixtureTestCase() {
 
             // Opening a symbol card focuses it; closing the focused card exits focus cleanly.
             val (link, target) = panel.controller.link(panel.controller.source(CANVAS_ROOT)!!, "entry")
-            val job = panel.openSymbol(CANVAS_ROOT, link, target)
+            val job = panel.opener.openSymbol(CANVAS_ROOT, link, target)
             PlatformTestUtil.waitWithEventsDispatching("Symbol card should open", { job.isCompleted }, 30)
             val entry = panel.model.cards.last()
             assertTrue(panel.hasFocusedCard)

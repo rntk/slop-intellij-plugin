@@ -6,11 +6,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.JBSplitter
-import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
-import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.HTMLEditorKitBuilder
@@ -20,7 +17,6 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.WalkCanvasView
-import dev.insight.diff.walk.WalkCoverage
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
@@ -34,37 +30,27 @@ import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
 import dev.insight.ui.accessibleAs
-import dev.insight.ui.installContextKeys
 import dev.insight.ui.keyboardReachable
-import dev.insight.ui.paintFocusRing
 import dev.insight.ui.showFocusRing
 import kotlinx.coroutines.CoroutineScope
 import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.Graphics
-import java.awt.Graphics2D
 import java.awt.Point
-import java.awt.Rectangle
-import java.awt.RenderingHints
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.AbstractAction
 import javax.swing.BoxLayout
-import javax.swing.DefaultListModel
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JEditorPane
 import javax.swing.JLabel
-import javax.swing.JList
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
-import javax.swing.ListSelectionModel
-import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 
 /**
@@ -135,7 +121,6 @@ internal class WalkthroughPage(
 ) : Disposable {
     private var content = WalkthroughContent(Walkthrough(emptyList()), emptyList())
     private var files: Map<String, ReviewFile> = emptyMap()
-    private val expanded = HashSet<String>()
     private var selectedStep: String? = null
 
     internal val canvas: WalkCanvas =
@@ -145,7 +130,7 @@ internal class WalkthroughPage(
                 openDiff = { hunk, line -> files[hunk.path]?.let { actions.openDiff(it, line) } },
                 focusChanged = { focusChanged(it) },
                 boardChanged = {
-                    if (filter.selectedItem == WalkListFilter.NOT_ON_CANVAS) refreshList()
+                    steps.boardChanged()
                     refreshSummariesLink()
                 },
                 zoomChanged = { zoomLabel.text = "${(it * 100).roundToInt()}%" },
@@ -253,7 +238,15 @@ internal class WalkthroughPage(
             name = "walkthrough-progress"
             foreground = UIUtil.getContextHelpForeground()
         }
-    internal val coverageBar = CoverageBar { status -> filter.selectedItem = WalkListFilter.of(status) }
+    internal val steps: WalkStepList =
+        WalkStepList(
+            walkthrough = { content.walkthrough },
+            onCanvas = { canvas.board.cards.mapTo(HashSet()) { it.ref } },
+            activate = ::activate,
+            showMenu = ::showContextMenu,
+            showPicker = ::showContextPicker,
+        )
+    internal val coverageBar = WalkCoverageBar { status -> steps.filter.selectedItem = WalkListFilter.of(status) }
     private val coverageLabel =
         JLabel().apply {
             font = JBFont.small()
@@ -264,99 +257,9 @@ internal class WalkthroughPage(
             name = "walkthrough-message"
             isVisible = false
         }
-    internal val filter =
-        ComboBox(WalkListFilter.entries.toTypedArray()).apply {
-            name = "walkthrough-filter"
-            toolTipText = "Show every step, the changes not on the canvas yet, or the changes of one status"
-            addActionListener { refreshList() }
-        }
-    private val listModel = DefaultListModel<WalkListRow>()
-    internal val list =
-        JBList(listModel).apply {
-            name = "walkthrough-steps"
-            accessibleAs("Walkthrough steps")
-            selectionMode = ListSelectionModel.SINGLE_SELECTION
-            cellRenderer = RowRenderer()
-            emptyText.text = "No changes match"
-            addMouseListener(
-                object : MouseAdapter() {
-                    override fun mouseClicked(e: MouseEvent) {
-                        if (!UIUtil.isActionClick(e, MouseEvent.MOUSE_CLICKED)) return
-                        val index =
-                            locationToIndex(e.point).takeIf { it >= 0 && getCellBounds(it, it)?.contains(e.point) == true } ?: return
-                        activate(listModel[index])
-                    }
-
-                    override fun mousePressed(e: MouseEvent) = popup(e)
-
-                    override fun mouseReleased(e: MouseEvent) = popup(e)
-
-                    private fun popup(e: MouseEvent) {
-                        if (!e.isPopupTrigger) return
-                        val index =
-                            locationToIndex(e.point).takeIf { it >= 0 && getCellBounds(it, it)?.contains(e.point) == true } ?: return
-                        selectedIndex = index
-                        showContextMenu(this@apply, e.point, hunkOfRow(listModel[index]))
-                        e.consume()
-                    }
-                },
-            )
-        }
 
     init {
-        installContextKeys(
-            list,
-            focusedBounds = { list.selectedIndex.takeIf { it >= 0 }?.let { list.getCellBounds(it, it) } },
-            showMenu = { at -> contextOfSelectedRow(at, viaMenu = true) },
-            showPicker = { at -> contextOfSelectedRow(at, viaMenu = false) },
-        )
-
-        fun bindList(
-            key: Int,
-            id: String,
-            action: () -> Unit,
-        ) {
-            list.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
-            list.actionMap.put(
-                id,
-                object : AbstractAction() {
-                    override fun actionPerformed(e: java.awt.event.ActionEvent) = action()
-                },
-            )
-        }
-        bindList(KeyEvent.VK_ENTER, "walkthrough-list-activate-enter") { list.selectedValue?.let(::activate) }
-        bindList(KeyEvent.VK_SPACE, "walkthrough-list-activate-space") { list.selectedValue?.let(::activate) }
-        bindList(KeyEvent.VK_LEFT, "walkthrough-list-collapse") {
-            val row = list.selectedValue as? WalkListRow.Group ?: return@bindList
-            if (row.expanded) activate(row)
-        }
-        bindList(KeyEvent.VK_RIGHT, "walkthrough-list-expand") {
-            val row = list.selectedValue as? WalkListRow.Group ?: return@bindList
-            if (!row.expanded) activate(row)
-        }
         focusField.addActionListener { if (build.isEnabled) build.doClick() }
-    }
-
-    /** The hunk a list row stands for: a hunk's own, or the root hunk of a step's group; none for the pending group. */
-    private fun hunkOfRow(row: WalkListRow): WalkHunk? =
-        when (row) {
-            is WalkListRow.Hunk -> row.hunk
-            is WalkListRow.Group -> row.step?.let { content.walkthrough.hunk(it.rootHunk) }
-        }
-
-    /** The hunk a trail crumb stands for: the card's, or the root hunk of the step a note card introduces. */
-    private fun crumbHunk(card: WalkCard): WalkHunk? =
-        when (card.kind) {
-            WalkCard.Kind.HUNK -> content.walkthrough.hunk(card.ref)
-            WalkCard.Kind.NOTE -> content.walkthrough.step(card.ref)?.let { content.walkthrough.hunk(it.rootHunk) }
-        }
-
-    private fun contextOfSelectedRow(
-        at: RelativePoint,
-        viaMenu: Boolean,
-    ) {
-        val hunk = list.selectedValue?.let(::hunkOfRow) ?: return
-        if (viaMenu) showContextMenu(at.component, at.point, hunk) else showContextPicker(hunk, at)
     }
 
     private fun showContextPicker(
@@ -418,12 +321,7 @@ internal class WalkthroughPage(
                 BorderLayout.CENTER,
             )
         }
-    internal val trail =
-        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(2), JBUI.scale(2))).apply {
-            name = "walkthrough-trail"
-            isOpaque =
-                false
-        }
+    internal val trail = WalkTrail(reveal = ::revealFromTrail, showMenu = ::showContextMenu)
     private val zoomLabel: JLabel =
         JLabel("100%").apply {
             font = JBFont.small()
@@ -501,15 +399,7 @@ internal class WalkthroughPage(
 
     private fun left(): JComponent =
         JPanel(BorderLayout()).apply {
-            add(
-                JPanel(BorderLayout()).apply {
-                    border = JBUI.Borders.empty(4)
-                    add(JLabel("Show: ").apply { labelFor = filter }, BorderLayout.WEST)
-                    add(filter, BorderLayout.CENTER)
-                },
-                BorderLayout.NORTH,
-            )
-            add(JBScrollPane(list), BorderLayout.CENTER)
+            add(steps, BorderLayout.CENTER)
             add(explanationPanel, BorderLayout.SOUTH)
         }
 
@@ -569,7 +459,7 @@ internal class WalkthroughPage(
                 text,
                 "walkthrough",
                 onClose = close,
-                navigator = canvas.textNavigator(key.takeUnless { it == WALL_CANVAS_CHAT }),
+                navigator = canvas.linkNavigation.textNavigator(key.takeUnless { it == WALL_CANVAS_CHAT }),
             )
         }
         canvasChatLink?.text = if (key == WALL_CANVAS_CHAT) CANVAS_CHAT_HIDE else CANVAS_CHAT_SHOW
@@ -665,7 +555,7 @@ internal class WalkthroughPage(
         val switched = previous.walkthrough.scope?.key != scope?.key
         if (switched) {
             canvas.clear()
-            expanded.clear()
+            steps.collapseAll()
             selectedStep = null
         }
         if (previous.walkthrough !== walkthrough || previous.files !== content.files) canvas.show(walkthrough, content.files)
@@ -693,7 +583,7 @@ internal class WalkthroughPage(
             fillingRuns = false
         }
         removeRun.isVisible = scope != null && !content.running
-        expanded.retainAll(walkthrough.steps.mapTo(HashSet()) { it.id } + WALK_PENDING_GROUP)
+        steps.forgetMissing()
         if (selectedStep != null && walkthrough.step(selectedStep!!) == null) selectedStep = null
         build.text =
             when {
@@ -736,47 +626,21 @@ internal class WalkthroughPage(
         messageLabel.icon =
             if (walkthrough.warnings.isNotEmpty() || content.message != null) AllIcons.General.Warning else AllIcons.General.Information
         messageLabel.text = "<html>" + notes.joinToString("<br>") { StringUtil.escapeXmlEntities(it) } + "</html>"
-        refreshList()
+        steps.refresh()
         showExplanation()
-        refreshTrail()
+        trail.show(content.walkthrough, canvas.board)
     }
-
-    private fun refreshList() {
-        val selected = list.selectedValue
-        val rows =
-            walkListRows(
-                content.walkthrough,
-                filter.selectedItem as? WalkListFilter ?: WalkListFilter.ALL,
-                expanded,
-                canvas.board.cards.mapTo(HashSet()) { it.ref },
-            )
-        if (rows == (0 until listModel.size()).map(listModel::get)) return
-        listModel.clear()
-        listModel.addAll(rows)
-        val keep = rows.indexOfFirst { sameRow(it, selected) }
-        if (keep >= 0) list.selectedIndex = keep
-    }
-
-    private fun sameRow(
-        a: WalkListRow,
-        b: WalkListRow?,
-    ): Boolean =
-        when {
-            a is WalkListRow.Group && b is WalkListRow.Group -> a.id == b.id
-            a is WalkListRow.Hunk && b is WalkListRow.Hunk -> a.hunk.id == b.hunk.id && a.group == b.group
-            else -> false
-        }
 
     /** A step row opens its root and note and folds its hunks in or out; a hunk row opens that hunk. */
     internal fun activate(row: WalkListRow) {
         when (row) {
             is WalkListRow.Group -> {
-                if (!expanded.add(row.id)) expanded.remove(row.id)
+                steps.toggle(row)
                 row.step?.let { step ->
                     selectedStep = step.id
                     canvas.openStep(step.id)
                 }
-                refreshList()
+                steps.refresh()
                 showExplanation()
             }
             is WalkListRow.Hunk -> {
@@ -814,7 +678,7 @@ internal class WalkthroughPage(
                 showExplanation()
             }
         }
-        refreshTrail()
+        trail.show(content.walkthrough, canvas.board)
     }
 
     private fun showExplanation() {
@@ -840,229 +704,9 @@ internal class WalkthroughPage(
         canvas.requestFocusInWindow()
     }
 
-    /** The trail from the focused card's root to it: a crumb each, which moves the canvas there. */
-    private fun refreshTrail() {
-        trail.removeAll()
-        val focused = canvas.board.focused
-        val chain = focused?.let(canvas.board::trail).orEmpty()
-        if (chain.isEmpty()) {
-            trail.add(
-                JLabel("Drag to pan, Alt+drag over cards, Ctrl/Cmd+wheel to zoom; chips open linked changes").apply {
-                    font = JBFont.small()
-                    foreground = UIUtil.getContextHelpForeground()
-                },
-            )
-        }
-        chain.forEachIndexed { index, card ->
-            if (index > 0) trail.add(JLabel("›").apply { foreground = UIUtil.getContextHelpForeground() })
-            val text =
-                when (card.kind) {
-                    WalkCard.Kind.NOTE -> content.walkthrough.step(card.ref)?.title ?: card.ref
-                    WalkCard.Kind.HUNK -> content.walkthrough.hunk(card.ref)?.let(::walkHunkName) ?: card.ref
-                }
-            val edge =
-                chain.getOrNull(index - 1)?.let { parent ->
-                    canvas.board.edges.firstOrNull { it.from == parent.id && it.to == card.id }
-                }
-            trail.add(
-                JLabel(
-                    (
-                        edge
-                            ?.group
-                            ?.label
-                            ?.let { "$it " }
-                            .orEmpty()
-                    ) + text,
-                ).apply {
-                    name = "walkthrough-crumb:${card.id}"
-                    font = if (card.id == focused) JBFont.small().asBold() else JBFont.small()
-                    foreground = if (card.id == focused) UIUtil.getLabelForeground() else JBUI.CurrentTheme.Link.Foreground.ENABLED
-                    cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                    toolTipText = content.walkthrough.hunk(card.ref)?.let { "${walkHunkTitle(it)} · ${walkHunkPlace(it)}" }
-                    accessibleAs(this.text, toolTipText)
-                    keyboardReachable()
-                    showFocusRing()
-                    for (key in listOf(KeyEvent.VK_ENTER, KeyEvent.VK_SPACE)) {
-                        val id = "walkthrough-crumb-open-$key"
-                        getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(key, 0), id)
-                        actionMap.put(
-                            id,
-                            object : AbstractAction() {
-                                override fun actionPerformed(e: java.awt.event.ActionEvent) = revealFromTrail(card.id)
-                            },
-                        )
-                    }
-                    installContextKeys(
-                        this,
-                        focusedBounds = { Rectangle(0, 0, width, height) },
-                        showMenu = { at -> showContextMenu(this, at.getPoint(this), crumbHunk(card)) },
-                        showPicker = { at -> showContextMenu(this, at.getPoint(this), crumbHunk(card)) },
-                    )
-                    addMouseListener(
-                        object : MouseAdapter() {
-                            override fun mouseClicked(e: MouseEvent) {
-                                if (SwingUtilities.isLeftMouseButton(e)) revealFromTrail(card.id)
-                            }
-
-                            override fun mousePressed(e: MouseEvent) = popup(e)
-
-                            override fun mouseReleased(e: MouseEvent) = popup(e)
-
-                            private fun popup(e: MouseEvent) {
-                                if (!e.isPopupTrigger) return
-                                showContextMenu(e.component as JComponent, e.point, crumbHunk(card))
-                                e.consume()
-                            }
-                        },
-                    )
-                },
-            )
-        }
-        trail.revalidate()
-        trail.repaint()
-    }
-
-    /** The rows the list shows now; for tests. */
-    internal fun listRows(): List<WalkListRow> = (0 until listModel.size()).map(listModel::get)
-
     override fun dispose() {
         chatSubscription?.dispose()
         Disposer.dispose(chatDock)
-    }
-
-    private inner class RowRenderer : ColoredListCellRenderer<WalkListRow>() {
-        override fun customizeCellRenderer(
-            list: JList<out WalkListRow>,
-            value: WalkListRow?,
-            index: Int,
-            selected: Boolean,
-            hasFocus: Boolean,
-        ) {
-            when (value) {
-                is WalkListRow.Group -> {
-                    icon =
-                        when {
-                            value.kind == WalkStepKind.UNLINKED -> AllIcons.General.Warning
-                            value.expanded -> AllIcons.General.ArrowDown
-                            else -> AllIcons.General.ArrowRight
-                        }
-                    val flagged = value.flagged
-                    append(
-                        value.title,
-                        if (flagged) {
-                            SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, WalkCanvas.statusColor(HunkStatus.UNLINKED))
-                        } else {
-                            SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
-                        },
-                    )
-                    append("  ${value.countText}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                    append("  ${value.badge}", SimpleTextAttributes(SimpleTextAttributes.STYLE_SMALLER, badgeColor(value.kind)))
-                    toolTipText = value.step?.let { "${it.id}: ${it.title}" } ?: "Changes the assistant has not put in a step yet"
-                }
-                is WalkListRow.Hunk -> {
-                    ipad = JBUI.insetsLeft(22)
-                    icon = null
-                    val hunk = value.hunk
-                    append(
-                        if (value.onCanvas) "◆ " else "◇ ",
-                        SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, WalkCanvas.statusColor(value.status)),
-                    )
-                    append(
-                        walkHunkName(hunk),
-                        if (value.root) SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES,
-                    )
-                    append("  ${walkHunkPlace(hunk)}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                    append(
-                        "  ${walkStatusLabel(value.status)}",
-                        SimpleTextAttributes(SimpleTextAttributes.STYLE_SMALLER, WalkCanvas.statusColor(value.status)),
-                    )
-                    toolTipText =
-                        "${walkHunkTitle(hunk)} · ${walkStatusTooltip(value.status)}" + if (value.onCanvas) " · on the canvas" else ""
-                }
-                null -> {}
-            }
-        }
-
-        private fun badgeColor(kind: WalkStepKind?) =
-            when (kind) {
-                WalkStepKind.CHAIN -> WalkCanvas.statusColor(HunkStatus.LINKED)
-                WalkStepKind.STANDALONE -> WalkCanvas.statusColor(HunkStatus.STANDALONE)
-                WalkStepKind.UNLINKED -> WalkCanvas.statusColor(HunkStatus.UNLINKED)
-                null -> WalkCanvas.statusColor(HunkStatus.PENDING)
-            }
-    }
-
-    /** The coverage bar: a segment per status, sized by its hunks; clicking one shows those hunks in the list. */
-    internal class CoverageBar(
-        select: (HunkStatus) -> Unit,
-    ) : JPanel(null) {
-        private var segments: List<WalkCoverageSegment> = emptyList()
-        private val buttons =
-            WALK_COVERAGE_ORDER.associateWith { status ->
-                object : JButton() {
-                    override fun paintComponent(g: Graphics) {
-                        g.color = WalkCanvas.statusColor(status)
-                        g.fillRect(0, 0, width, height)
-                        paintFocusRing(g, this, arc = 4)
-                    }
-                }.apply {
-                    isBorderPainted = false
-                    isOpaque = false
-                    isVisible = false
-                    cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                    keyboardReachable()
-                    addActionListener { select(status) }
-                }
-            }
-
-        var coverage: WalkCoverage = WalkCoverage(0, emptyMap())
-            set(value) {
-                if (field == value) return
-                field = value
-                segments = walkCoverageSegments(value)
-                val byStatus = segments.associateBy { it.status }
-                buttons.forEach { (status, button) ->
-                    val segment = byStatus[status]
-                    button.isVisible = segment != null
-                    if (segment != null) {
-                        button.accessibleContext.accessibleName = segment.label
-                        button.accessibleContext.accessibleDescription = walkStatusTooltip(status)
-                        button.toolTipText = "${segment.label}: ${walkStatusTooltip(status)}. Click to list them."
-                    }
-                }
-                toolTipText = walkCoverageText(value)
-                getAccessibleContext().accessibleDescription = toolTipText
-                revalidate()
-                repaint()
-            }
-
-        init {
-            name = "walkthrough-coverage"
-            isOpaque = false
-            getAccessibleContext().accessibleName = InsightBundle.message("walkthrough.coverage.accessible.name")
-            toolTipText = walkCoverageText(coverage)
-            getAccessibleContext().accessibleDescription = toolTipText
-            preferredSize = Dimension(JBUI.scale(200), JBUI.scale(12))
-            minimumSize = Dimension(JBUI.scale(60), JBUI.scale(12))
-            buttons.values.forEach(::add)
-        }
-
-        override fun doLayout() {
-            walkSegmentSpans(segments, width).forEachIndexed { index, span ->
-                buttons.getValue(segments[index].status).setBounds(span.first, 0, span.last - span.first + 1, height)
-            }
-        }
-
-        override fun paintComponent(g: Graphics) {
-            val g2 = g.create() as Graphics2D
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                g2.color = UIUtil.getPanelBackground().darker()
-                g2.fillRoundRect(0, 0, width, height, height, height)
-            } finally {
-                g2.dispose()
-            }
-        }
     }
 }
 

@@ -699,10 +699,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val updated = "fun main() = 2\n"
             WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
             val timer =
-                CodeReviewPanel::class.java
-                    .getDeclaredField("refreshTimer")
-                    .apply { isAccessible = true }
-                    .get(panel) as Timer
+                panel.loadingField("refreshTimer") as Timer
             assertTrue("The save should schedule a refresh", timer.isRunning)
             // Expire the debounce before giving the initial load a chance to publish on the EDT.
             timer.stop()
@@ -762,18 +759,12 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             val updated = "fun main() = 3\n"
             WriteAction.runAndWait<Throwable> { VfsUtil.saveText(source, updated) }
             val timer =
-                CodeReviewPanel::class.java
-                    .getDeclaredField("activeRefreshTimer")
-                    .apply { isAccessible = true }
-                    .get(panel) as Timer
+                panel.loadingField("activeRefreshTimer") as Timer
             assertTrue("The save should schedule an active refresh", timer.isRunning)
             timer.stop()
             timer.actionListeners.single().actionPerformed(ActionEvent(timer, ActionEvent.ACTION_PERFORMED, ""))
             val job =
-                CodeReviewPanel::class.java
-                    .getDeclaredField("activeRefreshJob")
-                    .apply { isAccessible = true }
-                    .get(panel) as Job
+                panel.loadingField("activeRefreshJob") as Job
 
             panel.startReview(emptySet())
             val loader = checkNotNull(panel.review.sourceLoader)
@@ -784,10 +775,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
 
             loader.start()
             val replacementJob =
-                CodeReviewPanel::class.java
-                    .getDeclaredField("refreshJob")
-                    .apply { isAccessible = true }
-                    .get(panel) as Job
+                panel.loadingField("refreshJob") as Job
             replacementJob.cancel()
             PlatformTestUtil.waitWithEventsDispatching("Cancelling the replacement should resume the active refresh", {
                 panel.review.state.snapshot.byPath["active/main.kt"]
@@ -836,10 +824,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             panel.setScope(replacement, load = true)
             assertTrue(panel.review.state.refreshing)
             val job =
-                CodeReviewPanel::class.java
-                    .getDeclaredField("refreshJob")
-                    .apply { isAccessible = true }
-                    .get(panel) as Job
+                panel.loadingField("refreshJob") as Job
             job.cancel()
             PlatformTestUtil.waitWithEventsDispatching("Cancellation should restore the active review", {
                 panel.status.text.contains("cancelled") && !panel.review.state.refreshing
@@ -1576,6 +1561,12 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         } finally {
             Disposer.dispose(panel)
         }
+    }
+
+    /** The timers and jobs of the panel's [CodeScopeLoading], to expire and cancel them at a chosen moment. */
+    private fun CodeReviewPanel.loadingField(name: String): Any? {
+        fun Any.field(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+        return field("loading").field(name)
     }
 
     /** The side panel, its Start page in the editor area, where the source and its files are, and its hub. */

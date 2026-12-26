@@ -12,8 +12,8 @@ import dev.insight.review.WrappedSummaryLine
 import dev.insight.review.wrapSummaryText
 import java.awt.Font
 import java.awt.FontMetrics
+import java.awt.Point
 import java.awt.Rectangle
-import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Rows of the tree in world coordinates: where each starts, how tall it is, and the summary blocks beneath files. */
@@ -33,10 +33,6 @@ internal data class WrappedSummaryBlock(
 
 /** Between the briefs of a row that has two. */
 internal const val TREE_BRIEF_SEPARATOR = "   ·   "
-
-internal fun treeNumber(value: Long) = String.format(Locale.US, "%,d", value)
-
-internal fun treeFileCount(files: Int) = "${treeNumber(files.toLong())} ${if (files == 1) "file" else "files"}"
 
 /**
  * Sizes and positions of everything in the tree's rows. World coordinates ignore pan and zoom; screen bounds apply them.
@@ -70,12 +66,9 @@ internal class TreeBoardGeometry(
     private val indentStep get() = JBUI.scale(28).toDouble()
     private val connectorStub get() = JBUI.scale(16).toDouble()
     val toggleWidth get() = JBUI.scale(16).toDouble()
-    val focusButtonWidth get() = JBUI.scale(22)
-    val connectionButtonWidth get() = JBUI.scale(22)
-    val briefButtonWidth get() = JBUI.scale(22)
-    val summaryButtonWidth get() = JBUI.scale(22)
-    val previewButtonWidth get() = JBUI.scale(22)
-    val viewedButtonWidth get() = JBUI.scale(22)
+
+    /** Every row button takes this much of the row. */
+    private val rowActionWidth get() = JBUI.scale(22)
     private val briefGap get() = JBUI.scale(12)
     private val summaryMaxWorldWidth get() = JBUI.scale(520).toDouble()
     val summaryPadX get() = JBUI.scale(8).toDouble()
@@ -238,92 +231,59 @@ internal class TreeBoardGeometry(
             node.entry.path == state.focusSelection?.path ||
             node.entry.path == state.pinnedPreviewPath
 
-    fun hasFocusButton(node: TreeBoardNode): Boolean =
-        state.offersFocus &&
-            node.depth > 0 &&
-            (node.entry.kind == ReviewLineChart.Kind.FILE || node.entry.kind == ReviewLineChart.Kind.DIRECTORY)
+    /** Whether the board offers [action] on any row. */
+    fun offers(action: TreeRowAction): Boolean =
+        when (action) {
+            TreeRowAction.CONNECTIONS -> state.offersConnections
+            TreeRowAction.FOCUS -> state.offersFocus
+            TreeRowAction.BRIEF -> state.offersBriefs
+            TreeRowAction.SUMMARY -> state.fileSummaries.isNotEmpty()
+            TreeRowAction.PREVIEW, TreeRowAction.VIEWED -> true
+        }
 
-    fun hasConnectionButton(node: TreeBoardNode): Boolean = state.offersConnections && node.entry.kind == ReviewLineChart.Kind.FILE
-
-    fun hasBriefButton(node: TreeBoardNode): Boolean = state.offersBriefs && node.entry.kind == ReviewLineChart.Kind.FILE
-
-    fun hasSummaryButton(node: TreeBoardNode): Boolean =
-        node.entry.kind == ReviewLineChart.Kind.FILE && node.entry.path in state.fileSummaries
-
-    fun hasPreviewButton(node: TreeBoardNode): Boolean =
-        node.entry.kind == ReviewLineChart.Kind.FILE || node.entry.kind == ReviewLineChart.Kind.DIRECTORY
-
-    fun buttonScreenWidth(node: TreeBoardNode): Int {
-        var width = 0
-        if (state.canMarkViewed(node)) width += (viewedButtonWidth * viewport.zoom).roundToInt()
-        if (hasPreviewButton(node)) width += (previewButtonWidth * viewport.zoom).roundToInt()
-        if (hasFocusButton(node)) width += (focusButtonWidth * viewport.zoom).roundToInt()
-        if (hasConnectionButton(node)) width += (connectionButtonWidth * viewport.zoom).roundToInt()
-        if (hasBriefButton(node)) width += (briefButtonWidth * viewport.zoom).roundToInt()
-        if (hasSummaryButton(node)) width += (summaryButtonWidth * viewport.zoom).roundToInt()
-        return width
+    fun hasAction(
+        node: TreeBoardNode,
+        action: TreeRowAction,
+    ): Boolean {
+        val file = node.entry.kind == ReviewLineChart.Kind.FILE
+        val fileOrDirectory = file || node.entry.kind == ReviewLineChart.Kind.DIRECTORY
+        return when (action) {
+            TreeRowAction.CONNECTIONS -> offers(action) && file
+            TreeRowAction.FOCUS -> offers(action) && node.depth > 0 && fileOrDirectory
+            TreeRowAction.BRIEF -> offers(action) && file
+            TreeRowAction.SUMMARY -> file && node.entry.path in state.fileSummaries
+            TreeRowAction.PREVIEW -> fileOrDirectory
+            TreeRowAction.VIEWED -> state.canMarkViewed(node)
+        }
     }
 
-    private fun buttonWorldWidth(node: TreeBoardNode): Int {
-        var width = 0
-        if (state.canMarkViewed(node)) width += viewedButtonWidth
-        if (hasPreviewButton(node)) width += previewButtonWidth
-        if (hasFocusButton(node)) width += focusButtonWidth
-        if (hasConnectionButton(node)) width += connectionButtonWidth
-        if (hasBriefButton(node)) width += briefButtonWidth
-        if (hasSummaryButton(node)) width += summaryButtonWidth
-        return width
-    }
+    /** Screen width of one row button. */
+    val actionScreenWidth: Int get() = (rowActionWidth * viewport.zoom).roundToInt()
 
-    fun connectionButtonBounds(node: TreeBoardNode): Rectangle? {
-        if (!hasConnectionButton(node)) return null
-        val width = (connectionButtonWidth * viewport.zoom).roundToInt()
+    fun buttonScreenWidth(node: TreeBoardNode): Int = TreeRowAction.entries.count { hasAction(node, it) } * actionScreenWidth
+
+    private fun buttonWorldWidth(node: TreeBoardNode): Int = TreeRowAction.entries.count { hasAction(node, it) } * rowActionWidth
+
+    /** Where the button of [action] sits on screen, or null when the row has none. */
+    fun actionBounds(
+        node: TreeBoardNode,
+        action: TreeRowAction,
+    ): Rectangle? {
+        if (!hasAction(node, action)) return null
+        val width = actionScreenWidth
+        val fromRight = TreeRowAction.entries.take(action.ordinal + 1).count { hasAction(node, it) } * width
         val row = rowScreenBounds(node)
-        return Rectangle(row.x + row.width - width, row.y, width, row.height)
+        return Rectangle(row.x + row.width - fromRight, row.y, width, row.height)
     }
 
-    fun focusButtonBounds(node: TreeBoardNode): Rectangle? {
-        if (!hasFocusButton(node)) return null
-        val width = (focusButtonWidth * viewport.zoom).roundToInt()
-        val connWidth = if (hasConnectionButton(node)) (connectionButtonWidth * viewport.zoom).roundToInt() else 0
-        val row = rowScreenBounds(node)
-        return Rectangle(row.x + row.width - connWidth - width, row.y, width, row.height)
-    }
-
-    fun briefButtonBounds(node: TreeBoardNode): Rectangle? {
-        if (!hasBriefButton(node)) return null
-        val width = (briefButtonWidth * viewport.zoom).roundToInt()
-        val connWidth = if (hasConnectionButton(node)) (connectionButtonWidth * viewport.zoom).roundToInt() else 0
-        val focusWidth = if (hasFocusButton(node)) (focusButtonWidth * viewport.zoom).roundToInt() else 0
-        val row = rowScreenBounds(node)
-        return Rectangle(row.x + row.width - connWidth - focusWidth - width, row.y, width, row.height)
-    }
-
-    fun summaryButtonBounds(node: TreeBoardNode): Rectangle? {
-        if (!hasSummaryButton(node)) return null
-        val width = (summaryButtonWidth * viewport.zoom).roundToInt()
-        val connWidth = if (hasConnectionButton(node)) (connectionButtonWidth * viewport.zoom).roundToInt() else 0
-        val focusWidth = if (hasFocusButton(node)) (focusButtonWidth * viewport.zoom).roundToInt() else 0
-        val briefWidth = if (hasBriefButton(node)) (briefButtonWidth * viewport.zoom).roundToInt() else 0
-        val row = rowScreenBounds(node)
-        return Rectangle(row.x + row.width - connWidth - focusWidth - briefWidth - width, row.y, width, row.height)
-    }
-
-    fun previewButtonBounds(node: TreeBoardNode): Rectangle? {
-        if (!hasPreviewButton(node)) return null
-        val width = (previewButtonWidth * viewport.zoom).roundToInt()
-        val viewedWidth = if (state.canMarkViewed(node)) (viewedButtonWidth * viewport.zoom).roundToInt() else 0
-        val others = buttonScreenWidth(node) - width - viewedWidth
-        val row = rowScreenBounds(node)
-        return Rectangle(row.x + row.width - others - width, row.y, width, row.height)
-    }
-
-    fun viewedButtonBounds(node: TreeBoardNode): Rectangle? {
-        if (!state.canMarkViewed(node)) return null
-        val width = (viewedButtonWidth * viewport.zoom).roundToInt()
-        val row = rowScreenBounds(node)
-        return Rectangle(row.x + row.width - buttonScreenWidth(node), row.y, width, row.height)
-    }
+    /** The button shown at [point]: the viewed mark always shows, the others only while the row's actions do. */
+    fun actionAt(
+        node: TreeBoardNode,
+        point: Point,
+    ): TreeRowAction? =
+        TreeRowAction.entries.firstOrNull {
+            (it == TreeRowAction.VIEWED || showRowActions(node)) && actionBounds(node, it)?.contains(point) == true
+        }
 
     fun summaryBlockScreenBounds(node: TreeBoardNode): Rectangle? {
         val block = rowLayout().summaries[node.index] ?: return null

@@ -41,7 +41,6 @@ import dev.insight.review.ContextSummaryLauncher
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewContextChange
 import dev.insight.review.ReviewPipeline
-import dev.insight.review.ReviewPipelineQueue
 import dev.insight.review.ReviewState
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTarget
@@ -49,16 +48,14 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ScopedSummaryFill
 import dev.insight.review.chatFocus
 import dev.insight.review.constructs.ConstructAnalyzer
-import dev.insight.review.constructs.ConstructResult
+import dev.insight.review.constructs.ConstructReport
 import dev.insight.settings.ChatSettings
 import dev.insight.ui.REVIEW_SUMMARIES_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -814,94 +811,71 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
      */
     protected abstract suspend fun runPipeline(pipeline: ReviewPipeline): String?
 
-    /** The pipeline in progress; the review runs one at a time, apart from its chat. */
-    private var work: Job? = null
+    private val pipelines = ReviewPipelineRunner(scope, PipelineHost(), later = { SwingUtilities.invokeLater(it) })
 
-    internal val workBusy: Boolean get() = work?.isActive == true
+    /** Shows the background runs of [pipelines] in the workspace and as IDE progress and notifications. */
+    private inner class PipelineHost : ReviewPipelineHost {
+        override val isDisposed get() = disposed
+        override val canStart get() = canSummarize
+        override val atomsRunning get() = atoms.running
 
-    /**
-     * Starts [run] in the background under the IDE progress [title], unless other work is running. Failures are reported in a
-     * notification; cancelling the progress stops the run.
-     */
-    private fun startWork(
-        title: String,
-        run: suspend () -> Unit,
-    ): Job? {
-        if (disposed || workBusy) return null
-        val job =
-            scope.launch(start = CoroutineStart.LAZY) {
-                val self = coroutineContext.job
-                try {
-                    withBackgroundProgress(project, title) { withContext(Dispatchers.Default) { run() } }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logger<ReviewWorkspace<*, *>>().warn("$title failed", e)
-                    if (!disposed) {
-                        notifyWorkbench(
-                            project,
-                            "$title failed",
-                            describeChatFailure(e).take(500),
-                            NotificationType.ERROR,
-                            REVIEW_SUMMARIES_NOTIFICATION_GROUP,
-                        )
-                    }
-                } finally {
-                    withContext(NonCancellable + Dispatchers.EDT) { workEnded(self) }
-                }
-            }
-        work = job
-        job.start()
-        if (!disposed) {
+        override fun isDone(pipeline: ReviewPipeline) = state.isDone(pipeline)
+
+        override fun progressTitle(pipeline: ReviewPipeline) = pipeline.progressTitle(subject)
+
+        override suspend fun withProgress(
+            title: String,
+            work: suspend () -> Unit,
+        ) = withBackgroundProgress(project, title) { withContext(Dispatchers.Default) { work() } }
+
+        override suspend fun run(pipeline: ReviewPipeline) = runPipeline(pipeline)
+
+        override fun startAtoms() = atoms.start(wholeReview = true)
+
+        override fun started() {
             updateControls()
             summariesChanged()
         }
-        return job
+
+        override fun ended() {
+            generatingReviewSummaries = false
+            if (disposed) return
+            stopCanvasRefresh()
+            workFinished()
+            updateControls()
+            summariesChanged()
+        }
+
+        override fun showIncomplete(
+            pipeline: ReviewPipeline,
+            report: String,
+        ) = notifyWorkbench(
+            project,
+            "${pipeline.label} incomplete",
+            report.take(800),
+            NotificationType.WARNING,
+            REVIEW_SUMMARIES_NOTIFICATION_GROUP,
+        )
+
+        override fun showFailure(
+            title: String,
+            failure: Exception,
+        ) = notifyWorkbench(
+            project,
+            "$title failed",
+            describeChatFailure(failure).take(500),
+            NotificationType.ERROR,
+            REVIEW_SUMMARIES_NOTIFICATION_GROUP,
+        )
     }
 
-    private fun workEnded(job: Job) {
-        if (work !== job) return
-        work = null
-        runningPipeline = null
-        generatingReviewSummaries = false
-        if (disposed) return
-        stopCanvasRefresh()
-        workFinished()
-        updateControls()
-        summariesChanged()
-    }
+    internal val workBusy: Boolean get() = pipelines.busy
 
     /** A background run ended (EDT), before the cards update. */
     protected open fun workFinished() {}
 
-    /** Cancels the pipeline in progress. */
-    protected fun stopWork() {
-        work?.cancel()
-    }
-
-    /**
-     * Runs [pipeline] now in the background, unless the review cannot summarize at the moment; an incomplete run reports what is
-     * left in a notification. Unlike [schedule], it runs even when the pipeline is done, which regenerates its result.
-     */
-    internal fun startPipeline(pipeline: ReviewPipeline): Job? {
-        if (!canSummarize) return null
-        if (pipeline == ReviewPipeline.ATOMS) return atoms.start(wholeReview = true)
-        runningPipeline = pipeline
-        return startWork(pipeline.progressTitle(subject)) {
-            val report = runPipeline(pipeline) ?: return@startWork
-            withContext(Dispatchers.EDT) {
-                if (!disposed) {
-                    notifyWorkbench(
-                        project,
-                        "${pipeline.label} incomplete",
-                        report.take(800),
-                        NotificationType.WARNING,
-                        REVIEW_SUMMARIES_NOTIFICATION_GROUP,
-                    )
-                }
-            }
-        }.also { if (it == null) runningPipeline = null }
-    }
+    /** Runs [pipeline] now in the background, even when it is done; see [ReviewPipelineRunner.start]. */
+    internal fun startPipeline(pipeline: ReviewPipeline): Job? = pipelines.start(pipeline)
 
     /** Puts the summaries card on the canvas and shows it; the summaries are generated from the card or a [schedule]. */
     fun openSummaries() = openSummaryPage(CanvasTabKey.SummarySplit)
@@ -944,79 +918,40 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         showCanvas { canvas.focusReportViewer() }
     }
 
-    private var constructsJob: Job? = null
-    private var constructsAnalyzedRevision = -1
-    private var constructsRunningRevision = -1
-    private var constructsResult: ConstructResult? = null
+    private val constructs =
+        ConstructsController(
+            scope = scope,
+            state = state,
+            isDiff = vocabulary == ReviewVocabulary.DIFF,
+            isDisposed = { disposed },
+            scan = ::scanConstructs,
+            onScanned = { card ->
+                canvas.updateConstructs(card)
+                scheduleTileRefresh()
+            },
+        )
+
+    private suspend fun scanConstructs(files: List<ReviewSource>): ConstructReport =
+        withBackgroundProgress(project, "Scanning constructs") {
+            withContext(Dispatchers.Default) {
+                val job = currentCoroutineContext().job
+                ConstructAnalyzer(project).analyze(files) {
+                    job.ensureActive()
+                }
+            }
+        }
 
     /** Puts the Constructs page on the canvas, scans the files in scope with PSI, and focuses it. */
     fun openConstructs() {
         state.show(CanvasTabKey.Constructs)
-        analyzeConstructs()
+        constructs.analyze()
         renderCanvas()
         showCanvas { canvas.focusConstructs() }
     }
 
-    private fun analyzeConstructs() {
-        if (disposed || state.refreshing) return
-        val revision = state.revision
-        if (revision == constructsAnalyzedRevision || revision == constructsRunningRevision) return
-        val files = state.snapshotFiles
-        constructsJob?.cancel()
-        constructsRunningRevision = revision
-        constructsResult = ConstructResult.Loading
-        constructsJob =
-            scope.launch {
-                val result =
-                    try {
-                        ConstructResult.Ready(
-                            withBackgroundProgress(project, "Scanning constructs") {
-                                withContext(Dispatchers.Default) {
-                                    val job = currentCoroutineContext().job
-                                    ConstructAnalyzer(project).analyze(files) {
-                                        job.ensureActive()
-                                    }
-                                }
-                            },
-                        )
-                    } catch (e: CancellationException) {
-                        currentCoroutineContext().ensureActive()
-                        ConstructResult.Failed("Construct scan cancelled.")
-                    } catch (e: Throwable) {
-                        if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                        logger<ReviewWorkspace<*, *>>().warn("Construct analysis failed", e)
-                        ConstructResult.Failed(e.message ?: e.javaClass.simpleName)
-                    }
-                if (disposed) return@launch
-                if (constructsRunningRevision == revision) constructsRunningRevision = -1
-                if (state.revision != revision) return@launch
-                constructsAnalyzedRevision = revision
-                constructsResult = result
-                canvas.updateConstructs(constructsCard())
-                scheduleTileRefresh()
-            }
-    }
+    protected fun constructsCard(): ConstructsCard? = constructs.card()
 
-    protected fun constructsCard(): ConstructsCard? {
-        if (!state.isShown(CanvasTabKey.Constructs)) return null
-        if (!state.refreshing && state.revision != constructsAnalyzedRevision && state.revision != constructsRunningRevision) {
-            analyzeConstructs()
-        }
-        return ConstructsCard(
-            files = state.snapshotFiles,
-            result = constructsResult ?: ConstructResult.Loading,
-            isDiff = vocabulary == ReviewVocabulary.DIFF,
-            revision = state.revision,
-        )
-    }
-
-    protected fun constructsStats(): List<ReviewTileStat> {
-        if (constructsAnalyzedRevision != state.revision) return emptyList()
-        val ready = constructsResult as? ConstructResult.Ready ?: return emptyList()
-        val total = ready.report.totalRanges
-        val fileCount = ready.report.filesWithConstructs.size
-        return listOf(countStat(total, "occurrence"), countStat(fileCount, "file"))
-    }
+    protected fun constructsStats(): List<ReviewTileStat> = constructs.stats()
 
     fun openTopics(key: CanvasTabKey.TopicPage = CanvasTabKey.TopicPage.HIERARCHY) {
         state.show(key)
@@ -1080,57 +1015,22 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         return listOf(ReviewTileStat("${tileCount(shown.count)} / ${tileCount(shown.total)}", "atoms summarized"))
     }
 
-    private val pipelines = ReviewPipelineQueue()
-    private var pipelineCheck = false
-
-    /** The pipeline whose background run is in progress, if any. */
-    protected var runningPipeline: ReviewPipeline? = null
-        private set
-
     /** The pipelines still waiting to run; see [schedule]. */
     val scheduledPipelines: Set<ReviewPipeline> get() = pipelines.scheduled
 
-    /**
-     * Runs [scheduled] one after another in the background, or Atoms through its own run on the whole review, each once
-     * other runs, the canvas, and the Atoms run are idle and the source is loaded. Pipelines with nothing left to generate are skipped
-     * rather than regenerated.
-     */
-    fun schedule(scheduled: Collection<ReviewPipeline>) {
-        if (disposed) return
-        pipelines.schedule(scheduled)
-        runScheduled()
-    }
+    /** Runs [scheduled] one after another, each once the review is ready; see [ReviewPipelineRunner.schedule]. */
+    fun schedule(scheduled: Collection<ReviewPipeline>) = pipelines.schedule(scheduled)
 
-    /** Starts the next scheduled pipeline when the review is ready; deferred, so it never starts from within a state notification. */
-    protected fun runScheduled() {
-        if (pipelineCheck || disposed || pipelines.scheduled.isEmpty()) return
-        pipelineCheck = true
-        SwingUtilities.invokeLater {
-            pipelineCheck = false
-            if (disposed) return@invokeLater
-            pipelines.next(canSummarize && !atoms.running) { state.isDone(it) }?.let {
-                // Nothing to run on: go on with the next pipeline.
-                if (startPipeline(it) == null) runScheduled()
-            }
-        }
-    }
+    protected fun runScheduled() = pipelines.runScheduled()
 
-    /**
-     * Stops the background run before a source refresh; the pipeline it interrupts runs again, continuing on the new source.
-     */
-    protected fun stopWorkForRefresh() {
-        runningPipeline?.takeIf { workBusy }?.let { pipelines.schedule(listOf(it)) }
-        runningPipeline = null
-        stopWork()
-    }
+    /** Stops the background run before a source refresh and queues its pipeline again. */
+    protected fun stopWorkForRefresh() = pipelines.stopForRefresh()
 
     /**
      * Drops every scheduled pipeline, including one a refresh queued again. Call it after invalidating for a source adopted
      * from elsewhere (a scoped view, a captured diff): pipelines scheduled for the previous source must not run on it.
      */
-    internal fun dropScheduledPipelines() {
-        pipelines.clear()
-    }
+    internal fun dropScheduledPipelines() = pipelines.dropScheduled()
 
     /**
      * Stops every run that works on the previous source (chat turn, background run, scoped and targeted fills,
@@ -1249,9 +1149,9 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     override fun dispose() {
         disposed = true
-        constructsJob?.cancel()
+        constructs.cancel()
         scopedSummaryFill.cancel()
-        pipelines.clear()
+        pipelines.dropScheduled()
         onChatChanged = {}
         onOpenSource = {}
         onOpenChat = {}

@@ -62,3 +62,22 @@ internal fun diffCanvasOpenedText(
         }
     return opened + skipped
 }
+
+/** The status after loading [snapshot], which removed [removedNotes] outdated notes; [included] are the untracked files in the review. */
+internal fun diffLoadedText(
+    snapshot: ReviewSnapshot,
+    workingTree: Boolean,
+    included: Set<String>,
+    removedNotes: Int,
+): String =
+    buildString {
+        append("${snapshot.files.size} files")
+        if (workingTree) {
+            append(" · ${snapshot.untracked.count { it.absolutePath !in included }} untracked outside review")
+        } else {
+            append(" · ${snapshot.comparison.summary}")
+        }
+        val patchOnly = snapshot.files.count { it.textOmitted }
+        if (patchOnly > 0) append(" · $patchOnly patch only (large change)")
+        if (removedNotes > 0) append(" · $removedNotes outdated notes removed")
+    }

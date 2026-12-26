@@ -2,23 +2,16 @@ package dev.insight.review.ui
 
 import com.intellij.diff.DiffManager
 import com.intellij.icons.AllIcons
-import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.command.WriteCommandAction
-import com.intellij.openapi.components.service
-import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.vfs.ReadonlyStatusHandler
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
@@ -29,15 +22,12 @@ import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.panels.VerticalLayout
-import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.chat.openReportSelectionChat
-import dev.insight.context.ContextPick
 import dev.insight.context.ContextSummaryActions
-import dev.insight.context.ReportSelectionActions
 import dev.insight.context.ReviewDestination
 import dev.insight.context.prepareContextPicker
 import dev.insight.core.ProjectPaths
@@ -45,35 +35,12 @@ import dev.insight.core.readSynchronously
 import dev.insight.diff.ReviewDiffSession
 import dev.insight.diff.createDiffRequest
 import dev.insight.diff.showDiffLines
-import dev.insight.linkedtext.MAX_REPORT_CHARS
-import dev.insight.linkedtext.ProjectReportFiles
-import dev.insight.linkedtext.ProjectReportSnapshot
 import dev.insight.linkedtext.ReferencedFile
 import dev.insight.linkedtext.RenderedReport
-import dev.insight.linkedtext.ReportIndexedEntry
-import dev.insight.linkedtext.ReportLink
-import dev.insight.linkedtext.ReportProjectIndex
-import dev.insight.linkedtext.ReportTargetKind
-import dev.insight.linkedtext.ReportTextSelection
-import dev.insight.linkedtext.copiedLinkPath
-import dev.insight.linkedtext.copiedSymbolName
 import dev.insight.linkedtext.findReportSourceFile
-import dev.insight.linkedtext.findReportSourceFileSuspending
 import dev.insight.linkedtext.isMarkdownFileName
-import dev.insight.linkedtext.linkTooltip
 import dev.insight.linkedtext.looksLikeMarkdown
 import dev.insight.linkedtext.openReportFile
-import dev.insight.linkedtext.parseReportLinkHref
-import dev.insight.linkedtext.renderMarkdownReport
-import dev.insight.linkedtext.renderPlainTextReport
-import dev.insight.linkedtext.reportLinkAtOffset
-import dev.insight.linkedtext.reportLinksIn
-import dev.insight.linkedtext.reportThemeColors
-import dev.insight.links.ProjectSymbols
-import dev.insight.links.SymbolCandidate
-import dev.insight.links.SymbolHints
-import dev.insight.links.SymbolLinkNavigator
-import dev.insight.links.SymbolNames
 import dev.insight.model.ReviewFile
 import dev.insight.model.ReviewSource
 import dev.insight.review.EvidenceLine
@@ -85,14 +52,8 @@ import dev.insight.review.SummaryNode
 import dev.insight.ui.firstFocus
 import dev.insight.ui.installContextKeys
 import dev.insight.ui.onThemeChange
-import dev.insight.ui.runOnEdtWithWriteIntent
 import dev.insight.ui.uiCoroutineScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Container
 import java.awt.Cursor
@@ -100,18 +61,11 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.KeyboardFocusManager
-import java.awt.Point
-import java.awt.Rectangle
 import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.StringSelection
-import java.awt.event.ActionEvent
-import java.awt.event.InputEvent
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.io.StringReader
-import javax.swing.AbstractAction
 import javax.swing.DefaultComboBoxModel
 import javax.swing.DefaultListModel
 import javax.swing.JButton
@@ -123,13 +77,9 @@ import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
-import javax.swing.KeyStroke
 import javax.swing.ListSelectionModel
-import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
-import javax.swing.event.HyperlinkEvent
-import javax.swing.text.html.HTMLDocument
 
 private val LOG = logger<ReportViewerCanvasCard>()
 
@@ -214,34 +164,52 @@ internal class ReportViewerCanvasCard(
 
     private val reportScope = lazy { uiCoroutineScope(project) }
     private val scope by reportScope
-    private val textEdits = mutableMapOf<Boolean, ReportTextEdits>()
     private var disposed = false
     private var currentCard: JPanel? = null
     internal var navigation: ReportViewerNavigation? = null
         private set
     private var pendingFocusTarget: String? = null
     private var pendingFilterCaret: Int? = null
-    private var latestContent: ReportViewerCard? = null
-    private var snapshot: ProjectReportSnapshot? = null
-    private var snapshotRevision: Int = -1
-    private var snapshotDir: String? = null
-    private var indexJob: Job? = null
-    private var renderJob: Job? = null
-    private var symbolNames: SymbolNames = SymbolNames.NONE
-    private var symbolJob: Job? = null
-    private var hoveredLink: ReportLink? = null
-    private var reportFile: VirtualFile? = null
-    private var reloadOnShow = false
+    private val loader =
+        ReportLoader(
+            view,
+            ProjectReportSourceAccess(project),
+            scope = { scope },
+            failed = {
+                pendingFocusTarget = null
+                pendingFilterCaret = null
+                refreshIfShowing()
+            },
+            changed = ::refreshIfShowing,
+        )
+    private val contextHost = AtomsContextHost(openOnCanvas, openOnWall, reviewDestinations, summaryActions)
+    private val linkActions =
+        ReportLinkActions(
+            project,
+            vocabulary,
+            contextHost,
+            scope = { scope },
+            index = { loader.index },
+            notice = { message ->
+                view.noticeMessage = message
+                refreshIfShowing()
+            },
+            openDiff = ::openReviewFileDiff,
+        )
+    private val reader =
+        ReportReader(
+            project,
+            view,
+            loader,
+            linkActions,
+            contextHost,
+            openChat = { proj, excerpt -> if (!disposed) openReportSelectionChat(proj, excerpt, this) },
+            focusReloaded = { pendingFocusTarget = REPORT_VIEWER_PANE_NAME },
+        )
 
     init {
         // Report HTML embeds theme colors as CSS, so re-render after a theme switch.
-        onThemeChange(this) { rerenderForTheme() }
-    }
-
-    private fun rerenderForTheme() {
-        if (disposed || view.rendered == null) return
-        val text = view.rawContent
-        if (text != null && view.rawContentSource === view.source) renderTextContent(text, latestContent)
+        onThemeChange(this) { loader.rerender() }
     }
 
     fun installNavigation(
@@ -253,54 +221,22 @@ internal class ReportViewerCanvasCard(
     }
 
     fun update(content: ReportViewerCard?) {
-        latestContent = content
         if (content == null) {
             navigation?.dispose()
             navigation = null
             pendingFocusTarget = null
             pendingFilterCaret = null
             currentCard = null
-            hoveredLink = null
-            releaseLoadedReport()
+            reader.forgetHover()
+            loader.release()
             return
         }
-        if (snapshot != null && snapshotRevision != content.revision) {
-            ensureProjectIndex(content, forceReload = true, rerender = view.source != null)
-        }
-    }
-
-    /**
-     * The page closed: drop the rendered HTML, the file text and the project index, which can be large, and keep only the
-     * source and scroll. [card] loads the report again when the page reopens. Pasted text stays, as it is the source.
-     */
-    private fun releaseLoadedReport() {
-        if (view.rendered == null && !view.loading && snapshot == null && indexJob?.isActive != true) return
-        renderJob?.cancel()
-        indexJob?.cancel()
-        view.rendered = null
-        view.loading = false
-        if (view.source !is ReportSource.PastedText) {
-            view.rawContent = null
-            view.rawContentSource = null
-        }
-        snapshot = null
-        snapshotRevision = -1
-        snapshotDir = null
-        view.reportFiles = emptyList()
-        view.indexLoaded = false
-        if (view.source != null && view.errorMessage == null) reloadOnShow = true
+        loader.contentChanged(content)
     }
 
     fun card(content: ReportViewerCard): JPanel {
-        latestContent = content
         captureFocusIfNeeded()
-        val reload = reloadOnShow && view.source != null && view.rendered == null && !view.loading
-        reloadOnShow = false
-        if (snapshot == null || snapshotRevision != content.revision || snapshotDir != view.source?.reportFileDir) {
-            ensureProjectIndex(content, forceReload = false, rerender = view.source != null && view.rendered == null)
-        }
-        // Pasted text re-renders once the index is ready; a file is read again. currentCard is not set yet, so no refresh runs here.
-        if (reload && view.rawContent == null) loadAndRenderCurrent(content)
+        loader.prepare(content)
 
         val card =
             JPanel(BorderLayout()).apply {
@@ -309,7 +245,7 @@ internal class ReportViewerCanvasCard(
                 border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border(), 1), JBUI.Borders.empty(1))
             }
         val statusLabel =
-            JLabel(defaultStatusText()).apply {
+            JLabel(view.statusText()).apply {
                 name = "report-viewer-status"
                 font = JBFont.small()
                 foreground = if (view.noticeMessage != null) UIUtil.getErrorForeground() else UIUtil.getContextHelpForeground()
@@ -368,9 +304,9 @@ internal class ReportViewerCanvasCard(
 
     /** Opens a project-relative `.md`, `.txt`, or `.log` file in the report viewer. */
     fun openProjectFile(relativePath: String) {
-        textEdits.clear()
+        reader.forgetEdits()
         val clean = relativePath.trim().replace('\\', '/').trimStart('/')
-        val abs = snapshot?.index?.absolutePathFor(clean)
+        val abs = loader.index?.absolutePathFor(clean)
         view.source = ReportSource.ProjectFile(clean, abs)
         view.rawTextOverride = null
         view.scroll = 0
@@ -381,14 +317,14 @@ internal class ReportViewerCanvasCard(
         view.noticeMessage = null
         pendingFocusTarget = REPORT_VIEWER_PANE_NAME
         pendingFilterCaret = null
-        loadAndRenderCurrent(latestContent)
+        loader.load()
     }
 
     /** Opens any IDE [VirtualFile] (inside or outside the project) in the report viewer. */
     fun openVirtualFile(file: VirtualFile) {
-        textEdits.clear()
+        reader.forgetEdits()
         val proj = project
-        val indexedRel = snapshot?.index?.pathForAbsolute(file.path)
+        val indexedRel = loader.index?.pathForAbsolute(file.path)
         val rel =
             indexedRel ?: if (proj != null) {
                 readSynchronously {
@@ -408,7 +344,7 @@ internal class ReportViewerCanvasCard(
         view.noticeMessage = null
         pendingFocusTarget = REPORT_VIEWER_PANE_NAME
         pendingFilterCaret = null
-        loadAndRenderCurrent(latestContent)
+        loader.load()
     }
 
     /** Renders pasted report [text] directly against the current project index. */
@@ -416,7 +352,7 @@ internal class ReportViewerCanvasCard(
         text: String,
         label: String = "Pasted report",
     ) {
-        textEdits.clear()
+        reader.forgetEdits()
         val src = ReportSource.PastedText(label, text)
         view.source = src
         view.rawTextOverride = null
@@ -428,30 +364,18 @@ internal class ReportViewerCanvasCard(
         view.rawContentSource = src
         pendingFocusTarget = REPORT_VIEWER_PANE_NAME
         pendingFilterCaret = null
-        renderTextContent(text, latestContent)
+        loader.show(text)
     }
 
     /** Reloads the project index and re-renders the active report. */
     fun reload() {
-        textEdits.clear()
-        val content = latestContent
-        indexJob?.cancel()
-        snapshot = null
+        reader.forgetEdits()
         view.noticeMessage = null
-        val src = view.source
-        if (src != null) {
+        if (view.source != null) {
             pendingFocusTarget = REPORT_VIEWER_PANE_NAME
             pendingFilterCaret = null
-            if (src !is ReportSource.PastedText) {
-                view.rawContent = null
-                view.rawContentSource = null
-            }
-            if (content != null) ensureProjectIndex(content, forceReload = true, rerender = false)
-            loadAndRenderCurrent(content)
-        } else {
-            if (content != null) ensureProjectIndex(content, forceReload = true, rerender = false)
-            refreshIfShowing()
         }
+        loader.reload()
     }
 
     /** Toggles between Markdown HTML rendering and numbered plain-text rendering. */
@@ -463,14 +387,7 @@ internal class ReportViewerCanvasCard(
             pendingFocusTarget = REPORT_VIEWER_PANE_NAME
             pendingFilterCaret = null
         }
-        val text = view.rawContent
-        if (text != null && view.rawContentSource === view.source) {
-            renderTextContent(text, latestContent)
-        } else if (view.source != null) {
-            loadAndRenderCurrent(latestContent)
-        } else {
-            refreshIfShowing()
-        }
+        loader.showAgain()
     }
 
     private fun isRawMode(): Boolean = isRawReportMode(view.rawTextOverride, view.source, view.rawContent)
@@ -564,24 +481,6 @@ internal class ReportViewerCanvasCard(
         }
     }
 
-    /** The review-aware Context picker for the project file at relative [path], as a link to it would offer. */
-    private fun filePick(path: String): () -> ContextPick? {
-        val content = latestContent
-        return captureReportLinkContextPick(
-            project = project ?: return { null },
-            kind = ReportTargetKind.FILE,
-            path = path,
-            lines = null,
-            reviewFiles = content?.reviewFiles.orEmpty(),
-            summaryTree = content?.summaryTree,
-            reviewDestinations = reviewDestinations(),
-            summaryActions = summaryActions,
-            openOnWall = openOnWall,
-            openOnCanvas = openOnCanvas,
-            absolutePath = snapshot?.index?.absolutePathFor(path),
-        )
-    }
-
     /**
      * Gives the file rows of [list] a Context menu on right click and the menu key, and the Context picker on its shortcut, for
      * the project file [pathOf] names. [owner] shows the picker, [beforeShow] runs first, as when the list is in a popup that closes.
@@ -597,7 +496,7 @@ internal class ReportViewerCanvasCard(
         fun pick(at: RelativePoint) {
             val path = pathOf(list.selectedValue) ?: return
             beforeShow()
-            prepareContextPicker(proj, owner, RelativePoint(at.screenPoint), filePick(path))
+            prepareContextPicker(proj, owner, RelativePoint(at.screenPoint), linkActions.filePick(path, loader.content))
         }
 
         fun menu(at: RelativePoint) {
@@ -665,7 +564,7 @@ internal class ReportViewerCanvasCard(
                 .createPopupChooserBuilder(refs.map(::RefEntry))
                 .setTitle("Referenced project files (${refs.size})")
                 .setItemChosenCallback { chosen ->
-                    openReportFile(proj, chosen.ref.path, null, absolutePath = snapshot?.index?.absolutePathFor(chosen.ref.path))
+                    openReportFile(proj, chosen.ref.path, null, absolutePath = loader.index?.absolutePathFor(chosen.ref.path))
                 }.createPopup()
                 .also { popup ->
                     val rows = UIUtil.findComponentOfType(popup.content, JList::class.java) ?: return@also
@@ -830,418 +729,7 @@ internal class ReportViewerCanvasCard(
             }
         }
 
-        val source = view.source
-        val pane =
-            JEditorPane().apply {
-                name = REPORT_VIEWER_PANE_NAME
-                editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
-                isEditable = false
-                isOpaque = true
-                background = UIUtil.getListBackground()
-                foreground = UIUtil.getLabelForeground()
-                font = UIUtil.getLabelFont().forReportText()
-                putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
-                text = rendered.html
-                caretPosition = 0
-            }
-        val mode = rendered.isPlainText
-        val sourceText = view.rawContent
-        val sourceFile = reportFile
-        if (textEdits[mode]?.restore(pane.document) == false) textEdits.remove(mode)
-
-        val originalDocument by lazy {
-            (pane.editorKit.createDefaultDocument() as HTMLDocument).also {
-                pane.editorKit.read(StringReader(rendered.html), it, 0)
-            }
-        }
-
-        fun isCurrentReport() = !disposed && !view.loading && currentCard === card && view.source === source && view.rendered === rendered
-
-        fun selectionSource(selection: ReportTextSelection): String? {
-            val map = rendered.sourceMap ?: return null
-            val edits = textEdits[mode]
-            val document = if (edits == null) pane.document as HTMLDocument else originalDocument
-            return reportSourceCopy(document, selection, map, mode, edits)
-        }
-
-        fun deleteSelection(selection: ReportTextSelection) {
-            if (!isCurrentReport()) return
-            val document = pane.document
-            val length = selection.end - selection.start
-            if (selection.end > document.length || document.getText(selection.start, length) != selection.text) return
-            if (source !is ReportSource.PastedText) {
-                fun notice(message: String) {
-                    view.noticeMessage = InsightBundle.message(message)
-                    statusLabel.foreground = UIUtil.getErrorForeground()
-                    statusLabel.text = defaultStatusText()
-                }
-
-                val map = rendered.sourceMap ?: return
-                val ranges = reportSourceDeletion(document as HTMLDocument, selection, map, mode)
-                if (ranges.isEmpty()) {
-                    notice("report.delete.noSource")
-                    return
-                }
-                val proj = project ?: return
-
-                // sourceText may be only the start of a long report; every deleted range lies within it.
-                fun showsSourceOf(document: Document) = sourceText != null && document.immutableCharSequence.startsWith(sourceText)
-                runOnEdtWithWriteIntent delete@{
-                    val manager = FileDocumentManager.getInstance()
-                    val file = sourceFile?.takeIf { it.isValid }
-                    val fileDocument = file?.let(manager::getDocument)
-                    if (file == null || fileDocument == null || !showsSourceOf(fileDocument)) {
-                        notice("report.delete.sourceChanged")
-                        return@delete
-                    }
-                    if (ReadonlyStatusHandler.getInstance(proj).ensureFilesWritable(listOf(file)).hasReadonlyFiles()) return@delete
-                    if (!isCurrentReport()) return@delete
-                    var edited = false
-                    WriteCommandAction.runWriteCommandAction(
-                        proj,
-                        InsightBundle.message("context.action.report.delete"),
-                        null,
-                        Runnable {
-                            if (file.isValid && fileDocument.isWritable && showsSourceOf(fileDocument)) {
-                                for (range in ranges.asReversed()) fileDocument.deleteString(range.first, range.last + 1)
-                                edited = true
-                            }
-                        },
-                    )
-                    if (!edited) {
-                        notice("report.delete.sourceChanged")
-                        return@delete
-                    }
-                    manager.saveDocument(fileDocument)
-                    val updated = fileDocument.text.take(REPORT_READ_CHARS)
-                    view.noticeMessage = null
-                    view.rawContent = updated
-                    pendingFocusTarget = REPORT_VIEWER_PANE_NAME
-                    renderTextContent(updated, latestContent)
-                }
-                return
-            }
-            textEdits.getOrPut(mode) { ReportTextEdits(document) }.delete(document, selection)
-            pane.caretPosition = selection.start
-            hoveredLink = null
-            pane.toolTipText = null
-            statusLabel.text = defaultStatusText()
-        }
-
-        fun showSelectionContext(
-            selection: ReportTextSelection,
-            point: Point,
-        ) {
-            val proj = project ?: return
-            val actions =
-                ReportSelectionActions(
-                    openChat = { excerpt ->
-                        if (!disposed) openReportSelectionChat(proj, excerpt, this)
-                    },
-                    delete = { deleteSelection(selection) },
-                )
-            val links = reportLinksIn(pane.document, selection.start, selection.end, rendered.links)
-            val index = snapshot?.index
-            val destinations = reviewDestinations()
-            prepareContextPicker(proj, pane, RelativePoint(pane, point)) {
-                reportSelectionContextPick(
-                    selection,
-                    actions,
-                    destinations,
-                    links,
-                    absolutePath = { index?.absolutePathFor(it) },
-                    reviewFiles = content.reviewFiles,
-                    openOnWall = openOnWall,
-                )
-            }
-        }
-
-        pane.addHyperlinkListener { event ->
-            val linkId = parseReportLinkHref(event.description) ?: return@addHyperlinkListener
-            val link = rendered.links.getOrNull(linkId) ?: return@addHyperlinkListener
-            val mousePoint = (event.inputEvent as? MouseEvent)?.point
-            when (event.eventType) {
-                HyperlinkEvent.EventType.ENTERED -> {
-                    hoveredLink = link
-                    val tip = linkTooltipFor(link, content)
-                    pane.toolTipText = tip
-                    statusLabel.foreground = UIUtil.getContextHelpForeground()
-                    statusLabel.text = tip
-                }
-                HyperlinkEvent.EventType.EXITED -> {
-                    hoveredLink = null
-                    pane.toolTipText = null
-                    statusLabel.foreground =
-                        if (view.noticeMessage != null) {
-                            UIUtil.getErrorForeground()
-                        } else {
-                            UIUtil.getContextHelpForeground()
-                        }
-                    statusLabel.text = defaultStatusText()
-                }
-                HyperlinkEvent.EventType.ACTIVATED -> {
-                    view.noticeMessage = null
-                    val point = mousePoint ?: Point(pane.width / 2, pane.height / 2)
-                    val shift = (event.inputEvent as? MouseEvent)?.isShiftDown == true
-                    handleLinkActivation(link, pane, point, shift, content)
-                }
-            }
-        }
-
-        fun buildContextMenu(
-            point: Point,
-            link: ReportLink?,
-        ): JPopupMenu? {
-            val selection = ReportTextSelection.capture(pane)
-            val menu = JPopupMenu()
-            if (selection != null) {
-                if (project != null) {
-                    menu.add(
-                        JMenuItem("Context…").apply {
-                            name = "report-selection-action:Context"
-                            addActionListener { showSelectionContext(selection, point) }
-                        },
-                    )
-                }
-                val sourceExcerpt = selectionSource(selection)
-                menu.add(
-                    JMenuItem(InsightBundle.message("context.action.report.copySource")).apply {
-                        name = "report-selection-action:CopySource"
-                        isEnabled = sourceExcerpt != null
-                        addActionListener {
-                            if (isCurrentReport() && sourceExcerpt != null) {
-                                CopyPasteManager.getInstance().setContents(StringSelection(sourceExcerpt))
-                            }
-                        }
-                    },
-                )
-                menu.add(
-                    JMenuItem(InsightBundle.message("context.action.report.delete")).apply {
-                        name = "report-selection-action:Delete"
-                        addActionListener { deleteSelection(selection) }
-                    },
-                )
-            }
-            if (link != null && link.kind != ReportTargetKind.EXTERNAL_URL && project != null) {
-                if (menu.componentCount > 0) menu.addSeparator()
-                addLinkContextItems(menu, link, pane, point, content, hasSelection = selection != null)
-            }
-            return menu.takeIf { it.componentCount > 0 }
-        }
-
-        pane.addMouseListener(
-            object : MouseAdapter() {
-                override fun mousePressed(e: MouseEvent) = maybeShowPopup(e)
-
-                override fun mouseReleased(e: MouseEvent) = maybeShowPopup(e)
-
-                private fun maybeShowPopup(e: MouseEvent) {
-                    if (!e.isPopupTrigger) return
-                    val link = linkAtPoint(pane, e.point, rendered.links)
-                    val menu = buildContextMenu(e.point, link) ?: return
-                    menu.show(pane, e.x, e.y)
-                    e.consume()
-                }
-            },
-        )
-        installContextKeys(
-            pane,
-            focusedBounds = {
-                pane
-                    .modelToView2D(pane.caretPosition.coerceIn(0, pane.document.length))
-                    ?.let { Rectangle(it.x.toInt(), it.y.toInt(), 1, it.height.toInt().coerceAtLeast(16)) }
-            },
-            showMenu = { at ->
-                val point = at.getPoint(pane)
-                val link = hoveredLink ?: linkAtOffset(pane, pane.caretPosition, rendered.links)
-                buildContextMenu(point, link)?.show(pane, point.x, point.y)
-            },
-            showPicker = { at ->
-                val point = at.getPoint(pane)
-                val selection = ReportTextSelection.capture(pane)
-                if (selection != null) {
-                    showSelectionContext(selection, point)
-                } else {
-                    val link = hoveredLink ?: linkAtOffset(pane, pane.caretPosition, rendered.links) ?: return@installContextKeys
-                    triggerContextPicker(link, pane, point, content)
-                }
-            },
-        )
-
-        val contextKey = KeyStroke.getKeyStroke(KeyEvent.VK_K, InputEvent.ALT_DOWN_MASK or InputEvent.SHIFT_DOWN_MASK)
-        pane.getInputMap(JComponent.WHEN_FOCUSED).put(contextKey, "report-context-picker")
-        pane.actionMap.put(
-            "report-context-picker",
-            object : AbstractAction() {
-                override fun actionPerformed(e: ActionEvent?) {
-                    val point =
-                        pane
-                            .modelToView2D(pane.caretPosition.coerceIn(0, pane.document.length))
-                            ?.let { Point(it.x.toInt(), it.y.toInt() + it.height.toInt()) }
-                            ?: Point(pane.width / 2, pane.height / 2)
-                    val selection = ReportTextSelection.capture(pane)
-                    if (selection != null) {
-                        showSelectionContext(selection, point)
-                    } else {
-                        val link = hoveredLink ?: linkAtOffset(pane, pane.caretPosition, rendered.links) ?: return
-                        triggerContextPicker(link, pane, point, content)
-                    }
-                }
-            },
-        )
-        pane.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "report-delete-selection")
-        pane.actionMap.put(
-            "report-delete-selection",
-            object : AbstractAction() {
-                override fun actionPerformed(e: ActionEvent?) {
-                    ReportTextSelection.capture(pane)?.let(::deleteSelection)
-                }
-            },
-        )
-
-        return JBScrollPane(pane).apply {
-            name = REPORT_VIEWER_SCROLL_NAME
-            border = null
-            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED
-            verticalScrollBar.unitIncrement = JBUI.scale(16)
-            horizontalScrollBar.unitIncrement = JBUI.scale(16)
-            // Keep toolbar and status bar pinned inside NoteCanvas.page(card).
-            preferredSize = Dimension(JBUI.scale(760), JBUI.scale(520))
-            val restore = view.scroll
-            verticalScrollBar.addAdjustmentListener {
-                if (currentCard === card) view.scroll = it.value
-            }
-            SwingUtilities.invokeLater {
-                if (currentCard === card) {
-                    verticalScrollBar.value = restore.coerceIn(0, maxOf(0, verticalScrollBar.maximum - verticalScrollBar.visibleAmount))
-                }
-            }
-        }
-    }
-
-    private fun handleLinkActivation(
-        link: ReportLink,
-        owner: JEditorPane,
-        point: Point,
-        shiftDown: Boolean,
-        content: ReportViewerCard,
-    ) {
-        if (link.kind == ReportTargetKind.EXTERNAL_URL) {
-            link.externalUrl?.let(BrowserUtil::browse)
-            return
-        }
-        val proj = project ?: return
-        if (link.kind == ReportTargetKind.SYMBOL) {
-            if (shiftDown) {
-                triggerContextPicker(link, owner, point, content)
-            } else {
-                followSymbol(proj, link, owner, point) { openReportFile(proj, it.path, it.line..it.line, it.column, it.absolutePath) }
-            }
-            return
-        }
-        if (shiftDown || link.kind == ReportTargetKind.DIRECTORY) {
-            triggerContextPicker(link, owner, point, content)
-            return
-        }
-        if (link.isAmbiguous) {
-            chooseCandidate(link, owner, point, "Open matching file…") { chosen ->
-                openReportFile(proj, chosen, link.lines, link.column, absolutePath = snapshot?.index?.absolutePathFor(chosen))
-            }
-        } else {
-            link.primaryPath?.let { path ->
-                openReportFile(proj, path, link.lines, link.column, absolutePath = snapshot?.index?.absolutePathFor(path))
-            }
-        }
-    }
-
-    private fun addLinkContextItems(
-        menu: JPopupMenu,
-        link: ReportLink,
-        owner: JEditorPane,
-        point: Point,
-        content: ReportViewerCard,
-        hasSelection: Boolean,
-    ) {
-        val proj = project ?: return
-        menu.add(
-            JMenuItem(if (hasSelection) "Link context…" else "Context…").apply {
-                name = "report-link-action:Context"
-                addActionListener { triggerContextPicker(link, owner, point, content) }
-            },
-        )
-        if (link.kind == ReportTargetKind.SYMBOL) {
-            menu.add(
-                JMenuItem("Go to declaration").apply {
-                    name = "report-link-action:Declaration"
-                    addActionListener {
-                        followSymbol(
-                            proj,
-                            link,
-                            owner,
-                            point,
-                        ) { openReportFile(proj, it.path, it.line..it.line, it.column, it.absolutePath) }
-                    }
-                },
-            )
-            menu.add(
-                JMenuItem("Copy name").apply {
-                    name = "report-link-action:CopyName"
-                    addActionListener {
-                        CopyPasteManager.getInstance().setContents(StringSelection(copiedSymbolName(link)))
-                    }
-                },
-            )
-            return
-        }
-        if (link.kind == ReportTargetKind.FILE) {
-            menu.add(
-                JMenuItem("Open in editor").apply {
-                    name = "report-link-action:Open"
-                    addActionListener {
-                        if (link.isAmbiguous) {
-                            chooseCandidate(link, owner, point, "Open matching file…") { chosen ->
-                                openReportFile(
-                                    proj,
-                                    chosen,
-                                    link.lines,
-                                    link.column,
-                                    absolutePath = snapshot?.index?.absolutePathFor(chosen),
-                                )
-                            }
-                        } else {
-                            link.primaryPath?.let { path ->
-                                openReportFile(proj, path, link.lines, link.column, absolutePath = snapshot?.index?.absolutePathFor(path))
-                            }
-                        }
-                    }
-                },
-            )
-            val primaryPath = link.primaryPath
-            val primaryAbs = primaryPath?.let { snapshot?.index?.absolutePathFor(it) }?.let(ReportProjectIndex::normalizeAbsPath)
-            val diffFile =
-                if (vocabulary == ReviewVocabulary.DIFF && !link.isAmbiguous && primaryPath != null) {
-                    linkedDiffFile(content.reviewFiles.filterIsInstance<ReviewFile>(), primaryPath, primaryAbs)
-                } else {
-                    null
-                }
-            if (diffFile != null) {
-                menu.add(
-                    JMenuItem("Open in IDE diff").apply {
-                        name = "report-link-action:OpenDiff"
-                        addActionListener { openReviewFileDiff(proj, diffFile, link.lines, content) }
-                    },
-                )
-            }
-        }
-        menu.add(
-            JMenuItem("Copy path").apply {
-                name = "report-link-action:CopyPath"
-                addActionListener {
-                    val text = copiedLinkPath(link) ?: return@addActionListener
-                    CopyPasteManager.getInstance().setContents(StringSelection(text))
-                }
-            },
-        )
+        return reader.open(rendered, content, statusLabel) { currentCard === card }
     }
 
     private fun openReviewFileDiff(
@@ -1274,104 +762,6 @@ internal class ReportViewerCanvasCard(
         }
     }
 
-    private fun triggerContextPicker(
-        link: ReportLink,
-        owner: JComponent,
-        point: Point,
-        content: ReportViewerCard,
-    ) {
-        val proj = project ?: return
-        if (link.kind == ReportTargetKind.EXTERNAL_URL) return
-        if (link.kind == ReportTargetKind.SYMBOL) {
-            // A symbol's context is the file and line of the declaration it names.
-            followSymbol(proj, link, owner, point) { declaration ->
-                triggerContextPicker(
-                    ReportLink(
-                        link.id,
-                        link.displayText,
-                        ReportTargetKind.FILE,
-                        listOf(declaration.path),
-                        declaration.line..declaration.line,
-                    ),
-                    owner,
-                    point,
-                    content,
-                )
-            }
-            return
-        }
-
-        fun showForPath(path: String) {
-            val abs =
-                when (link.kind) {
-                    ReportTargetKind.FILE -> snapshot?.index?.absolutePathFor(path)
-                    ReportTargetKind.DIRECTORY -> snapshot?.index?.absoluteDirPathFor(path)
-                    ReportTargetKind.EXTERNAL_URL, ReportTargetKind.SYMBOL -> null
-                }
-            val prepare =
-                captureReportLinkContextPick(
-                    project = proj,
-                    kind = link.kind,
-                    path = path,
-                    lines = link.lines,
-                    reviewFiles = content.reviewFiles,
-                    summaryTree = content.summaryTree,
-                    reviewDestinations = reviewDestinations(),
-                    summaryActions = summaryActions,
-                    openOnWall = openOnWall,
-                    openOnCanvas = openOnCanvas,
-                    absolutePath = abs,
-                )
-            prepareContextPicker(proj, owner, RelativePoint(owner, point), prepare)
-        }
-        if (link.isAmbiguous) {
-            val title = if (link.kind == ReportTargetKind.DIRECTORY) "Choose matching directory…" else "Choose matching file…"
-            chooseCandidate(link, owner, point, title, ::showForPath)
-        } else {
-            link.primaryPath?.let(::showForPath)
-        }
-    }
-
-    /** Looks up the declarations a symbol [link] names and passes the only one, or the one the reader picks, to [onChosen]. */
-    private fun followSymbol(
-        proj: Project,
-        link: ReportLink,
-        owner: JComponent,
-        point: Point,
-        onChosen: (SymbolCandidate) -> Unit,
-    ) {
-        val mention = link.symbol ?: return
-        SymbolLinkNavigator.follow(
-            project = proj,
-            scope = scope,
-            mention = mention,
-            hints = link.symbolHints ?: SymbolHints(),
-            at = { RelativePoint(owner, point) },
-            notice = { message ->
-                view.noticeMessage = message
-                refreshIfShowing()
-            },
-            relativePath = { snapshot?.index?.pathForAbsolute(it.absolutePath) ?: it.path },
-            open = onChosen,
-        )
-    }
-
-    private fun chooseCandidate(
-        link: ReportLink,
-        owner: JComponent,
-        point: Point,
-        title: String,
-        onChosen: (String) -> Unit,
-    ) {
-        JBPopupFactory
-            .getInstance()
-            .createPopupChooserBuilder(link.candidates)
-            .setTitle(title)
-            .setItemChosenCallback(onChosen)
-            .createPopup()
-            .show(RelativePoint(owner, point))
-    }
-
     private fun chooseExternalFile() {
         val proj = project
         val descriptor =
@@ -1391,242 +781,6 @@ internal class ReportViewerCanvasCard(
         }
         loadPastedText(text)
     }
-
-    private fun ensureProjectIndex(
-        content: ReportViewerCard,
-        forceReload: Boolean,
-        rerender: Boolean,
-    ) {
-        if (disposed) return
-        val proj = project
-        val reportDir = view.source?.reportFileDir
-        if (proj == null || proj.isDisposed) {
-            val entries =
-                content.reviewFiles.map {
-                    ReportIndexedEntry(it.path, it.absolutePath.takeIf { abs -> abs.isNotBlank() }, inReviewScope = true)
-                }
-            snapshot = ProjectReportSnapshot(ReportProjectIndex(fileEntries = entries, reportFileDir = reportDir), emptyList())
-            snapshotRevision = content.revision
-            snapshotDir = reportDir
-            view.indexLoaded = true
-            val currentText = rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
-            if (rerender && currentText != null) renderTextContent(currentText, content)
-            return
-        }
-        loadSymbolNames(proj)
-        if (!forceReload && indexJob?.isActive == true && snapshotRevision == content.revision && snapshotDir == reportDir) return
-        indexJob?.cancel()
-        val reviewFilesSnapshot = content.reviewFiles
-        val revision = content.revision
-        indexJob =
-            scope.launch {
-                try {
-                    val loaded = proj.service<ProjectReportFiles>().snapshotFor(reviewFilesSnapshot, reportDir, fresh = forceReload)
-                    if (disposed || proj.isDisposed) return@launch
-                    snapshot = loaded
-                    snapshotRevision = revision
-                    snapshotDir = reportDir
-                    view.reportFiles = loaded.reportFiles
-                    view.indexLoaded = true
-                    val currentText =
-                        rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
-                    if (currentText != null) {
-                        renderTextContent(currentText, latestContent ?: content)
-                    } else {
-                        refreshIfShowing()
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Could not index project report files", e)
-                }
-            }
-    }
-
-    /** Loads the project's declared names, which wait for indexing, and renders the report again once they link symbols. */
-    private fun loadSymbolNames(proj: Project) {
-        if (symbolJob?.isActive == true) return
-        symbolJob =
-            scope.launch {
-                try {
-                    val names = ProjectSymbols.names(proj)
-                    if (disposed || proj.isDisposed || names === symbolNames) return@launch
-                    symbolNames = names
-                    val currentText =
-                        rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
-                    if (currentText != null) renderTextContent(currentText, latestContent)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Could not collect project symbol names", e)
-                }
-            }
-    }
-
-    private fun loadAndRenderCurrent(content: ReportViewerCard?) {
-        if (disposed) return
-        val src = view.source ?: return
-        renderJob?.cancel()
-        view.loading = true
-        view.errorMessage = null
-        refreshIfShowing()
-
-        renderJob =
-            scope.launch {
-                try {
-                    val (file, text) =
-                        when (src) {
-                            is ReportSource.PastedText -> null to src.text
-                            is ReportSource.ExternalFile -> {
-                                src.file to
-                                    (readVirtualFileTextSuspending(src.file, REPORT_READ_CHARS) ?: error("Cannot read ${src.label}"))
-                            }
-                            is ReportSource.ProjectFile -> {
-                                val proj = project ?: error("No active project")
-                                val abs = src.absolutePath ?: snapshot?.index?.absolutePathFor(src.path)
-                                val file =
-                                    findReportSourceFileSuspending(proj, src.path, abs)
-                                        ?: error("Cannot find ${src.path} in the project")
-                                file to (readVirtualFileTextSuspending(file, REPORT_READ_CHARS) ?: error("Cannot read ${src.path}"))
-                            }
-                        }
-                    if (disposed || view.source !== src) return@launch
-                    reportFile = file
-                    view.rawContent = text
-                    view.rawContentSource = src
-                    renderLoadedText(src, text, latestContent ?: content)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Could not load report", e)
-                    if (!disposed && view.source === src) {
-                        view.loading = false
-                        view.rendered = null
-                        view.rawContent = null
-                        view.rawContentSource = null
-                        view.errorMessage = e.message ?: "Could not load report"
-                        pendingFocusTarget = null
-                        pendingFilterCaret = null
-                        refreshIfShowing()
-                    }
-                }
-            }
-    }
-
-    private fun renderTextContent(
-        text: String,
-        content: ReportViewerCard?,
-    ) {
-        if (disposed) return
-        val src = view.source ?: return
-        renderJob?.cancel()
-        view.loading = true
-        renderJob =
-            scope.launch {
-                try {
-                    renderLoadedText(src, text, content)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Could not render report", e)
-                }
-            }
-    }
-
-    private suspend fun renderLoadedText(
-        src: ReportSource,
-        text: String,
-        content: ReportViewerCard?,
-    ) {
-        for (attempt in 0 until 2) {
-            val effectiveContent = latestContent ?: content
-            val index = ensureIndexReady(effectiveContent, src.reportFileDir)
-            val usedSnapshot = snapshot
-            val usedSymbols = symbolNames
-            if (disposed || view.source !== src) return
-            val rawMode = isRawMode()
-            val colors = reportThemeColors()
-            val rendered =
-                withContext(Dispatchers.Default) {
-                    if (rawMode) {
-                        renderPlainTextReport(text, index, colors, mapSource = true, symbols = usedSymbols)
-                    } else {
-                        renderMarkdownReport(text, index, colors, mapSource = true, symbols = usedSymbols)
-                    }
-                }
-            if (disposed || view.source !== src) return
-            val latestSnapshot = snapshot
-            if (attempt == 0 && latestSnapshot != null && latestSnapshot !== usedSnapshot && snapshotDir == src.reportFileDir) {
-                continue
-            }
-            if (attempt == 0 && symbolNames !== usedSymbols) continue
-            view.rendered = rendered
-            view.loading = false
-            view.errorMessage = null
-            refreshIfShowing()
-            return
-        }
-    }
-
-    private suspend fun ensureIndexReady(
-        content: ReportViewerCard?,
-        reportFileDir: String?,
-    ): ReportProjectIndex {
-        val proj = project
-        val reviewFiles = content?.reviewFiles.orEmpty()
-        val rev = content?.revision ?: -1
-        val existing = snapshot
-        if (existing != null && snapshotRevision == rev && snapshotDir == reportFileDir) {
-            return existing.index
-        }
-        if (proj == null || proj.isDisposed) {
-            val entries =
-                reviewFiles.map {
-                    ReportIndexedEntry(it.path, it.absolutePath.takeIf { abs -> abs.isNotBlank() }, inReviewScope = true)
-                }
-            return ReportProjectIndex(fileEntries = entries, reportFileDir = reportFileDir)
-        }
-        val loaded = proj.service<ProjectReportFiles>().snapshotFor(reviewFiles, reportFileDir)
-        if (!disposed) {
-            snapshot = loaded
-            snapshotRevision = rev
-            snapshotDir = reportFileDir
-            view.reportFiles = loaded.reportFiles
-            view.indexLoaded = true
-        }
-        return loaded.index
-    }
-
-    private fun linkTooltipFor(
-        link: ReportLink,
-        content: ReportViewerCard,
-    ): String {
-        val path = link.primaryPath
-        val inScope = isLinkInReviewScope(path, snapshot?.index?.reviewScopeFiles, content.reviewFiles.map { it.path })
-        return linkTooltip(link, inScope, vocabulary == ReviewVocabulary.DIFF)
-    }
-
-    private fun defaultStatusText(): String =
-        reportStatusText(view.noticeMessage, view.rendered, view.source != null, view.loading, view.reportFiles.size)
-
-    private fun linkAtPoint(
-        pane: JEditorPane,
-        point: Point,
-        links: List<ReportLink>,
-    ): ReportLink? {
-        val pos = pane.viewToModel2D(point)
-        return if (pos >= 0) linkAtOffset(pane, pos, links) else null
-    }
-
-    private fun linkAtOffset(
-        pane: JEditorPane,
-        offset: Int,
-        links: List<ReportLink>,
-    ): ReportLink? = reportLinkAtOffset(pane.document, offset, links)
 
     private fun captureFocusIfNeeded() {
         if (pendingFocusTarget != null) return
@@ -1654,40 +808,14 @@ internal class ReportViewerCanvasCard(
 
     override fun dispose() {
         disposed = true
-        symbolJob?.cancel()
-        indexJob?.cancel()
-        renderJob?.cancel()
+        loader.dispose()
         if (reportScope.isInitialized()) scope.cancel()
         navigation?.dispose()
         navigation = null
         currentCard = null
-        latestContent = null
     }
 
     private companion object {
         const val SELECT_REPORT_ITEM = "Select project report…"
     }
 }
-
-/**
- * How many characters of a report file are read: enough that the text is still over [MAX_REPORT_CHARS] after CRLF line
- * endings become LF, so the rendered report shows its truncation notice, without loading a huge log whole.
- */
-private const val REPORT_READ_CHARS = MAX_REPORT_CHARS * 2 + 1
-
-/** The review's diff of a linked file: the one at [absolutePath] (normalized) when there is one, else the one at [path]. */
-internal fun linkedDiffFile(
-    diffs: List<ReviewFile>,
-    path: String,
-    absolutePath: String?,
-): ReviewFile? =
-    absolutePath?.let { abs -> diffs.firstOrNull { ReportProjectIndex.normalizeAbsPath(it.absolutePath) == abs } }
-        ?: diffs.firstOrNull { it.path == path }
-
-/** [rawContent] when it was read from the report still shown and no rendering is under way; else null. */
-internal fun rerenderableText(
-    source: ReportSource?,
-    rawContent: String?,
-    contentSource: ReportSource?,
-    rendering: Boolean,
-): String? = rawContent?.takeIf { source != null && contentSource === source && !rendering }

@@ -108,7 +108,7 @@ internal fun CanvasSessionPanel.openByName(
     name: String,
 ): CanvasCard {
     val (link, target) = controller.link(controller.source(parentId)!!, name)
-    val job = openSymbol(parentId, link, target)
+    val job = opener.openSymbol(parentId, link, target)
     PlatformTestUtil.waitWithEventsDispatching("The $name card should open", { job.isCompleted }, 30)
     return model.cards.last()
 }

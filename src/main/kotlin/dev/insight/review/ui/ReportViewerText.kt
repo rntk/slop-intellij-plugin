@@ -60,6 +60,9 @@ internal fun reportStatusText(
         "Click a link to open · Right-click a link or selection for Context…"
 }
 
+/** The status line for what this viewer shows now. */
+internal fun ReportViewerState.statusText(): String = reportStatusText(noticeMessage, rendered, source != null, loading, reportFiles.size)
+
 /** Whether a report renders as numbered plain text: an explicit override wins, then Markdown hints from the source or text. */
 internal fun isRawReportMode(
     override: Boolean?,

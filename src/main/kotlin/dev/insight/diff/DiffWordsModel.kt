@@ -32,7 +32,10 @@ internal fun DiffWordView.toTabKey(): CanvasTabKey.DiffWordPage =
 internal data class WordCountRequest(
     val files: List<ReviewFile>,
     val scope: WordScope,
-)
+) {
+    /** The files in [scope]; all of them for the root scope. */
+    fun scopedFiles(): List<ReviewFile> = if (scope.path.isEmpty()) files else files.filter { scope.contains(it.path) }
+}
 
 /** Immutable state rendered by the Words card; all expensive counting happens before building this snapshot. */
 internal data class DiffWordsPage(

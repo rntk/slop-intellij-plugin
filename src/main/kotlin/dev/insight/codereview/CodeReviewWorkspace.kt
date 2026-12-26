@@ -12,11 +12,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
-import dev.insight.agent.ChatBackend
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
-import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.TraceFile
 import dev.insight.agent.findSourceFile
@@ -25,12 +21,11 @@ import dev.insight.agent.tracedFileCompletion
 import dev.insight.canvas.SymbolSummaryCache
 import dev.insight.chat.ChatPanel
 import dev.insight.chat.ChatSession
-import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
 import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
-import dev.insight.core.withCountProgress
+import dev.insight.core.KeyedJob
 import dev.insight.diff.SemanticResult
 import dev.insight.diff.findTrendRepository
 import dev.insight.diff.projectMetricTrendController
@@ -46,20 +41,16 @@ import dev.insight.review.CONFIRM_REQUESTS
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
-import dev.insight.review.ChatFocus
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewPipeline
-import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummarySnapshot
 import dev.insight.review.ReviewSummaryTarget
 import dev.insight.review.ReviewSymbols
-import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedMarkStore
 import dev.insight.review.SymbolFile
-import dev.insight.review.TOPIC_SUMMARIES_MISSING
 import dev.insight.review.TreeBriefer
 import dev.insight.review.WallScope
 import dev.insight.review.WordScope
@@ -67,11 +58,6 @@ import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
-import dev.insight.review.current
-import dev.insight.review.estimateSummaryRequests
-import dev.insight.review.incompleteSummariesReport
-import dev.insight.review.incompleteTopicsReport
-import dev.insight.review.seedTopicSummaries
 import dev.insight.review.ui.AtomsFileGeneration
 import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
@@ -103,13 +89,9 @@ import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
-import dev.insight.settings.configuredChatBudget
-import dev.insight.settings.configuredContextChars
-import dev.insight.settings.configuredContextCharsForOutput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
@@ -162,12 +144,24 @@ internal class CodeReviewWorkspace(
             .ask(project)
     }
 
+    private val chats =
+        CodeReviewChats(
+            state,
+            completion = { resolveCompletion(complete) },
+            captureContext = ::captureContext,
+            reviewTools = ::chatTools,
+            wallTools = ::wallChatTools,
+            focus = { focus },
+            selectedPaths = selectedPaths,
+            readAddedFile = ::readAddedFile,
+        )
+
     /**
      * The Code wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its files, kept for the workspace's
      * life so they outlast the wall's layouts and scopes.
      */
     private val wallChats =
-        WallChats(project, scope, ::wallChatBackend, welcome = { path ->
+        WallChats(project, scope, { path -> chats.wall(path) }, welcome = { path ->
             if (path == WALL_CANVAS_CHAT) {
                 "Ask about the files on the wall. Their source is in this chat's context; the rest of the " +
                     "scope and other project files are read when a question needs them."
@@ -199,10 +193,45 @@ internal class CodeReviewWorkspace(
         )
     private val wordsModel = CodeWordsModel(ALL_FILES)
     private val wordsJobs = mutableMapOf<CodeWordView, Job>()
-    private var semanticJob: Job? = null
-    private var semanticCounting: List<CodeFile>? = null
-    private var symbolsJob: Job? = null
-    private var symbolsCounting: List<CodeFile>? = null
+
+    /** Counts the metrics of a snapshot's files; a cancelled count waits for other files. */
+    private val semanticCount =
+        KeyedJob<List<CodeFile>, SemanticResult>(
+            scope,
+            sameKey = { a, b -> a === b },
+            compute = { files ->
+                try {
+                    SemanticResult.Ready(countCodeMetrics(project, files))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (e is ControlFlowException || e is VirtualMachineError) throw e
+                    LOG.warn("Code metrics analysis failed", e)
+                    SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
+                }
+            },
+            deliver = { files, result -> if (!disposed && state.semantic.set(files, result)) renderCanvas() },
+            retryUndelivered = false,
+        )
+
+    /** Parses files for their symbol counts, which the files keep. */
+    private val symbolCount =
+        KeyedJob<List<CodeFile>, Unit>(
+            scope,
+            sameKey = { a, b -> a === b },
+            compute = { files ->
+                try {
+                    countCodeSymbols(project, files)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (e is ControlFlowException || e is VirtualMachineError) throw e
+                    LOG.warn("Chart symbol counting failed", e)
+                    files.forEach { if (!it.symbolsCounted) it.setSymbolCounts(null) }
+                }
+            },
+            deliver = { files, _ -> if (!disposed && files === state.chartFiles) renderCanvas() },
+        )
     private val trends =
         projectMetricTrendController(
             project,
@@ -228,11 +257,6 @@ internal class CodeReviewWorkspace(
             },
         )
 
-    private fun createSummarizer(
-        complete: CompletionFn,
-        evidence: CodeSummaryEvidence,
-    ) = ReviewSummarizer(complete, null, CODE_SUMMARY_OPTIONS, evidence, maxContextChars = configuredContextChars())
-
     /** Uses the same source evidence and prompts as the review's /summaries command. */
     protected override val summaryLauncher =
         ReviewContextSummaryLauncher(project, scope) {
@@ -243,7 +267,7 @@ internal class CodeReviewWorkspace(
                     { snapshot.files.map { TraceFile(it.path, source = it.text) } },
                     rawComplete,
                 )
-            createSummarizer(complete, CodeSummaryEvidence(snapshot))
+            codeSummarizer(complete, CodeSummaryEvidence(snapshot))
         }
 
     override val canvas: NoteCanvas =
@@ -437,7 +461,7 @@ internal class CodeReviewWorkspace(
         ChatSession(
             project,
             scope,
-            backendFactory = { createBackend() },
+            backendFactory = { chats.review },
             onClear = sourcePoints::clear,
             welcome = chatWelcome(),
         )
@@ -452,172 +476,36 @@ internal class CodeReviewWorkspace(
 
     override val subject = "code"
 
-    override suspend fun runPipeline(pipeline: ReviewPipeline): String? {
-        val context = withContext(Dispatchers.EDT) { captureContext() }
-        val complete =
-            tracedFileCompletion(
-                { context.snapshot.files.map { TraceFile(it.path, source = it.text) } },
-                resolveCompletion(complete),
-            )
-        return when (pipeline) {
-            ReviewPipeline.TOPICS -> {
-                val requests = withContext(Dispatchers.EDT) { estimateTopicRequests(state.topics) }
-                if (!confirm(requests, "topics")) return null
-                val run =
-                    pipeline {
-                        withCountProgress("Classifying files in scope…", "files classified") { onProgress ->
-                            ReviewTopicGenerator(
-                                complete,
-                                codeReviewTools(context).single { it.definition.name == READ_CODE_TOOL },
-                                system = CODE_TOPIC_SYSTEM,
-                                evidence = codeTopicEvidence(context.snapshot) { state.summaries },
-                                concurrency = CODE_TOPIC_CONCURRENCY,
-                                contextCharsForOutput = configuredContextCharsForOutput(48_000),
-                            ).run(context.startTopics(), "", context::assignTopic, {}, onProgress)
-                        }
-                    }
-                incompleteTopicsReport(run)
-            }
-            ReviewPipeline.SUMMARIES, ReviewPipeline.TOPIC_SUMMARIES -> {
-                val topicSummaries = pipeline == ReviewPipeline.TOPIC_SUMMARIES
-                val evidence = CodeSummaryEvidence(context.snapshot)
-                val (summaries, topics) = withContext(Dispatchers.EDT) { state.summaries to state.topicSummaries }
-                val requests =
-                    withContext(Dispatchers.Default) {
-                        val job = currentCoroutineContext()
-                        val start = if (topicSummaries) seedTopicSummaries(topics, summaries) else summaries
-                        estimateSummaryRequests(
-                            start,
-                            CODE_SUMMARY_OPTIONS,
-                            evidence,
-                            restartComplete = !topicSummaries,
-                            checkCanceled = { job.ensureActive() },
-                        )
-                    }
-                if (!confirm(requests, if (topicSummaries) "topic summaries" else "summaries")) return null
-                // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
-                val run =
-                    pipeline {
-                        withCountProgress("Summarizing the code…", "summaries") { onProgress ->
-                            createSummarizer(complete, evidence)
-                                .run(
-                                    if (topicSummaries) context.startTopicSummaries() else context.startSummaries(),
-                                    "",
-                                    if (topicSummaries) context::summarizeTopics else context::summarize,
-                                    {},
-                                    onProgress,
-                                )
-                        }
-                    }
-                if (topicSummaries) incompleteSummariesReport(run, TOPIC_SUMMARIES_MISSING) else incompleteSummariesReport(run)
-            }
-            else -> error("Code reviews do not run ${pipeline.label}")
-        }
+    private val pipelineRunner =
+        CodePipelineRunner(
+            state,
+            completion = { resolveCompletion(complete) },
+            host =
+                object : CodePipelineHost {
+                    override fun captureContext() = this@CodeReviewWorkspace.captureContext()
+
+                    override suspend fun confirm(
+                        requests: Int,
+                        what: String,
+                    ) = this@CodeReviewWorkspace.confirm(requests, what)
+
+                    override fun pipelineStarted() = this@CodeReviewWorkspace.pipelineStarted()
+
+                    override fun pipelineEnded() = this@CodeReviewWorkspace.pipelineEnded()
+                },
+        )
+
+    override suspend fun runPipeline(pipeline: ReviewPipeline): String? = pipelineRunner.run(pipeline)
+
+    /** A project file added to the wall from outside the scope. */
+    private suspend fun readAddedFile(path: String): CodeFile? {
+        val file =
+            findReportSourceFileSuspending(project, path, null)
+                ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
+                ?: return null
+        val text = readVirtualFileTextSuspending(file) ?: return null
+        return CodeFile(path, file.path, text)
     }
-
-    private fun createBackend(): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val (context, scopeName, turnFocus) =
-                    withContext(Dispatchers.EDT) {
-                        Triple(
-                            captureContext(),
-                            codePromptScope(state.snapshot.scope),
-                            focus?.current(state.snapshot.byPath.keys, state.summaries, state.topicSummaries),
-                        )
-                    }
-                if (context.snapshot.files.isEmpty()) return "There are no files in scope."
-                // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
-                return LlmChatBackend(
-                    resolveCompletion(complete),
-                    chatTools(context),
-                    codeReviewPrompt(scopeName) + codeFocusPrompt(context.snapshot, turnFocus),
-                    configuredChatBudget(ChatProfile.REVIEW),
-                    context =
-                        if (turnFocus == null) {
-                            { context.overview() }
-                        } else {
-                            { withContext(Dispatchers.EDT) { focusOverview(context.snapshot, turnFocus) } }
-                        },
-                    contextLabel = if (turnFocus == null) "Current code scope" else "Current focus",
-                ).reply(messages, onToolCall)
-            }
-        }
-
-    /**
-     * One turn of a Code wall chat about [path]: that file's source and summary are pinned, and the rest of the scope, its
-     * summaries and current project files are read through tools. Canvas notes and source cards are not offered.
-     */
-    private fun wallChatBackend(path: String): ChatBackend =
-        if (path ==
-            WALL_CANVAS_CHAT
-        ) {
-            wallCanvasChatBackend()
-        } else {
-            object : ChatBackend {
-                override suspend fun reply(
-                    messages: List<ChatMessage>,
-                    onToolCall: suspend (ToolCallEvent) -> Unit,
-                ): String {
-                    val captured =
-                        withContext(Dispatchers.EDT) {
-                            val scopeName = codePromptScope(state.snapshot.scope)
-                            val existing = state.snapshot.byPath[path]
-                            Triple(captureContext(), existing to state.summaries.fileTexts[path], scopeName)
-                        }
-                    val (context, fileAndSummary, scopeName) = captured
-                    val (existingFile, summary) = fileAndSummary
-                    val file =
-                        existingFile ?: run {
-                            val vf =
-                                findReportSourceFileSuspending(project, path, null)
-                                    ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
-                                    ?: return "$path is no longer in this review's scope, so there is no source to discuss."
-                            val text =
-                                readVirtualFileTextSuspending(vf)
-                                    ?: return "$path is no longer in this review's scope, so there is no source to discuss."
-                            CodeFile(path, vf.path, text)
-                        }
-                    val complete = resolveCompletion(complete)
-                    val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                    return LlmChatBackend(
-                        complete,
-                        codeWallChatTools(context) + projectContextTools(project),
-                        codeWallChatPrompt(file, summary, scopeName, budget.pinnedChars),
-                        budget,
-                    ).reply(messages, onToolCall)
-                }
-            }
-        }
-
-    /**
-     * One turn of the Code wall's own chat: the source of every file the wall shows when the question is asked is pinned as far
-     * as it fits, and the same tools as a file's chat read the rest.
-     */
-    private fun wallCanvasChatBackend(): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val (context, files, scopeName) =
-                    withContext(Dispatchers.EDT) {
-                        Triple(captureContext(), state.wallFiles, codePromptScope(state.snapshot.scope))
-                    }
-                if (files.isEmpty()) return "The wall shows no files, so there is no source to discuss."
-                val complete = resolveCompletion(complete)
-                val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                return LlmChatBackend(
-                    complete,
-                    codeWallChatTools(context) + projectContextTools(project),
-                    codeWallCanvasChatPrompt(files, scopeName, budget.pinnedChars),
-                    budget,
-                ).reply(messages, onToolCall)
-            }
-        }
 
     /** What links in the chat resolve against: the scope's files, summaries and views, read as the review refreshes. */
     private fun reviewChatScope() =
@@ -716,7 +604,7 @@ internal class CodeReviewWorkspace(
 
             override suspend fun extract(files: List<CodeFile>): List<ReviewAtom> = codeAtoms(project, files)
 
-            override fun chatTools(): List<ChatTool> = codeWallChatTools(captureContext()) + projectContextTools(project)
+            override fun chatTools(): List<ChatTool> = wallChatTools(captureContext())
 
             override fun scopeName(): String = codePromptScope(state.snapshot.scope)
 
@@ -780,39 +668,7 @@ internal class CodeReviewWorkspace(
      */
     private fun countSymbols() {
         val files = state.chartFiles
-        if (!showsSymbolCounts()) {
-            symbolsJob?.cancel()
-            symbolsJob = null
-            symbolsCounting = null
-            return
-        }
-        if (symbolsCounting === files) return
-        if (files.all { it.symbolsCounted }) {
-            symbolsJob?.cancel()
-            symbolsJob = null
-            symbolsCounting = null
-            return
-        }
-        symbolsJob?.cancel()
-        symbolsCounting = files
-        symbolsJob =
-            scope.launch {
-                try {
-                    withContext(Dispatchers.Default) { countCodeSymbols(project, files) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    if (e is ControlFlowException || e is VirtualMachineError) throw e
-                    LOG.warn("Chart symbol counting failed", e)
-                    files.forEach { if (!it.symbolsCounted) it.setSymbolCounts(null) }
-                } finally {
-                    if (symbolsJob === coroutineContext.job) {
-                        symbolsJob = null
-                        symbolsCounting = null
-                    }
-                }
-                if (!disposed && files === state.chartFiles) renderCanvas()
-            }
+        if (showsSymbolCounts() && files.any { !it.symbolsCounted }) symbolCount.request(files) else symbolCount.cancel()
     }
 
     private fun showsSymbolCounts(): Boolean =
@@ -822,24 +678,7 @@ internal class CodeReviewWorkspace(
 
     private fun countSemantic() {
         val files = state.snapshot.files
-        if (state.pages.visibleMetricPages.isEmpty() || !state.semantic.pending || semanticCounting === files) return
-        semanticJob?.cancel()
-        semanticCounting = files
-        semanticJob =
-            scope.launch {
-                val result =
-                    try {
-                        SemanticResult.Ready(withContext(Dispatchers.Default) { countCodeMetrics(project, files) })
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        if (e is ControlFlowException || e is VirtualMachineError) throw e
-                        LOG.warn("Code metrics analysis failed", e)
-                        SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
-                    }
-                if (semanticCounting === files) semanticCounting = null
-                if (!disposed && state.semantic.set(files, result)) renderCanvas()
-            }
+        if (state.pages.visibleMetricPages.isNotEmpty() && state.semantic.pending) semanticCount.request(files)
     }
 
     /** Counts the words of one file or directory of the scope, or of every file again. */
@@ -916,15 +755,6 @@ internal class CodeReviewWorkspace(
         if (pipelineRuns > 0 || !holding) return
         holding = false
         pendingSnapshot?.let { update(it) }
-    }
-
-    private suspend fun <T> pipeline(run: suspend () -> T): T {
-        withContext(Dispatchers.EDT) { pipelineStarted() }
-        try {
-            return run()
-        } finally {
-            withContext(NonCancellable + Dispatchers.EDT) { pipelineEnded() }
-        }
     }
 
     private suspend fun confirm(
@@ -1060,24 +890,6 @@ internal class CodeReviewWorkspace(
             }
     }
 
-    /**
-     * The per-turn overview of a focused chat: only the focused files, with their notes and source blocks. Their source and
-     * summaries are already pinned by [codeFocusPrompt]; the rest of the scope is left to the tools.
-     */
-    private fun focusOverview(
-        snapshot: CodeSnapshot,
-        focus: ChatFocus,
-    ): String {
-        val paths = focus.files.toSet()
-        return codeOverview(
-            snapshot.copy(files = snapshot.files.filter { it.path in paths }),
-            selectedPaths().filter { it in paths },
-            state.notes.filter { note -> note.paths.any { it in paths } },
-            state.sources.filter { it.range.path in paths },
-            summaries = null,
-        )
-    }
-
     override fun sourceLoadChanged() = updateControls()
 
     private fun updateControls() {
@@ -1140,6 +952,9 @@ internal class CodeReviewWorkspace(
 
     /** Snapshot tools stay scoped; current project files remain readable for supporting context. */
     internal fun chatTools(context: CodeReviewContext): List<ChatTool> = codeReviewTools(context) + projectContextTools(project)
+
+    /** The tools of the chats beside the code, without those that add to the canvas. */
+    private fun wallChatTools(context: CodeReviewContext): List<ChatTool> = codeWallChatTools(context) + projectContextTools(project)
 
     /** Captured once per turn; subsequent calls cannot silently mix evidence from two snapshots. */
     internal fun captureContext(): CodeReviewContext {
@@ -1281,8 +1096,8 @@ internal class CodeReviewWorkspace(
 
     override fun dispose() {
         wordsJobs.values.forEach { it.cancel() }
-        semanticJob?.cancel()
-        symbolsJob?.cancel()
+        semanticCount.cancel()
+        symbolCount.cancel()
         trends.dispose()
         holding = false
         pendingSnapshot = null

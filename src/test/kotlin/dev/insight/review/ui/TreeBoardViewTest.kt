@@ -70,15 +70,13 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         lateinit var panel: TreeBoardPanel
         panel =
             TreeBoardPanel(
-                ReviewLineChart(buildSummaryTree(files)),
-                "Project",
-                {},
-                reviewed = reviewed,
-                markViewed = { paths, value ->
-                    changes += paths to value
-                    reviewed.set(paths, value)
-                    panel.refreshViewed()
-                },
+                TreeBoardContent(ReviewLineChart(buildSummaryTree(files)), "Project", reviewed = reviewed),
+                actions =
+                    TreeBoardActions(markViewed = { paths, value ->
+                        changes += paths to value
+                        reviewed.set(paths, value)
+                        panel.refreshViewed()
+                    }),
             )
         panel.setSize(900, 600)
         panel.layoutAll()
@@ -253,7 +251,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
             val srcToggle = checkNotNull(board.toggleScreenBounds("src"))
             board.clickOnBoard(srcToggle)
             assertEquals(-1, board.board.indexOf("src/nested/b.kt"))
-            assertEquals(setOf("src"), canvas.chartsView.treeCollapsed)
+            assertEquals(setOf("src"), canvas.chartsView.tree.collapsed)
 
             // Switching metric tabs keeps collapsed directories and cursor.
             components().filterIsInstance<JBTabbedPane>().single { it.name == "charts-lines-metric-tabs" }.selectedIndex = 1
@@ -262,7 +260,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
                     setSize(900, 600)
                     doLayout()
                 }
-            assertEquals(setOf("src"), canvas.chartsView.treeCollapsed)
+            assertEquals(setOf("src"), canvas.chartsView.tree.collapsed)
             assertEquals(-1, afterMetricSwitch.board.indexOf("src/nested/b.kt"))
             assertEquals("src", afterMetricSwitch.cursorPath)
 
@@ -315,7 +313,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
             backgroundEvent(MouseEvent.MOUSE_RELEASED, 800)
             backgroundEvent(MouseEvent.MOUSE_CLICKED, 800)
             assertNull(board.cursorPath)
-            assertNull(canvas.chartsView.treeCursor)
+            assertNull(canvas.chartsView.tree.cursor)
 
             board.pressBoardKey(KeyEvent.VK_DOWN)
             assertEquals("", board.cursorPath)
@@ -573,10 +571,11 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         val chart = ReviewLineChart(buildSummaryTree(listOf(file)), dev.insight.review.LineChartMetric.LINES)
         val board =
             TreeBoardPanel(
-                chart = chart,
-                rootLabel = "Project",
-                open = {},
-                initialFocusSelection = TreeFocusSelection(longPath, false, TreeFocusLinks(setOf(longPath), emptySet(), emptySet())),
+                TreeBoardContent(
+                    chart,
+                    "Project",
+                    focusSelection = TreeFocusSelection(longPath, false, TreeFocusLinks(setOf(longPath), emptySet(), emptySet())),
+                ),
             )
         board.setSize(JBUI.scale(260), JBUI.scale(400))
         board.layoutAll()
@@ -598,7 +597,7 @@ class TreeBoardViewTest : BasePlatformTestCase() {
         for (previewWidth in listOf(JBUI.scale(700), JBUI.scale(900))) {
             val builder = ChartsCanvasCard(ReviewVocabulary.CODE, {}, {}, project = project)
             try {
-                builder.view.treePreviewWidth = previewWidth
+                builder.view.tree.previewWidth = previewWidth
                 val card = builder.card(treeChartsCard(ReviewSummaries(buildSummaryTree(listOf(file)))), ChartType.TREE)
                 card.setSize(JBUI.scale(900), JBUI.scale(400))
                 card.layoutAll()

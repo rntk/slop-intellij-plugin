@@ -22,7 +22,6 @@ import dev.insight.review.ReviewedFiles
 import dev.insight.review.SummaryNode
 import dev.insight.review.diffCardKey
 import dev.insight.review.fillSummaryRequest
-import dev.insight.review.resummaryRequest
 import dev.insight.review.seedTopicSummaries
 import dev.insight.review.wall.WallView
 import dev.insight.ui.CardChrome
@@ -193,6 +192,10 @@ internal class NoteCanvas(
             topicsFinished = { onTopicSummariesFinished() },
         )
     internal val topicSummariesRunning: Boolean get() = summarySession.topicsRunning
+    private val topicSummaryWorkflow =
+        TopicSummaryWorkflow(summarySession) { node, recursive ->
+            requestResummaryInstructions(node, recursive, ResummaryDestination.TOPICS)
+        }
 
     /** Cancels targeted topic/grouping fills and context resummarizations, so a stale run cannot keep the controls disabled. */
     internal fun stopSummaryRuns() {
@@ -802,8 +805,8 @@ internal class NoteCanvas(
         actions: TopicCanvasActions = topicActions,
         currentContent: () -> TopicsCard? = { topics },
     ): ((String) -> JPopupMenu)? {
-        val canSummarize = summaryActions.contextSummaries != null && actions.beginTopicSummarySave != null
-        if (project == null && !canSummarize && summaryActions.chatNode == null && summaryActions.openOnWall == null) return null
+        val beginSave = actions.beginTopicSummarySave.takeIf { summaryActions.contextSummaries != null }
+        if (project == null && beginSave == null && summaryActions.chatNode == null && summaryActions.openOnWall == null) return null
         val seeded by lazy { seedTopicSummaries(content.topicSummaries, content.summaries) }
         val nodes by lazy { seeded.tree.nodes.associateBy { it.identity } }
         val sources by lazy {
@@ -853,59 +856,23 @@ internal class NoteCanvas(
                         }
                     }
                 }
-                if (!canSummarize) return@apply
+                if (beginSave == null) return@apply
+                val owner = if (actions === groupingActions) CanvasTabKey.Grouping else CanvasTabKey.Topics
                 item(
                     "Fill summaries",
                     enabled && fillSummaryRequest(seeded, node).nodeIds.isNotEmpty(),
                     "Write the missing summaries of this entry and everything beneath it",
-                ) { summarizeTopic(identity, null, actions, currentContent) }
+                ) { topicSummaryWorkflow.summarize(identity, null, owner, beginSave, currentContent) }
                 if (node.isTopicBranch) {
                     item("Resummarize", enabled, "Regenerate this topic's summary from the summaries beneath it") {
-                        summarizeTopic(identity, false, actions, currentContent)
+                        topicSummaryWorkflow.summarize(identity, false, owner, beginSave, currentContent)
                     }
                     item("Resummarize all", enabled, "Regenerate this topic and every sub-topic beneath it") {
-                        summarizeTopic(identity, true, actions, currentContent)
+                        topicSummaryWorkflow.summarize(identity, true, owner, beginSave, currentContent)
                     }
                 }
             }
         }
-    }
-
-    /** Fills the missing summaries beneath [identity] when [recursive] is null, else regenerates it, saving into the review. */
-    private fun summarizeTopic(
-        identity: String,
-        recursive: Boolean?,
-        actions: TopicCanvasActions = topicActions,
-        currentContent: () -> TopicsCard? = { topics },
-    ) {
-        if (summaryActions.contextSummaries == null) return
-        val beginSave = actions.beginTopicSummarySave ?: return
-        val content = currentContent() ?: return
-        if (!content.canRun || summaryGenerationRunning) return
-        val seeded = seedTopicSummaries(content.topicSummaries, content.summaries)
-        val node = seeded.tree.byIdentity(identity) ?: return
-        val request =
-            if (recursive == null) {
-                fillSummaryRequest(seeded, node)
-            } else {
-                val instructions = requestResummaryInstructions(node, recursive, ResummaryDestination.TOPICS) ?: return
-                resummaryRequest(seeded, node, recursive, instructions) { it.isTopicBranch }
-            }
-        // The dialog is modal; the topics may have changed or another run started meanwhile.
-        if (request.nodeIds.isEmpty() || currentContent() !== content || summaryGenerationRunning) return
-        val start = if (request.regenerate) seeded.without(request.nodeIds) else seeded
-        summarySession.startTopics(
-            start,
-            request,
-            if (actions ===
-                groupingActions
-            ) {
-                CanvasTabKey.Grouping
-            } else {
-                CanvasTabKey.Topics
-            },
-            beginSave(),
-        )
     }
 
     /** Follows every summary and chat update without rebuilding the other cards while the cards stay on the canvas. */

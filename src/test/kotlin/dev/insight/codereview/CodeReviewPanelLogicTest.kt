@@ -1,6 +1,8 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeExclusions
 import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
 import dev.insight.model.SkipReason
 import dev.insight.model.SkippedFile
 import org.junit.Assert.assertEquals
@@ -68,6 +70,38 @@ class CodeReviewPanelLogicTest {
         assertEquals(FolderEntry("a", "src/a", loadedFiles = 0, listedFiles = 1), a)
         val tools = (root.getChildAt(1) as DefaultMutableTreeNode).userObject as FolderEntry
         assertEquals(FolderEntry("tools", "tools", loadedFiles = 0, listedFiles = 1), tools)
+    }
+
+    private fun nodes(root: DefaultMutableTreeNode) = root.depthFirstEnumeration().toList().map { it as DefaultMutableTreeNode }
+
+    private fun folder(
+        root: DefaultMutableTreeNode,
+        path: String,
+    ) = nodes(root).single { (it.userObject as? FolderEntry)?.path == path }
+
+    @Test
+    fun `a selected folder covers its loaded files once and listed files count for nothing`() {
+        val loaded = buildCodeFileTree(listOf(file("a/x.kt"), file("a/sub/y.kt"), file("b/z.kt")), "")
+        val selected = listOf(folder(loaded, "a"), folder(loaded, "a/sub"))
+        assertEquals(listOf("a/sub/y.kt", "a/x.kt"), loadedPathsBeneath(selected))
+        assertEquals(listOf("a", "a/sub"), loadedEntryPaths(selected.map { it.userObject }))
+
+        val listed = buildScopeListingTree(listOf("a/x.kt"), "")
+        assertEquals(emptyList<String>(), loadedPathsBeneath(listOf(folder(listed, "a"))))
+        assertEquals(emptyList<String>(), loadedEntryPaths(nodes(listed).map { it.userObject }))
+        assertEquals(listOf("a/x.kt"), listedPaths(listed))
+        assertEquals(listOf("a/sub/y.kt", "a/x.kt", "b/z.kt"), listedPaths(loaded))
+    }
+
+    @Test
+    fun `an entry file is never excluded from its own scope`() {
+        val entries = listOf(file("a/Main.kt"), ScopeFileEntry("a/Main.kt"), ScopeFileEntry("a/x.kt"), FolderEntry("b", "b"), "Files")
+        val rest = listOf(CodeExclusions.exact("a/x.kt", directory = false), CodeExclusions.exact("b", directory = true))
+        assertEquals(rest, exclusionPatterns(entries, CodeScope("a/Main.kt", "/p/a/Main.kt", entry = true)))
+        assertEquals(
+            listOf(CodeExclusions.exact("a/Main.kt", directory = false)) + rest,
+            exclusionPatterns(entries, CodeScope("a", "/p/a")),
+        )
     }
 
     @Test

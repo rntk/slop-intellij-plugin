@@ -46,8 +46,8 @@ internal interface CanvasCardHost {
     val scope: CoroutineScope
     val services: CanvasSessionServices
 
-    /** What the cards' chats may do on this canvas. */
-    val actions: CanvasActions
+    /** The sessions of the cards' chats. */
+    val chats: CanvasCardChats
     val sourceListener: CanvasSourcePane.Listener
 
     /** Unified patches by absolute file path, for files opened from a diff; empty otherwise. */
@@ -187,6 +187,7 @@ internal class CanvasCardView(
     initial: CanvasCard,
     materializeSource: Boolean = true,
 ) : JPanel(StackLayout { zoomScaled(13, host.zoom) }),
+    CanvasPooledCard,
     Disposable {
     var appearance = 1f
     private val isRoot = initial.kind == CardKind.ROOT
@@ -227,7 +228,7 @@ internal class CanvasCardView(
     }
 
     private var initialized = false
-    val id = initial.id
+    override val id = initial.id
     var card: CanvasCard = initial
         private set
     private var rendered = false
@@ -241,7 +242,7 @@ internal class CanvasCardView(
             !(initial.kind == CardKind.ATTACHMENT && initial.attachment?.imageBase64 != null)
 
     /** Whether this card's heavy `EditorEx` viewer is currently paused. */
-    var hibernated: Boolean = initialHibernated
+    override var hibernated: Boolean = initialHibernated
         private set
     private var hibernatedBaseHeight: Int = if (initialHibernated) estimateBaseSourceHeight(source!!.text) else 0
     private var savedScrollX = 0
@@ -703,10 +704,14 @@ internal class CanvasCardView(
     val chatBusy: Boolean get() = chat.replying
 
     /** Whether any background work or active drag prevents safely hibernating this card's editor. */
-    val busy: Boolean get() = chatBusy || workflows.summarizing || workflows.searchingUsages || resizing
+    override val busy: Boolean get() = chatBusy || workflows.summarizing || workflows.searchingUsages || resizing
+
+    override val hasSourceEditor: Boolean get() = hibernated || sourcePane != null
+    override val activeEditors: Int
+        get() = (if (!hibernated && sourcePane != null) 1 else 0) + (if (diffPane != null) 1 else 0)
 
     /** Whether this card can release its heavy `EditorEx` viewer. */
-    val canHibernate: Boolean
+    override val canHibernate: Boolean
         get() =
             !isRoot &&
                 !busy &&
@@ -715,7 +720,7 @@ internal class CanvasCardView(
                 !(card.kind == CardKind.ATTACHMENT && card.attachment?.imageBase64 != null)
 
     /** Releases the heavy `EditorEx` viewers while preserving cached geometry, scroll state, and anchors. */
-    fun hibernateSource() {
+    override fun hibernateSource() {
         if (hibernated || !canHibernate) return
         val pane = sourcePane
         val visibleArea = pane?.editor?.scrollingModel?.visibleArea
@@ -749,7 +754,7 @@ internal class CanvasCardView(
     }
 
     /** Re-creates the `EditorEx` source/diff viewers for a hibernated card and restores scroll/highlights. */
-    fun materializeSource() {
+    override fun materializeSource() {
         if (!hibernated) return
         hibernated = false
         val restoreDiff = wasShowingDiff

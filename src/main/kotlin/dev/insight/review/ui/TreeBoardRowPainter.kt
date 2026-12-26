@@ -300,7 +300,7 @@ internal class TreeBoardRowPainter(
             }
             if (state.canMarkViewed(node)) {
                 val rowEnd = startX + geometry.rowContentScreenWidth(node, boldMetrics, plainMetrics)
-                val viewedWidth = (geometry.viewedButtonWidth * viewport.zoom).roundToInt()
+                val viewedWidth = geometry.actionScreenWidth
                 val left = rowEnd - geometry.buttonScreenWidth(node)
                 paintViewedButton(g, left + viewedWidth / 2.0, centerY, viewed)
                 visibleRowEndX = left + viewedWidth
@@ -309,29 +309,21 @@ internal class TreeBoardRowPainter(
                 val rowWidth = geometry.rowContentScreenWidth(node, boldMetrics, plainMetrics)
                 visibleRowEndX = startX + rowWidth
                 var buttonRightX = visibleRowEndX
-                if (geometry.hasConnectionButton(node)) {
-                    val connWidth = (geometry.connectionButtonWidth * viewport.zoom).roundToInt()
-                    paintConnectionButton(g, buttonRightX - connWidth / 2.0, centerY, node.entry.path)
-                    buttonRightX -= connWidth
-                }
-                if (geometry.hasFocusButton(node)) {
-                    val focusW = (geometry.focusButtonWidth * viewport.zoom).roundToInt()
-                    paintFocusButton(g, buttonRightX - focusW / 2.0, centerY, node.entry.path)
-                    buttonRightX -= focusW
-                }
-                if (geometry.hasBriefButton(node)) {
-                    val briefW = (geometry.briefButtonWidth * viewport.zoom).roundToInt()
-                    paintBriefButton(g, buttonRightX - briefW / 2.0, centerY, node.entry.path)
-                    buttonRightX -= briefW
-                }
-                if (geometry.hasSummaryButton(node)) {
-                    val summaryW = (geometry.summaryButtonWidth * viewport.zoom).roundToInt()
-                    paintSummaryButton(g, buttonRightX - summaryW / 2.0, centerY, node.entry.path)
-                    buttonRightX -= summaryW
-                }
-                if (geometry.hasPreviewButton(node)) {
-                    val previewW = (geometry.previewButtonWidth * viewport.zoom).roundToInt()
-                    paintPreviewButton(g, buttonRightX - previewW / 2.0, centerY, node.entry.path)
+                val width = geometry.actionScreenWidth
+                for (action in TreeRowAction.entries) {
+                    // The viewed mark is painted above, on rows with and without the other buttons.
+                    if (action == TreeRowAction.VIEWED || !geometry.hasAction(node, action)) continue
+                    val x = buttonRightX - width / 2.0
+                    val path = node.entry.path
+                    when (action) {
+                        TreeRowAction.CONNECTIONS -> paintConnectionButton(g, x, centerY, path)
+                        TreeRowAction.FOCUS -> paintFocusButton(g, x, centerY, path)
+                        TreeRowAction.BRIEF -> paintBriefButton(g, x, centerY, path)
+                        TreeRowAction.SUMMARY -> paintSummaryButton(g, x, centerY, path)
+                        TreeRowAction.PREVIEW -> paintPreviewButton(g, x, centerY, path)
+                        TreeRowAction.VIEWED -> Unit
+                    }
+                    buttonRightX -= width
                 }
             }
             summaries.paintBriefs(

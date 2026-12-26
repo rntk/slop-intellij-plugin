@@ -13,24 +13,18 @@ import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
-import dev.insight.agent.ChatBackend
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ProjectSandbox
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.SourceSide
-import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.TraceFile
 import dev.insight.agent.projectContextTools
 import dev.insight.agent.tracedFileCompletion
 import dev.insight.chat.ChatPanel
 import dev.insight.chat.ChatSession
-import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.SourcePoints
 import dev.insight.chat.showProjectSource
 import dev.insight.codereview.codeMatchFocus
@@ -42,12 +36,10 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.REVIEW_CONTEXT_FILES
 import dev.insight.context.ReviewDestination
 import dev.insight.context.ScopedReviewDestination
+import dev.insight.core.KeyedJob
 import dev.insight.core.openedEditors
 import dev.insight.core.withCountProgress
-import dev.insight.core.withFractionProgress
-import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkOptions
-import dev.insight.diff.walk.WalkPhase
 import dev.insight.diff.walk.WalkScope
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.WalkthroughWorkflow
@@ -56,17 +48,12 @@ import dev.insight.diff.walk.scopedTo
 import dev.insight.diff.walk.ui.WalkRunChoice
 import dev.insight.diff.walk.ui.WalkthroughActions
 import dev.insight.diff.walk.ui.WalkthroughContent
-import dev.insight.diff.walk.ui.walkCoverageText
+import dev.insight.diff.walk.ui.projectWalkthroughRunner
 import dev.insight.diff.walk.ui.walkHunkName
-import dev.insight.diff.walk.ui.walkProgressText
-import dev.insight.diff.walk.ui.walkStoryCount
 import dev.insight.diff.walk.ui.walkTileStats
-import dev.insight.diff.walk.walkCanvasChatPrompt
-import dev.insight.diff.walk.walkCardChatPrompt
-import dev.insight.diff.walk.walkChatTools
+import dev.insight.diff.walk.ui.walkthroughReply
 import dev.insight.diff.walk.walkHunks
 import dev.insight.diff.walk.walkScopeHunks
-import dev.insight.linkedtext.findReportSourceFileSuspending
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
 import dev.insight.model.ReviewFile
@@ -74,7 +61,6 @@ import dev.insight.review.CONFIRM_REQUESTS
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
 import dev.insight.review.ChartPathSearch
-import dev.insight.review.ChatFocus
 import dev.insight.review.GROUPING_SUMMARIES_MISSING
 import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.ReviewDiskCache
@@ -92,7 +78,6 @@ import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.chatFocus
-import dev.insight.review.current
 import dev.insight.review.incompleteSummariesReport
 import dev.insight.review.incompleteTopicsReport
 import dev.insight.review.ui.AtomsMode
@@ -114,29 +99,24 @@ import dev.insight.review.ui.changeFlow
 import dev.insight.review.ui.countStat
 import dev.insight.review.ui.installScopeLabelContext
 import dev.insight.review.ui.readPsiThen
-import dev.insight.review.ui.readVirtualFileTextSuspending
 import dev.insight.review.ui.resolveCompletion
 import dev.insight.review.ui.reviewChatNavigator
 import dev.insight.review.ui.summaryStats
 import dev.insight.review.ui.topicStats
-import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
-import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredContextChars
 import dev.insight.settings.configuredContextCharsForOutput
 import dev.insight.settings.configuredDecisions
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.runOnEdtWithWriteIntent
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import javax.swing.JLabel
@@ -183,12 +163,25 @@ internal class DiffReviewWorkspace(
             .ask(project)
     }
 
+    private val chatBackends =
+        DiffChatBackends(
+            state,
+            captureContext = ::captureContext,
+            focus = { focus },
+            selectedPaths = selectedPaths,
+            walkCanvas = { diffCards.walkthroughCanvasView() },
+            completion = { resolveCompletion(complete) },
+            reviewTools = ::chatTools,
+            projectTools = { projectContextTools(project) },
+            addedFileText = { path -> addedWallFileText(project, path) },
+        )
+
     /**
      * The Diffs wall's chats about single files, and under [WALL_CANVAS_CHAT] its own chat about all its diffs, kept for the
      * workspace's life so they outlast the wall's layouts and scopes.
      */
     private val wallChats =
-        WallChats(project, scope, ::wallChatBackend, welcome = { path ->
+        WallChats(project, scope, chatBackends::wall, welcome = { path ->
             if (path == WALL_CANVAS_CHAT) {
                 "Ask about the changes on the wall. Every diff it shows is in this chat's context; the rest of " +
                     "the change and other project files are read when a question needs them."
@@ -203,7 +196,7 @@ internal class DiffReviewWorkspace(
      * chat about every card on its canvas, kept for the workspace's life so they outlast the page's runs and rebuilds.
      */
     private val walkChats =
-        WallChats(project, scope, ::walkChatBackend, welcome = { key ->
+        WallChats(project, scope, chatBackends::walk, welcome = { key ->
             if (key == WALL_CANVAS_CHAT) {
                 "Ask about the changes on the canvas. The walkthrough's steps and every card on the canvas, with " +
                     "their links, are in this chat's context; the rest of the change and other project files are read when a question needs them."
@@ -527,7 +520,7 @@ internal class DiffReviewWorkspace(
         ChatSession(
             project,
             scope,
-            backendFactory = { createBackend() },
+            backendFactory = { chatBackends.review() },
             onClear = sourcePoints::clear,
             welcome = chatWelcome(),
         )
@@ -552,7 +545,9 @@ internal class DiffReviewWorkspace(
                 job.cancel()
                 throw e
             }
-            return withContext(Dispatchers.EDT) { walkthroughReply().takeUnless { state.walkthrough?.complete == true } }
+            return withContext(Dispatchers.EDT) {
+                walkthroughReply(state.walkthrough, walkRunner.message).takeUnless { state.walkthrough?.complete == true }
+            }
         }
         val (context, files) = withContext(Dispatchers.EDT) { captureContext() to state.snapshot.files }
         val complete =
@@ -609,163 +604,6 @@ internal class DiffReviewWorkspace(
         }
     }
 
-    private fun createBackend(): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val (context, snapshot, turnFocus) =
-                    withContext(Dispatchers.EDT) {
-                        Triple(
-                            captureContext(),
-                            state.snapshot,
-                            focus?.current(
-                                state.snapshot.files.mapTo(hashSetOf()) { it.path },
-                                state.summaries,
-                                state.topicSummaries,
-                                state.groupingSummaries,
-                            ),
-                        )
-                    }
-                val files = snapshot.files
-                if (files.isEmpty()) return "There are no changed files."
-                // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
-                val budget = configuredChatBudget(ChatProfile.REVIEW)
-                return LlmChatBackend(
-                    resolveCompletion(complete),
-                    chatTools(context),
-                    diffReviewPrompt() + diffFocusPrompt(files, turnFocus),
-                    budget,
-                    context =
-                        if (turnFocus == null) {
-                            { context.state(0, budget.snapshotChars) }
-                        } else {
-                            { withContext(Dispatchers.EDT) { focusState(snapshot, turnFocus) } }
-                        },
-                    contextLabel = if (turnFocus == null) "Current diff snapshot" else "Current focus snapshot",
-                ).reply(messages, onToolCall)
-            }
-        }
-
-    /**
-     * One turn of a Diffs wall chat about [path]: that file's diff and summary are pinned, and the rest of the change, both sides
-     * of its files and current project files are read through tools. Canvas notes and source cards are not offered.
-     */
-    private fun wallChatBackend(path: String): ChatBackend =
-        if (path ==
-            WALL_CANVAS_CHAT
-        ) {
-            wallCanvasChatBackend()
-        } else {
-            object : ChatBackend {
-                override suspend fun reply(
-                    messages: List<ChatMessage>,
-                    onToolCall: suspend (ToolCallEvent) -> Unit,
-                ): String {
-                    val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                    val captured =
-                        withContext(Dispatchers.EDT) {
-                            val comparison = state.snapshot.comparison.summary
-                            val file = state.snapshot.files.firstOrNull { it.path == path }
-                            if (file != null) {
-                                Triple(
-                                    captureContext(),
-                                    wallChatPrompt(file, state.summaries.fileTexts[path], comparison, budget.pinnedChars),
-                                    false,
-                                )
-                            } else {
-                                Triple(captureContext(), comparison, true)
-                            }
-                        }
-                    val (context, promptOrComparison, isAddedFile) = captured
-                    val prompt =
-                        if (!isAddedFile) {
-                            promptOrComparison
-                        } else {
-                            val addedFile =
-                                findReportSourceFileSuspending(project, path, null)
-                                    ?.takeIf { it.isValid && !it.isDirectory && !it.fileType.isBinary && it.length <= MAX_ADDED_FILE_BYTES }
-                                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
-                            val text =
-                                readVirtualFileTextSuspending(addedFile)
-                                    ?: return "$path is no longer part of this change, so there is no diff to discuss."
-                            wallAddedSourceChatPrompt(path, text, promptOrComparison, budget.pinnedChars)
-                        }
-                    val complete = resolveCompletion(complete)
-                    return LlmChatBackend(complete, wallChatTools(context) + projectContextTools(project), prompt, budget)
-                        .reply(messages, onToolCall)
-                }
-            }
-        }
-
-    /**
-     * One turn of the Diffs wall's own chat: the diffs of every file the wall shows when the question is asked are pinned, and the
-     * same tools as a file's chat read the rest of the change, both sides of its files and current project files.
-     */
-    private fun wallCanvasChatBackend(): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val (context, files, comparison) =
-                    withContext(Dispatchers.EDT) {
-                        Triple(captureContext(), state.wallFiles, state.snapshot.comparison.summary)
-                    }
-                if (files.isEmpty()) return "The wall shows no changed files, so there is no diff to discuss."
-                val complete = resolveCompletion(complete)
-                val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                return LlmChatBackend(
-                    complete,
-                    wallChatTools(context) + projectContextTools(project),
-                    wallCanvasChatPrompt(files, comparison, budget.pinnedChars),
-                    budget,
-                ).reply(messages, onToolCall)
-            }
-        }
-
-    /**
-     * One turn of a Walkthrough chat under [key]: a hunk card's chat pins that hunk, its steps and the hunks linked to it; the
-     * canvas's own chat pins the steps and every card the canvas shows when the question is asked. Both read the rest of the
-     * walkthrough, both sides of the changed files and current project files through read-only tools.
-     */
-    private fun walkChatBackend(key: String): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                // Only immutable state is captured on the EDT; the prompt is formatted off it, as a hunk may be huge.
-                val captured =
-                    withContext(Dispatchers.EDT) {
-                        val view =
-                            if (key ==
-                                WALL_CANVAS_CHAT
-                            ) {
-                                diffCards.walkthroughCanvasView() ?: WalkCanvasView(emptyList(), emptyList())
-                            } else {
-                                null
-                            }
-                        WalkChatCapture(state.snapshot.files, state.shownWalkthrough, state.snapshot.comparison.summary, view)
-                    }
-                val (files, walk, comparison, view) = captured
-                val prompt =
-                    withContext(Dispatchers.Default) {
-                        if (view != null) {
-                            walkCanvasChatPrompt(walk, view, comparison, budget.pinnedChars)
-                        } else {
-                            walkCardChatPrompt(walk, key, comparison, budget.pinnedChars)
-                        }
-                    } ?: return "This change is no longer part of the diff, so there is nothing to discuss about it."
-                val complete = resolveCompletion(complete)
-                val tools = walkChatTools(files, walk, projectContextTools(project))
-                return LlmChatBackend(complete, tools.tools, prompt, budget, registry = tools.registry)
-                    .reply(messages, onToolCall)
-            }
-        }
-
     /** What links in the chat resolve against: the change's files, summaries and views, read as the review refreshes. */
     private fun reviewChatScope() =
         ReviewChatScope(
@@ -795,7 +633,7 @@ internal class DiffReviewWorkspace(
         diffCards.walkthroughActions =
             WalkthroughActions(
                 run = { startWalkthrough(it, shownScope()) },
-                stop = { walkJob?.cancel() },
+                stop = { walkRunner.stop() },
                 selectRun = ::selectWalkthrough,
                 removeRun = { key ->
                     state.removeScopedWalkthrough(key)
@@ -883,11 +721,8 @@ internal class DiffReviewWorkspace(
                     key !in chattedHunks || chattedHunks[key]?.let { before -> walk.hunk(key)?.let(before::sameChangeAs) } == true
                 }
             }
-            walkJob?.cancel()
+            walkRunner.reset()
             atoms.onRevisionChanged()
-            walkJob = null
-            walkProgress = null
-            walkMessage = null
         }
         renderCanvas()
         updateControls()
@@ -1002,12 +837,7 @@ internal class DiffReviewWorkspace(
         scopeLabel: String,
     ): Boolean = requests <= CONFIRM_REQUESTS || withContext(Dispatchers.EDT) { !disposed && confirmLargeRun(requests, what, scopeLabel) }
 
-    private var walkJob: Job? = null
-
-    /** The scope key of the run in progress or that set [walkMessage]; null for the whole change. */
-    private var walkRunKey: String? = null
-    private var walkProgress: String? = null
-    private var walkMessage: String? = null
+    private val walkRunner = projectWalkthroughRunner(project, scope, changed = ::walkthroughChanged)
 
     /** The scope of the walkthrough the page shows, or null for the whole change. */
     private fun shownScope(): WalkScope? = state.walkSelection?.let(state.scopedWalkthroughs::get)?.scope
@@ -1052,10 +882,10 @@ internal class DiffReviewWorkspace(
             state.setScopedWalkthrough(state.revision, fromWhole ?: Walkthrough.pending(state.walkthroughOrPending.hunks).scopedTo(scope))
         }
         state.walkSelection = scope.key
-        if (walkRunKey == scope.key && walkJob?.isActive != true) walkMessage = null
+        walkRunner.clearMessage(scope.key)
         openWalkthrough()
         if (known || derived) return
-        if (walkJob?.isActive == true) {
+        if (walkRunner.running != null) {
             notifyWorkbench(project, title, "Another walkthrough is running. Walk this part from the Walkthrough page once it ends.")
             return
         }
@@ -1073,10 +903,10 @@ internal class DiffReviewWorkspace(
     private fun walkthroughContent(): WalkthroughContent? {
         if (!state.isShown(CanvasTabKey.Walkthrough)) return null
         val key = state.walkSelection
-        val active = walkJob?.isActive == true
-        val here = walkRunKey == key
+        val active = walkRunner.running != null
+        val here = walkRunner.runKey == key
         val shown = state.shownWalkthrough
-        val message = walkMessage?.takeIf { here }
+        val message = walkRunner.message?.takeIf { here }
         val built = if (key == null) state.walkthrough != null else shown.complete || shown.steps.isNotEmpty()
         val runs =
             listOf(WalkRunChoice.WHOLE_CHANGE) +
@@ -1087,7 +917,7 @@ internal class DiffReviewWorkspace(
             shown,
             state.snapshot.files,
             running = active && here,
-            progress = walkProgress?.takeIf { here },
+            progress = walkRunner.progress?.takeIf { here },
             message = message,
             canRun = !state.refreshing && state.snapshot.files.isNotEmpty() && !(active && !here),
             built = built && message == null,
@@ -1113,132 +943,34 @@ internal class DiffReviewWorkspace(
         focus: String? = null,
         walkScope: WalkScope? = null,
     ): Job? {
-        walkJob?.takeIf { it.isActive }?.let { return it }
+        walkRunner.running?.let { return it }
         if (disposed || state.refreshing || state.snapshot.files.isEmpty()) return null
         val snapshot = state.snapshot
-        val files = snapshot.files
         val revision = state.revision
         val hunks = state.walkthroughOrPending.hunks
-
-        fun keep(walk: Walkthrough) =
-            if (walkScope ==
-                null
-            ) {
-                state.setWalkthrough(revision, walk)
-            } else {
-                state.setScopedWalkthrough(revision, walk)
-            }
-        walkRunKey = walkScope?.key
         state.walkSelection = walkScope?.key
-        walkMessage = null
-        walkProgress = "Starting…"
-        val job =
-            scope.launch(start = CoroutineStart.LAZY) {
-                val run = coroutineContext[Job]
-
-                fun current() = walkJob === run && !disposed && state.revision == revision
-                try {
-                    val client =
-                        try {
-                            Result.success(resolveCompletion(complete))
-                        } catch (e: IllegalArgumentException) {
-                            Result.failure(e)
-                        }
-                    val raw =
-                        client.getOrElse { e ->
-                            if (current()) {
-                                walkMessage = "No assistant is configured (${e.message}). Every change is listed as not linked; " +
-                                    "set up a model in Settings, then build the walkthrough."
-                                keep(Walkthrough(hunks).ensureEveryHunkShown().let { walk -> walkScope?.let(walk::scopedTo) ?: walk })
-                            }
-                            return@launch
-                        }
-                    val decide = if (complete == null) configuredDecisions() else null
-                    val traced =
-                        tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
-                    val options =
-                        (
-                            if (complete ==
-                                null
-                            ) {
-                                WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars))
-                            } else {
-                                WalkOptions()
-                            }
-                        ).let { if (walkScope == null) it else it.scoped() }
-                    val workflow = WalkthroughWorkflow(traced, decide, projectContextTools(project), options)
-                    val task = walkScope?.let { "Walking through ${it.label}" } ?: "Building diff walkthrough"
-                    withBackgroundProgress(project, task, cancellable = true) {
-                        withFractionProgress { report ->
-                            withContext(Dispatchers.Default) {
-                                workflow.run(
-                                    snapshot,
-                                    focus,
-                                    walkScope,
-                                    splitHunks = hunks,
-                                    onUpdate = { walkthrough ->
-                                        withContext(Dispatchers.EDT) {
-                                            if (current() && keep(walkthrough)) walkthroughChanged()
-                                        }
-                                    },
-                                    onProgress = { progress ->
-                                        val text = walkProgressText(progress)
-                                        report(
-                                            text,
-                                            when (progress.phase) {
-                                                WalkPhase.WALKING ->
-                                                    if (progress.total >
-                                                        0
-                                                    ) {
-                                                        progress.handled.toDouble() / progress.total
-                                                    } else {
-                                                        null
-                                                    }
-                                                WalkPhase.DONE -> 1.0
-                                                WalkPhase.TRIAGE, WalkPhase.VERIFYING -> null
-                                            },
-                                        )
-                                        withContext(Dispatchers.EDT) {
-                                            if (current()) {
-                                                walkProgress = text
-                                                walkthroughChanged()
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    LOG.warn("Walkthrough failed", e)
-                    if (current()) walkMessage = "The walkthrough failed: ${e.message ?: e.javaClass.simpleName}"
-                } finally {
-                    if (current()) {
-                        walkProgress = null
-                        walkJob = null
-                        walkthroughChanged()
-                    }
-                }
-            }
-        walkJob = job
-        job.start()
-        walkthroughChanged()
-        return job
+        return walkRunner.start(
+            snapshot,
+            hunks,
+            focus,
+            walkScope,
+            current = { !disposed && state.revision == revision },
+            completion = { resolveCompletion(complete) },
+            workflow = { raw -> walkthroughWorkflow(raw, snapshot.files, scoped = walkScope != null) },
+            save = { walk -> if (walkScope == null) state.setWalkthrough(revision, walk) else state.setScopedWalkthrough(revision, walk) },
+        )
     }
 
-    /** The report of a scheduled walkthrough run once it ended. */
-    private fun walkthroughReply(): String {
-        val walkthrough = state.walkthrough ?: return walkMessage ?: "The walkthrough did not run."
-        val coverage = walkthrough.coverage()
-        return buildString {
-            walkMessage?.let { append(it).append("\n\n") }
-            append(if (walkthrough.complete) "Built the walkthrough: " else "The walkthrough stopped early: ")
-            append("${walkStoryCount(walkthrough)} steps; ${walkCoverageText(coverage)}.")
-            walkthrough.warnings.forEach { append("\n- ").append(it) }
-            append("\n\nOpen the Walkthrough view to follow each step from its root through what it leads to.")
-        }
+    private suspend fun walkthroughWorkflow(
+        raw: CompletionFn,
+        files: List<ReviewFile>,
+        scoped: Boolean,
+    ): WalkthroughWorkflow {
+        val decide = if (complete == null) configuredDecisions() else null
+        val traced = tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
+        val options =
+            if (complete == null) WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars)) else WalkOptions()
+        return WalkthroughWorkflow(traced, decide, projectContextTools(project), if (scoped) options.scoped() else options)
     }
 
     /**
@@ -1296,47 +1028,66 @@ internal class DiffReviewWorkspace(
         return data
     }
 
-    private var wordsJob: Job? = null
-    private var wordsTarget: WordCountRequest? = null
+    private val wordsJob =
+        KeyedJob<WordCountRequest, WordChanges>(
+            scope,
+            sameKey = { a, b -> a.files === b.files && a.scope == b.scope },
+            compute = { target ->
+                val job = currentCoroutineContext().job
+                wordChanges(target.scopedFiles()) { job.ensureActive() }
+            },
+            deliver = { target, counted ->
+                val matched = state.wordsModel.setWordCount(target.files, target.scope, counted)
+                if (!disposed && state.wordsWanted && (matched || target.scope.path.isEmpty())) renderCanvas()
+            },
+        )
 
     private fun countWords() {
         val target = if (state.wordsWanted) state.wordsModel.pendingWordCount() else null
-        if (target == null) {
-            wordsJob?.cancel()
-            wordsJob = null
-            wordsTarget = null
-            return
-        }
-        if (wordsJob?.isActive == true && wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) return
-        wordsJob?.cancel()
-        wordsTarget = target
-        wordsJob =
-            scope.launch {
-                val counted =
-                    withContext(Dispatchers.Default) {
-                        val job = currentCoroutineContext().job
-                        val scoped =
-                            if (target.scope.path.isEmpty()) {
-                                target.files
-                            } else {
-                                target.files.filter {
-                                    target.scope.contains(
-                                        it.path,
-                                    )
-                                }
-                            }
-                        wordChanges(scoped) { job.ensureActive() }
-                    }
-                if (wordsTarget?.let { it.files === target.files && it.scope == target.scope } == true) wordsTarget = null
-                val matched = state.wordsModel.setWordCount(target.files, target.scope, counted)
-                if (!disposed && state.wordsWanted && (matched || target.scope.path.isEmpty())) renderCanvas()
-            }
+        if (target == null) wordsJob.cancel() else wordsJob.request(target)
     }
 
-    private var semanticJob: Job? = null
-    private var semanticCounting: List<ReviewFile>? = null
-    private var movesJob: Job? = null
-    private var movesFinding: List<ReviewFile>? = null
+    private val semanticJob =
+        KeyedJob<List<ReviewFile>, SemanticResult>(
+            scope,
+            sameKey = { a, b -> a === b },
+            compute = ::semanticResult,
+            deliver = { files, result -> if (!disposed && state.semantic.set(files, result)) renderCanvas() },
+            // Unlike the words and moves, a count that was interrupted is not started again for the same files.
+            retryUndelivered = false,
+        )
+
+    private suspend fun semanticResult(files: List<ReviewFile>): SemanticResult =
+        try {
+            SemanticResult.Ready(countSemanticChanges(project, files))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
+            LOG.warn("Semantic change analysis failed", e)
+            SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
+        }
+
+    /** Unlike the words and moves, a running count goes on once no card wants it, so its result is there when one does again. */
+    private fun countSemantic() {
+        if (state.semanticWanted && state.semantic.pending) semanticJob.request(state.snapshot.files)
+    }
+
+    private val movesJob =
+        KeyedJob<List<ReviewFile>, CodeMoves>(
+            scope,
+            sameKey = { a, b -> a === b },
+            compute = { files ->
+                val job = currentCoroutineContext().job
+                codeMoves(files) { job.ensureActive() }
+            },
+            deliver = { files, found -> if (!disposed && state.setMoves(files, found) && state.movesWanted) renderCanvas() },
+        )
+
+    private fun findMoves() {
+        if (state.movesWanted && state.foundMoves == null) movesJob.request(state.snapshot.files) else movesJob.cancel()
+    }
+
     private val trends =
         projectMetricTrendController(
             project,
@@ -1351,70 +1102,6 @@ internal class DiffReviewWorkspace(
             },
             openDiff = openDirectoryDiff,
         )
-
-    private fun countSemantic() {
-        val files = state.snapshot.files
-        if (!state.semanticWanted || !state.semantic.pending || semanticCounting === files) return
-        semanticJob?.cancel()
-        semanticCounting = files
-        semanticJob =
-            scope.launch {
-                val result =
-                    try {
-                        SemanticResult.Ready(withContext(Dispatchers.Default) { countSemanticChanges(project, files) })
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        if (e is com.intellij.openapi.diagnostic.ControlFlowException || e is VirtualMachineError) throw e
-                        LOG.warn("Semantic change analysis failed", e)
-                        SemanticResult.Failed(e.message ?: e.javaClass.simpleName)
-                    }
-                if (semanticCounting === files) semanticCounting = null
-                if (!disposed && state.semantic.set(files, result)) renderCanvas()
-            }
-    }
-
-    private fun findMoves() {
-        val files = state.snapshot.files
-        if (!state.movesWanted || state.foundMoves != null) {
-            movesJob?.cancel()
-            movesJob = null
-            movesFinding = null
-            return
-        }
-        if (movesJob?.isActive == true && movesFinding === files) return
-        movesJob?.cancel()
-        movesFinding = files
-        movesJob =
-            scope.launch {
-                val found =
-                    withContext(Dispatchers.Default) {
-                        val job = currentCoroutineContext().job
-                        codeMoves(files) { job.ensureActive() }
-                    }
-                if (movesFinding === files) movesFinding = null
-                if (!disposed && state.setMoves(files, found) && state.movesWanted) renderCanvas()
-            }
-    }
-
-    /**
-     * The per-turn state of a focused chat: only the focused files, with their notes and source blocks. Their patches are
-     * already pinned by [diffFocusPrompt], so none are repeated; the rest of the diff is left to the tools.
-     */
-    private fun focusState(
-        snapshot: ReviewSnapshot,
-        focus: ChatFocus,
-    ): String {
-        val paths = focus.files.toSet()
-        return diffStateResult(
-            snapshot.copy(files = snapshot.files.filter { it.path in paths }),
-            selectedPaths().filter { it in paths },
-            state.notes,
-            0,
-            0,
-            state.sources.filter { it.range.path in paths },
-        )
-    }
 
     private fun updateControls() {
         updateViewTiles()
@@ -1617,14 +1304,6 @@ internal fun diffDeepTopicsFiles(files: List<ReviewFile>): List<CodeFile> =
     files.mapNotNull { file ->
         file.fullFileText?.let { text -> CodeFile(file.path, file.absolutePath, text) }
     }
-
-/** What a Walkthrough chat turn reads on the EDT before its prompt is formatted off it; [view] only for the canvas's chat. */
-private data class WalkChatCapture(
-    val files: List<ReviewFile>,
-    val walk: Walkthrough,
-    val comparison: String,
-    val view: WalkCanvasView?,
-)
 
 /** [diffDeepTopicsFiles] with the reviewed file of each, and whether all of them are the current checkout. */
 internal fun diffDeepTopicsEvidence(files: List<ReviewFile>): DiffDeepTopicsEvidence {

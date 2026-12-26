@@ -17,7 +17,6 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.keymap.KeymapUtil
@@ -30,7 +29,6 @@ import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeGlassPane
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.ui.JBColor
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
@@ -38,35 +36,21 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
+import dev.insight.agent.ChatMessage
 import dev.insight.agent.ProjectSandbox
-import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.callgraph.CallGraphService
-import dev.insight.callgraph.SchematicGapWorkflow
-import dev.insight.context.CodeContext
-import dev.insight.context.ContextData
-import dev.insight.context.ContextKeys
-import dev.insight.context.ContextOrigin
-import dev.insight.context.ContextPick
-import dev.insight.context.ContextScopeKind
-import dev.insight.context.LinkedFile
-import dev.insight.context.capturedSourcePick
-import dev.insight.context.defaultScopeIndex
+import dev.insight.chat.ChatBackendFactory
+import dev.insight.chat.ChatSession
 import dev.insight.context.prepareContextPicker
-import dev.insight.core.ProjectPaths
 import dev.insight.core.openInEditor
-import dev.insight.core.withCountProgress
 import dev.insight.graph.CallGraphNode
 import dev.insight.linkedtext.LinkedTextNavigator
 import dev.insight.linkedtext.LinkedTextPane
-import dev.insight.links.SymbolCandidate
-import dev.insight.links.SymbolMention
 import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.ui.ApplicationUiCoroutineScope
-import dev.insight.ui.CanvasZoomAnchor
 import dev.insight.ui.ComponentMouseEvents
 import dev.insight.ui.FloatingPanel
-import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.firstFocus
@@ -75,9 +59,7 @@ import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.labelListCellRenderer
-import dev.insight.ui.layoutZoomContent
 import dev.insight.ui.openSourceChain
-import dev.insight.ui.paintFocusRing
 import dev.insight.ui.popupAction
 import dev.insight.ui.showActionPopup
 import dev.insight.ui.showCardSearch
@@ -94,31 +76,20 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.BasicStroke
 import java.awt.BorderLayout
-import java.awt.Color
 import java.awt.Component
-import java.awt.Container
-import java.awt.Cursor
-import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
-import java.awt.Graphics
-import java.awt.Graphics2D
 import java.awt.KeyboardFocusManager
 import java.awt.Point
-import java.awt.Polygon
 import java.awt.Rectangle
-import java.awt.RenderingHints
 import java.awt.datatransfer.StringSelection
 import java.awt.event.ActionEvent
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.HierarchyEvent
-import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
-import java.awt.geom.CubicCurve2D
 import javax.swing.AbstractAction
 import javax.swing.AbstractButton
 import javax.swing.JButton
@@ -126,16 +97,11 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
-import javax.swing.JViewport
 import javax.swing.KeyStroke
 import javax.swing.ScrollPaneConstants
-import javax.swing.Scrollable
-import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.text.JTextComponent
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * One canvas session: the root file's source on the left and the cards opened from it in columns to the right, each
@@ -150,8 +116,8 @@ internal class CanvasSessionPanel(
     session: CanvasSession,
     override val services: CanvasSessionServices,
     private val loadChunk: Int = CANVAS_LOAD_CHUNK,
-    private val activeEditorLimit: Int = CANVAS_ACTIVE_EDITOR_LIMIT,
-    private val activeEditorTarget: Int = CANVAS_ACTIVE_EDITOR_TARGET,
+    activeEditorLimit: Int = CANVAS_ACTIVE_EDITOR_LIMIT,
+    activeEditorTarget: Int = CANVAS_ACTIVE_EDITOR_TARGET,
     private val onSwitch: (CanvasSession) -> Unit,
 ) : JPanel(null),
     CanvasCardHost,
@@ -168,8 +134,6 @@ internal class CanvasSessionPanel(
     /** Off during deletion, so autosave cannot recreate the session. */
     private var persist = true
     internal val discarding: Boolean get() = !persist
-    override var zoom = 1.0
-        private set
     private var disposed = false
 
     /** True once the root file is shown and a saved session's cards are restored. */
@@ -186,7 +150,6 @@ internal class CanvasSessionPanel(
     /** Every card's view, the root card's first, once the root file is shown. */
     private val views = LinkedHashMap<String, CanvasCardView>()
     internal val cardViews: Map<String, CanvasCardView> get() = views
-    private var manuallyLoadedSourceId: String? = null
     private val presentation = CanvasSessionPresentation(model, loadChunk)
     private val loading = CanvasSessionLoading(model, controller, presentation, directory, loadChunk) { requestSave() }
 
@@ -194,10 +157,6 @@ internal class CanvasSessionPanel(
     private val moreViews = LinkedHashMap<String, CanvasMoreCard>()
     internal val moreCards: Map<String, CanvasMoreCard> get() = moreViews
     private var loadMoreJob: Job? = null
-    private var tabSelected = true
-    private val viewportSync = Timer(120) { reconcileActiveEditors() }.apply { isRepeats = false }
-    private val hiddenHibernate = Timer(HIDDEN_HIBERNATE_DELAY_MS) { hibernateHiddenEditors() }.apply { isRepeats = false }
-    internal val hiddenHibernateScheduled: Boolean get() = hiddenHibernate.isRunning
     private val rootView: CanvasCardView? get() = views[CANVAS_ROOT]
 
     /** The root file's chat, once the root file is shown. */
@@ -206,41 +165,28 @@ internal class CanvasSessionPanel(
     /** The root file's source viewer, once the root file is shown. */
     internal val rootSourcePane: CanvasSourcePane? get() = rootView?.sourcePane
 
-    /** Each card's anchor, in its parent's y, as last laid out; arrows start there. */
-    private val anchorYs = HashMap<String, Int>()
-    private var message: JComponent? = null
     private val revealed: String? get() = presentation.revealedId
 
-    private val content = Canvas()
+    private val content =
+        CanvasSurface(model, presentation, views, moreViews, onLaidOut = ::laidOut)
+    override val zoom: Double get() = content.zoom
     internal val canvas: JComponent get() = content
-    private val scroll =
-        JBScrollPane(content, ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS)
+
+    /** Where the canvas is scrolled and zoomed to. */
+    internal val viewport =
+        CanvasViewport(content, onZoomed = ::zoomed)
+    private val pan = CanvasPan(content, viewport) { ready && !disposed }
     private val status =
         JLabel().apply {
             name = "canvas-status"
             isVisible = false
         }
     private val zoomLevel = JLabel("100%")
-    private var wheelZoom: Double? = null
-    private var wheelAnchor: Point? = null
-    private val zoomFrame =
-        Timer(16) { wheelZoom?.let { zoomLevelTo(it, wheelAnchor, deferOffscreenEditors = true) } }.apply {
-            isRepeats =
-                false
-        }
-
-    /** While a wheel or glide zoom step runs, the area (content coordinates, before the step) whose editors re-font at once. */
-    private var editorZoomArea: Rectangle? = null
-
-    /** Cards whose editors still have the font of an earlier zoom; [editorZoomSync] re-fonts them once zooming pauses. */
-    private val staleEditorZoom = LinkedHashSet<CanvasCardView>()
-    private val editorZoomSync = Timer(150) { syncEditorZoom() }.apply { isRepeats = false }
-    private val scrollMotion = CanvasMotion(VIEW_GLIDE_NANOS)
 
     /** The canvas, with the board assistant beside it on the right while it is shown. */
     private val assistantSplit =
         OnePixelSplitter(false, ASSISTANT_SPLIT, 0.7f).apply {
-            firstComponent = scroll
+            firstComponent = viewport.component
             name = "canvas-assistant-split"
         }
 
@@ -257,28 +203,6 @@ internal class CanvasSessionPanel(
      */
     @Volatile internal var viewState = CanvasViewState()
         private set
-    private val scrollFrames: Timer =
-        Timer(16) {
-            val now = System.nanoTime()
-            val at = scrollMotion.position("viewport", now)
-            scrollTo(at.x + content.origin.x, at.y + content.origin.y, animationFrame = true)
-            if (!scrollMotion.active(now)) scrollFrames.stop()
-        }
-    private var zoomFrom = 1.0
-    private var zoomTarget = 1.0
-    private var zoomStarted = 0L
-    private val zoomFrames: Timer =
-        Timer(16) {
-            val t =
-                if (UiMotion.isReducedMotionEnabled()) {
-                    1.0
-                } else {
-                    ((System.nanoTime() - zoomStarted).toDouble() / VIEW_GLIDE_NANOS).coerceIn(0.0, 1.0)
-                }
-            val eased = UiMotion.easeOutCubic(t)
-            zoomLevelTo(if (t >= 1) zoomTarget else zoomFrom + (zoomTarget - zoomFrom) * eased, null, deferOffscreenEditors = true)
-            if (t >= 1) zoomFrames.stop()
-        }
     private val viewSave = Timer(400) { saveView() }.apply { isRepeats = false }
     private val unreveal = Timer(1_500) { clearReveal() }.apply { isRepeats = false }
     private val selectionButton =
@@ -289,18 +213,7 @@ internal class CanvasSessionPanel(
             addActionListener { selectionPane?.let(::openSelection) }
         }
     private var selectionPane: CanvasSourcePane? = null
-    private var dragStart: Point? = null
-    private var dragView: Point? = null
-    private var panned = false
-    private var dragCursorOwner: Component? = null
-    private var dragCursor: Cursor? = null
     private val mouseEvents = ComponentMouseEvents(content, ::drag)
-
-    /** Whether an Alt + drag pan is under way, and whether the click after its release is still to be swallowed. */
-    private var altPanning = false
-    private var swallowClick = false
-    private var panGlassPane: IdeGlassPane? = null
-    private var panRegistration: Disposable? = null
 
     private val sessions =
         JButton("Sessions").apply {
@@ -363,16 +276,16 @@ internal class CanvasSessionPanel(
                     keyboardReachable()
                     toolTipText = "Zoom out (− or Ctrl/⌘ + wheel)"
                     accessibleContext.accessibleName = "Zoom out"
-                    addActionListener { zoomStep(1 / ZOOM_STEP) }
+                    addActionListener { viewport.zoomStep(1 / ZOOM_STEP) }
                 },
             )
-            add(zoomLevel.apply { toolTipText = "Reset zoom (0)" }.onLeftClick { glideZoom(1.0) })
+            add(zoomLevel.apply { toolTipText = "Reset zoom (0)" }.onLeftClick { viewport.glideZoom(1.0) })
             add(
                 JButton("+").apply {
                     keyboardReachable()
                     toolTipText = "Zoom in (+ or Ctrl/⌘ + wheel)"
                     accessibleContext.accessibleName = "Zoom in"
-                    addActionListener { zoomStep(ZOOM_STEP) }
+                    addActionListener { viewport.zoomStep(ZOOM_STEP) }
                 },
             )
             add(status)
@@ -410,8 +323,43 @@ internal class CanvasSessionPanel(
             )
         }
 
-    /** Running gap summaries by card id. */
-    private val gapJobs = HashMap<String, Job>()
+    /** Pauses the source editors of cards out of view. */
+    internal val editors =
+        CanvasEditorPool(
+            object : CanvasEditorPoolHost {
+                override val ready: Boolean get() = this@CanvasSessionPanel.ready && !disposed
+                override val cards: Collection<CanvasPooledCard> get() = views.values
+                override val viewport: CanvasViewportRect
+                    get() = this@CanvasSessionPanel.viewport.viewRect.let { CanvasViewportRect(it.x, it.y, it.width, it.height) }
+                override val current: Set<String> get() = setOfNotNull(focusedId, revealed)
+
+                override fun bounds(card: CanvasPooledCard): CanvasCardBounds {
+                    val view = views.getValue(card.id)
+                    val at = content.destination(card.id) ?: CanvasPlacement(view.x, view.y)
+                    return CanvasCardBounds(card.id, at.x, at.y, view.width.coerceAtLeast(1), view.height.coerceAtLeast(1))
+                }
+
+                override fun holds(cardId: String) = summarizingGaps(cardId) || selectionPane?.owner == cardId
+
+                override fun changed() {
+                    content.revalidate()
+                    content.repaint()
+                }
+            },
+            activeEditorLimit,
+            activeEditorTarget,
+        )
+    private val gapRuns =
+        CanvasGapRuns(
+            scope,
+            model,
+            source = controller::source,
+            read = controller::gapSource,
+            summarizer = { canvasGapSummarizer(services) },
+            progress = canvasGapProgress(project),
+            onStatus = ::showStatus,
+            onFinished = editors::scheduleHiddenHibernate,
+        )
     private var selectionSearch: Job? = null
 
     /** The trail from the root file to the current card, as its crumbs read: the file name, then each card's title. */
@@ -429,7 +377,7 @@ internal class CanvasSessionPanel(
                 link: CanvasLink,
                 event: MouseEvent,
             ) {
-                if (!panned && ready) openLink(pane, link, event)
+                if (!pan.panned && ready) openLink(pane, link, event)
             }
 
             override fun selectionChanged(pane: CanvasSourcePane) {
@@ -450,7 +398,10 @@ internal class CanvasSessionPanel(
 
     init {
         addHierarchyListener { event ->
-            if (event.changeFlags and HierarchyEvent.PARENT_CHANGED.toLong() != 0L) updatePanGlassPane()
+            if (event.changeFlags and HierarchyEvent.PARENT_CHANGED.toLong() != 0L) {
+                // Null while the panel is in no window.
+                if (!disposed) pan.attach(rootPane?.glassPane as? IdeGlassPane)
+            }
         }
         content.isFocusable = true
         content.firstFocus { content }
@@ -464,12 +415,11 @@ internal class CanvasSessionPanel(
         )
         content.add(selectionButton)
         content.addMouseWheelListener(::wheel)
-        scroll.viewport.addChangeListener {
-            val view = scroll.viewport.viewRect
-            content.reserve(view.x.toLong() + view.width, view.y.toLong() + view.height)
+        viewport.component.viewport.addChangeListener {
+            viewport.reserveShown()
             if (ready) {
                 viewSave.restart()
-                viewportSync.restart()
+                editors.reconcileSoon()
             }
             updateViewState()
         }
@@ -477,10 +427,6 @@ internal class CanvasSessionPanel(
         add(controls)
         add(trailBar)
         add(assistantSplit)
-        scroll.viewport.scrollMode = JViewport.SIMPLE_SCROLL_MODE
-        listOf(scroll.horizontalScrollBar, scroll.verticalScrollBar).forEach { bar ->
-            bar.addAdjustmentListener { if (it.valueIsAdjusting) stopGlides() }
-        }
         // Children inherit Ctrl+Tab traversal keys, so plain Tab cycles canvas cards while Ctrl+Tab leaves the canvas.
         content.useCtrlTabTraversal()
         installKeys()
@@ -488,7 +434,7 @@ internal class CanvasSessionPanel(
             content,
             focusedBounds = {
                 val id = focusedId ?: return@installContextKeys null
-                views[id]?.bounds?.intersection(scroll.viewport.viewRect)?.takeIf { !it.isEmpty }
+                views[id]?.bounds?.intersection(viewport.viewRect)?.takeIf { !it.isEmpty }
             },
             showMenu = { at ->
                 val id = focusedId ?: return@installContextKeys
@@ -567,10 +513,16 @@ internal class CanvasSessionPanel(
         }
     }
 
+    private fun laidOut() {
+        selectionPane?.let { pane -> if (pane.isShowing) showSelectionButton(pane) else hideSelectionButton() }
+        // Cards opened, closed, resized or moved change what is in view.
+        updateViewState()
+    }
+
     /** Takes a new [viewState] snapshot from the focus, trail, viewport and card bounds. */
     private fun updateViewState() {
         val bounds = views.filterValues { it.isVisible }.mapValues { it.value.bounds }
-        viewState = canvasViewState(focusedId, presentation.trail, bounds, scroll.viewport.viewRect)
+        viewState = canvasViewState(focusedId, presentation.trail, bounds, viewport.viewRect)
     }
 
     private fun load() {
@@ -585,7 +537,7 @@ internal class CanvasSessionPanel(
                     )
                 showMessage(null)
                 presentation.loadedCards.forEach { card ->
-                    addView(card, materialize = activeEditorCount() < activeEditorLimit)
+                    addView(card, materialize = editors.hasRoom)
                 }
                 syncContinuationControls()
                 ready = true
@@ -609,14 +561,14 @@ internal class CanvasSessionPanel(
                 content.revalidate()
                 content.repaint()
                 restoreView(model.session.view, initialLine)
-                if (!tabSelected) scheduleHiddenHibernate()
+                editors.scheduleHiddenHibernate()
             } catch (e: Throwable) {
                 if (e is CancellationException || e is ControlFlowException) {
                     if (!disposed && currentActive()) showMessage("Loading cancelled.", retry = true)
                     throw e
                 }
                 LOG.warn("Unable to show canvas session of ${file.rootPath}", e)
-                showMessage("Unable to show ${file.source.name}: ${e.message ?: e.javaClass.simpleName}. See the IDE log.", retry = true)
+                showMessage("Unable to show ${file.source.name}: ${e.reason}. See the IDE log.", retry = true)
             }
         }
     }
@@ -635,8 +587,7 @@ internal class CanvasSessionPanel(
         }
         loadMoreJob?.cancel()
         loadMoreJob = null
-        gapJobs.values.forEach(Job::cancel)
-        gapJobs.clear()
+        gapRuns.cancelAll()
         hideSelectionButton()
         ready = false
         refreshButton.isEnabled = false
@@ -644,12 +595,13 @@ internal class CanvasSessionPanel(
             showStatus("Reading ${file.source.name} again…")
             var problem: String? = null
             try {
-                // The views pick up the fresh sources, the root file's included, as they resync.
-                loading.refresh { index, count -> showStatus("Refreshing card $index of $count…") }
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Unable to refresh canvas session of ${file.rootPath}", e)
-                problem = "Could not refresh: ${e.message ?: e.javaClass.simpleName}"
+                reportingFailure(LOG, "Unable to refresh canvas session of ${file.rootPath}", { reason ->
+                    problem =
+                        "Could not refresh: $reason"
+                }) {
+                    // The views pick up the fresh sources, the root file's included, as they resync.
+                    loading.refresh { index, count -> showStatus("Refreshing card $index of $count…") }
+                }
             } finally {
                 if (!disposed) {
                     ready = true
@@ -667,21 +619,22 @@ internal class CanvasSessionPanel(
     private fun resyncLoadedViews() {
         presentation.reconcile()
         views.keys.filter { it !in presentation.loadedIds }.forEach { id ->
-            if (manuallyLoadedSourceId == id) manuallyLoadedSourceId = null
+            editors.forget(id)
             views.remove(id)?.let { view ->
-                content.remove(view)
+                content.removeCard(view)
                 Disposer.dispose(view)
+                chats.close(id)
             }
-            anchorYs.remove(id)
         }
         presentation.loadedCards.forEach { card ->
-            views[card.id]?.update(card) ?: addView(card, materialize = activeEditorCount() < activeEditorLimit)
+            chats.update(card)
+            views[card.id]?.update(card) ?: addView(card, materialize = editors.hasRoom)
         }
         refreshTrail()
         syncContinuationControls()
         refreshAnchors()
         content.validate()
-        reconcileActiveEditors()
+        editors.reconcile()
         content.revalidate()
         content.repaint()
     }
@@ -705,32 +658,33 @@ internal class CanvasSessionPanel(
                 addView(change.card, materialize = true)
                 showStatus("")
                 syncContinuationControls()
-                viewportSync.restart()
+                editors.reconcileSoon()
             }
             is CanvasChange.CardsOpened -> {
                 mountLoadedCards(presentation.accept(change.cards))
                 showStatus("")
                 syncContinuationControls()
                 content.validate()
-                reconcileActiveEditors()
+                editors.reconcile()
             }
             is CanvasChange.CardsRemoved -> {
                 presentation.reconcile()
                 change.ids.forEach { id ->
-                    if (manuallyLoadedSourceId == id) manuallyLoadedSourceId = null
+                    editors.forget(id)
                     views.remove(id)?.let { view ->
-                        content.remove(view)
+                        content.removeCard(view)
                         Disposer.dispose(view)
+                        chats.close(id)
                         if (selectionPane === view.sourcePane) hideSelectionButton()
                     }
-                    anchorYs.remove(id)
-                    gapJobs.remove(id)?.cancel()
+                    gapRuns.cancel(id)
                 }
                 refreshTrail()
                 syncContinuationControls()
             }
             is CanvasChange.CardChanged -> {
                 val view = views[change.card.id] ?: return
+                chats.update(change.card)
                 val anchorsChanged = view.card.anchor != change.card.anchor || view.card.wholeFile != change.card.wholeFile
                 val titleChanged = view.card.title != change.card.title
                 view.update(change.card)
@@ -755,11 +709,6 @@ internal class CanvasSessionPanel(
         return view
     }
 
-    private fun activeEditorCount(): Int =
-        views.values.sumOf {
-            (if (!it.hibernated && it.sourcePane != null) 1 else 0) + (if (it.diffPane != null) 1 else 0)
-        }
-
     /** Loads the next chunk of deferred cards or pending files (scoped to [branchParentId] when specified). */
     internal fun loadMore(branchParentId: String? = null): Job? {
         if (disposed || !ready || loadMoreJob?.isActive == true) return null
@@ -767,17 +716,18 @@ internal class CanvasSessionPanel(
             scope.launch(Dispatchers.EDT, start = CoroutineStart.LAZY) {
                 var problem: String? = null
                 try {
-                    problem =
-                        loading.loadMore(
-                            branchParentId,
-                            onCard = { index, count -> showStatus("Loading card $index of $count…") },
-                            onFile = { index, count -> showStatus("Opening file $index of $count…") },
-                            mount = { mountLoadedCards(it) },
-                        )
-                } catch (e: Throwable) {
-                    if (e is CancellationException || e is ControlFlowException) throw e
-                    LOG.warn("Unable to load more canvas cards of ${file.rootPath}", e)
-                    problem = "Could not load more: ${e.message ?: e.javaClass.simpleName}"
+                    reportingFailure(LOG, "Unable to load more canvas cards of ${file.rootPath}", { reason ->
+                        problem =
+                            "Could not load more: $reason"
+                    }) {
+                        problem =
+                            loading.loadMore(
+                                branchParentId,
+                                onCard = { index, count -> showStatus("Loading card $index of $count…") },
+                                onFile = { index, count -> showStatus("Opening file $index of $count…") },
+                                mount = { mountLoadedCards(it) },
+                            )
+                    }
                 } finally {
                     if (!disposed && loadMoreJob === coroutineContext[Job]) {
                         loadMoreJob = null
@@ -785,7 +735,7 @@ internal class CanvasSessionPanel(
                         syncContinuationControls()
                         refreshAnchors()
                         content.validate()
-                        reconcileActiveEditors()
+                        editors.reconcile()
                         content.revalidate()
                         content.repaint()
                     }
@@ -821,7 +771,7 @@ internal class CanvasSessionPanel(
             syncContinuationControls()
             refreshAnchors()
             content.validate()
-            reconcileActiveEditors()
+            editors.reconcile()
             content.revalidate()
             content.repaint()
             cardId in views
@@ -833,7 +783,7 @@ internal class CanvasSessionPanel(
     ) {
         val added = mutableListOf<CanvasCardView>()
         for (card in cards) {
-            val view = addView(card, materialize = card.id == forceMaterializeId || activeEditorCount() < activeEditorLimit)
+            val view = addView(card, materialize = card.id == forceMaterializeId || editors.hasRoom)
             if (view != null) {
                 content.entering.add(card.id)
                 added += view
@@ -894,83 +844,6 @@ internal class CanvasSessionPanel(
         revalidate()
     }
 
-    /** Updates whether this canvas editor tab is currently selected; hidden tabs hibernate non-pinned editors after a short delay. */
-    internal fun setTabSelected(selected: Boolean) {
-        if (disposed) return
-        tabSelected = selected
-        if (selected) {
-            hiddenHibernate.stop()
-            reconcileActiveEditors()
-        } else {
-            hiddenHibernate.restart()
-        }
-    }
-
-    private fun hasHibernatableHiddenEditor(): Boolean {
-        val selectionOwner = selectionPane?.owner
-        return views.values.any { !it.hibernated && it.canHibernate && !summarizingGaps(it.id) && it.id != selectionOwner }
-    }
-
-    private fun scheduleHiddenHibernate() {
-        if (disposed || !ready || tabSelected || hiddenHibernate.isRunning) return
-        if (hasHibernatableHiddenEditor()) hiddenHibernate.restart()
-    }
-
-    /** Hibernates editors while this canvas tab is hidden, except one holding a selection, which would be lost. */
-    internal fun hibernateHiddenEditors() {
-        hiddenHibernate.stop()
-        if (disposed || !ready || tabSelected) return
-        val selectionOwner = selectionPane?.owner
-        var changed = false
-        for (view in views.values) {
-            if (!view.hibernated && view.canHibernate && !summarizingGaps(view.id) && view.id != selectionOwner) {
-                view.hibernateSource()
-                changed = true
-            }
-        }
-        if (changed) {
-            content.revalidate()
-            content.repaint()
-        }
-    }
-
-    /** Reconciles off-screen editor hibernation and near-viewport materialization. */
-    internal fun reconcileActiveEditors() {
-        if (disposed || !ready) return
-        if (!tabSelected) {
-            scheduleHiddenHibernate()
-            return
-        }
-        val tracked = views.values.filter { it.hibernated || it.sourcePane != null }
-        val rect = scroll.viewport.viewRect
-        if (rect.width <= 0 || rect.height <= 0) return
-        val origin = content.origin
-        val bounds =
-            tracked.map { view ->
-                val at = content.destination(view.id)
-                val x = at?.let { it.x + origin.x } ?: view.x
-                val y = at?.let { it.y + origin.y } ?: view.y
-                CanvasCardBounds(view.id, x, y, view.width.coerceAtLeast(1), view.height.coerceAtLeast(1))
-            }
-        val viewport = CanvasViewportRect(rect.x, rect.y, rect.width, rect.height)
-        val pinned =
-            buildSet {
-                add(CANVAS_ROOT)
-                focusedId?.let(::add)
-                revealed?.let(::add)
-                manuallyLoadedSourceId?.let(::add)
-                selectionPane?.owner?.let(::add)
-                tracked.filter { it.busy || summarizingGaps(it.id) }.forEach { add(it.id) }
-            }
-        val materialized = tracked.filter { !it.hibernated }.mapTo(hashSetOf()) { it.id }
-        val plan = selectActiveEditorCards(bounds, viewport, materialized, pinned, activeEditorLimit, activeEditorTarget)
-        if (plan.hibernate.isEmpty() && plan.materialize.isEmpty()) return
-        plan.hibernate.forEach { views[it]?.hibernateSource() }
-        plan.materialize.forEach { views[it]?.materializeSource() }
-        content.revalidate()
-        content.repaint()
-    }
-
     /**
      * Scrolls each restored card's code back to where the chain left it: the line its first child card was opened from,
      * or else its first usage site. Cards hang from those lines, and a card's code otherwise reopens at its top.
@@ -1020,46 +893,59 @@ internal class CanvasSessionPanel(
         val targets = link.targets.mapNotNull(controller::node)
         when {
             targets.isEmpty() -> showStatus("This link leads nowhere the graph knows.")
-            targets.size == 1 -> openSymbol(pane.owner, link, targets.single().id)
+            targets.size == 1 -> opener.openSymbol(pane.owner, link, targets.single().id)
             else ->
                 JBPopupFactory
                     .getInstance()
                     .createPopupChooserBuilder(targets)
                     .setTitle("Open Card")
                     .setRenderer(labelListCellRenderer { node: CallGraphNode -> canvasTargetLabel(node, controller::relative) })
-                    .setItemChosenCallback { node -> openSymbol(pane.owner, link, node.id) }
+                    .setItemChosenCallback { node -> opener.openSymbol(pane.owner, link, node.id) }
                     .createPopup()
                     .show(RelativePoint(event))
         }
     }
 
-    /** Opens the card of [target] from [link] in [parentId]'s source, then shows it. */
-    internal fun openSymbol(
-        parentId: String,
-        link: CanvasLink,
-        target: Int,
-    ): Job =
-        scope.launch(Dispatchers.EDT) {
-            val name = controller.node(target)?.name ?: "symbol"
-            showStatus("Opening $name…")
-            try {
-                val card = controller.openSymbol(parentId, link.range.first, link.range.last + 1, target)
-                if (card.id !in views) ensureCardLoaded(card.id)
-                showStatus("")
-                content.validate()
-                reveal(card.id)
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Unable to open canvas card of $name", e)
-                showStatus(
-                    "Could not open $name: " +
-                        (e.message ?: e.javaClass.simpleName),
-                )
-            }
-        }
+    /** Opens cards from links, usages, searches and attached files. */
+    internal val opener =
+        CanvasCardOpener(
+            scope,
+            controller,
+            object : CanvasCardStage {
+                override val closed: Boolean get() = disposed
+                override val revealed: String? get() = this@CanvasSessionPanel.revealed
+
+                override fun mounted(cardId: String) = cardId in views
+
+                override suspend fun ensureLoaded(cardId: String) = ensureCardLoaded(cardId)
+
+                override fun layOut() = content.validate()
+
+                override fun reveal(
+                    cardId: String,
+                    glide: Boolean,
+                ) = this@CanvasSessionPanel.reveal(cardId, glide)
+
+                override fun revealLine(
+                    cardId: String,
+                    line: Int,
+                ) = this@CanvasSessionPanel.revealLine(cardId, line)
+
+                override fun scrollSource(
+                    cardId: String,
+                    line: Int,
+                ) {
+                    views[cardId]?.sourcePane?.scrollToLine(line)
+                }
+
+                override fun status(text: String) = showStatus(text)
+            },
+        )
+
+    override val chats = CanvasCardChats(model, ::newChat)
 
     /** The cards' chats act on the canvas like the reader: each card they open or show is revealed. */
-    override val actions: CanvasActions =
+    val actions: CanvasActions =
         object : CanvasActions {
             override val session: CanvasSession get() = model.session
 
@@ -1126,7 +1012,7 @@ internal class CanvasSessionPanel(
                 cardId: String,
                 request: String,
             ): String {
-                val view =
+                val title =
                     withContext(Dispatchers.EDT) {
                         checkReady()
                         ensureCardLoaded(cardId)
@@ -1135,15 +1021,15 @@ internal class CanvasSessionPanel(
                         }
                         content.validate()
                         reveal(cardId)
-                        views[cardId] ?: throw ToolInputException("That card is not shown; try again shortly.")
+                        views[cardId]?.card?.title ?: throw ToolInputException("That card is not shown; try again shortly.")
                     }
                 // The assistant's transcript shows the request running until the card's chat answers.
                 val waiting =
                     withContext(Dispatchers.EDT) {
-                        "ask_card_chat · waiting for the chat of ${view.card.title}".also { assistantView?.activity = it }
+                        "ask_card_chat · waiting for the chat of $title".also { assistantView?.activity = it }
                     }
                 try {
-                    return view.chat.ask(request)
+                    return chats.ask(cardId, request)
                 } finally {
                     withContext(NonCancellable + Dispatchers.EDT) {
                         assistantView?.takeIf { it.activity == waiting }?.activity = null
@@ -1174,6 +1060,17 @@ internal class CanvasSessionPanel(
                 readAction { ProjectSandbox(project).resolve(path) }
                     .also { if (it.isDirectory) throw ToolInputException("'$path' is a directory; name a file.") }
         }
+
+    private fun newChat(
+        cardId: String,
+        restored: List<ChatMessage>,
+    ) = ChatSession(
+        project,
+        scope,
+        backendFactory = ChatBackendFactory { services.chatBackend(actions, cardId) },
+        welcome = model.card(cardId)?.let(::canvasWelcome),
+        restored = restored,
+    )
 
     override fun openSideBySide(cardId: String) {
         val chain = model.session.chain(cardId)
@@ -1228,75 +1125,20 @@ internal class CanvasSessionPanel(
                         ?.takeIf { it.isNotBlank() }
                         ?.let { controller.findFile(it) }
                         ?.takeIf { it.isValid }
-            val basePick =
-                when {
-                    resolvedFile != null && !resolvedFile.isDirectory -> {
-                        val document = FileDocumentManager.getInstance().getDocument(resolvedFile)
-                        document?.let {
-                            capturedSourcePick(
-                                project,
-                                ContextOrigin.OTHER,
-                                ProjectPaths.relative(project, resolvedFile.path),
-                                resolvedFile.path,
-                                it.text,
-                                line?.coerceIn(1, it.lineCount),
-                            )
-                        }
-                    }
-                    resolvedFile != null && resolvedFile.isDirectory -> {
-                        val dirPath = ProjectPaths.relative(project, resolvedFile.path)
-                        val dirScope =
-                            CodeContext(
-                                ContextScopeKind.DIRECTORY,
-                                "Directory ${dirPath.ifEmpty { "." }}",
-                                dirPath,
-                                resolvedFile.path,
-                                null,
-                                SourceSide.CURRENT,
-                                "",
-                                // Unlisted: exports and references walk the directory instead of naming it as a file.
-                                files = emptyList(),
-                            )
-                        ContextPick(ContextOrigin.OTHER, listOf(dirScope), ContextData().put(ContextKeys.VIRTUAL_FILE, resolvedFile))
-                    }
-                    else -> null
-                }
-            val existingFilePath = basePick?.candidates?.firstOrNull { it.kind == ContextScopeKind.FILE }?.path
-            val sessionScopes = canvasSessionScopes(session, cardId, existingFilePath)
-            val candidates = basePick?.candidates.orEmpty() + sessionScopes
-            if (candidates.isEmpty()) return@prepareContextPicker null
-            val data = basePick?.data ?: ContextData()
-            val linkedPaths = sessionScopes.flatMap { it.files }.distinct()
-            if (linkedPaths.isNotEmpty()) {
-                data.put(
-                    ContextKeys.LINKED_FILES,
-                    linkedPaths.map { path -> LinkedFile(path, controller.findFile(path)?.path) },
-                )
-            }
-            val defaultIndex =
-                if (defaultToWalk) {
-                    candidates.indexOfFirst { it.kind == ContextScopeKind.CHANGE }.takeIf { it >= 0 }
-                        ?: defaultScopeIndex(candidates)
-                } else {
-                    defaultScopeIndex(candidates)
-                }
-            ContextPick(ContextOrigin.OTHER, candidates, data, defaultIndex)
+            val filePick = resolvedFile?.let { canvasFilePick(project, it, line) }
+            canvasContextPick(session, cardId, filePick, defaultToWalk) { path -> controller.findFile(path)?.path }
         }
     }
 
     override fun expandToFile(cardId: String) {
         scope.launch(Dispatchers.EDT) {
             showStatus("Opening full file…")
-            try {
+            reportingFailure(LOG, "Unable to expand canvas card to file", { reason -> showStatus("Could not expand to file: $reason") }) {
                 controller.expandToFile(cardId)
                 hideSelectionButton()
                 showStatus("")
                 content.validate()
                 reveal(cardId)
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Unable to expand canvas card to file", e)
-                showStatus("Could not expand to file: ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }
@@ -1306,17 +1148,7 @@ internal class CanvasSessionPanel(
         hideSelectionButton()
         val card = controller.openSelection(pane.owner, range.first, range.last + 1) ?: return
         pane.clearSelection()
-        if (card.id in views) {
-            content.validate()
-            reveal(card.id)
-        } else {
-            scope.launch(Dispatchers.EDT) {
-                if (ensureCardLoaded(card.id) && !disposed) {
-                    content.validate()
-                    reveal(card.id)
-                }
-            }
-        }
+        opener.show(card.id)
     }
 
     private fun showSelectionButton(pane: CanvasSourcePane) {
@@ -1338,7 +1170,7 @@ internal class CanvasSessionPanel(
         selectionPane = null
         selectionButton.isVisible = false
         content.repaint()
-        if (!tabSelected) scheduleHiddenHibernate()
+        editors.scheduleHiddenHibernate()
     }
 
     private fun showContextMenu(
@@ -1452,16 +1284,7 @@ internal class CanvasSessionPanel(
                                     showStatus(InsightBundle.message("canvas.selection.search.missing", match.path))
                                     return@setItemChosenCallback
                                 }
-                                showTextTarget(cardId, canvasPath(match.file.path), match.line, match.path, match.column) { parentId ->
-                                    check(match.file.isValid) { InsightBundle.message("canvas.selection.search.missing", match.path) }
-                                    val (start, end) =
-                                        if (range != null && controller.source(parentId) === source) {
-                                            range.first to range.last + 1
-                                        } else {
-                                            textAnchor(parentId, text.trim())
-                                        }
-                                    controller.openOrAttachFile(parentId, start, end, match.file)
-                                }
+                                opener.openSearchMatch(cardId, match, text, source, range)
                             }.createPopup()
                     Disposer.register(this@CanvasSessionPanel, popup)
                     popup.show(at)
@@ -1502,7 +1325,7 @@ internal class CanvasSessionPanel(
     ): Job =
         scope.launch(Dispatchers.EDT) {
             val name = controller.node(target)?.name ?: "symbol"
-            try {
+            reportingFailure(LOG, "Unable to find usages of $name", { reason -> showStatus("Could not find usages of $name: $reason") }) {
                 val found = controller.findUsages(target)
                 showStatus(if (found.usages.isEmpty()) "No project usages found for $name." else "")
                 if (found.usages.isEmpty()) return@launch
@@ -1522,18 +1345,11 @@ internal class CanvasSessionPanel(
                         },
                     ).setItemChosenCallback { choice ->
                         when (choice) {
-                            is UsageChoice.All -> openUsageFilesAt(pane.owner, link.range, files, found.targetName)
-                            is UsageChoice.File -> openUsageFileAt(pane.owner, link.range, choice.file, found.targetName)
+                            is UsageChoice.All -> opener.openUsageFiles(pane.owner, link.range, files, found.targetName)
+                            is UsageChoice.File -> opener.openUsageFiles(pane.owner, link.range, listOf(choice.file), found.targetName)
                         }
                     }.createPopup()
                     .show(RelativePoint(event))
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Unable to find usages of $name", e)
-                showStatus(
-                    "Could not find usages of $name: " +
-                        (e.message ?: e.javaClass.simpleName),
-                )
             }
         }
 
@@ -1553,7 +1369,7 @@ internal class CanvasSessionPanel(
         file: CanvasUsageFile,
         targetName: String,
     ) {
-        openUsageFileAt(cardId, controller.usageAnchor(cardId), file, targetName)
+        opener.openUsageFiles(cardId, controller.usageAnchor(cardId), listOf(file), targetName)
     }
 
     override fun openUsageFiles(
@@ -1561,63 +1377,8 @@ internal class CanvasSessionPanel(
         files: List<CanvasUsageFile>,
         targetName: String,
     ) {
-        openUsageFilesAt(cardId, controller.usageAnchor(cardId), files, targetName)
+        opener.openUsageFiles(cardId, controller.usageAnchor(cardId), files, targetName)
     }
-
-    /**
-     * Opens the card of the whole [file] of usages of [targetName] from [range] of [parentId]'s source, lists the usage
-     * sites on it and scrolls it to the first.
-     */
-    internal fun openUsageFileAt(
-        parentId: String,
-        range: IntRange,
-        file: CanvasUsageFile,
-        targetName: String,
-    ): Job = openUsageFilesAt(parentId, range, listOf(file), targetName)
-
-    /**
-     * Opens a card of each whole file of [files] of usages of [targetName] from [range] of [parentId]'s source, one after
-     * another, and lists its usage sites on it; then reveals the first card at its first site. A file that cannot be
-     * opened is reported and skipped.
-     */
-    internal fun openUsageFilesAt(
-        parentId: String,
-        range: IntRange,
-        files: List<CanvasUsageFile>,
-        targetName: String,
-    ): Job =
-        scope.launch(Dispatchers.EDT) {
-            val start = range.first
-            val end = maxOf(range.first, range.last + 1)
-            val opened = mutableListOf<Pair<String, CardUsages>>()
-            val failures = mutableListOf<String>()
-            for (file in files) {
-                val name = file.fileName
-                val progress = if (files.size > 1) " (${opened.size + failures.size + 1}/${files.size})" else ""
-                showStatus("Opening $name$progress…")
-                try {
-                    val found = controller.findFileSuspending(file.filePath) ?: error("Cannot find ${file.path}.")
-                    val card = controller.openFile(parentId, start, end, found)
-                    val sites = file.sites(targetName)
-                    model.setUsages(card.id, sites)
-                    if (card.id !in views) ensureCardLoaded(card.id)
-                    opened += card.id to sites
-                } catch (e: Throwable) {
-                    if (e is CancellationException || e is ControlFlowException) throw e
-                    LOG.warn("Unable to open canvas usage $name", e)
-                    failures += "$name: ${e.message ?: e.javaClass.simpleName}"
-                }
-            }
-            showStatus(if (failures.isEmpty()) "" else "Could not open ${failures.joinToString("; ")}")
-            if (opened.isEmpty()) return@launch
-            content.validate()
-            opened.drop(1).forEach { (id, sites) ->
-                sites.sites.firstOrNull()?.let { site -> views[id]?.sourcePane?.scrollToLine(site.line) }
-            }
-            val (firstId, firstSites) = opened.first()
-            reveal(firstId)
-            firstSites.sites.firstOrNull()?.let { revealLine(firstId, it.line) }
-        }
 
     override fun navigate(
         source: CanvasSource?,
@@ -1636,140 +1397,7 @@ internal class CanvasSessionPanel(
         }
     }
 
-    /**
-     * Links in a card's summary and chats keep the reader on the canvas: code the card itself shows scrolls it there,
-     * code another card shows reveals that card, and other code opens on a new card from this one (a declaration's
-     * symbol card, or the whole file at the referenced line, attached when the graph cannot read it).
-     */
-    override fun textNavigator(cardId: String): LinkedTextNavigator =
-        object : LinkedTextNavigator {
-            override fun contextFiles(): List<String> =
-                model.session
-                    .chain(cardId)
-                    .asReversed()
-                    .filterNot { it.isDirectoryRoot }
-                    .map { canvasPath(it.filePath) }
-                    .distinct()
-
-            override fun shown(candidates: List<SymbolCandidate>): SymbolCandidate? {
-                val spans = shownSpans()
-                return candidates
-                    .mapNotNull { candidate ->
-                        val move =
-                            canvasTextMove(
-                                cardId,
-                                canvasPath(candidate.absolutePath),
-                                candidate.line - 1,
-                                spans,
-                                nearness(cardId),
-                                column = candidate.column - 1,
-                            )
-                        (move as? CanvasTextMove.Scroll)?.let { candidate to nearness(cardId)(it.cardId) }
-                    }.minByOrNull { it.second }
-                    ?.first
-            }
-
-            override fun openFile(
-                path: String,
-                absolutePath: String?,
-                lines: IntRange?,
-                column: Int?,
-            ) {
-                val file = controller.findFile(absolutePath ?: path) ?: return showStatus("Cannot find $path.")
-                if (file.isDirectory) return
-                showTextTarget(cardId, canvasPath(file.path), lines?.first?.minus(1)?.coerceAtLeast(0), file.name) { parentId ->
-                    val (start, end) = textAnchor(parentId, file.name)
-                    controller.openOrAttachFile(parentId, start, end, file)
-                }
-            }
-
-            override fun openDeclaration(
-                declaration: SymbolCandidate,
-                mention: SymbolMention,
-            ) {
-                val file = controller.findFile(declaration.absolutePath) ?: return showStatus("Cannot find ${declaration.path}.")
-                val line = (declaration.line - 1).coerceAtLeast(0)
-                showTextTarget(cardId, canvasPath(file.path), line, mention.name, column = declaration.column - 1) { parentId ->
-                    val (start, end) = textAnchor(parentId, mention.name)
-                    val node =
-                        controller
-                            .declarations(file, mention.name)
-                            .mapNotNull { node -> nodeLine(node)?.let { node to abs(it - line) } }
-                            .filter { it.second <= DECLARATION_LINE_SLACK }
-                            .minByOrNull { it.second }
-                            ?.first
-                    if (node != null) {
-                        controller.openSymbol(parentId, start, end, node.id)
-                    } else {
-                        controller.openOrAttachFile(parentId, start, end, file)
-                    }
-                }
-            }
-        }
-
-    private fun canvasPath(path: String): String = controller.relative(path) ?: path
-
-    private fun nearness(contextId: String): (String) -> Int = { canvasCardNearness(model.session, contextId, it) }
-
-    private fun shownSpans(): List<CanvasShownSpan> = canvasShownSpans(model.session, controller::source, ::canvasPath)
-
-    /** Where a card opened from a link in [parentId]'s text anchors: where its source names [name], else its own name. */
-    private fun textAnchor(
-        parentId: String,
-        name: String,
-    ): Pair<Int, Int> {
-        val range = controller.source(parentId)?.text?.let { canvasTextAnchor(it, name) } ?: controller.usageAnchor(parentId)
-        return range.first to maxOf(range.first, range.last + 1)
-    }
-
-    /**
-     * Shows [path] at 0-based [line] (the file as a whole when null) for a link in [contextId]'s text: scrolls the card
-     * that already shows it, nearest [contextId] first, or opens a card from [contextId] with [open] and scrolls a
-     * whole-file card to [line]. A [column] on that line must be shown too, for selections that start or end within it.
-     */
-    private fun showTextTarget(
-        contextId: String,
-        path: String,
-        line: Int?,
-        label: String,
-        column: Int? = null,
-        open: suspend (String) -> CanvasCard,
-    ) {
-        scope.launch(Dispatchers.EDT) {
-            try {
-                when (val move = canvasTextMove(contextId, path, line, shownSpans(), nearness(contextId), column)) {
-                    is CanvasTextMove.Scroll -> showCardLine(move.cardId, move.line)
-                    CanvasTextMove.Open -> {
-                        showStatus("Opening $label…")
-                        if (!ensureCardLoaded(contextId)) return@launch
-                        val card = open(contextId)
-                        showStatus("")
-                        val scrolls = card.wholeFile || card.kind == CardKind.ATTACHMENT
-                        showCardLine(card.id, line.takeIf { scrolls })
-                    }
-                }
-            } catch (e: Throwable) {
-                if (e is CancellationException || e is ControlFlowException) throw e
-                LOG.warn("Unable to show $label on the canvas", e)
-                showStatus("Could not open $label: ${e.message ?: e.javaClass.simpleName}")
-            }
-        }
-    }
-
-    /** Brings card [cardId] into view, scrolled to 0-based [line] when given. */
-    private suspend fun showCardLine(
-        cardId: String,
-        line: Int?,
-    ) {
-        if (!ensureCardLoaded(cardId) || disposed) return
-        content.validate()
-        if (line == null) {
-            reveal(cardId)
-        } else {
-            if (revealed != cardId) reveal(cardId, glide = false)
-            revealLine(cardId, line)
-        }
-    }
+    override fun textNavigator(cardId: String): LinkedTextNavigator = opener.textNavigator(cardId)
 
     override fun attachFile(cardId: String) {
         val descriptor =
@@ -1777,23 +1405,7 @@ internal class CanvasSessionPanel(
                 title = "Attach Files to ${model.card(cardId)?.title ?: file.source.name}"
                 description = "Link documents, screenshots or other files to this card"
             }
-        FileChooser.chooseFiles(descriptor, project, null) { files ->
-            scope.launch(Dispatchers.EDT) {
-                for (attachment in files) {
-                    try {
-                        val card = controller.openOrAttachFile(cardId, 0, 0, attachment)
-                        if (card.id !in views) ensureCardLoaded(card.id)
-                        content.validate()
-                        reveal(card.id)
-                        showStatus("")
-                    } catch (e: Throwable) {
-                        if (e is CancellationException || e is ControlFlowException) throw e
-                        LOG.warn("Could not attach ${attachment.path}", e)
-                        showStatus("Could not attach ${attachment.name}: ${e.message ?: e.javaClass.simpleName}")
-                    }
-                }
-            }
-        }
+        FileChooser.chooseFiles(descriptor, project, null) { files -> opener.attachFiles(cardId, files) }
     }
 
     override fun close(cardId: String) {
@@ -1807,14 +1419,12 @@ internal class CanvasSessionPanel(
         if (!ready) return
         content.revalidate()
         content.repaint()
-        if (!tabSelected) scheduleHiddenHibernate()
+        editors.scheduleHiddenHibernate()
     }
 
     override fun showPausedSource(cardId: String) {
         val view = views[cardId]?.takeIf { it.hibernated } ?: return
-        manuallyLoadedSourceId = cardId
-        keepFocusWithin(content) { view.materializeSource() }
-        viewportSync.restart()
+        keepFocusWithin(content) { editors.show(view) }
     }
 
     private fun setCardFocus(
@@ -1876,7 +1486,7 @@ internal class CanvasSessionPanel(
         cardId: String,
         line: Int,
     ) {
-        scrollFrames.stop()
+        viewport.stopScrolling()
         val view = views[cardId] ?: return
         view.materializeSource()
         setCardFocus(true, cardId)
@@ -1890,17 +1500,11 @@ internal class CanvasSessionPanel(
         // A card opened just now may still be gliding into place, so aim at where it settles.
         val inCard = SwingUtilities.convertPoint(pane, 0, y, view)
         val card = content.destination(cardId) ?: CanvasPlacement(view.x, view.y)
-        val viewport = scroll.viewport.viewRect
-        val height = zoomScaled(96, zoom).coerceAtMost(viewport.height)
+        val shown = viewport.viewRect
+        val height = zoomScaled(96, zoom).coerceAtMost(shown.height)
         val padding = zoomScaled(16, zoom)
-        glideTo(
-            Rectangle(
-                card.x - padding,
-                card.y + inCard.y - height / 2,
-                minOf(view.width + padding * 2, viewport.width),
-                height,
-            ),
-            viewport,
+        viewport.bringIntoView(
+            Rectangle(card.x - padding, card.y + inCard.y - height / 2, minOf(view.width + padding * 2, shown.width), height),
         )
     }
 
@@ -1923,61 +1527,19 @@ internal class CanvasSessionPanel(
         if (!typing()) content.requestFocusInWindow()
         if (glide) {
             content.validate()
-            val viewport = scroll.viewport.viewRect
+            val shown = viewport.viewRect
             val at = content.destination(cardId) ?: CanvasPlacement(view.x, view.y)
             val padding = zoomScaled(16, zoom)
-            glideTo(
+            viewport.bringIntoView(
                 Rectangle(
                     at.x - padding,
                     at.y - padding,
-                    minOf(view.width + padding * 2, viewport.width),
-                    minOf(view.height, viewport.height),
+                    minOf(view.width + padding * 2, shown.width),
+                    minOf(view.height, shown.height),
                 ),
-                viewport,
             )
         }
         unreveal.restart()
-    }
-
-    /** Glides the view the least distance that brings [target] (canvas coordinates) into [viewport]. */
-    private fun glideTo(
-        target: Rectangle,
-        viewport: Rectangle,
-    ) {
-        fun offset(
-            start: Int,
-            length: Int,
-            visibleStart: Int,
-            visibleLength: Int,
-        ) = when {
-            start < visibleStart -> start
-            start + length > visibleStart + visibleLength -> start + length - visibleLength
-            else -> visibleStart
-        }
-        glideTo(
-            offset(target.x, target.width, viewport.x, viewport.width),
-            offset(target.y, target.height, viewport.y, viewport.height),
-        )
-    }
-
-    /**
-     * Eases the view's top left to ([x], [y]) so the reader can follow where the canvas went, as the Diffs wall does
-     * between files; at once when not on screen. A new destination mid-way continues from where the view is.
-     */
-    private fun glideTo(
-        x: Int,
-        y: Int,
-    ) {
-        // Glides stay within the canvas; only the reader's own panning grows it.
-        val destination = CanvasPlacement(maxOf(x, 0), maxOf(y, 0))
-        if (!isShowing) return scrollTo(destination.x, destination.y)
-        // The glide runs relative to the canvas origin, which the reader may grow on the way.
-        val origin = content.origin
-        val at = scroll.viewport.viewPosition
-        val now = System.nanoTime()
-        scrollMotion.target("viewport", CanvasPlacement(at.x - origin.x, at.y - origin.y), now, false)
-        scrollMotion.target("viewport", CanvasPlacement(destination.x - origin.x, destination.y - origin.y), now, true)
-        scrollFrames.start()
     }
 
     /**
@@ -1989,7 +1551,7 @@ internal class CanvasSessionPanel(
         withContext(Dispatchers.EDT) {
             if (disposed || !ready) return@withContext
             val target = canvasCardFocusZoom(zoom)
-            if (target != zoom) zoomTo(target)
+            if (target != zoom) viewport.zoomTo(target)
             content.validate()
             moveTo(cardId)
         }
@@ -2020,15 +1582,12 @@ internal class CanvasSessionPanel(
         view.materializeSource()
         if (focus) setCardFocus(true, cardId)
         content.validate()
-        val viewport = scroll.viewport.extentSize
-        val top = JBUI.scale(FLOATING_ROW_SPACE) + zoomScaled(16, zoom)
         val at = content.destination(cardId) ?: CanvasPlacement(view.x, view.y)
-        val x = if (view.width <= viewport.width) at.x + view.width / 2 - viewport.width / 2 else at.x - zoomScaled(16, zoom)
-        val y = if (view.height <= viewport.height - top) at.y + view.height / 2 - (viewport.height + top) / 2 else at.y - top
+        val destination = viewport.centred(Rectangle(at.x, at.y, view.width, view.height))
         if (focus) {
             if (cardId != CANVAS_ROOT) reveal(cardId, glide = false) else clearReveal()
         }
-        glideTo(x, y)
+        viewport.glideTo(destination.x, destination.y)
         if (focus && !typing()) content.requestFocusInWindow()
     }
 
@@ -2081,63 +1640,10 @@ internal class CanvasSessionPanel(
         repaint()
     }
 
-    override fun summarizingGaps(cardId: String): Boolean = gapJobs[cardId]?.isActive == true
+    override fun summarizingGaps(cardId: String): Boolean = gapRuns.running(cardId)
 
-    /**
-     * Summarizes, one at a time, the gaps of [cardId]'s source without a current summary;
-     * each summary is saved as it arrives. A replaced source (the card expanded or closed) ends the run.
-     */
     override fun summarizeGaps(cardId: String) {
-        if (disposed || summarizingGaps(cardId)) return
-        val source = controller.source(cardId) ?: return
-        val units = source.unsummarizedGaps(model.card(cardId)?.gapSummaries ?: return)
-        if (units.isEmpty()) {
-            showStatus("Every gap of this source is summarized.")
-            return
-        }
-        val name = model.card(cardId)?.title ?: file.source.name
-        gapJobs[cardId] =
-            scope.launch(Dispatchers.EDT) {
-                try {
-                    val complete = withContext(Dispatchers.IO) { services.complete() }
-                    val workflow = SchematicGapWorkflow(services.maxContextChars(), complete)
-                    val summaries =
-                        CanvasGapSummaries(
-                            read = { controller.gapSource(cardId, it) },
-                            summarize = { input, unit -> withContext(Dispatchers.Default) { workflow.summarize(input, unit) } },
-                            isCurrent = { controller.source(cardId) === source },
-                            publish = { model.addGapSummary(cardId, it) },
-                            onFailure = { LOG.warn("Canvas gap summary of $name failed", it) },
-                        )
-                    val result =
-                        withBackgroundProgress(project, "Summarizing gaps of $name") {
-                            withCountProgress("Summarizing gaps of $name", "gaps") { onProgress ->
-                                summaries
-                                    .run(source, units) { completed, total ->
-                                        onProgress(completed, total)
-                                        showStatus("Summarizing gaps of $name: ${completed + 1} / $total…")
-                                    }.also { onProgress(units.size, units.size) }
-                            }
-                        }
-                    showStatus(
-                        if (result.failed == 0) {
-                            ""
-                        } else {
-                            "${result.failed} of ${units.size} gaps of $name could not be summarized: ${result.problem}"
-                        },
-                    )
-                } catch (e: CancellationException) {
-                    showStatus("")
-                    throw e
-                } catch (e: Throwable) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Canvas gap summary of $name failed", e)
-                    showStatus("Could not summarize gaps of $name: ${e.message ?: e.javaClass.simpleName}")
-                } finally {
-                    if (gapJobs[cardId] === coroutineContext[Job]) gapJobs.remove(cardId)
-                    if (!tabSelected) scheduleHiddenHibernate()
-                }
-            }
+        if (!disposed) gapRuns.start(cardId)
     }
 
     /**
@@ -2195,7 +1701,7 @@ internal class CanvasSessionPanel(
         }
         val step = { zoomScaled(KEY_SCROLL_STEP, zoom) }
 
-        fun page(vertical: Boolean) = maxOf((if (vertical) scroll.viewport.height else scroll.viewport.width) - step(), step())
+        fun page(vertical: Boolean) = maxOf(viewport.viewRect.let { if (vertical) it.height else it.width } - step(), step())
 
         fun scrollBy(
             dx: Int,
@@ -2206,11 +1712,7 @@ internal class CanvasSessionPanel(
             if (!cardFocused) ownerCard()?.let { (_, id) -> setCardFocus(true, id) }
             val rest = focusedNavigationEditor()?.let { scrollCanvasViewer(it, dx, dy, page, edge) } ?: Point(dx, dy)
             if (rest.x == 0 && rest.y == 0) return
-            stopGlides()
-            val at = scroll.viewport.viewPosition
-            val maxX = maxOf(0, content.preferredSize.width - scroll.viewport.width)
-            val maxY = maxOf(0, content.preferredSize.height - scroll.viewport.height)
-            scrollTo(canvasScrollTarget(at.x, rest.x, maxX, edge), canvasScrollTarget(at.y, rest.y, maxY, edge))
+            viewport.scrollBy(rest.x, rest.y, edge)
         }
         bind("up", listOf("UP", "KP_UP")) { scrollBy(0, -step()) }
         bind("down", listOf("DOWN", "KP_DOWN")) { scrollBy(0, step()) }
@@ -2242,9 +1744,12 @@ internal class CanvasSessionPanel(
                 "ctrl ADD",
                 "meta ADD",
             ),
-        ) { zoomStep(ZOOM_STEP) }
-        bind("zoom-out", listOf("typed -", "ctrl MINUS", "meta MINUS", "ctrl SUBTRACT", "meta SUBTRACT")) { zoomStep(1 / ZOOM_STEP) }
-        bind("zoom-reset", listOf("typed 0", "ctrl 0", "meta 0", "ctrl NUMPAD0", "meta NUMPAD0")) { glideZoom(1.0) }
+        ) { viewport.zoomStep(ZOOM_STEP) }
+        bind(
+            "zoom-out",
+            listOf("typed -", "ctrl MINUS", "meta MINUS", "ctrl SUBTRACT", "meta SUBTRACT"),
+        ) { viewport.zoomStep(1 / ZOOM_STEP) }
+        bind("zoom-reset", listOf("typed 0", "ctrl 0", "meta 0", "ctrl NUMPAD0", "meta NUMPAD0")) { viewport.glideZoom(1.0) }
         bind("next-card", listOf("TAB")) { stepCard(forward = true) }
         bind("previous-card", listOf("shift TAB")) { stepCard(forward = false) }
     }
@@ -2342,15 +1847,14 @@ internal class CanvasSessionPanel(
         text: String?,
         retry: Boolean = false,
     ) {
-        message?.let(content::remove)
-        message =
+        content.message =
             text?.let {
                 JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0))
                     .apply {
                         isOpaque = false
                         add(zoomFont(JLabel(it)))
                         if (retry) add(zoomFont(ActionLink("Retry") { load() }))
-                    }.also(content::add)
+                    }
             }
         content.revalidate()
         content.repaint()
@@ -2371,14 +1875,14 @@ internal class CanvasSessionPanel(
         view: CanvasView,
         initialLine: Int? = null,
     ) {
-        zoomTo(view.zoom)
+        viewport.zoomTo(view.zoom)
         content.validate()
         if (initialLine != null) revealLine(CANVAS_ROOT, initialLine)
         SwingUtilities.invokeLater {
             if (disposed) return@invokeLater
-            scrollTo(view.x + content.origin.x, view.y + content.origin.y)
+            viewport.scrollToPosition(view.x.toLong(), view.y.toLong())
             content.validate()
-            reconcileActiveEditors()
+            editors.reconcile()
             if (initialLine != null) revealLine(CANVAS_ROOT, initialLine)
         }
     }
@@ -2386,17 +1890,14 @@ internal class CanvasSessionPanel(
     private fun saveView() {
         if (!ready || disposed || !persist) return
         // Relative to the origin, which is not saved: a resumed session grows the canvas again as needed.
-        val position = scroll.viewport.viewPosition
-        model.setView(CanvasView(zoom, position.x - content.origin.x, position.y - content.origin.y))
+        val position = viewport.position
+        model.setView(CanvasView(zoom, position.x, position.y))
     }
 
     private fun wheel(e: MouseWheelEvent) {
         e.consume()
         if (e.isControlDown || e.isMetaDown) {
-            stopGlides()
-            wheelZoom = wheelZoomTarget(wheelZoom ?: zoom, e.preciseWheelRotation)
-            wheelAnchor = SwingUtilities.convertPoint(e.component, e.point, scroll.viewport)
-            if (!zoomFrame.isRunning) zoomFrame.start()
+            viewport.wheelZoom(e)
             return
         }
         val editor = focusedNavigationEditor()
@@ -2406,162 +1907,17 @@ internal class CanvasSessionPanel(
             if (delta != 0) scrollCanvasViewer(editor, if (horizontal) delta else 0, if (horizontal) 0 else delta)
             return
         }
-        stopGlides()
-        // At an edge of the canvas, the wheel goes on past it, growing the canvas, rather than stopping there.
-        val rotation = e.preciseWheelRotation
-        val at = scroll.viewport.viewPosition
-        val extent = scroll.viewport.extentSize
-        val size = content.preferredSize
-        val atEdge = wheelPushesPastEdge(horizontal, rotation, at.x, at.y, extent.width, extent.height, size.width, size.height)
-        if (atEdge && rotation != 0.0) {
-            val delta = wheelEdgeDelta(rotation, e.scrollAmount, zoomScaled(24, zoom))
-            if (horizontal) scrollTo(at.x.toLong() + delta, at.y) else scrollTo(at.x, at.y.toLong() + delta)
-            return
-        }
-        scroll.dispatchEvent(SwingUtilities.convertMouseEvent(e.component, e, scroll))
-    }
-
-    /** Zooms to [requested], keeping the content under [anchor] (viewport coordinates; the middle by default) in place. */
-    internal fun zoomTo(
-        requested: Double,
-        anchor: Point? = null,
-    ) {
-        zoomFrames.stop()
-        zoomLevelTo(requested, anchor)
-    }
-
-    /**
-     * One step of [zoomTo] that leaves a zoom glide running, so the glide's frames can use it. With
-     * [deferOffscreenEditors], only editors on or near the screen re-font now; the rest follow once zooming pauses.
-     */
-    private fun zoomLevelTo(
-        requested: Double,
-        anchor: Point?,
-        deferOffscreenEditors: Boolean = false,
-    ) {
-        zoomFrame.stop()
-        wheelZoom = null
-        wheelAnchor = null
-        val next = requested.coerceIn(MIN_ZOOM, MAX_ZOOM)
-        if (next == zoom) return
-        val viewport = scroll.viewport
-        val point = anchor ?: Point(viewport.width / 2, viewport.height / 2)
-        val previous = viewport.viewPosition
-        val ratio = next / zoom
-        val tracked = CanvasZoomAnchor(content, Point(previous.x + point.x, previous.y + point.y))
-        scrollFrames.stop()
-        content.resetMotion()
-        content.scaleOrigin(ratio)
-        zoom = next
-        zoomLevel.text = canvasZoomLabel(zoom)
-        // What the viewport shows before and after the step, in content coordinates before it.
-        editorZoomArea =
-            if (deferOffscreenEditors) {
-                Rectangle(previous, viewport.size).union(
-                    Rectangle(
-                        (previous.x + point.x - point.x / ratio).toInt(),
-                        (previous.y + point.y - point.y / ratio).toInt(),
-                        (viewport.width / ratio).toInt() + 1,
-                        (viewport.height / ratio).toInt() + 1,
-                    ),
-                )
-            } else {
-                null
-            }
-        try {
-            applyZoom(content)
-        } finally {
-            editorZoomArea = null
-        }
-        if (staleEditorZoom.isEmpty()) editorZoomSync.stop() else editorZoomSync.restart()
-        content.revalidate()
-        scroll.validate()
-        layoutZoomContent(content)
-        val destination = tracked.resolve(content, ratio)
-        scrollTo(destination.x - point.x, destination.y - point.y)
-        content.repaint()
-        if (ready) viewportSync.restart()
-    }
-
-    /** Glides the zoom by [factor] from where an ongoing zoom glide is heading, snapping to 100% when a step crosses it. */
-    private fun zoomStep(factor: Double) {
-        val base = if (zoomFrames.isRunning) zoomTarget else zoom
-        glideZoom(zoomStepTarget(base, factor))
-    }
-
-    /** Eases the zoom to [requested] around the middle of the view, as [glideTo] does for scrolling; at once off screen. */
-    private fun glideZoom(requested: Double) {
-        val next = requested.coerceIn(MIN_ZOOM, MAX_ZOOM)
-        if (!isShowing) return zoomTo(next)
-        zoomFrom = zoom
-        zoomTarget = next
-        zoomStarted = System.nanoTime()
-        zoomFrames.start()
-    }
-
-    /** Stops the view's scroll and zoom glides, as the reader takes over with the mouse or scroll bars. */
-    private fun stopGlides() {
-        scrollFrames.stop()
-        zoomFrames.stop()
-    }
-
-    private fun applyZoom(component: Component) {
-        if (component is CanvasSourcePane || component is CanvasDiffPane) return
-        if (component is JComponent) (component.getClientProperty(BASE_FONT) as? Font)?.let { component.font = it.zoomed(zoom) }
-        (component as? Container)?.components?.forEach(::applyZoom)
-        if (component is CanvasCardView) {
-            val area = editorZoomArea
-            val now = area == null || component.parent !== content || component.bounds.intersects(area)
-            component.applyZoom(editors = now)
-            if (now) staleEditorZoom.remove(component) else staleEditorZoom.add(component)
-        }
-        if (component is CanvasMoreCard) component.applyZoom(zoom)
-    }
-
-    /** Re-fonts the editors that [zoomLevelTo] left at an earlier zoom. */
-    private fun syncEditorZoom() {
-        if (disposed || staleEditorZoom.isEmpty()) return
-        staleEditorZoom.filter { views[it.id] === it }.forEach { it.applyEditorZoom() }
-        staleEditorZoom.clear()
-        content.revalidate()
-        content.repaint()
+        viewport.wheelScroll(e)
     }
 
     override fun <T : JComponent> zoomFont(
         component: T,
         base: Font,
-    ): T =
-        component.apply {
-            putClientProperty(BASE_FONT, base)
-            font = base.zoomed(zoom)
-        }
+    ): T = viewport.zoomFont(component, base)
 
-    /**
-     * Shows the canvas from ([x], [y]) on. Before the canvas's left or top edge, the canvas grows there first, so the
-     * reader can pan any way without hitting a wall.
-     */
-    private fun scrollTo(
-        x: Number,
-        y: Number,
-        animationFrame: Boolean = false,
-    ) {
-        if (!animationFrame) scrollFrames.stop()
-        val viewport = scroll.viewport
-        var wantedX = x.toLong()
-        var wantedY = y.toLong()
-        if (wantedX < 0 || wantedY < 0) {
-            // Grow in generous steps, so a steady pan does not relayout on every frame.
-            val dx = canvasGrowth(wantedX, viewport.width, JBUI.scale(CANVAS_MARGIN))
-            val dy = canvasGrowth(wantedY, viewport.height, JBUI.scale(CANVAS_MARGIN))
-            content.growOrigin(dx.toInt(), dy.toInt())
-            wantedX += dx
-            wantedY += dy
-        }
-        val left = clampCanvasScroll(wantedX, viewport.width)
-        val top = clampCanvasScroll(wantedY, viewport.height)
-        content.reserve(left + viewport.width, top + viewport.height)
-        viewport.viewSize = content.preferredSize
-        viewport.viewPosition = Point(left.toInt(), top.toInt())
+    private fun zoomed() {
+        zoomLevel.text = canvasZoomLabel(zoom)
+        if (ready) editors.reconcileSoon()
     }
 
     /** Whether [component] shows its own context menu at [contentPoint], so the card menu stays out: text fields, and linked text over a link or selection. */
@@ -2576,7 +1932,7 @@ internal class CanvasSessionPanel(
         }
 
     private fun drag(e: MouseEvent) {
-        if (e.id == MouseEvent.MOUSE_PRESSED) stopGlides()
+        if (e.id == MouseEvent.MOUSE_PRESSED) viewport.stopGlides()
         if (!SwingUtilities.isDescendingFrom(e.component, content)) return
         val target = if (e.component === content) SwingUtilities.getDeepestComponentAt(content, e.x, e.y) ?: content else e.component
         val ancestors = generateSequence(target) { it.parent }.toList()
@@ -2589,7 +1945,7 @@ internal class CanvasSessionPanel(
             val actions = popupCard?.menuActions()
             val keepsOwnMenu = popupAncestors.any { it is CanvasSourcePane || it is CanvasDiffPane || ownsContextMenu(it, point) }
             if (actions != null && !keepsOwnMenu) {
-                endDrag()
+                pan.end()
                 setCardFocus(true, popupCard.id)
                 if (popupCard.id != CANVAS_ROOT) select(popupCard.id)
                 canvasActionMenu(actions).show(e.component, e.x, e.y)
@@ -2605,7 +1961,7 @@ internal class CanvasSessionPanel(
         when (e.id) {
             MouseEvent.MOUSE_PRESSED ->
                 if (SwingUtilities.isLeftMouseButton(e) || SwingUtilities.isMiddleMouseButton(e)) {
-                    panned = false
+                    pan.pressed()
                     // A press on a card's edge resizes the card; it focuses the card above but starts no pan.
                     if (card?.resize?.claims(e) == true) return
                     // Source text, chat text and buttons keep their own selection and clicks.
@@ -2621,142 +1977,18 @@ internal class CanvasSessionPanel(
                     ) {
                         return
                     }
-                    dragStart = e.locationOnScreen
-                    dragView = scroll.viewport.viewPosition.also { it.translate(-content.origin.x, -content.origin.y) }
+                    pan.start(e)
                     content.requestFocusInWindow()
                 }
-            MouseEvent.MOUSE_DRAGGED -> {
-                val start = dragStart ?: return
-                val view = dragView ?: return
-                val now = e.locationOnScreen
-                if (!panned && start.distance(now) < JBUI.scale(DRAG_THRESHOLD)) return
-                if (!panned) {
-                    panned = true
-                    dragCursorOwner =
-                        e.component.also { owner ->
-                            dragCursor = owner.cursor.takeIf { owner.isCursorSet }
-                            owner.cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-                        }
-                }
-                panBy(view, start, now)
-            }
-            MouseEvent.MOUSE_RELEASED -> endDrag()
+            MouseEvent.MOUSE_DRAGGED -> pan.drag(e)
+            MouseEvent.MOUSE_RELEASED -> pan.end()
         }
-    }
-
-    /** Pans so the canvas follows the pointer from [start] to [now] (screen), [view] being the view's start relative to the origin. */
-    private fun panBy(
-        view: Point,
-        start: Point,
-        now: Point,
-    ) {
-        val origin = content.origin
-        scrollTo(view.x.toLong() + origin.x + start.x - now.x, view.y.toLong() + origin.y + start.y - now.y)
-    }
-
-    private fun updatePanGlassPane() {
-        if (disposed) return
-        val pane = rootPane?.glassPane as? IdeGlassPane
-        if (pane === panGlassPane) return
-        removePanPreprocessors()
-        if (pane == null) return
-
-        val mouse =
-            object : MouseAdapter() {
-                override fun mousePressed(e: MouseEvent) = altPan(e)
-
-                override fun mouseReleased(e: MouseEvent) = altPan(e)
-
-                override fun mouseClicked(e: MouseEvent) = altPan(e)
-
-                override fun mouseEntered(e: MouseEvent) = altPan(e)
-
-                override fun mouseExited(e: MouseEvent) = altPan(e)
-            }
-        val motion =
-            object : MouseAdapter() {
-                override fun mouseDragged(e: MouseEvent) = altPan(e)
-
-                override fun mouseMoved(e: MouseEvent) = altPan(e)
-            }
-        val registration = Disposer.newDisposable()
-        panGlassPane = pane
-        panRegistration = registration
-        pane.addMousePreprocessor(mouse, registration)
-        pane.addMouseMotionPreprocessor(motion, registration)
-    }
-
-    private fun removePanPreprocessors() {
-        panRegistration?.let(Disposer::dispose)
-        panRegistration = null
-        panGlassPane = null
-        endDrag()
-        swallowClick = false
-    }
-
-    /**
-     * Alt + left drag pans the canvas from anywhere, cards and source text included. It runs ahead of the components
-     * under the pointer, so text keeps no selection and editors start no column selection.
-     */
-    private fun altPan(e: MouseEvent) {
-        if (swallowClick) {
-            // The click that Swing may send after the release ends the gesture too.
-            swallowClick = false
-            if (e.id == MouseEvent.MOUSE_CLICKED) {
-                e.consume()
-                return
-            }
-        }
-        if (!altPanning) {
-            if (e.id != MouseEvent.MOUSE_PRESSED || !e.isAltDown || !SwingUtilities.isLeftMouseButton(e)) return
-            if (!ready || disposed) return
-            // Glass pane preprocessors receive events in root pane coordinates.
-            val component = SwingUtilities.getDeepestComponentAt(e.component, e.x, e.y) ?: return
-            if (!SwingUtilities.isDescendingFrom(component, content)) return
-            val inView = SwingUtilities.convertPoint(e.component, e.point, scroll.viewport)
-            if (!Rectangle(scroll.viewport.size).contains(inView)) return
-            stopGlides()
-            altPanning = true
-            dragStart = e.locationOnScreen
-            dragView = scroll.viewport.viewPosition.also { it.translate(-content.origin.x, -content.origin.y) }
-            dragCursorOwner =
-                component.also { owner ->
-                    dragCursor = owner.cursor.takeIf { owner.isCursorSet }
-                    owner.cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-                }
-            e.consume()
-            return
-        }
-        when (e.id) {
-            MouseEvent.MOUSE_DRAGGED -> {
-                val start = dragStart
-                val view = dragView
-                if (start != null && view != null) panBy(view, start, e.locationOnScreen)
-            }
-            MouseEvent.MOUSE_RELEASED ->
-                if (SwingUtilities.isLeftMouseButton(e)) {
-                    endDrag()
-                    swallowClick = true
-                }
-            MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_CLICKED -> Unit
-            else -> return
-        }
-        e.consume()
-    }
-
-    private fun endDrag() {
-        altPanning = false
-        dragStart = null
-        dragView = null
-        dragCursorOwner?.cursor = dragCursor
-        dragCursorOwner = null
-        dragCursor = null
     }
 
     override fun doLayout() {
         assistantSplit.setBounds(0, 0, width, height)
         assistantSplit.validate()
-        val view = SwingUtilities.convertRectangle(scroll, scroll.viewport.bounds, this)
+        val view = SwingUtilities.convertRectangle(viewport.component, viewport.component.viewport.bounds, this)
         val gap = JBUI.scale(FLOATING_GAP)
         val size = controls.preferredSize
         val controlsWidth = minOf(size.width, maxOf(view.width - 2 * gap, 0))
@@ -2780,19 +2012,16 @@ internal class CanvasSessionPanel(
         disposed = true
         loadMoreJob?.cancel()
         loadMoreJob = null
-        viewportSync.stop()
-        hiddenHibernate.stop()
-        zoomFrame.stop()
-        editorZoomSync.stop()
-        staleEditorZoom.clear()
+        editors.dispose()
         content.stopMotion()
-        stopGlides()
+        viewport.dispose()
         viewSave.stop()
         unreveal.stop()
         mouseEvents.dispose()
-        removePanPreprocessors()
+        pan.detach()
         subscription.dispose()
         views.values.forEach(Disposer::dispose)
+        Disposer.dispose(chats)
         views.clear()
         moreViews.clear()
         if (persist) lastFlushJob = autosave?.flushAsync(service<ApplicationUiCoroutineScope>().scope)
@@ -2800,310 +2029,15 @@ internal class CanvasSessionPanel(
         Disposer.dispose(controller)
     }
 
-    /** The scrollable canvas: lays out the root file and the cards, and draws the arrows between them. */
-    private inner class Canvas :
-        JPanel(null),
-        Scrollable {
-        private val space = Dimension()
-        private var extent = Dimension()
-        private var placements: Map<String, CanvasPlacement> = emptyMap()
-        private val motion = CanvasMotion()
-        val entering = HashSet<String>()
-
-        /**
-         * Where the layout's (0, 0) sits in the canvas. It grows when the reader pans past the left or top edge, so
-         * the canvas has no wall there; layouts, motion and saved views stay relative to it.
-         */
-        val origin = Point()
-
-        fun destination(id: String) = placements[id]?.let { CanvasPlacement(it.x + origin.x, it.y + origin.y) }
-
-        /** Moves everything [dx], [dy] further from the top left, adding that much space before it. */
-        fun growOrigin(
-            dx: Int,
-            dy: Int,
-        ) {
-            if (dx <= 0 && dy <= 0) return
-            val x = maxOf(dx, 0)
-            val y = maxOf(dy, 0)
-            origin.translate(x, y)
-            space.setSize(
-                (space.width.toLong() + x).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                (space.height.toLong() + y).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-            )
-            extent = Dimension(extent.width + x, extent.height + y)
-            components.forEach { it.setLocation(it.x + x, it.y + y) }
-            revalidate()
-            repaint()
-        }
-
-        /** Keeps the origin at the same content after a zoom by [ratio]. */
-        fun scaleOrigin(ratio: Double) {
-            origin.setLocation((origin.x * ratio).roundToInt(), (origin.y * ratio).roundToInt())
-        }
-
-        private var layoutZoom = zoom
-        private val frames = Timer(16) { animateFrame() }
-
-        fun stopMotion() {
-            frames.stop()
-        }
-
-        fun resetMotion() {
-            frames.stop()
-            placements = emptyMap()
-            motion.clear()
-        }
-
-        private fun animateFrame() {
-            val now = System.nanoTime()
-            for ((id, view) in views) {
-                if (id !in placements) continue
-                val at = motion.position(id, now)
-                view.setLocation(at.x + origin.x, at.y + origin.y)
-                view.appearance = motion.opacity(id, now)
-            }
-            for ((id, stub) in moreViews) {
-                if (id !in placements) continue
-                val at = motion.position(id, now)
-                stub.setLocation(at.x + origin.x, at.y + origin.y)
-            }
-            repaint()
-            if (!motion.active(now)) frames.stop()
-        }
-
-        init {
-            background = CANVAS_BACKGROUND
-            isOpaque = true
-        }
-
-        override fun getPreferredSize(): Dimension {
-            reserve(extent.width.toLong(), extent.height.toLong())
-            return Dimension(space)
-        }
-
-        /** Keeps [right] by [bottom] scrollable, so the reader never loses space they panned to. */
-        fun reserve(
-            right: Long,
-            bottom: Long,
-        ) {
-            val margin = zoomScaled(CANVAS_MARGIN, zoom)
-            val width = (right + margin).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            val height = (bottom + margin).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            if (width > space.width || height > space.height) {
-                space.setSize(maxOf(space.width, width), maxOf(space.height, height))
-                revalidate()
-            }
-        }
-
-        override fun doLayout() {
-            val margin = zoomScaled(24, zoom)
-            val top = JBUI.scale(FLOATING_ROW_SPACE) + zoomScaled(12, zoom)
-            var right = 0
-            var bottom = 0
-            message?.let {
-                val size = it.preferredSize
-                it.setBounds(origin.x + margin, origin.y + top, size.width, size.height)
-                right = origin.x + margin + size.width
-                bottom = origin.y + top + size.height
-            }
-            val root = rootView
-            if (root != null) {
-                // The root stays in its place; the cards opened from it follow in columns to its right.
-                root.layOut()
-                root.setLocation(origin.x + margin, origin.y + top)
-                right = maxOf(right, root.x + root.width)
-                bottom = maxOf(bottom, root.y + root.height)
-                val cardItems =
-                    model.cards.mapNotNull { card ->
-                        val parentId = card.parentId ?: return@mapNotNull null
-                        val view = views[card.id] ?: return@mapNotNull null
-                        view.layOut()
-                        val anchor = (views[parentId] ?: root).anchorY(card.anchor)
-                        anchorYs[card.id] = anchor
-                        CanvasLayoutItem(card.id, parentId.takeIf { it in views && it != CANVAS_ROOT }, anchor, view.width, view.height)
-                    }
-                val stubItems =
-                    moreViews.values.mapNotNull { stub ->
-                        val parentId = stub.branch.parentId
-                        val parentView = views[parentId] ?: return@mapNotNull null
-                        stub.layOut(zoom)
-                        val anchor = maxOf(parentView.height, 0)
-                        CanvasLayoutItem(stub.branch.id, parentId.takeIf { it != CANVAS_ROOT }, anchor, stub.width, stub.height)
-                    }
-                val items = cardItems + stubItems
-                val animate = isShowing && layoutZoom == zoom
-                layoutZoom = zoom
-                val placed =
-                    canvasLayout(
-                        items,
-                        root.width,
-                        CanvasLayoutOptions(
-                            left = margin,
-                            top = top,
-                            arrowGap = zoomScaled(64, zoom),
-                            gap = zoomScaled(14, zoom),
-                            anchorLift = zoomScaled(12, zoom),
-                        ),
-                    )
-                val now = System.nanoTime()
-                motion.retain(placed.keys)
-                for (item in items) {
-                    val at = placed[item.id] ?: continue
-                    // A card being resized follows the pointer at once; the cards it moves may glide.
-                    val view = views[item.id]
-                    if (view != null) {
-                        val glide = animate && !view.resizing && (item.id in placements || item.id in entering)
-                        motion.target(item.id, at, now, glide, zoomScaled(12, zoom))
-                        val shown = motion.position(item.id, now)
-                        view.setBounds(shown.x + origin.x, shown.y + origin.y, item.width, item.height)
-                        view.appearance = motion.opacity(item.id, now)
-                    } else {
-                        val stub = moreViews[item.id] ?: continue
-                        val glide = animate && item.id in placements
-                        motion.target(item.id, at, now, glide, zoomScaled(12, zoom))
-                        val shown = motion.position(item.id, now)
-                        stub.setBounds(shown.x + origin.x, shown.y + origin.y, item.width, item.height)
-                    }
-                    right = maxOf(right, at.x + origin.x + item.width)
-                    bottom = maxOf(bottom, at.y + origin.y + item.height)
-                }
-                entering.clear()
-                placements = placed
-                if (motion.active(now) && !frames.isRunning) frames.start()
-            }
-            extent = Dimension(right, bottom)
-            reserve(right.toLong(), bottom.toLong())
-            selectionPane?.let { pane -> if (pane.isShowing) showSelectionButton(pane) else hideSelectionButton() }
-            // Cards opened, closed, resized or moved change what is in view.
-            updateViewState()
-        }
-
-        override fun paintChildren(g: Graphics) {
-            super.paintChildren(g)
-            val root = rootView ?: return
-            val g2 = g.create() as Graphics2D
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                g2.stroke = BasicStroke(zoomScaled(2, zoom).toFloat() * 0.75f)
-                for (card in model.cards) {
-                    if (card.parentId == null || card.isDirectorySeed) continue
-                    val view = views[card.id] ?: continue
-                    val parent: JComponent = card.parentId?.let(views::get) ?: root
-                    val anchor = anchorYs[card.id] ?: continue
-                    g2.composite =
-                        java.awt.AlphaComposite.SrcOver
-                            .derive(view.appearance)
-                    arrow(
-                        g2,
-                        Point(parent.x + parent.width, parent.y + anchor),
-                        Point(view.x, view.y + view.headerMiddle()),
-                        if (card.id == revealed || (cardFocused && card.id == focusedId)) ARROW_ACTIVE else ARROW,
-                    )
-                }
-                g2.stroke =
-                    BasicStroke(
-                        zoomScaled(2, zoom).toFloat() * 0.75f,
-                        BasicStroke.CAP_BUTT,
-                        BasicStroke.JOIN_MITER,
-                        10f,
-                        floatArrayOf(zoomScaled(6, zoom).toFloat().coerceAtLeast(2f), zoomScaled(4, zoom).toFloat().coerceAtLeast(2f)),
-                        0f,
-                    )
-                g2.composite = java.awt.AlphaComposite.SrcOver
-                for (stub in moreViews.values) {
-                    if (stub.branch.parentId == CANVAS_ROOT && stub.branch.isDirectoryFiles) continue
-                    val parent: JComponent = views[stub.branch.parentId] ?: continue
-                    val anchorY =
-                        (parent.height - zoomScaled(16, zoom)).coerceAtLeast(
-                            (parent as? CanvasCardView)?.headerMiddle() ?: zoomScaled(12, zoom),
-                        )
-                    arrow(g2, Point(parent.x + parent.width, parent.y + anchorY), Point(stub.x, stub.y + stub.height / 2), ARROW)
-                }
-            } finally {
-                g2.dispose()
-            }
-            if (hasFocus() && !cardFocused) {
-                val area = visibleRect
-                val ring = g.create(area.x, area.y, area.width, area.height)
-                try {
-                    paintFocusRing(ring, this, 4)
-                } finally {
-                    ring.dispose()
-                }
-            }
-        }
-
-        private fun arrow(
-            g: Graphics2D,
-            from: Point,
-            to: Point,
-            color: Color,
-        ) {
-            g.color = color
-            val dot = zoomScaled(3, zoom)
-            g.fillOval(from.x - dot, from.y - dot, 2 * dot, 2 * dot)
-            val head = zoomScaled(7, zoom)
-            val bend = maxOf((to.x - from.x) / 2, head)
-            g.draw(
-                CubicCurve2D.Double(
-                    from.x.toDouble(),
-                    from.y.toDouble(),
-                    (from.x + bend).toDouble(),
-                    from.y.toDouble(),
-                    (to.x - bend).toDouble(),
-                    to.y.toDouble(),
-                    (to.x - head).toDouble(),
-                    to.y.toDouble(),
-                ),
-            )
-            g.fillPolygon(
-                Polygon(intArrayOf(to.x, to.x - head, to.x - head), intArrayOf(to.y, to.y - head / 2 - 1, to.y + head / 2 + 1), 3),
-            )
-        }
-
-        override fun getPreferredScrollableViewportSize() = preferredSize
-
-        override fun getScrollableUnitIncrement(
-            visibleRect: Rectangle,
-            orientation: Int,
-            direction: Int,
-        ) = zoomScaled(24, zoom)
-
-        override fun getScrollableBlockIncrement(
-            visibleRect: Rectangle,
-            orientation: Int,
-            direction: Int,
-        ) = if (orientation == SwingConstants.VERTICAL) visibleRect.height else visibleRect.width
-
-        override fun getScrollableTracksViewportWidth() = false
-
-        override fun getScrollableTracksViewportHeight() = false
-    }
-
     private companion object {
-        /** How far the line a declaration's name is on may be from where the graph places the declaration. */
-        const val DECLARATION_LINE_SLACK = 5
         val LOG = logger<CanvasSessionPanel>()
-        val ARROW = JBColor(Color(130, 150, 200), Color(110, 130, 175))
-        val ARROW_ACTIVE = JBColor(Color(76, 112, 220), Color(110, 150, 240))
         const val CONTEXT_MENU_PLACE = "InsightCanvasSourceContext"
         const val SESSIONS_MENU_PLACE = "InsightCanvasSessions"
-        const val MIN_ZOOM = CANVAS_MIN_ZOOM
-        const val MAX_ZOOM = CANVAS_MAX_ZOOM
         const val ZOOM_STEP = 1.2
-        const val DRAG_THRESHOLD = 3
-        const val CANVAS_MARGIN = 512
         const val FLOATING_GAP = 6
-        const val FLOATING_ROW_SPACE = 34
         const val MIN_TRAIL_WIDTH = 220
         const val KEY_SCROLL_STEP = 72
         const val WHEEL_ROWS = 3
-        const val HIDDEN_HIBERNATE_DELAY_MS = 5_000
-
-        /** How long the view takes to glide to a card, line or zoom: long enough to follow, short enough not to wait. */
-        const val VIEW_GLIDE_NANOS = 320_000_000L
-        const val BASE_FONT = "insight.canvas.baseFont"
 
         /** Project property: whether canvas sessions open with the board assistant shown. */
         const val ASSISTANT_OPEN = "insight.canvas.assistant.open"

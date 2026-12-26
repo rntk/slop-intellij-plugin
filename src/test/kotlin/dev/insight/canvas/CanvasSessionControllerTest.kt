@@ -674,7 +674,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                     .single()
                     .messages,
             )
-            panel.zoomTo(1.0)
+            panel.viewport.zoomTo(1.0)
             assertEquals(1.0, panel.zoom, 0.001)
         }
     }
@@ -699,7 +699,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
                 root.links
                     .filter { target in it.targets }
                     .minWith(compareBy({ it.range.first }, { it.range.last - it.range.first }))
-            val job = panel.openSymbol(CANVAS_ROOT, link, target)
+            val job = panel.opener.openSymbol(CANVAS_ROOT, link, target)
             PlatformTestUtil.waitWithEventsDispatching("The reader's card should open", { job.isCompleted }, 30)
             val entry =
                 panel.model.cards
@@ -1650,7 +1650,7 @@ class CanvasSessionControllerTest : LightJavaCodeInsightFixtureTestCase() {
             )
 
             // Following the link zooms a zoomed out canvas in to 100% and focuses the card.
-            panel.zoomTo(0.25)
+            panel.viewport.zoomTo(0.25)
             val (pane, rootLink) = cardLink(CANVAS_ROOT)!!
             pane.activateLink(rootLink)
             PlatformTestUtil.waitWithEventsDispatching("The canvas should zoom in to the card", {

@@ -1,8 +1,5 @@
 package dev.insight.review.ui
 
-import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
-import com.intellij.diff.tools.util.base.DiffViewerBase
-import com.intellij.diff.tools.util.base.DiffViewerListener
 import com.intellij.diff.util.Side
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
@@ -10,18 +7,6 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.editor.Editor
-import com.intellij.openapi.editor.EditorFactory
-import com.intellij.openapi.editor.LineNumberConverter
-import com.intellij.openapi.editor.ScrollType
-import com.intellij.openapi.editor.colors.EditorColors
-import com.intellij.openapi.editor.colors.EditorColorsManager
-import com.intellij.openapi.editor.ex.EditorEx
-import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
-import com.intellij.openapi.editor.markup.HighlighterLayer
-import com.intellij.openapi.editor.markup.HighlighterTargetArea
-import com.intellij.openapi.editor.markup.RangeHighlighter
-import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -32,8 +17,6 @@ import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.RawProgressReporter
-import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
@@ -57,22 +40,18 @@ import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
-import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
-import dev.insight.core.LatestRun
 import dev.insight.core.describeFailure
 import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionFn
 import dev.insight.diff.DiffFileEditor
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeExclusions
-import dev.insight.model.PatchSource
 import dev.insight.model.ReviewFile
 import dev.insight.model.ReviewSource
-import dev.insight.review.ReviewCodeLocation
 import dev.insight.review.SummaryNode
 import dev.insight.review.constructs.ConstructChatScope
 import dev.insight.review.constructs.ConstructChatTarget
@@ -84,26 +63,18 @@ import dev.insight.review.constructs.ConstructFileNode
 import dev.insight.review.constructs.ConstructIgnore
 import dev.insight.review.constructs.ConstructKind
 import dev.insight.review.constructs.ConstructRange
-import dev.insight.review.constructs.ConstructRanker
-import dev.insight.review.constructs.ConstructRankingCache
 import dev.insight.review.constructs.ConstructReport
 import dev.insight.review.constructs.ConstructResult
 import dev.insight.review.constructs.ConstructSearch
 import dev.insight.review.constructs.ConstructSearchField
 import dev.insight.review.constructs.ConstructSide
-import dev.insight.review.constructs.ConstructSnippet
-import dev.insight.review.constructs.ConstructTreeNode
 import dev.insight.review.constructs.FileConstructs
-import dev.insight.review.constructs.RankCase
-import dev.insight.review.constructs.buildConstructTree
-import dev.insight.review.constructs.buildRankCase
 import dev.insight.review.constructs.constructChatBackend
 import dev.insight.review.constructs.constructChatText
 import dev.insight.review.constructs.constructChatWelcome
-import dev.insight.review.constructs.extractSnippet
+import dev.insight.review.constructs.constructSourceText
 import dev.insight.review.constructs.formatConstructExport
 import dev.insight.review.constructs.normalizeRankQuestion
-import dev.insight.review.constructs.rankCaseId
 import dev.insight.review.constructs.suggestedExportFileName
 import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
@@ -114,18 +85,11 @@ import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredDecisions
 import dev.insight.ui.firstFocus
 import dev.insight.ui.installContextKeys
-import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
@@ -172,17 +136,6 @@ internal data class ConstructsCard(
     }
 }
 
-internal enum class ConstructViewMode(
-    val label: String,
-) {
-    DIFF("Diff"),
-    FULL_FILE("Full file"),
-    SNIPPET("Snippet"),
-    ;
-
-    override fun toString(): String = label
-}
-
 /**
  * Constructs view: a filter bar (kinds, paths, changed lines, search, and an optional yes/no rank question) whose
  * result every tab and Export share, over three tabs:
@@ -205,27 +158,9 @@ internal class ConstructsPage(
     /** Marker card class so [NoteCanvas] gives this splitter page the full viewport without outer scrollbars. */
     internal class Card : JPanel(BorderLayout())
 
-    internal data class RangeItem(
-        val file: FileConstructs,
-        val range: ConstructRange,
-        val globalIndex: Int,
-        /** Probability that the asked question holds, shown while a rank question filters. */
-        val score: Double? = null,
-        /** True in the flat ranked list, where no file node names the file. */
-        val showPath: Boolean = false,
-    )
-
-    private data class ViewerKey(
-        val path: String,
-        val side: ConstructSide,
-        val mode: ConstructViewMode,
-        val revision: Int,
-        val snippetRange: IntRange?,
-    )
-
     private var content: ConstructsCard? = null
     private var filteredReport: ConstructReport? = null
-    private var flatItems: List<RangeItem> = emptyList()
+    private var flatItems: List<ConstructRangeItem> = emptyList()
     private var selectedIndex: Int = -1
     private var syncingSelection = false
     private var syncingMode = false
@@ -530,10 +465,7 @@ internal class ConstructsPage(
         }
     }
 
-    private val viewerHost =
-        JPanel(BorderLayout()).apply {
-            name = "constructs-viewer-host"
-        }
+    private val sourceViewer = ConstructSourceViewer(project, focusFallback = tree, openDiff = ::openDiff)
 
     // Docked LLM chat: scoped to either the selected occurrence or its file, with project read/list tools.
     private val chatScope = lazy { uiCoroutineScope(project) }
@@ -558,7 +490,7 @@ internal class ConstructsPage(
         }
     private val viewerSplit =
         JBSplitter(false, 0.58f).apply {
-            firstComponent = viewerHost
+            firstComponent = sourceViewer.component
         }
     private val chatDock: WallChatDock =
         WallChatDock(
@@ -571,60 +503,17 @@ internal class ConstructsPage(
             onClose = ::hideChat,
         )
 
-    private var activeViewerKey: ViewerKey? = null
-    private var activeEditor: EditorEx? = null
-    private var activeDiffEditor: DiffFileEditor? = null
-    private val activeHighlighters = mutableListOf<RangeHighlighter>()
-    private val emptyViewerLabel =
-        JBLabel("Select an occurrence on the left to inspect its source.", SwingConstants.CENTER).apply {
-            foreground = UIUtil.getContextHelpForeground()
-        }
-
-    // Rank filter: score occurrences against a yes/no question with the Decisions API; answers are cached per question.
+    // Rank filter: scores occurrences against a yes/no question with the Decisions API.
     private val rankingScope = lazy { uiCoroutineScope(project) }
-    private val rankingCache = ConstructRankingCache()
-    private val ranking = LatestRun()
-
-    /** The question whose cached scores filter the tree; null until one is asked. */
-    private var askedQuestion: String? = null
-    private val rankingFailures = LinkedHashMap<String, String>()
-    private var rankingNotice: String? = null
-
-    /** Set when a ranking batch arrived while [rankingRefresh] held the tree rebuild back. */
-    private var rankingRefreshPending = false
-
-    /** Throttles the tree rebuilds of a ranking run, as each saved batch rebuilds the tree, to one per [RANKING_REFRESH_MS]. */
-    private val rankingRefresh =
-        Timer(RANKING_REFRESH_MS) { event ->
-            if (rankingRefreshPending && !disposed) {
-                rankingRefreshPending = false
-                rebuildTreeAndSelection()
-            } else {
-                (event.source as Timer).stop()
-            }
-        }
-
-    /** Rebuilds the tree after a ranking batch: at once, then at most once per [RANKING_REFRESH_MS] while batches keep coming. */
-    private fun refreshRankingTree() {
-        if (rankingRefresh.isRunning) {
-            rankingRefreshPending = true
-        } else {
-            rebuildTreeAndSelection()
-            rankingRefresh.start()
-        }
-    }
-
-    private fun stopRankingRefresh() {
-        rankingRefresh.stop()
-        rankingRefreshPending = false
-    }
-
-    /**
-     * Occurrences scored one at a time for the asked question: the requests in flight, and failures with their reason. Both
-     * belong to [askedQuestion] only; [stopScoring] drops them when the question changes or is cleared.
-     */
-    private val scoringJobs = HashMap<Pair<String, ConstructRange>, Job>()
-    private val scoringFailures = HashMap<Pair<String, ConstructRange>, String>()
+    private val ranking =
+        ConstructRankingController(
+            project,
+            scope = { rankingScope.value },
+            decisions = decisions,
+            input = ::rankingInput,
+            changed = ::rebuildTreeAndSelection,
+            statusChanged = ::updateRankingStatus,
+        )
 
     /** Counts for the asked question within the current kind and diff filter. */
     private var askStats: ConstructAskStats? = null
@@ -773,7 +662,6 @@ internal class ConstructsPage(
                 JPanel(BorderLayout()).apply {
                     minimumSize = Dimension(JBUI.scale(260), 0)
                     add(buildToolbar(), BorderLayout.NORTH)
-                    viewerHost.add(emptyViewerLabel, BorderLayout.CENTER)
                     add(viewerSplit, BorderLayout.CENTER)
                 }
             val splitter =
@@ -987,30 +875,17 @@ internal class ConstructsPage(
         }
 
     /** True while a question filters the occurrences in every tab. */
-    internal fun isRankActive(): Boolean = askedQuestion != null
-
-    /** Cancels a running batch whose question was replaced or cleared, so that it no longer updates the ranking state. */
-    private fun abandonRanking() {
-        ranking.abandon()
-        stopRankingRefresh()
-    }
+    internal fun isRankActive(): Boolean = ranking.question != null
 
     /** Stops filtering by the question; cached scores are kept for when it is ranked again. */
-    internal fun clearRank() {
-        abandonRanking()
-        askedQuestion = null
-        rankingFailures.clear()
-        stopScoring()
-        rankingNotice = null
-        rebuildTreeAndSelection()
-    }
+    internal fun clearRank() = ranking.clear()
 
     private fun updateRankToggleText() {
-        rankToggleButton.text = rankButtonText(askedQuestion, thresholdSlider.value)
+        rankToggleButton.text = rankButtonText(ranking.question, thresholdSlider.value)
         rankToggleButton.toolTipText =
-            askedQuestion?.let { "Ranked by “$it”, keeping occurrences ≥ ${thresholdSlider.value}%. Click to edit." }
+            ranking.question?.let { "Ranked by “$it”, keeping occurrences ≥ ${thresholdSlider.value}%. Click to edit." }
                 ?: "Filter by a yes/no question: the LLM scores each occurrence and every tab keeps the likely yeses"
-        clearRankButton.isEnabled = askedQuestion != null
+        clearRankButton.isEnabled = ranking.question != null
     }
 
     internal fun threshold(): Double = thresholdSlider.value / 100.0
@@ -1021,111 +896,23 @@ internal class ConstructsPage(
         rank(questionField.text)
     }
 
-    /**
-     * Ranks every occurrence in the current filters against [question], which then filters every tab. Cached scores are
-     * reused, so only new cases are sent; the list updates as each request returns.
-     */
-    internal fun rank(question: String) {
-        val normalized = normalizeRankQuestion(question)
-        if (normalized.isEmpty()) {
-            rankingNotice = "Type a question first."
-            updateRankingStatus()
-            return
-        }
-        abandonRanking()
-        askedQuestion = normalized
-        rankingFailures.clear()
-        stopScoring()
-        rankingNotice = null
-        val cardContent = content
-        val report = baseFilteredReport()
-        if (cardContent == null || report == null) {
-            rankingNotice = "Wait for the scan to finish, then rank."
-            rebuildTreeAndSelection()
-            return
-        }
-        val cached = rankingCache.scores(normalized)
-        val files = cardContent.files
-        val run = ranking.begin(0 to 0)
-        rebuildTreeAndSelection()
-        run.launch(rankingScope.value) {
-            suspend fun rankPending(progress: RawProgressReporter?) {
-                progress?.text("Preparing cases…")
-                val pending: List<RankCase> =
-                    withContext(Dispatchers.Default) {
-                        val context = currentCoroutineContext()
-                        val sources = files.associateBy { it.path }
-                        report.files.flatMap { file ->
-                            file.ranges.mapNotNull { range ->
-                                context.ensureActive()
-                                val text = sourceText(sources[file.path], range.side)
-                                if (rankCaseId(file, range, text) in cached) null else buildRankCase(file, range, text)
-                            }
-                        }
-                    }
-                if (pending.isEmpty()) return
-                val decide = decisions()
-                if (decide == null) {
-                    if (run.isCurrent) rankingNotice = "The Decisions API is not configured. Set it up in Insight Chat settings."
-                    return
-                }
-                progress?.text("Ranking occurrences…")
-                progress?.fraction(0.0)
-                if (run.isCurrent) {
-                    run.progress = 0 to pending.size
-                    updateRankingStatus()
-                }
-                var done = 0
-                ConstructRanker(decide).rank(normalized, pending) { result ->
-                    currentCoroutineContext().ensureActive()
-                    if (!run.isCurrent) return@rank
-                    rankingCache.record(normalized, result.scores)
-                    rankingFailures.putAll(result.failures)
-                    done += result.scores.size + result.failures.size
-                    progress?.fraction(done.toDouble() / pending.size)
-                    run.progress = done to pending.size
-                    refreshRankingTree()
-                }
-            }
+    /** Ranks every occurrence in the current filters against [question], which then filters every tab. */
+    internal fun rank(question: String) = ranking.rank(question)
 
-            try {
-                if (project == null) {
-                    rankPending(null)
-                } else {
-                    withBackgroundProgress(project, "Ranking construct occurrences", cancellable = true) {
-                        reportRawProgress { rankPending(it) }
-                    }
-                }
-            } catch (e: CancellationException) {
-                if (run.isCurrent) rankingNotice = "Stopped. Rank again to score the remaining cases."
-                throw e
-            } finally {
-                if (run.finish()) {
-                    stopRankingRefresh()
-                    rebuildTreeAndSelection()
-                }
-            }
-        }
-        updateRankingStatus()
-    }
-
-    /** Cancels the single-occurrence scoring requests and forgets their failures, which belong to the previous question. */
-    private fun stopScoring() {
-        scoringJobs.values.forEach { it.cancel() }
-        scoringJobs.clear()
-        scoringFailures.clear()
+    private fun rankingInput(): ConstructRankingInput? {
+        val files = content?.files ?: return null
+        return baseFilteredReport()?.let { ConstructRankingInput(it, files) }
     }
 
     /** Recomputes the status line, the Rank/Stop button, and the rank toggle from the ranking state. */
     private fun updateRankingStatus() {
         rankButton.text = if (ranking.isRunning) "Stop" else "Rank"
         updateRankToggleText()
-        rankingStatusLabel.text =
-            constructRankingStatus(ranking.progress, askedQuestion, askStats, thresholdSlider.value, rankingFailures.values, rankingNotice)
+        rankingStatusLabel.text = ranking.status(askStats, thresholdSlider.value)
     }
 
     /** The rank question in the field, or the last one ranked when the field is empty. */
-    private fun currentRankQuestion(): String = normalizeRankQuestion(questionField.text).ifEmpty { askedQuestion.orEmpty() }
+    private fun currentRankQuestion(): String = normalizeRankQuestion(questionField.text).ifEmpty { ranking.question.orEmpty() }
 
     /**
      * Scores only [range] in [file] against [question] and shows the score on its row. A new question this way becomes
@@ -1138,52 +925,14 @@ internal class ConstructsPage(
     ) {
         val normalized = normalizeRankQuestion(question)
         if (normalized.isEmpty()) return
-        val key = file.path to range
-        if (normalized != askedQuestion) {
-            abandonRanking()
-            askedQuestion = normalized
-            rankingFailures.clear()
-            stopScoring()
-            rankingNotice = null
-        }
         if (questionField.text != normalized) questionField.text = normalized
-        scoringFailures.remove(key)
-        val text = sourceText(content?.filesByPath?.get(file.path), range.side)
-        val case = buildRankCase(file, range, text)
-        val batchWillRank = ranking.isRunning
-        if (case.id in rankingCache.scores(normalized) || batchWillRank || key in scoringJobs) {
-            rebuildTreeAndSelection()
-            return
-        }
-        val job =
-            rankingScope.value.launch(start = CoroutineStart.LAZY) {
-                try {
-                    val decide = decisions()
-                    if (decide == null) {
-                        scoringFailures[key] = "The Decisions API is not configured. Set it up in Insight Chat settings."
-                        return@launch
-                    }
-                    ConstructRanker(decide).rank(normalized, listOf(case)) { result ->
-                        // A request whose question was replaced or cleared is cancelled; drop a result that arrives late.
-                        currentCoroutineContext().ensureActive()
-                        rankingCache.record(normalized, result.scores)
-                        result.failures[case.id]?.let { scoringFailures[key] = it }
-                    }
-                } finally {
-                    if (scoringJobs[key] === coroutineContext[Job]) scoringJobs -= key
-                    // Skip the refresh when cancelled: a new question or clear rebuilds itself, and disposal needs none.
-                    if (isActive) rebuildTreeAndSelection()
-                }
-            }
-        scoringJobs[key] = job
-        rebuildTreeAndSelection()
-        job.start()
+        ranking.rankOccurrence(normalized, file, range, searchSourceText(file.path, range.side))
     }
 
     /** Asks [question] about only [item] in the Answers tab, which it opens on the answer's card. */
     internal fun askChatsAboutOccurrence(
         question: String,
-        item: RangeItem,
+        item: ConstructRangeItem,
     ) {
         mainTabs.selectedComponent = chatsTab.component
         chatsTab.askOccurrence(question, item.file.path, item.range)
@@ -1192,7 +941,7 @@ internal class ConstructsPage(
     /** Adds the per-occurrence rank score (yes/no) and Answers (LLM answer) actions, each prompting for a question. */
     private fun addAskOccurrenceItems(
         menu: JPopupMenu,
-        item: RangeItem,
+        item: ConstructRangeItem,
         at: RelativePoint?,
     ) {
         menu.add(
@@ -1309,7 +1058,7 @@ internal class ConstructsPage(
         syncChats()
     }
 
-    internal fun currentItem(): RangeItem? = flatItems.getOrNull(selectedIndex)
+    internal fun currentItem(): ConstructRangeItem? = flatItems.getOrNull(selectedIndex)
 
     internal fun itemCount(): Int = flatItems.size
 
@@ -1430,7 +1179,7 @@ internal class ConstructsPage(
     private fun searchSourceText(
         path: String,
         side: ConstructSide,
-    ): String? = sourceText(content?.filesByPath?.get(path), side)
+    ): String? = constructSourceText(content?.filesByPath?.get(path), side)
 
     private fun appendIgnorePattern(pattern: String) {
         val current = ignorePatternsArea.text.trimEnd()
@@ -1515,7 +1264,7 @@ internal class ConstructsPage(
                     },
                 )
             }
-            is RangeItem -> {
+            is ConstructRangeItem -> {
                 addContext(obj.file, obj.range)
                 if (project != null) {
                     menu.add(
@@ -1552,38 +1301,20 @@ internal class ConstructsPage(
         return ready.report.filtered(selectedKinds, changedOnly, activeIgnore, activeSearch, ::searchSourceText)
     }
 
-    /** Scores of [report]'s cases for the asked question, by file path and range; unranked cases are absent. */
-    private fun askScores(
-        report: ConstructReport,
-        question: String,
-    ): Map<Pair<String, ConstructRange>, Double> {
-        val cached = rankingCache.scores(question)
-        if (cached.isEmpty()) return emptyMap()
-        val sources = content?.files.orEmpty().associateBy { it.path }
-        val texts = HashMap<Pair<String, ConstructSide>, String?>()
-        val scores = HashMap<Pair<String, ConstructRange>, Double>()
-        for (file in report.files) {
-            for (range in file.ranges) {
-                val text = texts.getOrPut(file.path to range.side) { sourceText(sources[file.path], range.side) }
-                cached[rankCaseId(file, range, text)]?.let { scores[file.path to range] = it }
-            }
-        }
-        return scores
-    }
+    private fun isScoringShown(key: Pair<String, ConstructRange>) = ranking.isScoring(key) || ranking.scoringFailure(key) != null
 
     private fun rebuildTreeAndSelection() {
         val cardContent = content ?: return afterRebuild()
         val ready = cardContent.result as? ConstructResult.Ready ?: return afterRebuild()
         val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
         val base = baseFilteredReport() ?: return afterRebuild()
-        val question = askedQuestion
-        val scores = question?.let { askScores(base, it) }.orEmpty()
-        thresholdPanel.setScores(scores.values)
-        val threshold = threshold()
+        val question = ranking.question
+        val scores = question?.let { ranking.scores(ConstructRankingInput(base, cardContent.files)) }
+        thresholdPanel.setScores(scores.orEmpty().values)
         // Occurrences being scored one at a time, or whose score failed, stay listed so their state shows.
-        val pending = scoringJobs.keys + scoringFailures.keys
-        val filtered = if (question == null) base else filterReportByScore(base, scores, threshold, keep = pending::contains)
-        askStats = question?.let { ConstructAskStats(scores.size, filtered.totalRanges, base.totalRanges - scores.size) }
+        val listing = constructListing(base, scores, threshold(), listOrderCombo.selectedItem == ListOrder.SCORE, keep = ::isScoringShown)
+        askStats = listing.askStats
+        val filtered = listing.report
         filteredReport = filtered
 
         val kindTotal = ready.report.filtered(kinds = kindChooser.selection).totalRanges
@@ -1593,49 +1324,9 @@ internal class ConstructsPage(
         listOrderCombo.isVisible = question != null
 
         val prevSelected = currentItem()
-        val items = mutableListOf<RangeItem>()
+        val items = listing.items
         rootNode.removeAllChildren()
-
-        if (question != null && listOrderCombo.selectedItem == ListOrder.SCORE) {
-            val ranked =
-                filtered.files
-                    .flatMap { file -> file.ranges.map { file to it } }
-                    .sortedWith(
-                        compareByDescending<Pair<FileConstructs, ConstructRange>> { scores[it.first.path to it.second] }
-                            .thenBy { it.first.path }
-                            .thenBy { it.second.startLine },
-                    )
-            for ((file, range) in ranked) {
-                val item = RangeItem(file, range, items.size, scores[file.path to range], showPath = true)
-                items += item
-                rootNode.add(DefaultMutableTreeNode(item))
-            }
-        } else {
-            fun populate(
-                parent: DefaultMutableTreeNode,
-                nodes: List<ConstructTreeNode>,
-            ) {
-                for (node in nodes) {
-                    when (node) {
-                        is ConstructDirectoryNode -> {
-                            val dirTreeNode = DefaultMutableTreeNode(node)
-                            parent.add(dirTreeNode)
-                            populate(dirTreeNode, node.children)
-                        }
-                        is ConstructFileNode -> {
-                            val fileTreeNode = DefaultMutableTreeNode(node)
-                            parent.add(fileTreeNode)
-                            for (range in node.file.ranges) {
-                                val item = RangeItem(node.file, range, items.size, scores[node.file.path to range])
-                                items += item
-                                fileTreeNode.add(DefaultMutableTreeNode(item))
-                            }
-                        }
-                    }
-                }
-            }
-            populate(rootNode, buildConstructTree(filtered.files))
-        }
+        for (row in listing.rows) rootNode.add(treeNode(row))
         flatItems = items
         afterRebuild()
 
@@ -1665,18 +1356,11 @@ internal class ConstructsPage(
             return
         }
 
-        val restoredIndex =
-            prevSelected
-                ?.let { prev ->
-                    items.indexOfFirst {
-                        it.file.path == prev.file.path &&
-                            it.range.startLine == prev.range.startLine &&
-                            it.range.endLine == prev.range.endLine &&
-                            it.range.kind == prev.range.kind
-                    }
-                }?.takeIf { it >= 0 } ?: 0
-        selectFlatIndex(restoredIndex, syncTree = true)
+        selectFlatIndex(restoredSelection(items, prevSelected), syncTree = true)
     }
+
+    private fun treeNode(row: ConstructListRow): DefaultMutableTreeNode =
+        DefaultMutableTreeNode(row.content).apply { for (child in row.children) add(treeNode(child)) }
 
     /** Refreshes what depends on the filtered occurrences: the other tabs, Export, and the rank status. */
     private fun afterRebuild() {
@@ -1752,8 +1436,8 @@ internal class ConstructsPage(
         selectFlatIndex(first.globalIndex, syncTree = false)
     }
 
-    private fun firstRangeItem(node: DefaultMutableTreeNode): RangeItem? {
-        (node.userObject as? RangeItem)?.let { return it }
+    private fun firstRangeItem(node: DefaultMutableTreeNode): ConstructRangeItem? {
+        (node.userObject as? ConstructRangeItem)?.let { return it }
         for (i in 0 until node.childCount) {
             val child = node.getChildAt(i) as? DefaultMutableTreeNode ?: continue
             firstRangeItem(child)?.let { return it }
@@ -1763,10 +1447,10 @@ internal class ConstructsPage(
 
     private fun findTreePath(
         node: DefaultMutableTreeNode,
-        target: RangeItem,
+        target: ConstructRangeItem,
     ): TreePath? {
         val obj = node.userObject
-        if (obj is RangeItem && obj.globalIndex == target.globalIndex) {
+        if (obj is ConstructRangeItem && obj.globalIndex == target.globalIndex) {
             return TreePath(node.path)
         }
         for (i in 0 until node.childCount) {
@@ -1783,308 +1467,33 @@ internal class ConstructsPage(
         chatButton.isEnabled = false
         openEditorButton.isEnabled = false
         selectionLabel.text = "No selection"
-        keepFocusWithin(viewerHost, fallback = tree) {
-            releaseViewer()
-            viewerHost.removeAll()
-            viewerHost.add(emptyViewerLabel, BorderLayout.CENTER)
-        }
-        viewerHost.revalidate()
-        viewerHost.repaint()
+        sourceViewer.clear()
     }
 
-    private fun renderSelectedRange() = keepFocusWithin(viewerHost, fallback = tree) { showSelectedRange() }
+    private fun openDiff(
+        file: ReviewFile,
+        side: Side,
+        line: Int,
+    ): ConstructDiffView {
+        val editor = DiffFileEditor(file, project, scrollTo = JBPair.create(side, line))
+        return object : ConstructDiffView {
+            override val component = editor
+            override val panel = editor.panel
+            override val isDisposed get() = editor.isDisposed
 
-    private fun showSelectedRange() {
+            override fun editors(side: Side) = editor.editors(side)
+
+            override fun dispose() = Disposer.dispose(editor)
+        }
+    }
+
+    private fun renderSelectedRange() {
         val cardContent = content ?: return
         val item = currentItem() ?: return
-        val source = cardContent.files.firstOrNull { it.path == item.file.path }
         val requestedMode =
             (viewModeCombo.selectedItem as? ConstructViewMode)
                 ?: if (cardContent.isDiff) ConstructViewMode.DIFF else ConstructViewMode.FULL_FILE
-
-        val reviewFile = source as? ReviewFile
-        val effectiveMode =
-            if (requestedMode == ConstructViewMode.DIFF &&
-                (reviewFile == null || reviewFile.before == null || reviewFile.after == null)
-            ) {
-                ConstructViewMode.FULL_FILE
-            } else {
-                requestedMode
-            }
-
-        when (effectiveMode) {
-            ConstructViewMode.DIFF -> showDiffViewer(reviewFile!!, item, cardContent.revision)
-            ConstructViewMode.FULL_FILE -> showSourceViewer(source, item, cardContent.revision, snippet = false)
-            ConstructViewMode.SNIPPET -> showSourceViewer(source, item, cardContent.revision, snippet = true)
-        }
-    }
-
-    private fun sourceText(
-        source: ReviewSource?,
-        side: ConstructSide,
-    ): String? =
-        when (source) {
-            null -> null
-            is PatchSource -> if (side == ConstructSide.BEFORE) source.before else source.after
-            else -> source.text
-        }
-
-    private fun showSourceViewer(
-        source: ReviewSource?,
-        item: RangeItem,
-        revision: Int,
-        snippet: Boolean,
-    ) {
-        val rawText = sourceText(source, item.range.side)
-        if (rawText == null) {
-            releaseViewer()
-            viewerHost.removeAll()
-            viewerHost.add(
-                JBLabel("Source text unavailable for ${item.file.path}", SwingConstants.CENTER).apply {
-                    foreground = UIUtil.getContextHelpForeground()
-                },
-                BorderLayout.CENTER,
-            )
-            viewerHost.revalidate()
-            viewerHost.repaint()
-            return
-        }
-
-        val normalized = rawText.replace("\r\n", "\n").replace('\r', '\n')
-        val mode = if (snippet) ConstructViewMode.SNIPPET else ConstructViewMode.FULL_FILE
-        val snippetData: ConstructSnippet? =
-            if (snippet) {
-                extractSnippet(normalized, item.range.startLine, item.range.endLine, SNIPPET_CONTEXT_LINES)
-            } else {
-                null
-            }
-
-        val key =
-            ViewerKey(
-                path = item.file.path,
-                side = item.range.side,
-                mode = mode,
-                revision = revision,
-                snippetRange = snippetData?.let { it.firstLine..it.lastLine },
-            )
-
-        val editor =
-            if (key == activeViewerKey && activeEditor?.isDisposed == false) {
-                activeEditor!!
-            } else {
-                releaseViewer()
-                val shownText = snippetData?.text ?: normalized
-                val document = EditorFactory.getInstance().createDocument(shownText)
-                val created = EditorFactory.getInstance().createViewer(document, project) as EditorEx
-                created.highlighter = EditorHighlighterFactory.getInstance().createEditorHighlighter(project, item.file.path)
-                created.settings.apply {
-                    isLineNumbersShown = true
-                    isFoldingOutlineShown = false
-                    isLineMarkerAreaShown = false
-                    isUseSoftWraps = false
-                    additionalLinesCount = 0
-                    additionalColumnsCount = 0
-                }
-                if (snippetData != null) {
-                    created.gutter.setLineNumberConverter(
-                        object : LineNumberConverter {
-                            override fun convert(
-                                editor: Editor,
-                                lineNumber: Int,
-                            ): Int = snippetData.firstLine + lineNumber - 1
-
-                            override fun getMaxLineNumber(editor: Editor): Int = snippetData.lastLine
-                        },
-                    )
-                }
-                ReviewCodeNavigation.install(created, project) { line, column ->
-                    if (line !in 0 until created.document.lineCount) {
-                        null
-                    } else {
-                        val fileLine = (snippetData?.firstLine ?: 1) + line
-                        val sourceSide =
-                            if (source is PatchSource) {
-                                if (item.range.side == ConstructSide.BEFORE) SourceSide.BEFORE else SourceSide.AFTER
-                            } else {
-                                SourceSide.CURRENT
-                            }
-                        ReviewCodeLocation(
-                            path = item.file.path,
-                            text = normalized,
-                            line = fileLine,
-                            column = column,
-                            absolutePath = item.file.absolutePath.takeIf { it.isNotEmpty() },
-                            side = sourceSide,
-                            reviewFile = source as? ReviewFile,
-                        )
-                    }
-                }
-                activeEditor = created
-                activeViewerKey = key
-                viewerHost.removeAll()
-                viewerHost.add(created.component, BorderLayout.CENTER)
-                viewerHost.revalidate()
-                viewerHost.repaint()
-                created
-            }
-
-        highlightEditorRanges(editor, item, snippetData)
-    }
-
-    private fun highlightEditorRanges(
-        editor: EditorEx,
-        active: RangeItem,
-        snippetData: ConstructSnippet?,
-    ) {
-        clearHighlighters()
-        val document = editor.document
-        if (document.lineCount == 0) return
-
-        val firstVisibleLine = snippetData?.firstLine ?: 1
-        val fileRanges = active.file.ranges.filter { it.side == active.range.side }
-        for (range in fileRanges) {
-            val isSelected = range == active.range
-            // A passive range enclosing the selected one would tint the whole area around it and hide where it is.
-            if (!isSelected && range.startLine <= active.range.startLine && range.endLine >= active.range.endLine) continue
-            val startZero = (range.startLine - firstVisibleLine).coerceIn(0, document.lineCount - 1)
-            val endZero = (range.endLine - firstVisibleLine).coerceIn(startZero, document.lineCount - 1)
-            if (snippetData != null && (range.endLine < snippetData.firstLine || range.startLine > snippetData.lastLine)) {
-                continue
-            }
-            val startOffset = document.getLineStartOffset(startZero)
-            val endOffset = document.getLineEndOffset(endZero)
-            val layer = if (isSelected) HighlighterLayer.SELECTION - 1 else HighlighterLayer.SELECTION - 2
-            val attrs = if (isSelected) activeHighlightAttributes() else passiveHighlightAttributes()
-            activeHighlighters +=
-                editor.markupModel.addRangeHighlighter(
-                    startOffset,
-                    endOffset,
-                    layer,
-                    attrs,
-                    HighlighterTargetArea.LINES_IN_RANGE,
-                )
-        }
-
-        val targetLine = (active.range.startLine - firstVisibleLine).coerceIn(0, document.lineCount - 1)
-        editor.caretModel.moveToOffset(document.getLineStartOffset(targetLine))
-        editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
-        // A viewer created for this selection has no size until it is laid out, so the scroll above may not take;
-        // repeat it once layout has run.
-        SwingUtilities.invokeLater {
-            if (editor.isDisposed || activeEditor !== editor || currentItem() != active) return@invokeLater
-            editor.scrollingModel.disableAnimation()
-            editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
-            editor.scrollingModel.enableAnimation()
-        }
-    }
-
-    private fun showDiffViewer(
-        file: ReviewFile,
-        item: RangeItem,
-        revision: Int,
-    ) {
-        val diffSide = if (item.range.side == ConstructSide.BEFORE) Side.LEFT else Side.RIGHT
-        val key = ViewerKey(item.file.path, item.range.side, ConstructViewMode.DIFF, revision, null)
-        val diffEditor =
-            if (key == activeViewerKey && activeDiffEditor?.isDisposed == false) {
-                activeDiffEditor!!
-            } else {
-                releaseViewer()
-                val created =
-                    DiffFileEditor(
-                        file = file,
-                        project = project,
-                        scrollTo = JBPair.create(diffSide, (item.range.startLine - 1).coerceAtLeast(0)),
-                    )
-                activeDiffEditor = created
-                activeViewerKey = key
-                viewerHost.removeAll()
-                viewerHost.add(created, BorderLayout.CENTER)
-                viewerHost.revalidate()
-                viewerHost.repaint()
-
-                fun listenForRediff() {
-                    val viewer = created.panel.activeViewer as? DiffViewerBase ?: return
-                    viewer.addListener(
-                        object : DiffViewerListener() {
-                            override fun onAfterRediff() {
-                                if (created.panel.activeViewer === viewer) showDiffSelection(created)
-                            }
-                        },
-                    )
-                }
-                created.panel.addViewerChangedListener(created) {
-                    listenForRediff()
-                    showDiffSelection(created)
-                }
-                listenForRediff()
-                created
-            }
-
-        showDiffSelection(diffEditor)
-    }
-
-    private fun showDiffSelection(diffEditor: DiffFileEditor) {
-        if (activeDiffEditor !== diffEditor || diffEditor.isDisposed) return
-        val item = currentItem() ?: return
-        val viewer = diffEditor.panel.activeViewer ?: return
-        if (viewer is DiffViewerBase && viewer.hasPendingRediff()) return
-        if (viewer is UnifiedDiffViewer && !viewer.isContentGood) return
-
-        val side = if (item.range.side == ConstructSide.BEFORE) Side.LEFT else Side.RIGHT
-        val editors = if (viewer is UnifiedDiffViewer) listOf(viewer.editor) else diffEditor.editors(side)
-        clearHighlighters()
-        for (editor in editors) {
-            val doc = editor.document
-
-            fun toEditorLine(sourceLine: Int): Int? {
-                val line = sourceLine - 1
-                val mapped = if (viewer is UnifiedDiffViewer) viewer.transferLineToOnesideStrict(side, line) else line
-                return mapped.takeIf { it in 0 until doc.lineCount }
-            }
-
-            for (range in item.file.ranges.filter { it.side == item.range.side }) {
-                val start = toEditorLine(range.startLine) ?: continue
-                val end = toEditorLine(range.endLine) ?: start
-                val selected = range == item.range
-                activeHighlighters +=
-                    editor.markupModel.addRangeHighlighter(
-                        doc.getLineStartOffset(start),
-                        doc.getLineEndOffset(end.coerceAtLeast(start)),
-                        if (selected) HighlighterLayer.SELECTION - 1 else HighlighterLayer.SELECTION - 2,
-                        if (selected) activeHighlightAttributes() else passiveHighlightAttributes(),
-                        HighlighterTargetArea.LINES_IN_RANGE,
-                    )
-            }
-            val targetLine = toEditorLine(item.range.startLine) ?: continue
-            val offset = doc.getLineStartOffset(targetLine)
-            val folding = editor.foldingModel
-            folding.getCollapsedRegionAtOffset(offset)?.let { region ->
-                folding.runBatchFoldingOperation { region.isExpanded = true }
-            }
-            editor.caretModel.moveToOffset(offset)
-            editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
-        }
-    }
-
-    private fun clearHighlighters() {
-        for (highlighter in activeHighlighters) {
-            if (highlighter.isValid) highlighter.dispose()
-        }
-        activeHighlighters.clear()
-    }
-
-    private fun releaseViewer() {
-        clearHighlighters()
-        activeViewerKey = null
-        activeEditor?.let { editor ->
-            activeEditor = null
-            if (!editor.isDisposed) EditorFactory.getInstance().releaseEditor(editor)
-        }
-        activeDiffEditor?.let { diffEditor ->
-            activeDiffEditor = null
-            Disposer.dispose(diffEditor)
-        }
+        sourceViewer.show(item, cardContent.files.firstOrNull { it.path == item.file.path }, requestedMode, cardContent.revision)
     }
 
     internal fun toggleChat(scope: ConstructChatScope) {
@@ -2141,14 +1550,14 @@ internal class ConstructsPage(
     internal fun currentExport(): Pair<List<ConstructExportEntry>, ConstructExportContext> {
         val cardContent = content
         val isDiff = cardContent?.isDiff == true
-        val question = askedQuestion
+        val question = ranking.question
         val browsing = !isTopicsActive() && !isChatsActive()
         val entries =
             if (browsing) {
                 flatItems.map { ConstructExportEntry(it.file, it.range, it.score) }
             } else {
                 val report = filteredReport
-                val scores = if (question != null && report != null) askScores(report, question) else emptyMap()
+                val scores = if (report != null) ranking.scores(ConstructRankingInput(report, cardContent?.files.orEmpty())) else emptyMap()
                 val cases =
                     if (isChatsActive()) {
                         chatsTab.visibleCases().map { it.file to it.range }
@@ -2195,16 +1604,15 @@ internal class ConstructsPage(
     override fun dispose() {
         disposed = true
         searchDebounce.stop()
-        stopRankingRefresh()
         kindChooser.dispose()
         Disposer.dispose(chatDock)
         if (chats.isInitialized()) chats.value?.let(Disposer::dispose)
         if (chatScope.isInitialized()) chatScope.value.cancel()
         Disposer.dispose(topicsTab)
         Disposer.dispose(chatsTab)
-        ranking.abandon()
+        Disposer.dispose(ranking)
         if (rankingScope.isInitialized()) rankingScope.value.cancel()
-        releaseViewer()
+        Disposer.dispose(sourceViewer)
     }
 
     private inner class TreeRenderer : ColoredTreeCellRenderer() {
@@ -2229,13 +1637,13 @@ internal class ConstructsPage(
                     append(obj.label, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
                     append("  ${obj.rangeCount}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 }
-                is RangeItem -> {
+                is ConstructRangeItem -> {
                     icon = iconForKind(obj.range.kind)
                     val key = obj.file.path to obj.range
-                    val scoreFailure = scoringFailures[key]
+                    val scoreFailure = ranking.scoringFailure(key)
                     when {
                         obj.score != null -> append("${(obj.score * 100).toInt()}%  ", SCORE_ATTRIBUTES)
-                        key in scoringJobs -> append("scoring…  ", SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES)
+                        ranking.isScoring(key) -> append("scoring…  ", SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES)
                         scoreFailure != null -> {
                             append("score failed  ", SimpleTextAttributes.ERROR_ATTRIBUTES)
                             toolTipText = scoreFailure
@@ -2256,11 +1664,7 @@ internal class ConstructsPage(
     }
 
     companion object {
-        private const val SNIPPET_CONTEXT_LINES = 5
         private const val SEARCH_DEBOUNCE_MS = 200
-
-        /** At most one tree rebuild per this interval while a ranking run saves batches. */
-        private const val RANKING_REFRESH_MS = 400
 
         /** Label of the search-fields button, e.g. `In: Construct, Code line, Path`. */
         private fun searchFieldsText(fields: Set<ConstructSearchField>): String =
@@ -2280,17 +1684,6 @@ internal class ConstructsPage(
                 SimpleTextAttributes.STYLE_BOLD,
                 JBColor(Color(0x2E, 0x7D, 0x32), Color(0x6A, 0xBF, 0x69)),
             )
-
-        private val PASSIVE_BG = JBColor(Color(0xFF, 0xF3, 0xC4, 140), Color(0x4E, 0x43, 0x24, 160))
-        private val ACTIVE_BG = JBColor(Color(0xFF, 0xD5, 0x4F, 190), Color(0x6B, 0x54, 0x1E, 210))
-
-        private fun passiveHighlightAttributes(): TextAttributes =
-            EditorColorsManager.getInstance().globalScheme.getAttributes(EditorColors.SEARCH_RESULT_ATTRIBUTES)
-                ?: TextAttributes().apply { backgroundColor = PASSIVE_BG }
-
-        private fun activeHighlightAttributes(): TextAttributes =
-            EditorColorsManager.getInstance().globalScheme.getAttributes(EditorColors.TEXT_SEARCH_RESULT_ATTRIBUTES)
-                ?: TextAttributes().apply { backgroundColor = ACTIVE_BG }
 
         private fun formatLineSpan(range: ConstructRange): String =
             if (range.startLine == range.endLine) "L${range.startLine}" else "L${range.startLine}–${range.endLine}"

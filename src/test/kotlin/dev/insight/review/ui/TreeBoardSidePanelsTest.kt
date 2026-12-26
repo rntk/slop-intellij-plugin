@@ -57,11 +57,12 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
 
         fun panel(maxLevel: Int?) =
             TreeBoardPanel(
-                ReviewLineChart(tree),
-                "Root",
-                {},
-                cursorPath = "b.kt",
-                railModel = buildTreeRailModel(TreeRailMode.TOPICS, topics, null, ReviewSummaries(tree), paths.toSet(), maxLevel),
+                TreeBoardContent(
+                    ReviewLineChart(tree),
+                    "Root",
+                    railModel = buildTreeRailModel(TreeRailMode.TOPICS, topics, null, ReviewSummaries(tree), paths.toSet(), maxLevel),
+                ),
+                TreeBoardViewState().apply { cursor = "b.kt" },
             )
 
         fun fileOrder(board: TreeBoardPanel) =
@@ -664,25 +665,24 @@ class TreeBoardSidePanelsTest : BasePlatformTestCase() {
         var shownAt: Pair<Int, Int>? = null
         val board =
             TreeBoardPanel(
-                ReviewLineChart(tree),
-                "Root",
-                {},
-                cursorPath = "src/c.kt",
-                railModel = railModel,
-                railContextMenu = { card, _ ->
-                    menuCards += card
-                    object : JPopupMenu() {
-                        override fun show(
-                            invoker: Component?,
-                            x: Int,
-                            y: Int,
-                        ) {
-                            shownAt = x to y
+                TreeBoardContent(ReviewLineChart(tree), "Root", railModel = railModel),
+                TreeBoardViewState().apply { cursor = "src/c.kt" },
+                TreeBoardActions(
+                    railContextMenu = { card, _ ->
+                        menuCards += card
+                        object : JPopupMenu() {
+                            override fun show(
+                                invoker: Component?,
+                                x: Int,
+                                y: Int,
+                            ) {
+                                shownAt = x to y
+                            }
+                        }.apply {
+                            addTreeRailCardContextItem(this, project, card, files, tree)
                         }
-                    }.apply {
-                        addTreeRailCardContextItem(this, project, card, files, tree)
-                    }
-                },
+                    },
+                ),
             ).apply {
                 setSize(1360, 680)
                 layoutAll()

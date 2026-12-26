@@ -5,6 +5,8 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.agent.ChatBudget
+import dev.insight.agent.ChatProfile
 import dev.insight.agent.SEARCH_TOOLS
 import dev.insight.agent.projectContextTools
 import dev.insight.codereview.codeFile
@@ -444,7 +446,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
 
             // While the LLM request is still running, switch the card to Source tab.
             ApplicationManager.getApplication().invokeAndWait {
-                assertEquals(ConstructAnswersTab.CardTab.RESPONSE, page.chatsTab.cardTab(alphaCase.id))
+                assertEquals(ConstructAnswerCardTab.RESPONSE, page.chatsTab.cardTab(alphaCase.id))
                 assertEquals(0, page.chatsTab.activeSourceEditorCount())
 
                 val sourceTabBtn =
@@ -454,7 +456,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
                 assertNotNull(sourceTabBtn)
                 sourceTabBtn!!.doClick()
 
-                assertEquals(ConstructAnswersTab.CardTab.SOURCE, page.chatsTab.cardTab(alphaCase.id))
+                assertEquals(ConstructAnswerCardTab.SOURCE, page.chatsTab.cardTab(alphaCase.id))
                 assertEquals(1, page.chatsTab.activeSourceEditorCount())
                 val snippetText = page.chatsTab.cardSourceText(alphaCase.id)
                 assertNotNull(snippetText)
@@ -481,7 +483,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
 
             ApplicationManager.getApplication().invokeAndWait {
                 // Card remains on Source tab even after answer arrives.
-                assertEquals(ConstructAnswersTab.CardTab.SOURCE, page.chatsTab.cardTab(alphaCase.id))
+                assertEquals(ConstructAnswerCardTab.SOURCE, page.chatsTab.cardTab(alphaCase.id))
                 assertEquals("Catch logs the exception.", page.chatsTab.cardAnswerText(alphaCase.id))
                 assertEquals(1, page.chatsTab.activeSourceEditorCount())
 
@@ -492,7 +494,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
                         .firstOrNull { it.name == "construct-answers-card-tab-response" }
                 assertNotNull(responseTabBtn)
                 responseTabBtn!!.doClick()
-                assertEquals(ConstructAnswersTab.CardTab.RESPONSE, page.chatsTab.cardTab(alphaCase.id))
+                assertEquals(ConstructAnswerCardTab.RESPONSE, page.chatsTab.cardTab(alphaCase.id))
                 assertEquals(0, page.chatsTab.activeSourceEditorCount())
 
                 // Collapsing the card then clicking Source expands it and mounts the source viewer.
@@ -505,7 +507,7 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
                         .filterIsInstance<JButton>()
                         .firstOrNull { it.name == "construct-answers-card-tab-source" }
                 sourceTabBtn!!.doClick()
-                assertEquals(ConstructAnswersTab.CardTab.SOURCE, page.chatsTab.cardTab(alphaCase.id))
+                assertEquals(ConstructAnswerCardTab.SOURCE, page.chatsTab.cardTab(alphaCase.id))
                 assertEquals(1, page.chatsTab.activeSourceEditorCount())
             }
         } finally {
@@ -527,6 +529,8 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
                 revealSite = { _, _ -> },
                 completion = { { Completion("Answer") } },
                 chatTools = { emptyList() },
+                batchBudget = { ChatBudget.of(ChatProfile.FOCUSED) },
+                batchDefaultModelLabel = { "Test model" },
             )
         try {
             tab.update(report, listOf(source), isDiff = false)

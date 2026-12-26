@@ -46,7 +46,7 @@ class CanvasSessionPanelInputTest : LightJavaCodeInsightFixtureTestCase() {
         }
     }
 
-    private val CanvasSessionPanel.viewport get() = canvas.parent as JViewport
+    private val CanvasSessionPanel.scrollViewport get() = canvas.parent as JViewport
 
     private fun CanvasSessionPanel.press(name: String) {
         val action = canvas.actionMap.get(name)
@@ -67,14 +67,14 @@ class CanvasSessionPanelInputTest : LightJavaCodeInsightFixtureTestCase() {
 
     fun testArrowsHomeAndZoomKeysMoveAndScaleTheCanvas() =
         withPanel { panel ->
-            val start = panel.viewport.viewPosition
+            val start = panel.scrollViewport.viewPosition
             panel.press("down")
             panel.press("right")
-            assertEquals(Point(start.x + JBUI.scale(72), start.y + JBUI.scale(72)), panel.viewport.viewPosition)
+            assertEquals(Point(start.x + JBUI.scale(72), start.y + JBUI.scale(72)), panel.scrollViewport.viewPosition)
             panel.press("top")
-            assertEquals(0, panel.viewport.viewPosition.y)
+            assertEquals(0, panel.scrollViewport.viewPosition.y)
             panel.press("up")
-            assertTrue("Stepping past the top grows the canvas", panel.viewport.viewPosition.y >= 0)
+            assertTrue("Stepping past the top grows the canvas", panel.scrollViewport.viewPosition.y >= 0)
 
             panel.press("zoom-in")
             assertEquals(1.2, panel.zoom, 1e-9)
@@ -88,11 +88,11 @@ class CanvasSessionPanelInputTest : LightJavaCodeInsightFixtureTestCase() {
     fun testAPlainWheelScrollsTheCanvas() =
         withPanel { panel ->
             val canvas = panel.canvas
-            val before = panel.viewport.viewPosition
+            val before = panel.scrollViewport.viewPosition
             canvas.dispatchEvent(
                 MouseWheelEvent(canvas, MouseEvent.MOUSE_WHEEL, 0, 0, 5, 5, 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 2),
             )
-            assertTrue(panel.viewport.viewPosition.y > before.y)
+            assertTrue(panel.scrollViewport.viewPosition.y > before.y)
         }
 
     fun testDraggingEmptyCanvasPansItUnderThePointer() =
@@ -102,14 +102,14 @@ class CanvasSessionPanelInputTest : LightJavaCodeInsightFixtureTestCase() {
             panel.press("down")
             panel.press("right")
             panel.press("right")
-            val before = panel.viewport.viewPosition
+            val before = panel.scrollViewport.viewPosition
             // The canvas's far corner holds no card.
             val at = Point(canvas.width - 2, canvas.height - 2)
             val held = InputEvent.BUTTON1_DOWN_MASK
             mouse(canvas, MouseEvent.MOUSE_PRESSED, at, Point(500, 500), held)
             mouse(canvas, MouseEvent.MOUSE_DRAGGED, at, Point(460, 470), held)
             assertEquals(Cursor.MOVE_CURSOR, canvas.cursor.type)
-            assertEquals(Point(before.x + 40, before.y + 30), panel.viewport.viewPosition)
+            assertEquals(Point(before.x + 40, before.y + 30), panel.scrollViewport.viewPosition)
             mouse(canvas, MouseEvent.MOUSE_RELEASED, at, Point(460, 470))
             assertEquals(Cursor.DEFAULT_CURSOR, canvas.cursor.type)
         }

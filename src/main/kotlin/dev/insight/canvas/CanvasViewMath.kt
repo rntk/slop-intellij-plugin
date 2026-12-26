@@ -120,3 +120,19 @@ internal fun canvasScrollTarget(
         edge -> if (delta > 0) max.toLong() else 0L
         else -> at.toLong() + delta
     }
+
+/**
+ * Where a view starting at [viewStart] and [viewLength] long goes on one axis to show the [length] from [start], moving as
+ * little as it can; it shows the end of what is too long for it, unless it comes from beyond the start.
+ */
+internal fun canvasNearestScroll(
+    start: Int,
+    length: Int,
+    viewStart: Int,
+    viewLength: Int,
+): Int =
+    when {
+        start < viewStart -> start
+        start + length > viewStart + viewLength -> start + length - viewLength
+        else -> viewStart
+    }

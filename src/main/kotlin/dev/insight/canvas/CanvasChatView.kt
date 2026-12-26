@@ -1,7 +1,6 @@
 package dev.insight.canvas
 
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.EDT
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
@@ -12,11 +11,9 @@ import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatRole
-import dev.insight.agent.ToolInputException
 import dev.insight.chat.CHAT_USER_BUBBLE_BG
 import dev.insight.chat.CHAT_USER_BUBBLE_BORDER
 import dev.insight.chat.CHAT_USER_FG
-import dev.insight.chat.ChatBackendFactory
 import dev.insight.chat.ChatModelPicker
 import dev.insight.chat.ChatSession
 import dev.insight.chat.ChatTranscriptPanel
@@ -28,10 +25,6 @@ import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.pixelBorder
 import dev.insight.ui.zoomScaled
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -55,7 +48,8 @@ import javax.swing.event.DocumentListener
  * The chat tabs of card [cardId]: each tab's transcript, draft and running reply, and
  * the input. The transcript fills [section], whose header gains a + for a new tab and whose title counts the messages;
  * the section shows only once there is a conversation, so a fresh card offers just the [ask] input. Tabs show only
- * when there are several. Histories and drafts are kept in the model; replies keep running when the tab changes.
+ * when there are several. Histories and drafts are kept in the model and the sessions by the host, so replies keep
+ * running when the tab changes.
  */
 internal class CanvasChatView(
     private val host: CanvasCardHost,
@@ -66,18 +60,10 @@ internal class CanvasChatView(
     private val section: CanvasFoldSection,
 ) : Disposable {
     private var holder: CanvasChatHolder = initial
-    private val conversations = linkedMapOf<String, Pair<ChatSession, Disposable>>()
+    private val chat: ChatSession get() = host.chats.session(cardId, holder.activeChat)
 
-    // Each result is the turn's messages, or null if its conversation closed.
-    private val pendingAsks = mutableMapOf<ChatSession, CompletableDeferred<List<ChatMessage>?>>()
-    private var disposed = false
-    private val chat: ChatSession get() = conversation(holder.activeChat)
-
-    /**
-     * The selected tab's session if it has been made. Sessions are made on first use (a send, an ask, a model switch), so
-     * a card nobody chats with holds no [ChatSession]; until then the transcript is drawn from the saved messages.
-     */
-    private val activeSession: ChatSession? get() = conversations[holder.activeChatId]?.first
+    /** The selected tab's session if it has been made; until then the transcript is drawn from the saved messages. */
+    private val activeSession: ChatSession? get() = host.chats.existing(cardId, holder.activeChatId)
     private val busyNow: Boolean get() = activeSession?.busy == true
     private var syncing = false
 
@@ -244,6 +230,16 @@ internal class CanvasChatView(
         sync()
     }
 
+    // Last, so that a change only arrives once there is something to draw it on.
+    private val subscription =
+        host.chats.subscribe(cardId) { chatId ->
+            if (holder.activeChatId == chatId) {
+                render()
+            } else if (host.chats.existing(cardId, chatId)?.busy != true) {
+                host.cardResized()
+            }
+        }
+
     /**
      * Shows [next], the holder's state in the model; returns false when only a draft the input already shows changed,
      * so nothing needs to be drawn again.
@@ -260,43 +256,10 @@ internal class CanvasChatView(
     }
 
     /** Whether a reply runs in any of the tabs. */
-    val replying: Boolean get() = conversations.values.any { it.first.busy }
+    val replying: Boolean get() = host.chats.replying(cardId)
 
     /** Asks the selected chat [text]. */
     fun send(text: String) = chat.send(text)
-
-    /**
-     * Asks the selected chat [text] and waits for the turn to end; returns the reply, or a note when it failed or was
-     * stopped. Throws [ToolInputException] while the chat is busy.
-     */
-    suspend fun ask(text: String): String =
-        withContext(Dispatchers.EDT) {
-            if (disposed) return@withContext CLOSED_ASK
-            val session = chat
-            if (session.busy) throw ToolInputException("That card's chat is still answering; try again later.")
-            val before = session.messages.size
-            val done = CompletableDeferred<List<ChatMessage>?>()
-            pendingAsks[session] = done
-            val subscription =
-                session.subscribe {
-                    if (!session.busy) done.complete(session.messages.drop(before))
-                }
-            try {
-                session.send(text)
-                if (!session.busy) done.complete(session.messages.drop(before))
-                val added = done.await() ?: return@withContext CLOSED_ASK
-                val reply = added.lastOrNull { it.role == ChatRole.ASSISTANT }
-                val notice = added.lastOrNull { it.role == ChatRole.NOTICE }?.text
-                reply?.text ?: ("The card's chat did not answer" + notice?.let { ": $it" }.orEmpty() + ".")
-            } catch (e: CancellationException) {
-                // The asker stopped waiting, as when Stop ends the assistant's reply.
-                if (!done.isCompleted && session.busy) session.stop()
-                throw e
-            } finally {
-                subscription.dispose()
-                pendingAsks.remove(session, done)
-            }
-        }
 
     private fun submit() {
         val text = input.text
@@ -305,35 +268,7 @@ internal class CanvasChatView(
         send(text)
     }
 
-    private fun conversation(saved: CanvasChat): ChatSession =
-        conversations
-            .getOrPut(saved.id) {
-                val session =
-                    ChatSession(
-                        host.project,
-                        host.scope,
-                        backendFactory = ChatBackendFactory { host.services.chatBackend(host.actions, cardId) },
-                        welcome = welcome(),
-                        restored = saved.messages.toChatMessages(),
-                    )
-                session to
-                    session.subscribe {
-                        host.model.setMessages(cardId, savedMessages(session.messages), saved.id, streaming = session.busy)
-                        if (holder.activeChatId == saved.id) {
-                            render()
-                        } else if (!session.busy) {
-                            host.cardResized()
-                        }
-                    }
-            }.first
-
     private fun sync() {
-        val removed = conversations.keys.filter { key -> holder.chats.none { it.id == key } }
-        removed.forEach { key ->
-            conversations.remove(key)?.let { (session, subscription) ->
-                discardConversation(session, subscription)
-            }
-        }
         syncing = true
         try {
             tabs.removeAll()
@@ -392,30 +327,11 @@ internal class CanvasChatView(
         return saved.toChatMessages().dropWhile { it.role == ChatRole.NOTICE && it.text == welcome }
     }
 
-    override fun dispose() {
-        disposed = true
-        conversations.values.forEach { (session, subscription) ->
-            discardConversation(session, subscription)
-        }
-        conversations.clear()
-    }
-
-    private fun discardConversation(
-        session: ChatSession,
-        subscription: Disposable,
-    ) {
-        subscription.dispose()
-        try {
-            session.discard()
-        } finally {
-            pendingAsks.remove(session)?.complete(null)
-        }
-    }
+    override fun dispose() = subscription.dispose()
 
     private fun scaled(value: Int) = zoomScaled(value, host.zoom)
 
     private companion object {
-        const val CLOSED_ASK = "The card's chat was closed before it answered."
         val TAB_UNDERLINE = JBColor(Color(76, 112, 220), Color(110, 150, 240))
     }
 }

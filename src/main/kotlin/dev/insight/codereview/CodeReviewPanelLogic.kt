@@ -1,6 +1,8 @@
 package dev.insight.codereview
 
+import dev.insight.model.CodeExclusions
 import dev.insight.model.CodeFile
+import dev.insight.model.CodeScope
 import dev.insight.model.SkippedFile
 import java.util.Locale
 import javax.swing.tree.DefaultMutableTreeNode
@@ -121,6 +123,67 @@ internal fun buildScopeListingTree(
             insert(path, ScopeFileEntry(path), EntryKind.LISTED)
         }
     }
+
+/** The paths of the files below [root], loaded or only listed, sorted. */
+internal fun listedPaths(root: DefaultMutableTreeNode): List<String> =
+    root
+        .depthFirstEnumeration()
+        .toList()
+        .mapNotNull {
+            when (val entry = (it as DefaultMutableTreeNode).userObject) {
+                is CodeFile -> entry.path
+                is ScopeFileEntry -> entry.path
+                else -> null
+            }
+        }.sorted()
+
+/** Every loaded file at or beneath [nodes], once each, skipping folders that have no loaded files. */
+internal fun loadedPathsBeneath(nodes: List<DefaultMutableTreeNode>): List<String> {
+    val result = LinkedHashSet<String>()
+
+    fun collect(node: DefaultMutableTreeNode) {
+        when (val entry = node.userObject) {
+            is CodeFile -> result += entry.path
+            is FolderEntry -> {
+                if (entry.loadedFiles == 0) return
+                for (i in 0 until node.childCount) {
+                    collect(node.getChildAt(i) as DefaultMutableTreeNode)
+                }
+            }
+        }
+    }
+    nodes.forEach(::collect)
+    return result.toList()
+}
+
+/** The paths of the loaded files and of the folders with loaded files among the tree [entries]. */
+internal fun loadedEntryPaths(entries: List<Any?>): List<String> =
+    entries
+        .mapNotNull { entry ->
+            when (entry) {
+                is CodeFile -> entry.path
+                is FolderEntry -> entry.path.takeIf { entry.loadedFiles > 0 }
+                else -> null
+            }
+        }.distinct()
+
+/** Patterns for exactly the files and folders of the tree [entries]; the entry file of [scope] is never excluded from it. */
+internal fun exclusionPatterns(
+    entries: List<Any?>,
+    scope: CodeScope?,
+): List<String> {
+    fun file(path: String) =
+        path.takeUnless { scope?.entry == true && it == scope.path }?.let { CodeExclusions.exact(it, directory = false) }
+    return entries
+        .mapNotNull { entry ->
+            when (entry) {
+                is CodeFile -> file(entry.path)
+                is ScopeFileEntry -> file(entry.path)
+                is FolderEntry -> CodeExclusions.exact(entry.path, directory = true)
+                else -> null
+            }
+        }.distinct()
+}
 
 /** Whether a file event at [path] can concern the review of project [root]: under it, and not in the IDE's `.idea` folder. */
 internal fun isReviewablePath(

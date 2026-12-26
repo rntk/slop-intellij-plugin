@@ -64,4 +64,19 @@ class DiffReviewPanelLogicTest {
             diffCanvasOpenedText(3, pending = 5, unavailable = 2),
         )
     }
+
+    @Test
+    fun `loaded status counts what the review leaves out`() {
+        val files = listOf(file("a.kt"), file("b.kt").copy(textOmitted = true))
+        val untracked = listOf(UntrackedFile("in.kt", "/p/in.kt"), UntrackedFile("out.kt", "/p/out.kt"))
+        val snapshot = ReviewSnapshot(files, untracked)
+        assertEquals(
+            "2 files · 1 untracked outside review · 1 patch only (large change) · 3 outdated notes removed",
+            diffLoadedText(snapshot, workingTree = true, included = setOf("/p/in.kt"), removedNotes = 3),
+        )
+        assertEquals(
+            "0 files · ${ReviewComparison().summary}",
+            diffLoadedText(ReviewSnapshot(emptyList(), untracked), workingTree = false, included = emptySet(), removedNotes = 0),
+        )
+    }
 }

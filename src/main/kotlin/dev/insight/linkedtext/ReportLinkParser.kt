@@ -223,12 +223,6 @@ internal class ReportProjectIndex private constructor(
         ) : Source
     }
 
-    private data class ResolvedEntry(
-        val key: String,
-        val absolutePath: String?,
-        val inReviewScope: Boolean,
-    )
-
     /** The full index this one extends and the files it adds, or null for a full index. */
     private val overlay: Source.Overlay? = source as? Source.Overlay
 
@@ -239,27 +233,10 @@ internal class ReportProjectIndex private constructor(
 
     val reviewScopeFiles: Set<String>
 
-    /** Paths that several roots share, whose entries are indexed under longer, root-qualified keys instead. */
-    private val renamedFiles: Set<String>
-    private val renamedDirs: Set<String>
+    private val files: ReportPathTable
+    private val directories: ReportPathTable
 
-    private val exactFiles: Map<String, String>
-    private val lowerFiles: Map<String, List<String>>
-    private val filesByName: Map<String, List<String>>
-    private val lowerFilesByName: Map<String, List<String>>
-    private val exactAbsFiles: Map<String, String>
-    private val lowerAbsFiles: Map<String, List<String>>
-    private val fileAbsByKey: Map<String, String>
-
-    private val exactDirs: Map<String, String>
-    private val lowerDirs: Map<String, List<String>>
-    private val dirsByName: Map<String, List<String>>
-    private val lowerDirsByName: Map<String, List<String>>
-    private val exactAbsDirs: Map<String, String>
-    private val lowerAbsDirs: Map<String, List<String>>
-    private val dirAbsByKey: Map<String, String>
-
-    val fileCount: Int get() = exactFiles.size
+    val fileCount: Int get() = files.size
 
     init {
         if (source is Source.Overlay) {
@@ -267,35 +244,13 @@ internal class ReportProjectIndex private constructor(
             val extras = source.files.keys
             val scope = UnionSet(base.reviewScopeFiles, source.scope)
             reviewScopeFiles = scope
-            renamedFiles = base.renamedFiles
-            renamedDirs = base.renamedDirs
-            val keepFirst = { old: String, _: String -> old }
-            val mergeKeys = { old: List<String>, added: List<String> -> (old + added).distinct() }
-            val fileOrder = baseCandidateComparator(scope)
-            val mergeFiles = { old: List<String>, added: List<String> -> (old + added).sortedWith(fileOrder) }
-            exactFiles = UnionMap(base.exactFiles, extras.associateBy { it })
-            lowerFiles = UnionMap(base.lowerFiles, extras.groupBy { it.lowercase() }, mergeFiles)
-            filesByName = UnionMap(base.filesByName, extras.groupBy { it.substringAfterLast('/') }, mergeFiles)
-            lowerFilesByName = UnionMap(base.lowerFilesByName, extras.groupBy { it.substringAfterLast('/').lowercase() }, mergeFiles)
-            val fileAbs = absolutePathsByKey(source.files)
-            fileAbsByKey = UnionMap(base.fileAbsByKey, fileAbs, keepFirst)
-            exactAbsFiles = UnionMap(base.exactAbsFiles, keysByAbsolutePath(fileAbs), keepFirst)
-            lowerAbsFiles = UnionMap(base.lowerAbsFiles, fileAbs.keys.groupBy { fileAbs.getValue(it).lowercase() }, mergeKeys)
-
-            val mergeDirs = { old: List<String>, added: List<String> -> (old + added).sortedWith(DIR_ORDER) }
+            files = base.files.overlaid(extras, source.files, baseCandidateComparator(scope))
             val newDirs = source.dirs.keys.sortedWith(DIR_ORDER)
-            exactDirs = UnionMap(base.exactDirs, newDirs.associateBy { it })
-            lowerDirs = UnionMap(base.lowerDirs, newDirs.groupBy { it.lowercase() }, mergeDirs)
-            dirsByName = UnionMap(base.dirsByName, newDirs.groupBy { it.substringAfterLast('/') }, mergeDirs)
-            lowerDirsByName = UnionMap(base.lowerDirsByName, newDirs.groupBy { it.substringAfterLast('/').lowercase() }, mergeDirs)
-            val dirAbs = absolutePathsByKey(source.dirs)
-            dirAbsByKey = UnionMap(base.dirAbsByKey, dirAbs, keepFirst)
-            exactAbsDirs = UnionMap(base.exactAbsDirs, keysByAbsolutePath(dirAbs), keepFirst)
-            lowerAbsDirs = UnionMap(base.lowerAbsDirs, dirAbs.keys.groupBy { dirAbs.getValue(it).lowercase() }, mergeKeys)
+            directories = base.directories.overlaid(newDirs, source.dirs, DIR_ORDER)
         } else {
             source as Source.Entries
-            val files = source.files
-            val directories = source.directories
+            val filePaths = source.files
+            val directoryPaths = source.directories
             val reviewScopeFiles = source.reviewScopeFiles
             val fileEntries = source.fileEntries
             val directoryEntries = source.directoryEntries
@@ -304,7 +259,7 @@ internal class ReportProjectIndex private constructor(
             for (entry in fileEntries) {
                 rawFiles += entry
             }
-            for (raw in files) {
+            for (raw in filePaths) {
                 rawFiles += ReportIndexedEntry(raw, absolutePath = null, inReviewScope = raw in reviewScopeFiles)
             }
             for (entry in rawFiles) {
@@ -327,7 +282,7 @@ internal class ReportProjectIndex private constructor(
                     normAbs = normAbs?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
                 }
             }
-            for (raw in directories) {
+            for (raw in directoryPaths) {
                 var normRel = normalizeRelPath(raw) ?: continue
                 while (normRel.isNotEmpty()) {
                     rawDirs += ReportIndexedEntry(normRel, absolutePath = null)
@@ -362,8 +317,6 @@ internal class ReportProjectIndex private constructor(
                 } else {
                     resolvedDirsBase + disambiguateEntries(extraRootDirs, sharedDirPaths)
                 }
-            renamedFiles = sharedFilePaths
-            renamedDirs = sharedDirPaths
 
             val scopeSet = LinkedHashSet<String>()
             for (file in resolvedFiles) {
@@ -371,52 +324,13 @@ internal class ReportProjectIndex private constructor(
             }
             this.reviewScopeFiles = scopeSet
 
-            val sortedFiles = resolvedFiles.map { it.key }.distinct().sortedWith(baseCandidateComparator(scopeSet))
-            exactFiles = sortedFiles.associateBy { it }
-            lowerFiles = sortedFiles.groupBy { it.lowercase() }
-            filesByName = sortedFiles.groupBy { it.substringAfterLast('/') }
-            lowerFilesByName = sortedFiles.groupBy { it.substringAfterLast('/').lowercase() }
-
-            val fAbsByKey = LinkedHashMap<String, String>()
-            val fExactAbs = LinkedHashMap<String, String>()
-            val fLowerAbsList = LinkedHashMap<String, MutableList<String>>()
-            for (file in resolvedFiles) {
-                val abs = file.absolutePath ?: continue
-                fAbsByKey.putIfAbsent(file.key, abs)
-                fExactAbs.putIfAbsent(abs, file.key)
-                fLowerAbsList.getOrPut(abs.lowercase()) { mutableListOf() }.let { list ->
-                    if (file.key !in list) list += file.key
-                }
-            }
-            fileAbsByKey = fAbsByKey
-            exactAbsFiles = fExactAbs
-            lowerAbsFiles = fLowerAbsList
-
-            val sortedDirs = resolvedDirs.map { it.key }.distinct().sortedWith(DIR_ORDER)
-            exactDirs = sortedDirs.associateBy { it }
-            lowerDirs = sortedDirs.groupBy { it.lowercase() }
-            dirsByName = sortedDirs.groupBy { it.substringAfterLast('/') }
-            lowerDirsByName = sortedDirs.groupBy { it.substringAfterLast('/').lowercase() }
-
-            val dAbsByKey = LinkedHashMap<String, String>()
-            val dExactAbs = LinkedHashMap<String, String>()
-            val dLowerAbsList = LinkedHashMap<String, MutableList<String>>()
-            for (dir in resolvedDirs) {
-                val abs = dir.absolutePath ?: continue
-                dAbsByKey.putIfAbsent(dir.key, abs)
-                dExactAbs.putIfAbsent(abs, dir.key)
-                dLowerAbsList.getOrPut(abs.lowercase()) { mutableListOf() }.let { list ->
-                    if (dir.key !in list) list += dir.key
-                }
-            }
-            dirAbsByKey = dAbsByKey
-            exactAbsDirs = dExactAbs
-            lowerAbsDirs = dLowerAbsList
+            files = ReportPathTable.of(resolvedFiles, sharedFilePaths, baseCandidateComparator(scopeSet))
+            directories = ReportPathTable.of(resolvedDirs, sharedDirPaths, DIR_ORDER)
         }
     }
 
     /** Returns the captured absolute path for an indexed file [path], if known. */
-    fun absolutePathFor(path: String): String? = fileAbsByKey[path]
+    fun absolutePathFor(path: String): String? = files.absolutePathFor(path)
 
     /** Whether [other] indexes the same files, directories, roots and review scope, so every link resolves alike against both. */
     fun sameEntries(other: ReportProjectIndex): Boolean =
@@ -424,20 +338,16 @@ internal class ReportProjectIndex private constructor(
             (
                 reportFileDir == other.reportFileDir &&
                     normalizedRoots == other.normalizedRoots &&
-                    exactFiles.size == other.exactFiles.size &&
-                    exactDirs.size == other.exactDirs.size &&
                     reviewScopeFiles == other.reviewScopeFiles &&
-                    exactFiles.keys == other.exactFiles.keys &&
-                    fileAbsByKey == other.fileAbsByKey &&
-                    exactDirs.keys == other.exactDirs.keys &&
-                    dirAbsByKey == other.dirAbsByKey
+                    files.sameEntries(other.files) &&
+                    directories.sameEntries(other.directories)
             )
 
     /** Returns the captured absolute path for an indexed directory [path], if known. */
-    fun absoluteDirPathFor(path: String): String? = dirAbsByKey[path]
+    fun absoluteDirPathFor(path: String): String? = directories.absolutePathFor(path)
 
     /** Whether [path] (normalized) is already indexed as a file. */
-    fun hasExactFile(path: String): Boolean = normalizeRelPath(path)?.let { it in exactFiles } == true
+    fun hasExactFile(path: String): Boolean = normalizeRelPath(path)?.let { it in files } == true
 
     /**
      * Returns an index containing all existing entries plus any [extraFiles] not already indexed (marked in review scope),
@@ -445,12 +355,12 @@ internal class ReportProjectIndex private constructor(
      * small overlay, so it costs about the size of [extraFiles] rather than of the project.
      */
     fun withExtraFiles(extraFiles: Collection<String>): ReportProjectIndex {
-        val missing = extraFiles.mapNotNull(::normalizeRelPath).distinct().filter { it !in exactFiles }
+        val missing = extraFiles.mapNotNull(::normalizeRelPath).distinct().filter { it !in files }
         if (missing.isEmpty()) return this
         val dirs = LinkedHashMap(overlay?.dirs.orEmpty())
         for (file in missing) {
             var parent = file.substringBeforeLast('/', "")
-            while (parent.isNotEmpty() && parent !in exactDirs && parent !in dirs) {
+            while (parent.isNotEmpty() && parent !in directories && parent !in dirs) {
                 dirs[parent] = null
                 parent = parent.substringBeforeLast('/', "")
             }
@@ -479,29 +389,29 @@ internal class ReportProjectIndex private constructor(
     ): ReportProjectIndex? {
         if (overlay != null) return null
         val scope = LinkedHashSet<String>()
-        val files = LinkedHashMap<String, String?>()
+        val added = LinkedHashMap<String, String?>()
         for (file in reviewFiles) {
             val path = normalizeRelPath(file.path) ?: continue
             val abs = file.absolutePath?.let(::normalizeAbsPath)
-            val indexedKey = abs?.let(exactAbsFiles::get)
+            val indexedKey = abs?.let(files::keyForAbsolute)
             if (indexedKey != null) scope += indexedKey
-            if (path in renamedFiles) {
+            if (path in files.renamed) {
                 if (indexedKey == null) return null
-            } else if (path in exactFiles) {
+            } else if (path in files) {
                 if (indexedKey == null) {
                     // Another file of the project's roots at the same relative path.
                     if (abs != null && isWithinNormalizedRoot(abs)) return null
                     scope += path
                 }
             } else {
-                if (path in files && files[path] != abs) return null
-                files[path] = abs
+                if (path in added && added[path] != abs) return null
+                added[path] = abs
                 scope += path
             }
         }
         val dirs = LinkedHashMap<String, String?>()
-        for ((path, fileAbs) in files) if (!addParentDirs(path, fileAbs, dirs)) return null
-        return ReportProjectIndex(normalizedRoots, reportFileDir, Source.Overlay(this, files, dirs, scope))
+        for ((path, fileAbs) in added) if (!addParentDirs(path, fileAbs, dirs)) return null
+        return ReportProjectIndex(normalizedRoots, reportFileDir, Source.Overlay(this, added, dirs, scope))
     }
 
     /** Adds the directories above [path] that are not indexed to [dirs]; false when one clashes with another root's directory. */
@@ -513,12 +423,12 @@ internal class ReportProjectIndex private constructor(
         var dir = path.substringBeforeLast('/', "")
         var abs = absolutePath?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
         while (dir.isNotEmpty()) {
-            val indexedKey = abs?.let(exactAbsDirs::get)
+            val indexedKey = abs?.let(directories::keyForAbsolute)
             val covered =
                 when {
-                    indexedKey != null && (indexedKey == dir || dir in renamedDirs) -> true
-                    dir in renamedDirs -> return false
-                    dir in exactDirs -> if (abs == null) true else return false
+                    indexedKey != null && (indexedKey == dir || dir in directories.renamed) -> true
+                    dir in directories.renamed -> return false
+                    dir in directories -> if (abs == null) true else return false
                     else -> false
                 }
             if (!covered) {
@@ -535,7 +445,7 @@ internal class ReportProjectIndex private constructor(
     /** Resolves an on-disk [absolutePath] back to its canonical indexed path key. */
     fun pathForAbsolute(absolutePath: String): String? {
         val norm = normalizeAbsPath(absolutePath) ?: return null
-        return exactAbsFiles[norm] ?: lowerAbsFiles[norm.lowercase()]?.singleOrNull()
+        return files.lookupAbsolute(norm)?.singleOrNull()
     }
 
     /** Resolves [rawPath] to matching project-relative file paths, ordered from most likely to least likely. */
@@ -547,22 +457,7 @@ internal class ReportProjectIndex private constructor(
     ): List<String> {
         val cleaned = cleanCandidatePath(rawPath) ?: return emptyList()
 
-        if (isAbsolutePath(cleaned)) {
-            val (matchedLocalRoot, localHits) =
-                resolveAbsolute(
-                    cleaned,
-                    exactFiles,
-                    lowerFiles,
-                    exactAbsFiles,
-                    lowerAbsFiles,
-                    fileAbsByKey,
-                )
-            if (localHits != null) return disambiguate(localHits, context)
-            if (!matchedLocalRoot) {
-                resolveForeignAbsoluteSuffix(cleaned, exactFiles, lowerFiles)?.let { return disambiguate(it, context) }
-            }
-            return emptyList()
-        }
+        if (isAbsolutePath(cleaned)) return resolveAbsolute(files, cleaned, context)
 
         val stripped = stripLeadingDotSegments(cleaned) ?: return emptyList()
         if ('/' !in cleaned) {
@@ -574,50 +469,24 @@ internal class ReportProjectIndex private constructor(
             if (!hasValidExtension) {
                 if (!allowExtensionlessBare) return emptyList()
                 if (requireExactCaseForExtensionless) {
-                    return exactFiles[stripped]?.let { listOf(it) } ?: emptyList()
+                    return files.exactKey(stripped)?.let { listOf(it) } ?: emptyList()
                 }
             }
         }
 
         if (reportFileDir != null && !cleaned.startsWith("/")) {
             resolveRelativePath(reportFileDir, cleaned)?.let { rel ->
-                lookupExactOrLower(rel, exactFiles, lowerFiles)?.let { return disambiguate(it, context) }
+                files.lookup(rel)?.let { return disambiguate(it, context) }
             }
         }
 
-        lookupExactOrLower(stripped, exactFiles, lowerFiles)?.let { return disambiguate(it, context) }
+        files.lookup(stripped)?.let { return disambiguate(it, context) }
 
         if (stripped.startsWith("a/") || stripped.startsWith("b/")) {
-            lookupExactOrLower(stripped.drop(2), exactFiles, lowerFiles)?.let { return disambiguate(it, context) }
+            files.lookup(stripped.drop(2))?.let { return disambiguate(it, context) }
         }
 
-        for (dir in context.lineDirs) {
-            lookupExactOrLower("$dir/$stripped", exactFiles, lowerFiles)?.let { return disambiguate(it, context) }
-            dirAbsByKey[dir]?.let { dirAbs ->
-                lookupExactOrLower("$dirAbs/$stripped", exactAbsFiles, lowerAbsFiles)?.let { return disambiguate(it, context) }
-            }
-        }
-        for (dir in context.sectionDirs) {
-            lookupExactOrLower("$dir/$stripped", exactFiles, lowerFiles)?.let { return disambiguate(it, context) }
-            dirAbsByKey[dir]?.let { dirAbs ->
-                lookupExactOrLower("$dirAbs/$stripped", exactAbsFiles, lowerAbsFiles)?.let { return disambiguate(it, context) }
-            }
-        }
-
-        if ('/' in stripped) {
-            val base = stripped.substringAfterLast('/')
-            val exactMatches = filesByName[base].orEmpty().filter { it.endsWith("/$stripped") }
-            if (exactMatches.isNotEmpty()) return disambiguate(exactMatches, context)
-            val lowerMatches = lowerFilesByName[base.lowercase()].orEmpty().filter { it.endsWith("/$stripped", ignoreCase = true) }
-            if (lowerMatches.isNotEmpty()) return disambiguate(lowerMatches, context)
-            return emptyList()
-        }
-
-        val exactByName = filesByName[stripped]
-        if (!exactByName.isNullOrEmpty()) return disambiguate(exactByName, context)
-        val lowerByName = lowerFilesByName[stripped.lowercase()]
-        if (!lowerByName.isNullOrEmpty()) return disambiguate(lowerByName, context)
-        return emptyList()
+        return resolveNearby(files, stripped, context)
     }
 
     /** Resolves [rawPath] to matching project-relative directory paths. */
@@ -635,96 +504,68 @@ internal class ReportProjectIndex private constructor(
         val cleaned = cleanCandidatePath(withoutGlob) ?: return emptyList()
         if (cleaned.isEmpty()) return emptyList()
 
-        if (isAbsolutePath(cleaned)) {
-            val (matchedLocalRoot, localHits) =
-                resolveAbsolute(
-                    cleaned,
-                    exactDirs,
-                    lowerDirs,
-                    exactAbsDirs,
-                    lowerAbsDirs,
-                    dirAbsByKey,
-                )
-            if (localHits != null) return disambiguate(localHits, context)
-            if (!matchedLocalRoot) {
-                resolveForeignAbsoluteSuffix(cleaned, exactDirs, lowerDirs)?.let { return disambiguate(it, context) }
-            }
-            return emptyList()
-        }
+        if (isAbsolutePath(cleaned)) return resolveAbsolute(directories, cleaned, context)
 
         if (reportFileDir != null) {
             resolveRelativePath(reportFileDir, cleaned)?.let { rel ->
-                if (rel.isNotEmpty()) lookupExactOrLower(rel, exactDirs, lowerDirs)?.let { return disambiguate(it, context) }
+                if (rel.isNotEmpty()) directories.lookup(rel)?.let { return disambiguate(it, context) }
             }
         }
 
         val stripped = stripLeadingDotSegments(cleaned) ?: return emptyList()
         if (stripped.isEmpty()) return emptyList()
 
-        lookupExactOrLower(stripped, exactDirs, lowerDirs)?.let { return disambiguate(it, context) }
+        directories.lookup(stripped)?.let { return disambiguate(it, context) }
 
-        for (dir in context.lineDirs) {
-            lookupExactOrLower("$dir/$stripped", exactDirs, lowerDirs)?.let { return disambiguate(it, context) }
-            dirAbsByKey[dir]?.let { dirAbs ->
-                lookupExactOrLower("$dirAbs/$stripped", exactAbsDirs, lowerAbsDirs)?.let { return disambiguate(it, context) }
-            }
-        }
-        for (dir in context.sectionDirs) {
-            lookupExactOrLower("$dir/$stripped", exactDirs, lowerDirs)?.let { return disambiguate(it, context) }
-            dirAbsByKey[dir]?.let { dirAbs ->
-                lookupExactOrLower("$dirAbs/$stripped", exactAbsDirs, lowerAbsDirs)?.let { return disambiguate(it, context) }
-            }
-        }
-
-        val base = stripped.substringAfterLast('/')
-        val suffix = if ('/' in stripped) "/$stripped" else "/$base"
-        val exactMatches = dirsByName[base].orEmpty().filter { it == stripped || it.endsWith(suffix) }
-        if (exactMatches.isNotEmpty()) return disambiguate(exactMatches, context)
-        val lowerMatches =
-            lowerDirsByName[base.lowercase()].orEmpty().filter {
-                it.equals(stripped, ignoreCase = true) ||
-                    it.endsWith(suffix, ignoreCase = true)
-            }
-        if (lowerMatches.isNotEmpty()) return disambiguate(lowerMatches, context)
-        return emptyList()
+        return resolveNearby(directories, stripped, context)
     }
 
     private fun resolveAbsolute(
+        table: ReportPathTable,
         path: String,
-        exact: Map<String, String>,
-        lower: Map<String, List<String>>,
-        exactAbs: Map<String, String>,
-        lowerAbs: Map<String, List<String>>,
-        keyToAbs: Map<String, String>,
-    ): Pair<Boolean, List<String>?> {
+        context: ReportLinkContext,
+    ): List<String> {
         val norm = path.trimEnd('/').ifEmpty { "/" }
-        exactAbs[norm]?.let { return true to listOf(it) }
-        lowerAbs[norm.lowercase()]?.takeIf { it.isNotEmpty() }?.let { return true to it }
+        table.lookupAbsolute(norm)?.let { return disambiguate(it, context) }
 
         for (root in normalizedRoots) {
             val prefix = if (root == "/") "/" else "$root/"
             val winDrive = isWindowsDrive(root)
             if (norm.startsWith(prefix, ignoreCase = winDrive)) {
+                // Under a project root, so only the file or directory at that very place may match.
                 val rel = norm.substring(prefix.length).trim('/')
-                if (rel.isNotEmpty()) {
-                    val hits =
-                        lookupExactOrLower(rel, exact, lower)
-                            ?.filter { key ->
-                                val keyAbs = keyToAbs[key]
-                                keyAbs == null || keyAbs.equals(norm, ignoreCase = winDrive)
-                            }?.takeIf { it.isNotEmpty() }
-                    if (hits != null) return true to hits
-                }
-                return true to null
+                if (rel.isEmpty()) return emptyList()
+                val hits =
+                    table.lookup(rel).orEmpty().filter { key ->
+                        val keyAbs = table.absolutePathFor(key)
+                        keyAbs == null || keyAbs.equals(norm, ignoreCase = winDrive)
+                    }
+                return disambiguate(hits, context)
             }
         }
-        return false to null
+        return resolveForeignAbsoluteSuffix(table, path)?.let { disambiguate(it, context) } ?: emptyList()
+    }
+
+    /** Looks for [path] under the directories named around the link, then anywhere as the end of an indexed path. */
+    private fun resolveNearby(
+        table: ReportPathTable,
+        path: String,
+        context: ReportLinkContext,
+    ): List<String> {
+        for (dirs in listOf(context.lineDirs, context.sectionDirs)) {
+            for (dir in dirs) {
+                table.lookup("$dir/$path")?.let { return disambiguate(it, context) }
+                directories.absolutePathFor(dir)?.let { dirAbs ->
+                    table.lookupAbsolute("$dirAbs/$path")?.let { return disambiguate(it, context) }
+                }
+            }
+        }
+        return disambiguate(table.bySuffix(path), context)
     }
 
     private fun resolveForeignAbsoluteSuffix(
+        table: ReportPathTable,
         path: String,
-        exact: Map<String, String>,
-        lower: Map<String, List<String>>,
     ): List<String>? {
         val segments = path.split('/').filter { it.isNotEmpty() && !(it.length == 2 && it[1] == ':' && it[0].isLetter()) }
         if (segments.isEmpty()) return null
@@ -733,19 +574,10 @@ internal class ReportProjectIndex private constructor(
             val allowSingle = count == 1 && start > 0 && segments[start - 1] in rootNames
             if (count >= 2 || allowSingle) {
                 val suffix = segments.subList(start, segments.size).joinToString("/")
-                lookupExactOrLower(suffix, exact, lower)?.let { return it }
+                table.lookup(suffix)?.let { return it }
             }
         }
         return null
-    }
-
-    private fun lookupExactOrLower(
-        key: String,
-        exact: Map<String, String>,
-        lower: Map<String, List<String>>,
-    ): List<String>? {
-        exact[key]?.let { return listOf(it) }
-        return lower[key.lowercase()]?.takeIf { it.isNotEmpty() }
     }
 
     private fun disambiguate(
@@ -776,8 +608,8 @@ internal class ReportProjectIndex private constructor(
         dirKey: String,
     ): Boolean {
         if (isUnderDir(key, dirKey)) return true
-        val dirAbs = dirAbsByKey[dirKey] ?: return false
-        val targetAbs = fileAbsByKey[key] ?: dirAbsByKey[key] ?: return false
+        val dirAbs = directories.absolutePathFor(dirKey) ?: return false
+        val targetAbs = files.absolutePathFor(key) ?: directories.absolutePathFor(key) ?: return false
         return isUnderDir(targetAbs, dirAbs)
     }
 
@@ -877,12 +709,6 @@ internal class ReportProjectIndex private constructor(
 
         private fun baseCandidateComparator(scopeFiles: Set<String>): Comparator<String> =
             compareBy<String>({ it !in scopeFiles }, { it.length }, { it })
-
-        private fun absolutePathsByKey(entries: Map<String, String?>): Map<String, String> =
-            LinkedHashMap<String, String>().apply { for ((key, abs) in entries) if (abs != null) put(key, abs) }
-
-        private fun keysByAbsolutePath(absByKey: Map<String, String>): Map<String, String> =
-            LinkedHashMap<String, String>().apply { for ((key, abs) in absByKey) putIfAbsent(abs, key) }
 
         /** Directory candidates, shortest first. */
         private val DIR_ORDER: Comparator<String> = compareBy<String> { it.length }.thenBy { it }
@@ -1413,30 +1239,6 @@ internal class ReportLinkCollector(
             }
             return token.substring(0, end)
         }
-    }
-}
-
-/**
- * Read-only view of [base] with [extra] entries added, without copying [base]. A key in both maps to [merge] of the two
- * values, or to the [extra] value without [merge]. Lookups cost what [base]'s do; iterating builds the union once.
- */
-private class UnionMap<V : Any>(
-    private val base: Map<String, V>,
-    private val extra: Map<String, V>,
-    private val merge: ((V, V) -> V)? = null,
-) : AbstractMap<String, V>() {
-    override val entries: Set<Map.Entry<String, V>> by lazy {
-        LinkedHashMap(base).apply { for ((key, value) in extra) put(key, this@UnionMap[key] ?: value) }.entries
-    }
-
-    override val size: Int get() = base.size + extra.keys.count { it !in base }
-
-    override fun containsKey(key: String): Boolean = key in extra || key in base
-
-    override fun get(key: String): V? {
-        val added = extra[key] ?: return base[key]
-        val old = base[key] ?: return added
-        return merge?.invoke(old, added) ?: added
     }
 }
 

@@ -168,6 +168,9 @@ class ConstructsPageTest : BasePlatformTestCase() {
         }
     }
 
+    private fun asksForSelection(page: ConstructsPage) =
+        descendants(page.card).filterIsInstance<JLabel>().any { it.text == "Select an occurrence on the left to inspect its source." }
+
     fun `test search and the kind filter narrow the listed occurrences`() =
         withMixedPage { page, _ ->
             // Switch to Snippet mode
@@ -189,9 +192,11 @@ class ConstructsPageTest : BasePlatformTestCase() {
             page.setSearch("step", setOf(ConstructSearchField.CODE))
             assertEquals(0, page.itemCount())
             assertEquals("No occurrences match the search", page.tree.emptyText.text)
+            assertTrue("no selection empties the source viewer", asksForSelection(page))
             page.setSearch("step", setOf(ConstructSearchField.SOURCE))
             assertEquals(1, page.itemCount())
             assertEquals(ConstructKind.TRY_CATCH, page.currentItem()?.range?.kind)
+            assertFalse(asksForSelection(page))
             assertEquals("In: Source", page.searchFieldsButton.text)
             assertEquals(
                 listOf(false, false, true, false),

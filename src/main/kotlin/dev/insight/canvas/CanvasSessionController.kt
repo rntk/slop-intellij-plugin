@@ -353,158 +353,135 @@ internal class CanvasSessionController(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
     ): PendingLoadResult {
         if (limit <= 0) return PendingLoadResult(emptyList())
-
-        data class Snapshot(
-            val selected: List<CanvasPendingFile>,
-            val pendingParents: Map<String, String?>,
-            val openPaths: Set<String>,
-            val loadedByPath: Map<String, Pair<CanvasCard, CanvasSource?>>,
-            val rootCardAndSource: Pair<CanvasCard, CanvasSource?>,
-        )
         val snapshot =
-            withContext(Dispatchers.EDT) {
-                val pending = model.session.pendingFiles
-                if (pending.isEmpty()) return@withContext null
-                val activeIds = loadedIds.ifEmpty { model.cards.mapTo(hashSetOf()) { it.id } }
-                val loadedMap = loadedCardsByPath(activeIds)
-                val pendingParents = pending.associate { normalizePath(it.filePath) to it.parentPath?.let(::normalizePath) }
-                val resolved = HashMap<String, String>(pending.size)
-                val selected =
-                    if (branchParentId == null) {
-                        pending.take(limit)
-                    } else {
-                        pending.filter { resolveLoadedAncestor(it, loadedMap, pendingParents, resolved) == branchParentId }.take(limit)
-                    }
-                if (selected.isEmpty()) return@withContext null
-                val loadedCards = linkedMapOf<String, Pair<CanvasCard, CanvasSource?>>()
-                val rootPair = model.session.root to sources[CANVAS_ROOT]
-                loadedCards[normalizePath(model.session.rootPath)] = rootPair
-                loadedCards[normalizePath(rootFile.path)] = rootPair
-                for (card in model.cards) {
-                    if (card.id !in activeIds ||
-                        card.kind == CardKind.ROOT ||
-                        (!card.wholeFile && card.kind != CardKind.ATTACHMENT)
-                    ) {
-                        continue
-                    }
-                    val src = sources[card.id]
-                    val path = normalizePath(src?.file?.path ?: card.filePath)
-                    if (card.wholeFile || path !in loadedCards) {
-                        loadedCards[path] = card to src
-                    }
-                }
-                val openPaths =
-                    openFilePaths().mapTo(hashSetOf(), ::normalizePath).apply {
-                        add(normalizePath(model.session.rootPath))
-                        add(normalizePath(rootFile.path))
-                    }
-                Snapshot(selected.toList(), pendingParents, openPaths, loadedCards, rootPair)
-            } ?: return PendingLoadResult(emptyList())
-
-        val createdCards = mutableListOf<CanvasCard>()
-        val createdSources = LinkedHashMap<String, CanvasSource>()
-        val createdByPath = HashMap<String, Pair<CanvasCard, CanvasSource>>()
-        val consumed = HashSet<CanvasPendingFile>()
-        val unavailable = mutableListOf<String>()
-        var retryableError: String? = null
+            withContext(Dispatchers.EDT) { pendingSnapshot(limit, branchParentId, loadedIds) }
+                ?: return PendingLoadResult(emptyList())
+        val batch = PendingFileBatch(snapshot, ::normalizePath, ::findPendingFile, ::pendingCard)
         withContext(Dispatchers.Default) {
-            for ((index, entry) in snapshot.selected.withIndex()) {
-                withContext(Dispatchers.EDT) { onProgress(index + 1, snapshot.selected.size) }
-                val entryPath = normalizePath(entry.filePath)
-                if (entryPath in snapshot.openPaths) {
-                    consumed += entry
-                    continue
-                }
-                val file = findFileSuspending(entry.filePath)
-                if (file == null || !file.isValid || file.isDirectory) {
-                    consumed += entry
-                    unavailable += entryPath
-                    continue
-                }
-                val schematic =
-                    try {
-                        if (file.fileType.isBinary) null else exploration.fileSchematic(file)
-                    } catch (e: Throwable) {
-                        if (e is CancellationException || e is ControlFlowException) throw e
-                        if (e is StaleSchematicException) {
-                            LOG.info("Pending file ${entry.filePath} requires canvas refresh", e)
-                        } else {
-                            LOG.warn("Pending file ${entry.filePath} could not be analyzed", e)
-                        }
-                        retryableError = e.message ?: e.javaClass.simpleName
-                        break
-                    }
-                var parentCardAndSource: Pair<CanvasCard, CanvasSource?>? = null
-                var p = entry.parentPath?.let(::normalizePath)
-                val seen = hashSetOf(entryPath)
-                while (p != null) {
-                    val found = createdByPath[p] ?: snapshot.loadedByPath[p]
-                    if (found != null) {
-                        parentCardAndSource = found
-                        break
-                    }
-                    if (!seen.add(p)) break
-                    p = snapshot.pendingParents[p]
-                }
-                val (parentCard, parentSource) = parentCardAndSource ?: snapshot.rootCardAndSource
-                val path = relative(file.path).orEmpty()
-                val anchor =
-                    parentSource?.let { fileConnectionAnchor(it, file.path, entry.offset, ::node) }
-                        ?: CardAnchor(0, 0, 0)
-                val card: CanvasCard
-                val shown: CanvasSource
-                if (schematic != null) {
-                    val ref =
-                        SymbolRef(path, node(schematic.scope)?.name ?: file.name, SymbolKind.FILE.name, line = entry.line.coerceAtLeast(0))
-                    shown = schematicSource(schematic, path, schematic.scope)
-                    val (bounded, truncated) = boundCardText(shown.text)
-                    card =
-                        CanvasCard(
-                            newCanvasId(),
-                            parentCard.id,
-                            CardKind.SYMBOL,
-                            anchor,
-                            ref,
-                            path,
-                            shown.firstLine,
-                            bounded,
-                            truncated,
-                            wholeFile = true,
-                        )
+            batch.run { done, total -> withContext(Dispatchers.EDT) { onProgress(done, total) } }
+        }
+        return withContext(Dispatchers.EDT) { appendPending(batch) }
+    }
+
+    /** The next pending files to load and the cards they can hang under; null when none are pending. EDT. */
+    private fun pendingSnapshot(
+        limit: Int,
+        branchParentId: String?,
+        loadedIds: Set<String>,
+    ): PendingSnapshot? {
+        val pending = model.session.pendingFiles
+        if (pending.isEmpty()) return null
+        val activeIds = loadedIds.ifEmpty { model.cards.mapTo(hashSetOf()) { it.id } }
+        val loadedMap = loadedCardsByPath(activeIds)
+        val pendingParents = pending.associate { normalizePath(it.filePath) to it.parentPath?.let(::normalizePath) }
+        val resolved = HashMap<String, String>(pending.size)
+        val selected =
+            if (branchParentId == null) {
+                pending.take(limit)
+            } else {
+                pending.filter { resolveLoadedAncestor(it, loadedMap, pendingParents, resolved) == branchParentId }.take(limit)
+            }
+        if (selected.isEmpty()) return null
+        val loadedCards = linkedMapOf<String, PendingParent>()
+        val rootPair = model.session.root to sources[CANVAS_ROOT]
+        loadedCards[normalizePath(model.session.rootPath)] = rootPair
+        loadedCards[normalizePath(rootFile.path)] = rootPair
+        for (card in model.cards) {
+            if (card.id !in activeIds ||
+                card.kind == CardKind.ROOT ||
+                (!card.wholeFile && card.kind != CardKind.ATTACHMENT)
+            ) {
+                continue
+            }
+            val src = sources[card.id]
+            val path = normalizePath(src?.file?.path ?: card.filePath)
+            if (card.wholeFile || path !in loadedCards) {
+                loadedCards[path] = card to src
+            }
+        }
+        val openPaths =
+            openFilePaths().mapTo(hashSetOf(), ::normalizePath).apply {
+                add(normalizePath(model.session.rootPath))
+                add(normalizePath(rootFile.path))
+            }
+        return PendingSnapshot(selected.toList(), pendingParents, openPaths, loadedCards, rootPair)
+    }
+
+    private suspend fun findPendingFile(path: String): VirtualFile? = findFileSuspending(path)?.takeIf { it.isValid && !it.isDirectory }
+
+    /** A whole-file card of [file] under [parent], or an attachment when the graph cannot read it. */
+    private suspend fun pendingCard(
+        entry: CanvasPendingFile,
+        file: VirtualFile,
+        parent: PendingParent,
+    ): PendingCard {
+        val schematic =
+            try {
+                if (file.fileType.isBinary) null else exploration.fileSchematic(file)
+            } catch (e: Throwable) {
+                if (e is CancellationException || e is ControlFlowException) throw e
+                if (e is StaleSchematicException) {
+                    LOG.info("Pending file ${entry.filePath} requires canvas refresh", e)
                 } else {
-                    val content = readCanvasFileAttachment(file)
-                    shown = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
-                    card =
-                        CanvasCard(
-                            newCanvasId(),
-                            parentCard.id,
-                            CardKind.ATTACHMENT,
-                            anchor,
-                            null,
-                            path,
-                            0,
-                            content.text,
-                            content.truncated,
-                            attachment = content.attachment,
-                        )
+                    LOG.warn("Pending file ${entry.filePath} could not be analyzed", e)
                 }
-                createdCards += card
-                createdSources[card.id] = shown
-                createdByPath[entryPath] = card to shown
-                consumed += entry
+                return PendingCard.Retry(e.message ?: e.javaClass.simpleName)
             }
+        val (parentCard, parentSource) = parent
+        val path = relative(file.path).orEmpty()
+        val anchor =
+            parentSource?.let { fileConnectionAnchor(it, file.path, entry.offset, ::node) }
+                ?: CardAnchor(0, 0, 0)
+        val card: CanvasCard
+        val shown: CanvasSource
+        if (schematic != null) {
+            val ref = SymbolRef(path, node(schematic.scope)?.name ?: file.name, SymbolKind.FILE.name, line = entry.line.coerceAtLeast(0))
+            shown = schematicSource(schematic, path, schematic.scope)
+            val (bounded, truncated) = boundCardText(shown.text)
+            card =
+                CanvasCard(
+                    newCanvasId(),
+                    parentCard.id,
+                    CardKind.SYMBOL,
+                    anchor,
+                    ref,
+                    path,
+                    shown.firstLine,
+                    bounded,
+                    truncated,
+                    wholeFile = true,
+                )
+        } else {
+            val content = readCanvasFileAttachment(file)
+            shown = CanvasSource(content.text, emptyList(), 0, path, file, notice = attachmentNotice(content.attachment))
+            card =
+                CanvasCard(
+                    newCanvasId(),
+                    parentCard.id,
+                    CardKind.ATTACHMENT,
+                    anchor,
+                    null,
+                    path,
+                    0,
+                    content.text,
+                    content.truncated,
+                    attachment = content.attachment,
+                )
         }
-        return withContext(Dispatchers.EDT) {
-            if (consumed.isEmpty()) {
-                return@withContext PendingLoadResult(emptyList(), unavailable, retryableError)
-            }
-            val remaining = model.session.pendingFiles.filterNot { it in consumed }
-            val finalCards = reconcileBatchParents(model.cards.mapTo(hashSetOf()) { it.id }, createdCards)
-            lifted = null
-            sources.putAll(createdSources)
-            model.appendCards(finalCards, pendingFiles = remaining)
-            PendingLoadResult(finalCards, unavailable, retryableError)
+        return PendingCard.Built(card, shown)
+    }
+
+    /** Adds what [batch] built to the session and removes the consumed entries from the pending list. EDT. */
+    private fun appendPending(batch: PendingFileBatch<*>): PendingLoadResult {
+        if (batch.consumed.isEmpty()) {
+            return PendingLoadResult(emptyList(), batch.unavailable, batch.retryableError)
         }
+        val remaining = model.session.pendingFiles.filterNot { it in batch.consumed }
+        val finalCards = reconcileBatchParents(model.cards.mapTo(hashSetOf()) { it.id }, batch.cards)
+        lifted = null
+        sources.putAll(batch.sources)
+        model.appendCards(finalCards, pendingFiles = remaining)
+        return PendingLoadResult(finalCards, batch.unavailable, batch.retryableError)
     }
 
     private fun loadedCardsByPath(loadedIds: Set<String>): Map<String, String> {

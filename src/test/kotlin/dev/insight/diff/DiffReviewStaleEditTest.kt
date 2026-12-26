@@ -14,6 +14,7 @@ class DiffReviewStaleEditTest : BasePlatformTestCase() {
         val panel = DiffReviewPanel(project)
         try {
             val state = panel.review.state
+            val reloader = field<DiffReviewReloader>(panel, "reloader")
             PlatformTestUtil.waitWithEventsDispatching("Local changes should load", { !state.refreshing }, 10)
             val reviewed = myFixture.addFileToProject("src/a.kt", "old\n").virtualFile
             val other = myFixture.addFileToProject("src/b.kt", "other\n").virtualFile
@@ -25,16 +26,16 @@ class DiffReviewStaleEditTest : BasePlatformTestCase() {
 
             edit(reviewed)
             assertTrue("The edit disables stale-data actions within the callback", state.refreshing)
-            assertEquals(setOf(reviewed.path), field<Set<String>>(panel, "stalePaths"))
-            assertTrue("Stopping and redrawing the review is deferred", field<Boolean>(panel, "staleFlushQueued"))
+            assertEquals(setOf(reviewed.path), field<Set<String>>(reloader, "stalePaths"))
+            assertTrue("Stopping and redrawing the review is deferred", field<Boolean>(reloader, "staleFlushQueued"))
 
             edit(reviewed)
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             assertTrue(
                 "A burst of edits invalidates the review once, after the callback",
-                field<Set<String>>(panel, "stalePaths").isEmpty(),
+                field<Set<String>>(reloader, "stalePaths").isEmpty(),
             )
-            assertFalse(field<Boolean>(panel, "staleFlushQueued"))
+            assertFalse(field<Boolean>(reloader, "staleFlushQueued"))
             assertTrue(state.refreshing)
         } finally {
             Disposer.dispose(panel)

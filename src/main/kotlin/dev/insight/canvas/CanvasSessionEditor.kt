@@ -457,19 +457,19 @@ private class CanvasSessionEditor(
             file.session = session
             panel = create(session)
         }
-        if (!tabSelected) panel.setTabSelected(false)
+        if (!tabSelected) panel.editors.setTabSelected(false)
         holder.revalidate()
         holder.repaint()
     }
 
     override fun selectNotify() {
         tabSelected = true
-        if (!disposed) panel.setTabSelected(true)
+        if (!disposed) panel.editors.setTabSelected(true)
     }
 
     override fun deselectNotify() {
         tabSelected = false
-        if (!disposed) panel.setTabSelected(false)
+        if (!disposed) panel.editors.setTabSelected(false)
     }
 
     override fun getComponent(): JComponent = holder

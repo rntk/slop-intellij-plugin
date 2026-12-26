@@ -54,6 +54,7 @@ class DiffWordsModelTest {
 
         val allReq = model.pendingWordCount()!!
         assertEquals("", allReq.scope.path)
+        assertSame(files, allReq.scopedFiles())
         val allCounts = wordChanges(files)
         assertTrue(model.setWordCount(allReq.files, allReq.scope, allCounts))
         assertSame(allCounts, model.countedAllWords)
@@ -71,6 +72,7 @@ class DiffWordsModelTest {
         assertTrue(model.selectScope(scopeB))
         val scopedReq = model.pendingWordCount()!!
         assertEquals(scopeB, scopedReq.scope)
+        assertEquals(files.drop(1), scopedReq.scopedFiles())
 
         // While counting, page keeps previous words with updating = true.
         val updatingPage = model.page(DiffWordView.OVERVIEW)

@@ -697,201 +697,154 @@ internal class ProjectGraphBuilder(
     ) {
         val supports = file.callGraphSupports()
         val filePath = file.virtualFile?.path
-        val referencedFiles = hashSetOf<String>()
-        val referencedDirectories = hashSetOf<String>()
-        val referencedNames = hashSetOf<String>()
-        var hasUnresolved = false
-        val boundaryNodes = mutableListOf<CachedBoundaryNode>()
-        val seenBoundaryKeys = hashSetOf<NodeKey>()
-        val unresolvedNodes = mutableListOf<CachedUnresolvedNode>()
-        val unresolvedIndexOf = hashMapOf<Int, Int>()
-        val cachedEdges = mutableListOf<CachedEdge>()
-        val cachedUnresolvedEdges = mutableListOf<CachedUnresolvedEdge>()
-        val cachedDirEdges = mutableListOf<CachedDirectoryEdge>()
-        val cachedOccurrences = mutableListOf<CachedOccurrence>()
-
-        fun recordBoundary(
-            id: Int,
-            key: NodeKey,
-        ) {
-            if (!seenBoundaryKeys.add(key)) return
-            val parentKey = boundaryParents[key]
-            if (parentKey != null) {
-                ids[parentKey]?.let { parentId -> recordBoundary(parentId, parentKey) }
-                cachedEdges += CachedEdge(parentKey, key, RelationKind.CONTAINS)
+        val recorder =
+            if (recordSnapshot) {
+                FileResolutionRecorder(filePath, nodeKeys::getOrNull, ids::get, boundaryParents::get, nodes::get, pointers::get)
+            } else {
+                null
             }
-            boundaryNodes += CachedBoundaryNode(key, nodes[id], pointers[id])
+        recording(recorder) { addRelations(file, scope, supports, recorder) }
+        if (recorder != null && filePath != null) {
+            val stamp = fileStamps[filePath] ?: FileStamp(file.modificationStamp, file.virtualFile.modificationStamp)
+            cachedResolutions[filePath] = recorder.result(filePath, stamp, fileDeclarations[filePath].orEmpty())
+            cachedResolutionsLog += filePath
         }
+    }
 
-        if (recordSnapshot) {
-            fileRefListener = { path -> if (path != filePath) referencedFiles += path }
-            boundaryKeyListener = { id, key -> recordBoundary(id, key) }
-            edgeListener = { e ->
-                val fromKey = nodeKeys.getOrNull(e.caller)
-                if (fromKey != null) {
-                    val unIdx = unresolvedIndexOf[e.callee]
-                    if (unIdx != null) {
-                        cachedUnresolvedEdges += CachedUnresolvedEdge(fromKey, unIdx, e.kind)
-                    } else {
-                        val toKey = nodeKeys.getOrNull(e.callee)
-                        if (toKey != null) cachedEdges += CachedEdge(fromKey, toKey, e.kind)
-                    }
-                }
-            }
+    /** Reports the graph changes made by [block] to [recorder]. */
+    private inline fun recording(
+        recorder: FileResolutionRecorder?,
+        block: () -> Unit,
+    ) {
+        if (recorder != null) {
+            fileRefListener = recorder::fileReferenced
+            boundaryKeyListener = recorder::boundaryReached
+            edgeListener = recorder::edgeAdded
         }
         try {
-            analyzer.relationsWithSites(
-                file,
-                occurrence = { from, site, resolution ->
-                    val owner = id(from) ?: return@relationsWithSites
-                    val scopeElement =
-                        generateSequence(site.parent) { it.parent }.firstOrNull {
-                            it is PsiFile || declarationKind(it, supports) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
-                        } ?: file
-                    val scopeId = id(scopeElement) ?: owner
-                    val targets = resolution.targets.mapNotNull { targetId(it, boundary = true) }.distinct()
-
-                    fun bindings(expression: PsiElement?) =
-                        expression
-                            ?.navigationReferences(supports)
-                            .orEmpty()
-                            .flatMap(::resolveTargets)
-                            .mapNotNull { targetId(it, boundary = true) }
-                            .distinct()
-                    val receivers = bindings(resolution.receiver)
-                    val bindings = bindings(resolution.callee)
-                    // A call through a callable value (parameter, property, variable) continues at that binding, like Go to Declaration.
-                    val held = heldBindings(targets, bindings) { isFile[it] }
-                    // Too generic to link, but the user may pick one; project declarations first, bounded so names like `get` stay cheap.
-                    val choices =
-                        if (targets.isEmpty()) {
-                            resolution.choices
-                                .sortedByDescending { CallGraphAnalyzer.isInProject(project, it) }
-                                .take(ProjectGraphAnalyzer.MAX_CHOICES)
-                                .mapNotNull { targetId(it, boundary = true) }
-                                .distinct()
-                        } else {
-                            emptyList()
-                        }
-                    val missing =
-                        if (targets.isEmpty() && held.isEmpty()) {
-                            register(site, key = null, unresolved = resolution.callee.textPrefix(200))
-                                .also {
-                                    if (recordSnapshot) {
-                                        unresolvedIndexOf[it] = unresolvedNodes.size
-                                        unresolvedNodes += CachedUnresolvedNode(nodes[it], pointers[it])
-                                    }
-                                    edge(CallGraphEdge(owner, it, RelationKind.CONTAINS))
-                                }
-                        } else {
-                            null
-                        }
-                    val record =
-                        CallOccurrence(
-                            owner,
-                            scopeId,
-                            file.virtualFile.path,
-                            site.textRange.startOffset,
-                            site.textRange.endOffset,
-                            resolution.callee.textPrefix(200),
-                            resolution.operation,
-                            targets,
-                            missing,
-                            resolution.receiver?.textPrefix(200),
-                            receivers,
-                            bindings,
-                            CallSiteAnalyzer.frames(site, scopeElement, supports),
-                            resolution.receiverType,
-                            unresolvedReason(targets, resolution.targets.size),
-                            resolution.byName,
-                            held,
-                            choices,
-                        )
-                    occurrences += record
-                    if (recordSnapshot) {
-                        collectIdentifiers(record.expression, referencedNames)
-                        record.receiver?.let { collectIdentifiers(it, referencedNames) }
-                        if (targets.isEmpty()) hasUnresolved = true
-                        cachedOccurrences +=
-                            CachedOccurrence(
-                                ownerKey = nodeKeys[owner]!!,
-                                scopeKey = nodeKeys[scopeId]!!,
-                                filePath = record.filePath,
-                                startOffset = record.startOffset,
-                                endOffset = record.endOffset,
-                                expression = record.expression,
-                                operation = record.operation,
-                                targetKeys = targets.mapNotNull { nodeKeys[it] },
-                                unresolvedIndex = missing?.let { unresolvedIndexOf[it] },
-                                receiver = record.receiver,
-                                receiverTargetKeys = receivers.mapNotNull { nodeKeys[it] },
-                                bindingKeys = bindings.mapNotNull { nodeKeys[it] },
-                                frames = record.frames,
-                                receiverType = record.receiverType,
-                                unresolvedReason = record.unresolvedReason,
-                                byName = record.byName,
-                                heldByKeys = held.mapNotNull { nodeKeys[it] },
-                                choiceKeys = choices.mapNotNull { nodeKeys[it] },
-                            )
-                    }
-                    val relation = relationOf(resolution.operation)
-                    record.displayTargets.forEach { edge(CallGraphEdge(owner, it, relation)) }
-                },
-                scope = scope,
-                foldFunctions = selected && foldFunctions,
-                lineRange = lineRange,
-                supports = supports,
-                syntax = if (selected) null else analyzer.fileSyntax(file),
-                onReference = { reference, resolvedTargets ->
-                    if (recordSnapshot) {
-                        collectIdentifiers(reference.element.textPrefix(200), referencedNames)
-                        if (resolvedTargets.isEmpty()) hasUnresolved = true
-                    }
-                },
-            ) { from, to, relation, _ ->
-                val fromId = id(from)
-                // Package imports (for example Go) resolve to a directory: link every graph file directly inside it.
-                if (to is PsiDirectory) {
-                    val dirPath = to.virtualFile.path
-                    val toIds = filesByDirectory[dirPath].orEmpty()
-                    if (recordSnapshot) {
-                        referencedDirectories += dirPath
-                        fromId?.let { nodeKeys.getOrNull(it) }?.let { fromKey ->
-                            cachedDirEdges += CachedDirectoryEdge(fromKey, dirPath, relation)
-                        }
-                    }
-                    if (fromId != null) toIds.forEach { edge(CallGraphEdge(fromId, it, relation)) }
-                } else {
-                    val toId = targetId(to, boundary = selected)
-                    if (fromId != null && toId != null) edge(CallGraphEdge(fromId, toId, relation))
-                }
-            }
+            block()
         } finally {
             fileRefListener = null
             boundaryKeyListener = null
             edgeListener = null
         }
-        if (recordSnapshot && filePath != null) {
-            val stamp = fileStamps[filePath] ?: FileStamp(file.modificationStamp, file.virtualFile.modificationStamp)
-            val cached =
-                CachedFileResolution(
-                    filePath = filePath,
-                    fileStamp = stamp,
-                    declarations = fileDeclarations[filePath].orEmpty(),
-                    referencedFiles = referencedFiles,
-                    referencedDirectories = referencedDirectories,
-                    referencedNames = referencedNames,
-                    hasUnresolved = hasUnresolved,
-                    boundaryNodes = boundaryNodes,
-                    unresolvedNodes = unresolvedNodes,
-                    unresolvedEdges = cachedUnresolvedEdges,
-                    edges = cachedEdges.distinct(),
-                    directoryEdges = cachedDirEdges.distinct(),
-                    occurrences = cachedOccurrences,
-                )
-            cachedResolutions[filePath] = cached
-            cachedResolutionsLog += filePath
+    }
+
+    private fun addRelations(
+        file: PsiFile,
+        scope: PsiElement,
+        supports: List<CallGraphLanguageSupport>,
+        recorder: FileResolutionRecorder?,
+    ) {
+        analyzer.relationsWithSites(
+            file,
+            occurrence = { from, site, resolution -> addCall(file, supports, from, site, resolution, recorder) },
+            scope = scope,
+            foldFunctions = selected && foldFunctions,
+            lineRange = lineRange,
+            supports = supports,
+            syntax = if (selected) null else analyzer.fileSyntax(file),
+            onReference = { reference, resolvedTargets ->
+                recorder?.referenceResolved(reference.element.textPrefix(200), resolvedTargets.isNotEmpty())
+            },
+        ) { from, to, relation, _ -> addRelation(from, to, relation, recorder) }
+    }
+
+    private fun addRelation(
+        from: PsiElement,
+        to: PsiElement,
+        relation: RelationKind,
+        recorder: FileResolutionRecorder?,
+    ) {
+        val fromId = id(from)
+        // Package imports (for example Go) resolve to a directory: link every graph file directly inside it.
+        if (to is PsiDirectory) {
+            val dirPath = to.virtualFile.path
+            val toIds = filesByDirectory[dirPath].orEmpty()
+            recorder?.directoryReferenced(fromId, dirPath, relation)
+            if (fromId != null) toIds.forEach { edge(CallGraphEdge(fromId, it, relation)) }
+        } else {
+            val toId = targetId(to, boundary = selected)
+            if (fromId != null && toId != null) edge(CallGraphEdge(fromId, toId, relation))
         }
+    }
+
+    /** Records the call at [site] as an occurrence with its edges; ignored when [from] is not in the graph. */
+    private fun addCall(
+        file: PsiFile,
+        supports: List<CallGraphLanguageSupport>,
+        from: PsiElement,
+        site: PsiElement,
+        resolution: CallResolution,
+        recorder: FileResolutionRecorder?,
+    ) {
+        val owner = id(from) ?: return
+        val scopeElement =
+            generateSequence(site.parent) { it.parent }.firstOrNull {
+                it is PsiFile || declarationKind(it, supports) in setOf(SymbolKind.FUNCTION, SymbolKind.CLASS)
+            } ?: file
+        val scopeId = id(scopeElement) ?: owner
+        // Each lookup below may add nodes, so their order decides the node ids.
+        val targets = boundaryIds(resolution.targets)
+        val receivers = bindingIds(resolution.receiver, supports)
+        val bindings = bindingIds(resolution.callee, supports)
+        // A call through a callable value (parameter, property, variable) continues at that binding, like Go to Declaration.
+        val held = heldBindings(targets, bindings) { isFile[it] }
+        val choices = if (targets.isEmpty()) choiceIds(resolution.choices) else emptyList()
+        val missing = if (targets.isEmpty() && held.isEmpty()) addUnresolved(owner, site, resolution.callee, recorder) else null
+        val record =
+            CallOccurrence(
+                owner,
+                scopeId,
+                file.virtualFile.path,
+                site.textRange.startOffset,
+                site.textRange.endOffset,
+                resolution.callee.textPrefix(200),
+                resolution.operation,
+                targets,
+                missing,
+                resolution.receiver?.textPrefix(200),
+                receivers,
+                bindings,
+                CallSiteAnalyzer.frames(site, scopeElement, supports),
+                resolution.receiverType,
+                unresolvedReason(targets, resolution.targets.size),
+                resolution.byName,
+                held,
+                choices,
+            )
+        occurrences += record
+        recorder?.occurrenceAdded(record)
+        val relation = relationOf(resolution.operation)
+        record.displayTargets.forEach { edge(CallGraphEdge(owner, it, relation)) }
+    }
+
+    private fun boundaryIds(elements: List<PsiElement>) = elements.mapNotNull { targetId(it, boundary = true) }.distinct()
+
+    private fun bindingIds(
+        expression: PsiElement?,
+        supports: List<CallGraphLanguageSupport>,
+    ) = boundaryIds(expression?.navigationReferences(supports).orEmpty().flatMap(::resolveTargets))
+
+    /** Too generic to link, but the user may pick one; project declarations first, bounded so names like `get` stay cheap. */
+    private fun choiceIds(choices: List<PsiElement>) =
+        boundaryIds(
+            choices
+                .sortedByDescending { CallGraphAnalyzer.isInProject(project, it) }
+                .take(ProjectGraphAnalyzer.MAX_CHOICES),
+        )
+
+    /** A node for the call at [site], which has no target declaration. */
+    private fun addUnresolved(
+        owner: Int,
+        site: PsiElement,
+        callee: PsiElement,
+        recorder: FileResolutionRecorder?,
+    ): Int {
+        val missing = register(site, key = null, unresolved = callee.textPrefix(200))
+        recorder?.unresolvedAdded(missing)
+        edge(CallGraphEdge(owner, missing, RelationKind.CONTAINS))
+        return missing
     }
 
     /** Replays a cached file resolution that has no smart pointers (pure memory, no read action needed). */
