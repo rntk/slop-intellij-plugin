@@ -146,6 +146,23 @@ internal fun <T : JComponent> T.focusOnPress(): T =
     }
 
 /**
+ * Brings the keyboard into [page] on a click on this component while focus is elsewhere: Swing leaves focus where it was on a
+ * click on a panel or a plain text, and IDE actions such as Close Tab then miss the page's tab.
+ */
+internal fun JComponent.focusOnBackgroundPress(page: () -> JComponent = { this }) {
+    addMouseListener(
+        object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) {
+                val target = page()
+                val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+                if (owner != null && SwingUtilities.isDescendingFrom(owner, target)) return
+                (target.focusTarget() ?: target).requestFocusInWindow()
+            }
+        },
+    )
+}
+
+/**
  * Hands focus that lands on this container on to its first item, as when the IDE chose the container before the content was
  * built. Shift+Tab may still pass through it, so the keyboard can leave the view.
  */

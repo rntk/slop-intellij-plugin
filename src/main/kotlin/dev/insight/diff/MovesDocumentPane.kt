@@ -211,6 +211,9 @@ internal class MovesDocumentPane(
     private val links = mutableListOf<Pair<Rectangle2D, Section>>()
     private var pointer: Point? = null
 
+    /** The keys work on both documents alike, so which one has the focus is not worth a frame. */
+    override val showsFocusRing: Boolean get() = false
+
     override val contentSize: Dimension get() = Dimension(sectionWidth + 2 * pad, documentHeight)
 
     init {

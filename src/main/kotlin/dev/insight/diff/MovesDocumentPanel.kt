@@ -13,6 +13,7 @@ import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
+import dev.insight.ui.useCtrlTabTraversal
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.MouseWheelEvent
@@ -160,8 +161,8 @@ internal class MovesDocumentPanel(
         CameraKeys(
             this,
             listOf(
-                Triple("moves-document-next", listOf("N")) { step(1) },
-                Triple("moves-document-previous", listOf("P")) { step(-1) },
+                Triple("moves-document-next", listOf("N", "TAB")) { step(1) },
+                Triple("moves-document-previous", listOf("P", "shift TAB")) { step(-1) },
                 Triple("moves-document-align", listOf("ENTER", "SPACE")) { activateCurrent() },
                 Triple("moves-document-open", listOf("F4")) { openInView(actions) },
             ),
@@ -175,6 +176,8 @@ internal class MovesDocumentPanel(
         add(gutter)
         add(relatedView)
         keys.target = mainPane
+        // Tab steps through the moves; the panes inherit these traversal keys.
+        useCtrlTabTraversal()
         firstFocus { mainPane }
         for (pane in panes()) {
             pane.addFocusListener(

@@ -9,6 +9,7 @@ import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager
 import java.awt.KeyboardFocusManager
 import java.awt.event.FocusEvent
+import java.awt.event.MouseEvent
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTree
@@ -157,4 +158,17 @@ class FocusTargetsTest {
     }
 
     private fun Item.firstFocusSelf() = apply { firstFocus { this } }
+
+    @Test
+    fun testBackgroundPressBringsFocusIntoThePage() {
+        val item = Item("first").firstFocusSelf()
+        val page = page(item).apply { focusOnBackgroundPress() }
+        val press = MouseEvent(page, MouseEvent.MOUSE_PRESSED, 0L, 0, 1, 1, 1, false, MouseEvent.BUTTON1)
+        withOwner(JPanel()) { page.dispatchEvent(press) }
+        assertEquals(listOf<Component>(item), requested)
+
+        requested.clear()
+        withOwner(item) { page.dispatchEvent(press) }
+        assertEquals(emptyList<Component>(), requested)
+    }
 }

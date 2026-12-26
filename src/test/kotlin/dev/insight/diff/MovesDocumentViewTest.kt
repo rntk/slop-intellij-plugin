@@ -16,8 +16,10 @@ import dev.insight.testing.descendants
 import dev.insight.ui.UiMotion
 import dev.insight.ui.firstItem
 import org.junit.Assert.assertNotEquals
+import java.awt.AWTKeyStroke
 import java.awt.Component
 import java.awt.Container
+import java.awt.KeyboardFocusManager
 import java.awt.event.ActionEvent
 import java.awt.event.ComponentEvent
 import java.awt.event.MouseEvent
@@ -568,6 +570,14 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertAligned(panel, 2)
         press("P")
         assertAligned(panel, 1)
+        press("TAB")
+        assertAligned(panel, 2)
+        press("shift TAB")
+        assertAligned(panel, 1)
+        val tab = AWTKeyStroke.getAWTKeyStroke("TAB")
+        for (pane in listOf(panel.mainPane, panel.relatedPane)) {
+            assertFalse(tab in pane.getFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS))
+        }
         press("ESCAPE")
         assertAligned(panel, 2)
         press("ENTER")

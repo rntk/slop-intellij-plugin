@@ -85,6 +85,9 @@ internal class ReviewTileGrid(
     var focusedId: String? = null
         private set
 
+    /** The tile to return to once tiles can be opened again, while the grid itself holds the keyboard for it. */
+    private var parkedId: String? = null
+
     var onMovePastTop: ((centerX: Int) -> Boolean)? = null
     var onMovePastBottom: ((centerX: Int) -> Boolean)? = null
 
@@ -234,23 +237,54 @@ internal class ReviewTileGrid(
         id: String,
         enabled: Boolean,
         reason: String? = null,
+    ) = setTilesEnabled(listOf(id), enabled, reason)
+
+    /**
+     * [setTileEnabled] for several tiles at once. A focused tile that gets disabled hands the keyboard on first (see
+     * [focusHandoff]), so that focus never leaves the tab, where IDE actions such as Close Tab look for it.
+     */
+    fun setTilesEnabled(
+        ids: Collection<String>,
+        enabled: Boolean,
+        reason: String? = null,
     ) {
-        val card = cards[id] ?: return
-        val wasFocused = focusedId == id || card.isFocusOwner
-        val hadFocusOwner = card.isFocusOwner
-        val allCards = cards.values.toList()
-        val cardIdx = allCards.indexOf(card)
-        card.setTileEnabled(enabled, reason)
-        if (!enabled && wasFocused) {
-            val fallback =
-                allCards.drop(cardIdx + 1).firstOrNull { it.tileEnabled && it.isVisible }
-                    ?: allCards.take(cardIdx).lastOrNull { it.tileEnabled && it.isVisible }
-            focusedId = fallback?.tile?.id
-            if (hadFocusOwner && fallback != null) {
-                focusCard(fallback)
+        if (!enabled) {
+            focusHandoff(ids)?.let { target ->
+                if (target is TileCard) {
+                    focusCard(target)
+                } else {
+                    parkedId = focusedId
+                    target.requestFocusInWindow()
+                }
             }
         }
+        val allCards = cards.values.toList()
+        for (card in ids.mapNotNull { cards[it] }) {
+            card.setTileEnabled(enabled, reason)
+            if (!enabled && focusedId == card.tile.id) {
+                val cardIdx = allCards.indexOf(card)
+                val fallback =
+                    allCards.drop(cardIdx + 1).firstOrNull { it.tileEnabled && it.isVisible }
+                        ?: allCards.take(cardIdx).lastOrNull { it.tileEnabled && it.isVisible }
+                focusedId = fallback?.tile?.id
+            }
+        }
+        if (enabled && isFocusOwner) {
+            if (parkedId?.let { focusTile(it) } != true) focusPreferred()
+        }
         repaint()
+    }
+
+    /**
+     * Where the keyboard goes before the tiles [disabling] are disabled: the next tile that stays enabled, else the previous
+     * one, else this grid. Null when none of them has focus.
+     */
+    internal fun focusHandoff(disabling: Collection<String>): JComponent? {
+        val allCards = cards.values.toList()
+        val ownerIdx = allCards.indexOfFirst { it.tile.id in disabling && it.isFocusOwner }
+        if (ownerIdx < 0) return null
+        val stays = { card: TileCard -> card.tile.id !in disabling && card.tileEnabled && card.isVisible }
+        return allCards.drop(ownerIdx + 1).firstOrNull(stays) ?: allCards.take(ownerIdx).lastOrNull(stays) ?: this
     }
 
     fun isTileEnabled(id: String): Boolean = cards[id]?.tileEnabled ?: false

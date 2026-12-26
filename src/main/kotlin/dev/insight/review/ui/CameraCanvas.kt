@@ -107,6 +107,9 @@ internal abstract class CameraCanvas(
     private var captured = false
     private val listeners = mutableListOf<() -> Unit>()
 
+    /** Whether a ring is painted around the canvas while it has the keyboard focus. */
+    protected open val showsFocusRing: Boolean get() = true
+
     /** The document's size in document pixels. */
     protected abstract val contentSize: Dimension
 
@@ -569,7 +572,7 @@ internal abstract class CameraCanvas(
             }
             paintScreen(g2)
             paintPulse(g2)
-            if (hasFocus()) paintFocusRing(g2, this, 4)
+            if (showsFocusRing && hasFocus()) paintFocusRing(g2, this, 4)
         } finally {
             g2.dispose()
         }

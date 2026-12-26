@@ -12,6 +12,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewVocabulary
+import dev.insight.ui.focusOnBackgroundPress
 import java.awt.BorderLayout
 import java.awt.event.ActionEvent
 import java.awt.event.InputEvent
@@ -69,6 +70,7 @@ internal class ReviewCategoryScreen(
                             border = null
                             font = JBFont.label()
                             foreground = UIUtil.getContextHelpForeground()
+                            focusOnBackgroundPress(page = { page })
                         },
                     )
                 },
@@ -91,6 +93,7 @@ internal class ReviewCategoryScreen(
                 put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), backActionKey)
                 put(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK), backActionKey)
             }
+            focusOnBackgroundPress()
             actionMap.put(
                 backActionKey,
                 object : AbstractAction() {
@@ -121,9 +124,7 @@ internal class ReviewCategoryScreen(
         enabled: Boolean,
         reason: String?,
     ) {
-        options.forEach {
-            tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason)
-        }
+        tileGrid.setTilesEnabled(options.map { viewTileId(it.key) }, enabled, reason)
     }
 
     fun refreshStats() {

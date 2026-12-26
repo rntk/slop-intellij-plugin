@@ -12,6 +12,8 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
+import dev.insight.ui.firstFocus
+import dev.insight.ui.focusOnBackgroundPress
 import dev.insight.ui.keepFocusWithin
 import java.awt.BorderLayout
 import java.awt.Dimension
@@ -158,6 +160,7 @@ internal class ReviewHubScreen(
                             border = null
                             font = JBFont.label()
                             foreground = UIUtil.getContextHelpForeground()
+                            focusOnBackgroundPress(page = { page })
                         },
                     )
                     add(overviewRow)
@@ -166,7 +169,11 @@ internal class ReviewHubScreen(
             )
             add(reviewHost, BorderLayout.CENTER)
             add(tools.component, BorderLayout.SOUTH)
+            firstFocus { preferredFocusTarget() }
+            focusOnBackgroundPress()
         }
+
+    private fun preferredFocusTarget(): JComponent? = reviewTileGrid?.preferredFocusTarget() ?: toolsGrid.preferredFocusTarget()
 
     val file =
         ReviewCanvasFile(
@@ -175,7 +182,7 @@ internal class ReviewHubScreen(
                 override val isDisposed: Boolean get() = disposed
                 override val canvasTitle: String = vocabulary.canvasTitle
                 override val preferredFocusedComponent: JComponent?
-                    get() = reviewTileGrid?.preferredFocusTarget() ?: toolsGrid.preferredFocusTarget()
+                    get() = preferredFocusTarget()
 
                 override fun canvasSelected() = Unit
             },

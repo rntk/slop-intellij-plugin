@@ -554,9 +554,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
      */
     protected fun updateViewTiles() {
         val (enabled, reason) = tileAvailability()
-        views.forEach {
-            tileGrid.setTileEnabled(viewTileId(it.key), enabled, reason)
-        }
+        tileGrid.setTilesEnabled(views.map { viewTileId(it.key) }, enabled, reason)
         categories.updateEnabled(enabled, reason)
         scheduleTileRefresh()
     }

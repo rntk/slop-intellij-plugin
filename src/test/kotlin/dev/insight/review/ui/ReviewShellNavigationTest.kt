@@ -3,9 +3,11 @@ package dev.insight.review.ui
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewVocabulary
+import dev.insight.ui.focusTarget
 import java.awt.event.ActionEvent
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -24,7 +26,8 @@ class ReviewShellNavigationTest : FileEditorManagerTestCase() {
             )
         val manager = FileEditorManager.getInstance(project)
         try {
-            hub.showReview(grid)
+            assertSame(hub.toolsGrid.preferredFocusTarget(), hub.page.focusTarget())
+            hub.showReview(JBScrollPane(grid))
             val width = 2 * JBUI.scale(ReviewTileGrid.MIN_TILE_WIDTH) + JBUI.scale(ReviewTileGrid.TILE_GAP)
             grid.setSize(width, 400)
             grid.doLayout()
@@ -36,6 +39,7 @@ class ReviewShellNavigationTest : FileEditorManagerTestCase() {
             assertSame(grid.tileComponents.getValue("a"), editor.preferredFocusedComponent)
 
             assertTrue(grid.focusTile("b"))
+            assertSame(grid.tileComponents.getValue("b"), hub.page.focusTarget())
             triggerKey(grid.tileComponents.getValue("b"), KeyEvent.VK_DOWN)
             assertEquals(CANVAS_SESSIONS_TOOL, hub.toolsGrid.focusedId)
 

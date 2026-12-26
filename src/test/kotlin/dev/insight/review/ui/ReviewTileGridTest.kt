@@ -10,6 +10,8 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.Component
+import java.awt.DefaultKeyboardFocusManager
+import java.awt.KeyboardFocusManager
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import javax.accessibility.AccessibleAction
@@ -292,6 +294,26 @@ class ReviewTileGridTest {
         assertEquals("t1", g.focusedId)
         g.setTileEnabled("t1", false, "Disabled")
         assertNull(g.focusedId)
+    }
+
+    @Test
+    fun disablingTheFocusedTileHandsFocusOnWithinTheGrid() {
+        val g = grid(3)
+        val card = g.tileComponents.getValue("t2")
+        val previous = KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(
+            object : DefaultKeyboardFocusManager() {
+                override fun getFocusOwner() = card
+            },
+        )
+        try {
+            assertSame(g.tileComponents.getValue("t3"), g.focusHandoff(listOf("t2")))
+            assertSame(g.tileComponents.getValue("t1"), g.focusHandoff(listOf("t2", "t3")))
+            assertSame(g, g.focusHandoff(listOf("t1", "t2", "t3")))
+            assertNull(g.focusHandoff(listOf("t1")))
+        } finally {
+            KeyboardFocusManager.setCurrentKeyboardFocusManager(previous)
+        }
     }
 
     @Test
