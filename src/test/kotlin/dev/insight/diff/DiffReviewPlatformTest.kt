@@ -421,12 +421,12 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
 
             openMoves(destination, "review.moves_document")
             assertEquals(CanvasTabKey.MovePage.DOCUMENT, tab.canvas.selectedKey)
-            assertEquals(listOf(intermediate.path), documentPanel().sourcePane.sectionPaths())
-            assertEquals(listOf(destination.path), documentPanel().targetPane.sectionPaths())
+            assertEquals(listOf(intermediate.path), documentPanel().relatedPane.sectionPaths())
+            assertEquals(listOf(destination.path), documentPanel().mainPane.sectionPaths())
             assertNull("The chart keeps its own file", chart().focus)
 
             openMoves(source, "review.moves_document")
-            assertEquals(listOf(source.path), documentPanel().sourcePane.sectionPaths())
+            assertEquals(listOf(source.path), documentPanel().mainPane.sectionPaths())
 
             openMoves(noMoves, "review.moves_document")
             val note = pageDescendants(tab.canvas).single { it.name == "moves-document-empty-file" } as JLabel

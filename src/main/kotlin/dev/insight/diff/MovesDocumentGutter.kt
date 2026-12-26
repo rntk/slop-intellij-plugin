@@ -21,6 +21,7 @@ import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
+import java.awt.geom.Path2D
 import java.awt.geom.Rectangle2D
 import java.awt.geom.RoundRectangle2D
 import javax.swing.JMenuItem
@@ -76,8 +77,8 @@ internal interface MovesGutterHost {
 
 /**
  * The room between both documents, where a ribbon joins the two ends of each move. A ribbon with an end out of view leads
- * to a chip at that edge naming the file and line it goes to; more chips than fit share one. A verified move's ribbon
- * carries how likely it is a move.
+ * to a chip at that edge naming the file and line it goes to; more chips than fit share one. An arrowhead on the ribbon
+ * shows which way the code went, and a pill on a verified move's ribbon how likely it is a move.
  */
 internal class MovesDocumentGutter(
     private val host: MovesGutterHost,
@@ -98,10 +99,18 @@ internal class MovesDocumentGutter(
         val text: String get() = percentText(verdict)
     }
 
+    /** The tip of a move's ribbon, pointing to where the code went. */
+    private class Arrowhead(
+        val move: Int,
+        val pointsRight: Boolean,
+        val area: Rectangle2D.Double,
+    )
+
     private class Frame(
         val ribbons: List<MovesRibbon>,
         val chips: List<PaintedChip>,
         val badges: List<Badge>,
+        val arrowheads: List<Arrowhead>,
     )
 
     private val chipFont: Font = JBFont.small()
@@ -186,7 +195,7 @@ internal class MovesDocumentGutter(
         when {
             chip == null -> {
                 val move = moveAt(e.point) ?: return
-                host.activate(move, if (e.x < width / 2) MoveSide.SOURCE else MoveSide.TARGET, e.y.toDouble())
+                host.activate(move, if (e.x < width / 2) MoveSide.LEFT else MoveSide.RIGHT, e.y.toDouble())
             }
             chip.collapsed -> hiddenMoves(chip).show(this, e.x, e.y)
             else -> host.reveal(chip.blocks.single(), chip.side)
@@ -234,15 +243,15 @@ internal class MovesDocumentGutter(
         val selected = host.selectedIndex()
         val shown =
             host.items.mapNotNull { item ->
-                val source = host.endOf(item.index, MoveSide.SOURCE) ?: return@mapNotNull null
-                val target = host.endOf(item.index, MoveSide.TARGET) ?: return@mapNotNull null
+                val left = host.endOf(item.index, MoveSide.LEFT) ?: return@mapNotNull null
+                val right = host.endOf(item.index, MoveSide.RIGHT) ?: return@mapNotNull null
                 // A move with neither end in view has nothing to link here, unless readers are following it.
-                if (source.edge != null && target.edge != null && item.index != selected) return@mapNotNull null
-                Triple(item.index, source, target)
+                if (left.edge != null && right.edge != null && item.index != selected) return@mapNotNull null
+                Triple(item.index, left, right)
             }
         val requests =
-            shown.flatMap { (move, source, target) ->
-                listOf(MoveSide.SOURCE to (source to target), MoveSide.TARGET to (target to source)).mapNotNull { (side, ends) ->
+            shown.flatMap { (move, left, right) ->
+                listOf(MoveSide.LEFT to (left to right), MoveSide.RIGHT to (right to left)).mapNotNull { (side, ends) ->
                     val (end, other) = ends
                     val edge = end.edge ?: return@mapNotNull null
                     val distance = if (edge == MoveEdge.ABOVE) -end.span.bottom else end.span.top - bottom
@@ -256,8 +265,8 @@ internal class MovesDocumentGutter(
         ) = metrics.stringWidth(chipText(blocks, side, MoveEdge.ABOVE, Int.MAX_VALUE)) + 2 * JBUI.scale(CHIP_PAD)
         val chips =
             MovesChips
-                .stack(requests) { source, target ->
-                    textWidth(source, MoveSide.SOURCE) + textWidth(target, MoveSide.TARGET) + JBUI.scale(CHIP_GAP) <= width
+                .stack(requests) { left, right ->
+                    textWidth(left, MoveSide.LEFT) + textWidth(right, MoveSide.RIGHT) + JBUI.scale(CHIP_GAP) <= width
                 }.map { chip -> place(chip, bottom) }
         val chipSpans =
             chips
@@ -265,20 +274,56 @@ internal class MovesDocumentGutter(
                 .associate { (key, area) -> key to MoveSpan(area.centerY - CHIP_RIBBON / 2, area.centerY + CHIP_RIBBON / 2) }
         val thinnest = JBUI.scale(MIN_RIBBON).toDouble()
         val ribbons =
-            shown.map { (move, source, target) ->
+            shown.map { (move, left, right) ->
                 MovesRibbon(
                     move,
-                    (chipSpans[move to MoveSide.SOURCE] ?: source.span).atLeast(thinnest),
-                    (chipSpans[move to MoveSide.TARGET] ?: target.span).atLeast(thinnest),
-                    clamped = source.edge != null || target.edge != null,
+                    (chipSpans[move to MoveSide.LEFT] ?: left.span).atLeast(thinnest),
+                    (chipSpans[move to MoveSide.RIGHT] ?: right.span).atLeast(thinnest),
+                    clamped = left.edge != null || right.edge != null,
                 )
             }
-        return Frame(ribbons, chips, badges(ribbons, chips, selected, bottom))
+        return Frame(ribbons, chips, badges(ribbons, chips, selected, bottom), arrowheads(ribbons, chips, selected, bottom))
     }
 
     /**
-     * The verdicts there is room for, those of the selected and longest moves first. They stand where their ribbon leaves the
-     * source, or else where it arrives: ribbons cross between the two, where a verdict could belong to any of them.
+     * An arrowhead for each move there is room for: the selected move first, then the highlighted one, then longer moves
+     * before shorter ones. It stands where the code arrives or, when a chip covers that end, where it left, and points the
+     * same way at both. Next to the panes, it has a lane that badges keep clear of.
+     */
+    private fun arrowheads(
+        ribbons: List<MovesRibbon>,
+        chips: List<PaintedChip>,
+        selected: Int?,
+        bottom: Double,
+    ): List<Arrowhead> {
+        val arrowheads = mutableListOf<Arrowhead>()
+        val length = JBUI.scale(HEAD_LENGTH).toDouble()
+        val byImportance =
+            compareBy<MovesRibbon>(
+                { it.block != selected },
+                { host.emphasis(it.block) != MoveEmphasis.ACTIVE },
+                { -host.items[it.block].block.lines },
+            )
+        for (ribbon in ribbons.sortedWith(byImportance)) {
+            val incoming = host.items[ribbon.block].incoming
+            val left = ribbon.left to 1.0
+            val right = ribbon.right to width - 1 - length
+            val area =
+                (if (incoming) listOf(left, right) else listOf(right, left)).firstNotNullOfOrNull { (span, x) ->
+                    val top = maxOf(span.top, 0.0)
+                    val end = minOf(span.bottom, bottom)
+                    val height = (end - top).coerceIn(JBUI.scale(MIN_HEAD).toDouble(), JBUI.scale(MAX_HEAD).toDouble())
+                    val y = ((top + end - height) / 2).coerceIn(0.0, maxOf(0.0, bottom - height))
+                    Rectangle2D.Double(x, y, length, height).takeIf { area -> top < end && chips.none { it.area.intersects(area) } }
+                }
+            if (area != null && arrowheads.none { it.area.intersects(area) }) arrowheads += Arrowhead(ribbon.block, !incoming, area)
+        }
+        return arrowheads
+    }
+
+    /**
+     * The verdicts there is room for, those of the selected and longest moves first. They stand where the code left or, if
+     * that is taken, where it arrives: ribbons cross between the two, where a verdict could belong to any of them.
      */
     private fun badges(
         ribbons: List<MovesRibbon>,
@@ -291,9 +336,12 @@ internal class MovesDocumentGutter(
         for (ribbon in ribbons.sortedWith(compareBy({ it.block != selected }, { -host.items[it.block].block.lines }))) {
             val verdict = host.verdict(ribbon.block) ?: continue
             val badgeWidth = metrics.stringWidth(percentText(verdict)) + 2.0 * JBUI.scale(CHIP_PAD)
-            val gap = JBUI.scale(CHIP_GAP).toDouble()
+            val left = 1.0 + JBUI.scale(HEAD_LENGTH) + JBUI.scale(CHIP_GAP)
+            val right = width - left - badgeWidth
+            val positions = if (host.items[ribbon.block].incoming) listOf(right, left) else listOf(left, right)
             val area =
-                listOf(gap, width - 1 - gap - badgeWidth).firstNotNullOfOrNull { x ->
+                positions.firstNotNullOfOrNull { x ->
+                    if (x < left || x + badgeWidth > width - left) return@firstNotNullOfOrNull null
                     val span = ribbon.at(x + badgeWidth / 2, width.toDouble())
                     val top = maxOf(span.top, 0.0)
                     val end = minOf(span.bottom, bottom)
@@ -315,7 +363,7 @@ internal class MovesDocumentGutter(
         val inner = JBUI.scale(CHIP_PAD)
         val text = chipText(chip.blocks, chip.side, chip.edge, width - 1 - 2 * inner)
         val chipWidth = metrics.stringWidth(text) + 2 * inner
-        val x = if (chip.side == MoveSide.SOURCE) 0 else width - 1 - chipWidth
+        val x = if (chip.side == MoveSide.LEFT) 0 else width - 1 - chipWidth
         val offset = gap + chip.row * (chipHeight + gap)
         val y = if (chip.edge == MoveEdge.ABOVE) offset.toDouble() else bottom - offset - chipHeight
         return PaintedChip(chip, text, Rectangle2D.Double(x.toDouble(), y, chipWidth.toDouble(), chipHeight.toDouble()))
@@ -329,8 +377,9 @@ internal class MovesDocumentGutter(
     ): String {
         val arrow = if (edge == MoveEdge.ABOVE) "↑" else "↓"
         val single = blocks.singleOrNull() ?: return "$arrow +${blocks.size}"
-        val block = host.items[single].block
-        val (path, line) = if (side == MoveSide.SOURCE) block.from to block.fromLines.first else block.to to block.toLines.first
+        val item = host.items[single]
+        val block = item.block
+        val (path, line) = if (item.isRemoval(side)) block.from to block.fromLines.first else block.to to block.toLines.first
         // A long name is cut, never the line.
         val name = elide(path.substringAfterLast('/'), room - metrics.stringWidth("$arrow :$line"), metrics::stringWidth)
         return "$arrow $name:$line"
@@ -341,6 +390,10 @@ internal class MovesDocumentGutter(
 
     /** The verdicts shown now by move, with their areas; for tests. */
     internal fun badgeAreas(): Map<Int, Pair<String, Rectangle2D>> = frame().badges.associate { it.move to (it.text to it.area) }
+
+    /** The arrowheads shown now by move: whether each points right, and its area; for tests. */
+    internal fun arrowheadAreas(): Map<Int, Pair<Boolean, Rectangle2D>> =
+        frame().arrowheads.associate { it.move to (it.pointsRight to it.area) }
 
     /** The ribbons now; for tests. */
     internal fun ribbons(): List<MovesRibbon> = frame().ribbons
@@ -380,11 +433,28 @@ internal class MovesDocumentGutter(
                     g2.draw(ribbon.edges(width.toDouble()))
                 }
             }
+            frame.arrowheads.forEach { paintArrowhead(g2, it) }
             frame.badges.forEach { paintBadge(g2, it) }
             frame.chips.forEach { paintChip(g2, it) }
         } finally {
             g2.dispose()
         }
+    }
+
+    private fun paintArrowhead(
+        g: Graphics2D,
+        arrowhead: Arrowhead,
+    ) {
+        val area = arrowhead.area
+        val (base, tip) = if (arrowhead.pointsRight) area.minX to area.maxX else area.maxX to area.minX
+        val shape = Path2D.Double()
+        shape.moveTo(base, area.minY)
+        shape.lineTo(tip, area.centerY)
+        shape.lineTo(base, area.maxY)
+        shape.closePath()
+        val dimmed = host.emphasis(arrowhead.move) == MoveEmphasis.DIMMED
+        g.color = ColorUtil.withAlpha(host.items[arrowhead.move].color, if (dimmed) 0.35 else 0.9)
+        g.fill(shape)
     }
 
     private fun paintBadge(
@@ -445,6 +515,11 @@ internal class MovesDocumentGutter(
         const val CHIP_GAP = 4
         const val CHIP_RIBBON = 6.0
         const val MIN_RIBBON = 2
+        const val HEAD_LENGTH = 9
+
+        /** An arrowhead is as high as its ribbon, within these limits. */
+        const val MIN_HEAD = 6
+        const val MAX_HEAD = 14
         const val HIT_SLACK = 3
         const val MAX_MENU_ITEMS = 40
 

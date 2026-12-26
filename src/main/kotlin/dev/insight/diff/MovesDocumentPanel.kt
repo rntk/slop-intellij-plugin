@@ -2,7 +2,6 @@ package dev.insight.diff
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
-import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
@@ -12,8 +11,8 @@ import dev.insight.review.ui.CameraKeys
 import dev.insight.review.ui.DocumentCamera
 import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
+import dev.insight.ui.firstFocus
 import dev.insight.ui.itemAnnouncement
-import java.awt.Color
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.MouseWheelEvent
@@ -21,6 +20,26 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.Timer
 import kotlin.math.abs
+
+/** All moves touching a file, grouped once per counterpart even for two-way exchanges. */
+internal class DocumentFile(
+    val path: String,
+    val blocks: List<MovedBlock>,
+) {
+    val moved = blocks.sumOf { it.lines }
+    val related = blocks.groupBy { if (it.from == path) it.to else it.from }
+}
+
+internal fun CodeMoves.documentFiles(): List<DocumentFile> {
+    val byPath = linkedMapOf<String, MutableList<MovedBlock>>()
+    for (block in blocks) {
+        byPath.getOrPut(block.from) { mutableListOf() } += block
+        byPath.getOrPut(block.to) { mutableListOf() } += block
+    }
+    return byPath
+        .map { (path, blocks) -> DocumentFile(path, blocks) }
+        .sortedWith(compareByDescending<DocumentFile> { it.moved }.thenBy { it.path })
+}
 
 /** What the reader was looking at, which Back returns to as one step. */
 internal class MovesPlace(
@@ -30,7 +49,7 @@ internal class MovesPlace(
 
 /** Where readers are in the moves document, kept by the host so a view built again opens where the last one was. */
 internal class MovesDocumentState {
-    var source: String? = null
+    var mainPath: String? = null
         private set
     var selected: MovedBlock? = null
     var cameras: MovesCameras? = null
@@ -40,9 +59,9 @@ internal class MovesDocumentState {
     /** The files the [cameras] and [history] were laid out for, with hashes of their patches so none is kept alive. */
     private var layout: List<Pair<String, Int?>>? = null
 
-    /** Shows another source file, from its start. */
+    /** Shows another file, from its start. */
     fun choose(path: String?) {
-        if (path != source) open(path, null)
+        if (path != mainPath) open(path, null)
     }
 
     /** Shows [path] afresh, opening at the move of [block], or at its first move when null. */
@@ -50,20 +69,20 @@ internal class MovesDocumentState {
         path: String?,
         block: MovedBlock?,
     ) {
-        source = path
+        mainPath = path
         selected = block
         forgetPlaces()
     }
 
     /**
-     * Tells which files [source] is about to be shown with. Places in documents that were put together differently mean
+     * Tells which files [mainPath] is about to be shown with. Places in documents that were put together differently mean
      * nothing in these, so they are dropped, and the view opens at the [selected] move if it is still there.
      */
     fun layOut(
-        source: FileMoves,
+        document: DocumentFile,
         files: Map<String, ReviewFile>,
     ) {
-        val next = (listOf(source.path) + source.targets.map { it.path }).map { it to files[it]?.patch?.hashCode() }
+        val next = (listOf(document.path) + document.related.keys).map { it to files[it]?.patch?.hashCode() }
         if (next == layout) return
         layout = next
         forgetPlaces()
@@ -76,7 +95,7 @@ internal class MovesDocumentState {
 }
 
 /**
- * A source file's diff on the left, the diffs of the files its code went to on the right, and ribbons between the moved
+ * The selected file on the left, related files on the right, and directional ribbons between the moved
  * blocks. Both documents share their zoom, and scroll together unless the reader turns that off. Clicking a move flies
  * both so that its first rows stand at the same height; clicking it again, or Back, returns.
  *
@@ -84,7 +103,7 @@ internal class MovesDocumentState {
  */
 internal class MovesDocumentPanel(
     project: Project?,
-    source: FileMoves,
+    document: DocumentFile,
     files: Map<String, ReviewFile>,
     private val state: MovesDocumentState,
     private val actions: MovesDocumentActions,
@@ -92,34 +111,32 @@ internal class MovesDocumentPanel(
     MovesPaneHost,
     MovesGutterHost,
     Disposable {
-    override val items: List<MoveItem> = moveItems(source)
-    val sourcePane =
+    private val main = MovesDocumentPane.FileEntry(document.path, files[document.path], document.blocks)
+    override val items =
+        document.blocks
+            .sortedBy { main.rows.getValue(it).first ?: Int.MAX_VALUE }
+            .mapIndexed { index, block -> MoveItem(index, block, block.to == document.path) }
+    val relatedPane =
         MovesDocumentPane(
-            MoveSide.SOURCE,
-            listOf(MovesDocumentPane.FileEntry(source.path, files[source.path], source.moved)),
+            MoveSide.RELATED,
+            items.map { it.path(MoveSide.RELATED) }.distinct().map { path ->
+                MovesDocumentPane.FileEntry(path, files[path], document.related.getValue(path))
+            },
             items,
             project,
             actions,
             this,
         )
-    val targetPane =
-        MovesDocumentPane(
-            MoveSide.TARGET,
-            source.targets.map { MovesDocumentPane.FileEntry(it.path, files[it.path], it.lines) },
-            items,
-            project,
-            actions,
-            this,
-        )
+    val mainPane = MovesDocumentPane(MoveSide.MAIN, listOf(main), items, project, actions, this)
     val gutter = MovesDocumentGutter(this, actions.context)
-    private val sourceView = sourcePane.withScrollbars(verticalOnLeft = true)
-    private val targetView = targetPane.withScrollbars()
+    private val mainView = mainPane.withScrollbars(verticalOnLeft = true)
+    private val relatedView = relatedPane.withScrollbars()
 
     /** Where both cameras are or are flying to; what the panes show of it is [shown]. */
     private var cameras = state.cameras ?: overview()
     private var selected: Int? = state.selected?.let { block -> items.firstOrNull { it.block == block }?.index }
     internal val hover =
-        MovesHover({ sourcePane.pointedMove() ?: targetPane.pointedMove() ?: gutter.pointedMove() }, ::highlightChanged)
+        MovesHover({ relatedPane.pointedMove() ?: mainPane.pointedMove() ?: gutter.pointedMove() }, ::highlightChanged)
 
     /** How strongly each move is painted now, and what it fades from while [fade] runs. */
     private var strengths = items.map { MoveEmphasis.IDLE.strength }
@@ -136,7 +153,7 @@ internal class MovesDocumentPanel(
     /** Set until the move to open at could be aligned, which needs the panes' sizes. */
     private var opening = state.cameras == null
     private var gutterScroll = false
-    private var lastFocused = sourcePane
+    private var lastFocused = mainPane
     private val selectionListeners = mutableListOf<() -> Unit>()
 
     internal val keys =
@@ -154,10 +171,11 @@ internal class MovesDocumentPanel(
         name = "moves-document-panel"
         isOpaque = true
         background = UIUtil.getPanelBackground()
-        add(sourceView)
+        add(mainView)
         add(gutter)
-        add(targetView)
-        keys.target = sourcePane
+        add(relatedView)
+        keys.target = mainPane
+        firstFocus { mainPane }
         for (pane in panes()) {
             pane.addFocusListener(
                 object : FocusAdapter() {
@@ -171,18 +189,18 @@ internal class MovesDocumentPanel(
         selectionChanged()
     }
 
-    private fun panes() = listOf(sourcePane, targetPane)
+    private fun panes() = listOf(mainPane, relatedPane)
 
-    private fun pane(side: MoveSide) = if (side == MoveSide.SOURCE) sourcePane else targetPane
+    private fun pane(side: MoveSide) = if (side == MoveSide.MAIN) mainPane else relatedPane
 
     override fun doLayout() {
         val gutterWidth = JBUI.scale(GUTTER_WIDTH).coerceAtMost(width / 3)
         val left = (width - gutterWidth) / 2
-        sourceView.setBounds(0, 0, left, height)
+        mainView.setBounds(0, 0, left, height)
         gutter.setBounds(left, 0, gutterWidth, height)
-        targetView.setBounds(left + gutterWidth, 0, width - left - gutterWidth, height)
-        sourceView.doLayout()
-        targetView.doLayout()
+        relatedView.setBounds(left + gutterWidth, 0, width - left - gutterWidth, height)
+        mainView.doLayout()
+        relatedView.doLayout()
         if (!sized()) return
         if (opening) {
             opening = false
@@ -233,20 +251,19 @@ internal class MovesDocumentPanel(
     }
 
     private fun showInPanes(at: MovesCameras) {
-        sourcePane.place(at.source)
-        targetPane.place(at.target)
+        panes().forEach { it.place(at[it.side]) }
         gutter.refresh()
     }
 
     private fun fly(next: MovesCameras) {
-        val from = MovesCameras(sourcePane.camera, targetPane.camera)
+        val from = MovesCameras(pane(MoveSide.LEFT).camera, pane(MoveSide.RIGHT).camera)
         remember(settled(next))
         val to = shown()
         if (from == to || !panes().all { it.animates() } || !sized()) {
             place(cameras)
             return
         }
-        flight = MovesFlight(from, to, sourcePane.width.toDouble(), viewHeight.toDouble())
+        flight = MovesFlight(from, to, relatedPane.width.toDouble(), viewHeight.toDouble())
         flightStarted = System.nanoTime()
         hover.viewMoved()
         panes().forEach { it.historyChanged() }
@@ -273,7 +290,7 @@ internal class MovesDocumentPanel(
         next: DocumentCamera,
         fly: Boolean,
     ) {
-        val side = if (pane === sourcePane) MoveSide.SOURCE else MoveSide.TARGET
+        val side = pane.side
         // A flown-to camera was computed from where the pane is heading, others from what it shows.
         val from = if (fly) cameraOf(side) else pane.camera
         if (next == from) {
@@ -377,20 +394,21 @@ internal class MovesDocumentPanel(
         clickY: Double?,
     ) {
         val item = items.getOrNull(index) ?: return
-        val source = sourcePane.spanOf(item.index) ?: return
-        val target = targetPane.spanOf(item.index) ?: return
+        val left = pane(MoveSide.LEFT).spanOf(item.index) ?: return
+        val right = pane(MoveSide.RIGHT).spanOf(item.index) ?: return
         val now = shown()
         val zoom = DeepTopicsZoom.clamp(maxOf(now.zoom, DeepTopicsZoom.FOCUS))
         val lookedAt =
-            listOfNotNull(side ?: MoveSide.SOURCE, (side ?: MoveSide.SOURCE).other)
+            (side ?: MoveSide.MAIN)
+                .let { listOf(it, it.other) }
                 .firstOrNull { pane(it).endOf(index, now[it])?.edge == null }
         val row = lookedAt?.let { spanOf(index, it).toScreen(now[it]).top }
-        val lowest = sourcePane.clearTop(zoom)
-        val tallest = maxOf(source.height, target.height) * zoom
+        val lowest = relatedPane.clearTop(zoom)
+        val tallest = maxOf(left.height, right.height) * zoom
         val clicked = clickY.takeIf { lookedAt == side }
         val room = viewHeight * if (clicked != null) CLICKED_ROOM else ALIGNED_ROOM
         val y = MovesAlignment.preferredY(row, clicked, zoom / now.zoom, lowest, viewHeight - minOf(tallest, room))
-        jump(MovesAlignment.align(now, source.top, target.top, y, zoom), index)
+        jump(MovesAlignment.align(now, left.top, right.top, y, zoom), index)
     }
 
     private fun spanOf(
@@ -401,7 +419,7 @@ internal class MovesDocumentPanel(
     /** Whether move [index] is selected with both ends at the same height and readable. */
     internal fun isAligned(index: Int): Boolean {
         if (selected != index || cameras.zoom < DeepTopicsZoom.FOCUS - ZOOM_EPSILON) return false
-        return MovesAlignment.isAligned(shown(), spanOf(index, MoveSide.SOURCE).top, spanOf(index, MoveSide.TARGET).top)
+        return MovesAlignment.isAligned(shown(), spanOf(index, MoveSide.LEFT).top, spanOf(index, MoveSide.RIGHT).top)
     }
 
     override fun activate(
@@ -417,7 +435,7 @@ internal class MovesDocumentPanel(
         side: MoveSide,
     ) = align(index, side.other, null)
 
-    /** Aligns the move [by] places from the selected one, in source line order. */
+    /** Aligns the move [by] places from the selected one, in main-file patch order. */
     fun step(by: Int) {
         if (items.isEmpty()) return
         val from = selected ?: if (by > 0) -1 else items.size
@@ -449,7 +467,7 @@ internal class MovesDocumentPanel(
     private fun selectionChanged() {
         state.selected = selected?.let { items[it].block }
         val current = selected
-        for ((pane, title) in listOf(sourcePane to "diff.moves.document.source", targetPane to "diff.moves.document.targets")) {
+        for ((pane, title) in listOf(relatedPane to "diff.moves.document.related", mainPane to "diff.moves.document.main")) {
             pane.accessibleAs(
                 InsightBundle.message(title),
                 itemAnnouncement(
@@ -516,7 +534,7 @@ internal class MovesDocumentPanel(
 
     // Gutter
 
-    override val viewHeight: Int get() = minOf(sourcePane.height, targetPane.height)
+    override val viewHeight: Int get() = minOf(relatedPane.height, mainPane.height)
 
     override fun endOf(
         index: Int,
@@ -527,13 +545,13 @@ internal class MovesDocumentPanel(
     override fun wheel(event: MouseWheelEvent) {
         gutterScroll = true
         try {
-            sourcePane.dispatchEvent(
+            relatedPane.dispatchEvent(
                 MouseWheelEvent(
-                    sourcePane,
+                    relatedPane,
                     event.id,
                     event.`when`,
                     event.modifiersEx,
-                    sourcePane.width / 2,
+                    relatedPane.width / 2,
                     event.y,
                     event.xOnScreen,
                     event.yOnScreen,
@@ -556,7 +574,7 @@ internal class MovesDocumentPanel(
     }
 
     /** `Back | − 100% + | 100%` for both panes. */
-    fun controls(): JComponent = sourcePane.controls()
+    fun controls(): JComponent = relatedPane.controls()
 
     override fun removeNotify() {
         if (flight != null) place(cameras)
@@ -584,27 +602,5 @@ internal class MovesDocumentPanel(
         private const val ALIGNED_ROOM = 0.75
         private const val CLICKED_ROOM = 0.35
         private val START = DocumentCamera(DeepTopicsZoom.INITIAL, 0.0, 0.0)
-
-        /** Hues apart from the red and green of the diff. */
-        internal val PALETTE: List<Color> =
-            listOf(
-                JBColor(0x2F6FDE, 0x6CA0FF),
-                JBColor(0xE07B00, 0xF0A04B),
-                JBColor(0x8A3FD1, 0xB98AF0),
-                JBColor(0x0B8F9C, 0x45C4D0),
-                JBColor(0xC7318F, 0xEE7FC2),
-                JBColor(0xA88400, 0xD9BC4A),
-                JBColor(0x4B4FC4, 0x9A9DF5),
-                JBColor(0x8C5A3C, 0xC99A7C),
-            )
-
-        /** The moved blocks of [source] in line order, colored so that neighbors in either document differ. */
-        internal fun moveItems(source: FileMoves): List<MoveItem> {
-            val blocks = source.targets.flatMap { it.blocks }.sortedWith(compareBy({ it.fromLines.first }, { it.fromLines.last }))
-            val files = source.targets.withIndex().associate { (index, target) -> target.path to index }
-            val targetOrder = blocks.indices.sortedWith(compareBy({ files[blocks[it].to] }, { blocks[it].toLines.first }))
-            val colors = MovesColors.assign(blocks.indices.toList(), targetOrder, PALETTE.size)
-            return blocks.mapIndexed { index, block -> MoveItem(index, block, PALETTE[colors.getValue(index)]) }
-        }
     }
 }

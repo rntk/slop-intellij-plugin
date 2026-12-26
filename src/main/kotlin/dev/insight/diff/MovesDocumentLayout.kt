@@ -9,13 +9,19 @@ import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** The two documents of the moves view: the file the code left, and the files it went to. */
+/** Physical positions are independent of the direction of a move. */
 internal enum class MoveSide {
-    SOURCE,
-    TARGET,
+    LEFT,
+    RIGHT,
     ;
 
-    val other: MoveSide get() = if (this == SOURCE) TARGET else SOURCE
+    val other: MoveSide get() = if (this == LEFT) RIGHT else LEFT
+
+    companion object {
+        /** The selected file comes first in reading order, the files it exchanged code with after it. */
+        val MAIN = LEFT
+        val RELATED = RIGHT
+    }
 }
 
 /** A vertical stretch, in document or screen pixels. */
@@ -38,20 +44,19 @@ internal data class MoveSpan(
  * moved code side by side, survives until scrolling comes back. [MovesScrolling.shown] gives the cameras to show.
  */
 internal data class MovesCameras(
-    val source: DocumentCamera,
-    val target: DocumentCamera,
+    val left: DocumentCamera,
+    val right: DocumentCamera,
 ) {
-    val zoom: Double get() = source.zoom
+    val zoom: Double get() = left.zoom
 
-    operator fun get(side: MoveSide): DocumentCamera = if (side == MoveSide.SOURCE) source else target
+    operator fun get(side: MoveSide): DocumentCamera = if (side == MoveSide.LEFT) left else right
 
     fun with(
         side: MoveSide,
         camera: DocumentCamera,
-    ): MovesCameras = if (side == MoveSide.SOURCE) copy(source = camera) else copy(target = camera)
+    ): MovesCameras = if (side == MoveSide.LEFT) copy(left = camera) else copy(right = camera)
 
-    fun map(change: (MoveSide, DocumentCamera) -> DocumentCamera) =
-        MovesCameras(change(MoveSide.SOURCE, source), change(MoveSide.TARGET, target))
+    fun map(change: (MoveSide, DocumentCamera) -> DocumentCamera) = MovesCameras(change(MoveSide.LEFT, left), change(MoveSide.RIGHT, right))
 }
 
 /** Scrolling and zooming two documents in step. `last` is how far down each document's camera can go, in document pixels. */
@@ -109,20 +114,20 @@ internal object MovesScrolling {
 /** Bringing the two ends of a move to the same height on screen. */
 internal object MovesAlignment {
     /**
-     * [cameras] at [zoom] with the document positions [source] and [target] at one screen y: [preferred], or higher where a
+     * [cameras] at [zoom] with the document positions [left] and [right] at one screen y: [preferred], or higher where a
      * document's top cannot come down that far. Exact as long as both documents have blank room below them.
      */
     fun align(
         cameras: MovesCameras,
-        source: Double,
-        target: Double,
+        left: Double,
+        right: Double,
         preferred: Double,
         zoom: Double,
     ): MovesCameras {
-        val y = minOf(preferred, source * zoom, target * zoom)
+        val y = minOf(preferred, left * zoom, right * zoom)
         return MovesCameras(
-            DocumentCamera(zoom, alignedX(cameras.source, zoom), source - y / zoom),
-            DocumentCamera(zoom, alignedX(cameras.target, zoom), target - y / zoom),
+            DocumentCamera(zoom, alignedX(cameras.left, zoom), left - y / zoom),
+            DocumentCamera(zoom, alignedX(cameras.right, zoom), right - y / zoom),
         )
     }
 
@@ -151,9 +156,9 @@ internal object MovesAlignment {
 
     fun isAligned(
         cameras: MovesCameras,
-        source: Double,
-        target: Double,
-    ): Boolean = abs((source - cameras.source.y) - (target - cameras.target.y)) * cameras.zoom < ALIGNED_WITHIN
+        left: Double,
+        right: Double,
+    ): Boolean = abs((left - cameras.left.y) - (right - cameras.right.y)) * cameras.zoom < ALIGNED_WITHIN
 
     private const val EPSILON = 1e-6
     private const val ALIGNED_WITHIN = 0.5
@@ -259,24 +264,24 @@ internal data class MovesChip(
 internal object MovesChips {
     /**
      * Chips for [requests], at most [limit] per side and edge: the nearest ends keep their own, ordered as their other ends
-     * so their ribbons don't cross, and the rest share one at the very edge. A source chip and a target chip share a row
+     * so their ribbons don't cross, and the rest share one at the very edge. A left chip and a right chip share a row
      * when [fits] says both have room there.
      */
     fun stack(
         requests: List<ChipRequest>,
         limit: Int = LIMIT,
-        fits: (source: List<Int>, target: List<Int>) -> Boolean = { _, _ -> false },
+        fits: (left: List<Int>, right: List<Int>) -> Boolean = { _, _ -> false },
     ): List<MovesChip> =
         MoveEdge.entries.flatMap { edge ->
             val columns = MoveSide.entries.map { side -> column(requests.filter { it.side == side && it.edge == edge }, limit, edge) }
             var row = 0
             (0 until maxOf(columns[0].size, columns[1].size)).flatMap { index ->
-                val source = columns[0].getOrNull(index)
-                val target = columns[1].getOrNull(index)
-                val shared = source != null && target != null && fits(source, target)
+                val left = columns[0].getOrNull(index)
+                val right = columns[1].getOrNull(index)
+                val shared = left != null && right != null && fits(left, right)
                 listOfNotNull(
-                    source?.let { MovesChip(it, MoveSide.SOURCE, edge, row).also { if (!shared) row++ } },
-                    target?.let { MovesChip(it, MoveSide.TARGET, edge, row).also { row++ } },
+                    left?.let { MovesChip(it, MoveSide.LEFT, edge, row).also { if (!shared) row++ } },
+                    right?.let { MovesChip(it, MoveSide.RIGHT, edge, row).also { row++ } },
                 )
             }
         }
@@ -297,29 +302,29 @@ internal object MovesChips {
     const val LIMIT = 3
 }
 
-/** The curved band between the [source] and [target] stretches across a gutter; [clamped] when an end is off screen. */
+/** The curved band between the [left] and [right] stretches across a gutter; [clamped] when an end is off screen. */
 internal class MovesRibbon(
     val block: Int,
-    val source: MoveSpan,
-    val target: MoveSpan,
+    val left: MoveSpan,
+    val right: MoveSpan,
     val clamped: Boolean,
 ) {
     fun path(width: Double): Path2D.Double =
         Path2D.Double().apply {
-            moveTo(0.0, source.top)
-            curveTo(width / 2, source.top, width / 2, target.top, width, target.top)
-            lineTo(width, target.bottom)
-            curveTo(width / 2, target.bottom, width / 2, source.bottom, 0.0, source.bottom)
+            moveTo(0.0, left.top)
+            curveTo(width / 2, left.top, width / 2, right.top, width, right.top)
+            lineTo(width, right.bottom)
+            curveTo(width / 2, right.bottom, width / 2, left.bottom, 0.0, left.bottom)
             closePath()
         }
 
     /** The ribbon's upper and lower edge, without the ends where it meets the rows. */
     fun edges(width: Double): Path2D.Double =
         Path2D.Double().apply {
-            moveTo(0.0, source.top)
-            curveTo(width / 2, source.top, width / 2, target.top, width, target.top)
-            moveTo(0.0, source.bottom)
-            curveTo(width / 2, source.bottom, width / 2, target.bottom, width, target.bottom)
+            moveTo(0.0, left.top)
+            curveTo(width / 2, left.top, width / 2, right.top, width, right.top)
+            moveTo(0.0, left.bottom)
+            curveTo(width / 2, left.bottom, width / 2, right.bottom, width, right.bottom)
         }
 
     /** The stretch the ribbon covers at [x] of a gutter [width] wide. */
@@ -336,7 +341,7 @@ internal class MovesRibbon(
         }
         val t = (low + high) / 2
         val s = t * t * (3 - 2 * t)
-        return MoveSpan(source.top + (target.top - source.top) * s, source.bottom + (target.bottom - source.bottom) * s)
+        return MoveSpan(left.top + (right.top - left.top) * s, left.bottom + (right.bottom - left.bottom) * s)
     }
 
     companion object {
@@ -355,32 +360,6 @@ internal class MovesRibbon(
                 .filter { (_, span) -> y >= span.top - slack && y <= span.bottom + slack }
                 .minByOrNull { (_, span) -> span.height }
                 ?.first
-    }
-}
-
-internal object MovesColors {
-    /**
-     * A color index below [colors] for each move, given which moves follow each other in the two documents: cycling through
-     * the colors, but never the same for neighbors on either side. Needs five colors, as a move has four neighbors at most.
-     */
-    fun assign(
-        source: List<Int>,
-        target: List<Int>,
-        colors: Int,
-    ): Map<Int, Int> {
-        val neighbors = HashMap<Int, MutableSet<Int>>()
-        for (order in listOf(source, target)) {
-            order.zipWithNext { a, b ->
-                neighbors.getOrPut(a) { mutableSetOf() } += b
-                neighbors.getOrPut(b) { mutableSetOf() } += a
-            }
-        }
-        val assigned = LinkedHashMap<Int, Int>()
-        for ((position, move) in source.withIndex()) {
-            val taken = neighbors[move].orEmpty().mapNotNullTo(HashSet()) { assigned[it] }
-            assigned[move] = (0 until colors).map { (position + it) % colors }.firstOrNull { it !in taken } ?: (position % colors)
-        }
-        return assigned
     }
 }
 

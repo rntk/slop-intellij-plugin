@@ -30,6 +30,7 @@ import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JScrollBar
 import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 import kotlin.math.abs
 
 class MovesDocumentViewTest : BasePlatformTestCase() {
@@ -89,21 +90,21 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         side: MoveSide,
     ): MoveSpan = endOf(index, side)!!.span
 
-    private val MovesDocumentPanel.clearTop: Double get() = sourcePane.stickyInset(sourcePane.camera.zoom)
+    private val MovesDocumentPanel.clearTop: Double get() = mainPane.stickyInset(mainPane.camera.zoom)
 
     private fun assertAligned(
         panel: MovesDocumentPanel,
         index: Int,
     ) {
-        assertEquals("Move $index", panel.top(index, MoveSide.SOURCE), panel.top(index, MoveSide.TARGET), 1e-6)
-        assertTrue("Move $index is clear of the sticky header", panel.top(index, MoveSide.SOURCE) >= panel.clearTop)
-        assertTrue("Move $index is in view", panel.top(index, MoveSide.SOURCE) < panel.viewHeight - 20)
-        assertTrue(panel.sourcePane.camera.zoom >= 1.0)
-        assertEquals(panel.sourcePane.camera.zoom, panel.targetPane.camera.zoom, 0.0)
+        assertEquals("Move $index", panel.top(index, MoveSide.MAIN), panel.top(index, MoveSide.RELATED), 1e-6)
+        assertTrue("Move $index is clear of the sticky header", panel.top(index, MoveSide.MAIN) >= panel.clearTop)
+        assertTrue("Move $index is in view", panel.top(index, MoveSide.MAIN) < panel.viewHeight - 20)
+        assertTrue(panel.mainPane.camera.zoom >= 1.0)
+        assertEquals(panel.mainPane.camera.zoom, panel.relatedPane.camera.zoom, 0.0)
         assertEquals(index, panel.selectedIndex())
     }
 
-    private fun cameras(panel: MovesDocumentPanel) = panel.sourcePane.camera to panel.targetPane.camera
+    private fun cameras(panel: MovesDocumentPanel) = panel.mainPane.camera to panel.relatedPane.camera
 
     private fun wheel(
         canvas: Component,
@@ -136,8 +137,8 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
     fun testOpensWithTheFirstMoveAlignedAndEveryMoveCanBeAligned() {
         val view = view()
         val panel = view.shown
-        assertEquals("app/orders/OrderService.kt", state.source)
-        assertEquals(listOf("app/orders/OrderValidator.kt", "app/orders/OrderFormat.kt"), panel.targetPane.sectionPaths())
+        assertEquals("app/orders/OrderService.kt", state.mainPath)
+        assertEquals(listOf("app/orders/OrderValidator.kt", "app/orders/OrderFormat.kt"), panel.relatedPane.sectionPaths())
         assertAligned(panel, 0)
         assertEquals("Move 1 of 4", view.position())
         // The first block starts its file and lands at the end of the other; the last one ends its file and starts the other.
@@ -152,73 +153,73 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         }
         assertEquals("Move 4 of 4", view.position())
         assertFalse(view.named<AbstractButton>("moves-document-next").isEnabled)
-        assertSame("The canvas takes the keyboard first", panel.sourcePane, view.firstItem())
+        assertSame("The canvas takes the keyboard first", panel.mainPane, view.firstItem())
     }
 
     fun testClickingARibbonABandAndAChipAligns() {
         val panel = view().shown
-        panel.sourcePane.zoomTo(0.1)
+        panel.mainPane.zoomTo(0.1)
         assertEquals("Zoomed out, everything is linked in view", emptyList<Any>(), panel.gutter.chipAreas())
         val ribbon = panel.gutter.ribbons().single { it.block == 2 }
         val middle = ribbon.at(20.0, panel.gutter.width.toDouble()).middle
         clickAt(panel.gutter, Point2D.Double(20.0, middle))
         assertAligned(panel, 2)
 
-        panel.sourcePane.zoomTo(0.1)
-        val band = panel.screenSpan(1, MoveSide.TARGET).middle
-        clickAt(panel.targetPane, Point2D.Double(60.0, band))
+        panel.mainPane.zoomTo(0.1)
+        val band = panel.screenSpan(1, MoveSide.RELATED).middle
+        clickAt(panel.relatedPane, Point2D.Double(60.0, band))
         assertAligned(panel, 1)
 
         panel.align(0, null, null)
-        val before = panel.top(0, MoveSide.SOURCE)
+        val before = panel.top(0, MoveSide.MAIN)
         assertTrue(before > 0)
         // Scrolled apart, the target's end leaves the view and gets a chip.
         panel.setScrollTogether(false)
-        wheel(panel.targetPane, -40)
+        wheel(panel.relatedPane, -40)
         val (chip, area) = panel.gutter.chipAreas().single { it.first.blocks == listOf(0) }
-        assertEquals(MoveSide.TARGET to MoveEdge.BELOW, chip.side to chip.edge)
+        assertEquals(MoveSide.RELATED to MoveEdge.BELOW, chip.side to chip.edge)
         clickAt(panel.gutter, Point2D.Double(area.centerX, area.centerY))
         assertAligned(panel, 0)
-        assertEquals("What was in view stayed", before, panel.top(0, MoveSide.SOURCE), 1e-6)
+        assertEquals("What was in view stayed", before, panel.top(0, MoveSide.MAIN), 1e-6)
     }
 
     fun testAClickedRowKeepsItsHeight() {
         val panel = view().shown
         panel.align(1, null, null)
-        wheel(panel.sourcePane, -3)
+        wheel(panel.mainPane, -3)
         panel.setScrollTogether(false)
-        wheel(panel.targetPane, 5)
-        val before = panel.top(1, MoveSide.SOURCE)
-        clickAt(panel.sourcePane, Point2D.Double(200.0, before + 5))
+        wheel(panel.relatedPane, 5)
+        val before = panel.top(1, MoveSide.MAIN)
+        clickAt(panel.mainPane, Point2D.Double(200.0, before + 5))
         assertAligned(panel, 1)
-        assertEquals(before, panel.top(1, MoveSide.SOURCE), 1e-6)
+        assertEquals(before, panel.top(1, MoveSide.MAIN), 1e-6)
     }
 
     fun testBackAndASecondClickRestoreBothPanes() {
         val panel = view().shown
-        panel.sourcePane.zoomTo(0.4)
+        panel.mainPane.zoomTo(0.4)
         val before = cameras(panel)
         val chosen = panel.selectedIndex()
 
-        fun clickBand() = clickAt(panel.sourcePane, Point2D.Double(60.0, panel.screenSpan(2, MoveSide.SOURCE).middle))
+        fun clickBand() = clickAt(panel.mainPane, Point2D.Double(60.0, panel.screenSpan(2, MoveSide.MAIN).middle))
         panel.step(1)
         panel.step(1)
         assertAligned(panel, 2)
-        panel.sourcePane.back()
+        panel.mainPane.back()
         assertAligned(panel, 1)
-        panel.targetPane.back()
+        panel.relatedPane.back()
         assertEquals(before, cameras(panel))
         assertEquals(chosen, panel.selectedIndex())
 
-        clickAt(panel.sourcePane, Point2D.Double(60.0, panel.screenSpan(0, MoveSide.SOURCE).middle))
+        clickAt(panel.mainPane, Point2D.Double(60.0, panel.screenSpan(0, MoveSide.MAIN).middle))
         assertAligned(panel, 0)
-        clickAt(panel.sourcePane, Point2D.Double(60.0, panel.screenSpan(0, MoveSide.SOURCE).top + 3))
+        clickAt(panel.mainPane, Point2D.Double(60.0, panel.screenSpan(0, MoveSide.MAIN).top + 3))
         assertEquals("A second click returns", before, cameras(panel))
         panel.align(2, null, null)
         clickBand()
         assertEquals(before, cameras(panel))
         while (panel.canGoBack()) panel.goBack()
-        assertEquals("The first step back is the overview", 0.25, panel.sourcePane.camera.zoom, 0.0)
+        assertEquals("The first step back is the overview", 0.25, panel.mainPane.camera.zoom, 0.0)
         assertNull(panel.selectedIndex())
     }
 
@@ -227,10 +228,10 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         panel.align(1, null, null)
 
         fun assertInStep() {
-            assertEquals(panel.sourcePane.camera.zoom, panel.targetPane.camera.zoom, 0.0)
-            assertEquals(panel.top(1, MoveSide.SOURCE), panel.top(1, MoveSide.TARGET), 1e-6)
+            assertEquals(panel.mainPane.camera.zoom, panel.relatedPane.camera.zoom, 0.0)
+            assertEquals(panel.top(1, MoveSide.MAIN), panel.top(1, MoveSide.RELATED), 1e-6)
         }
-        for (canvas in listOf<CameraCanvas>(panel.sourcePane, panel.targetPane)) {
+        for (canvas in listOf<CameraCanvas>(panel.mainPane, panel.relatedPane)) {
             panel.align(1, null, null)
             val zoom = canvas.camera.zoom
             wheel(canvas, -2, y = 90, control = true)
@@ -239,15 +240,15 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
             canvas.zoomTo(canvas.targetZoom * 1.2)
             assertInStep()
             canvas.zoomTo(0.2)
-            assertEquals(panel.sourcePane.camera.zoom, panel.targetPane.camera.zoom, 0.0)
+            assertEquals(panel.mainPane.camera.zoom, panel.relatedPane.camera.zoom, 0.0)
             // Zoomed out, a document that fits stays at its top; the alignment is back once both can scroll.
             canvas.zoomTo(1.5)
-            repeat(200) { if (minOf(panel.sourcePane.camera.y, panel.targetPane.camera.y) <= 0.0) wheel(canvas, 1) }
+            repeat(200) { if (minOf(panel.mainPane.camera.y, panel.relatedPane.camera.y) <= 0.0) wheel(canvas, 1) }
             assertInStep()
         }
         panel.setScrollTogether(false)
-        wheel(panel.targetPane, 4, control = true)
-        assertEquals(panel.sourcePane.camera.zoom, panel.targetPane.camera.zoom, 0.0)
+        wheel(panel.relatedPane, 4, control = true)
+        assertEquals(panel.mainPane.camera.zoom, panel.relatedPane.camera.zoom, 0.0)
     }
 
     fun testScrollingTogetherKeepsTheAlignmentAfterHittingAnEnd() {
@@ -255,14 +256,14 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         for (index in listOf(0, 3)) {
             panel.align(index, null, null)
             val before = cameras(panel)
-            for ((canvas, rotation) in listOf(panel.sourcePane to 1, panel.targetPane to 1, panel.sourcePane to -1)) {
+            for ((canvas, rotation) in listOf(panel.mainPane to 1, panel.relatedPane to 1, panel.mainPane to -1)) {
                 repeat(20) { wheel(canvas, 25 * rotation) }
                 val (source, target) = cameras(panel)
                 assertTrue("One document is at an end", source.y - before.first.y != target.y - before.second.y)
                 val back =
                     (1..400).any {
                         wheel(canvas, -rotation)
-                        abs(panel.top(index, MoveSide.SOURCE) - panel.top(index, MoveSide.TARGET)) < 1e-6
+                        abs(panel.top(index, MoveSide.MAIN) - panel.top(index, MoveSide.RELATED)) < 1e-6
                     }
                 assertTrue("Move $index is aligned again", back)
                 panel.align(index, null, null)
@@ -270,19 +271,19 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         }
         panel.align(1, null, null)
         for (key in listOf(DeepTopicsKey.DOWN, DeepTopicsKey.PAGE_DOWN, DeepTopicsKey.UP)) {
-            panel.targetPane.navigate(key)
-            assertEquals(key.name, panel.top(1, MoveSide.SOURCE), panel.top(1, MoveSide.TARGET), 1e-6)
+            panel.relatedPane.navigate(key)
+            assertEquals(key.name, panel.top(1, MoveSide.MAIN), panel.top(1, MoveSide.RELATED), 1e-6)
         }
-        panel.sourcePane.navigate(DeepTopicsKey.END)
-        panel.sourcePane.navigate(DeepTopicsKey.HOME)
-        assertEquals(0.0, panel.sourcePane.camera.y, 1e-6)
+        panel.mainPane.navigate(DeepTopicsKey.END)
+        panel.mainPane.navigate(DeepTopicsKey.HOME)
+        assertEquals(0.0, panel.mainPane.camera.y, 1e-6)
 
         panel.setScrollTogether(false)
-        val still = panel.sourcePane.camera
-        wheel(panel.targetPane, 3)
-        assertEquals(still, panel.sourcePane.camera)
+        val still = panel.mainPane.camera
+        wheel(panel.relatedPane, 3)
+        assertEquals(still, panel.mainPane.camera)
         wheel(panel.gutter, 3)
-        assertTrue("The gutter scrolls both", panel.sourcePane.camera.y > still.y)
+        assertTrue("The gutter scrolls both", panel.mainPane.camera.y > still.y)
     }
 
     fun testFlightsAreInStepAndEndAligned() {
@@ -290,15 +291,15 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         val panel = view().shown
         try {
             UiMotion.reducedMotionOverride = false
-            panel.sourcePane.animated = true
-            panel.targetPane.animated = true
+            panel.mainPane.animated = true
+            panel.relatedPane.animated = true
             panel.align(3, null, null)
             assertTrue(panel.isFlying)
-            assertEquals(panel.sourcePane.camera.zoom, panel.targetPane.camera.zoom, 0.0)
+            assertEquals(panel.mainPane.camera.zoom, panel.relatedPane.camera.zoom, 0.0)
             // Scrolling on the way lands first, so the alignment holds.
-            wheel(panel.sourcePane, 1)
+            wheel(panel.mainPane, 1)
             assertFalse(panel.isFlying)
-            assertEquals(panel.top(3, MoveSide.SOURCE), panel.top(3, MoveSide.TARGET), 1e-6)
+            assertEquals(panel.top(3, MoveSide.MAIN), panel.top(3, MoveSide.RELATED), 1e-6)
 
             UiMotion.reducedMotionOverride = true
             panel.align(0, null, null)
@@ -309,28 +310,28 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         }
     }
 
-    fun testSwitchingTheSourceStartsAtItsFirstMoveAndRebuildsKeepThePlace() {
+    fun testSwitchingTheFileStartsAtItsFirstMoveAndRebuildsKeepThePlace() {
         val files = movesDocumentFiles()
         val moves = codeMoves(files)
         val view = view(files, moves)
         view.shown.align(2, null, null)
         @Suppress("UNCHECKED_CAST")
-        val choice = view.named<PillComboBox<FileMoves>>("moves-document-file")
-        assertEquals(moves.sources.map { it.path }, (0 until choice.itemCount).map { choice.getItemAt(it).path })
-        // The second source is itself a destination of the first.
+        val choice = view.named<PillComboBox<DocumentFile>>("moves-document-file")
+        assertEquals(moves.documentFiles().map { it.path }, (0 until choice.itemCount).map { choice.getItemAt(it).path })
+        // The second file is itself a destination of the first.
         choice.selectedIndex = 1
         layOut(view)
-        assertEquals("app/orders/OrderValidator.kt", state.source)
+        assertEquals("app/orders/OrderValidator.kt", state.mainPath)
         assertAligned(view.shown, 0)
-        assertEquals("Move 1 of 1", view.position())
-        view.shown.sourcePane.back()
+        assertEquals("Move 1 of 4", view.position())
+        view.shown.mainPane.back()
         assertFalse("Another file's places are gone", view.shown.canGoBack())
 
-        view.chooseSource("app/orders/OrderService.kt")
+        view.chooseFile("app/orders/OrderService.kt")
         layOut(view)
         view.shown.align(2, null, null)
         view.shown.setScrollTogether(false)
-        wheel(view.shown.targetPane, 2)
+        wheel(view.shown.relatedPane, 2)
         val place = cameras(view.shown)
         val rebuilt = view(files, codeMoves(files))
         assertNotSame(view.shown, rebuilt.shown)
@@ -354,7 +355,7 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         viewed += "app/orders/OrderValidator.kt"
         view.named<JCheckBox>("moves-document-only-unviewed").doClick()
         layOut(view)
-        assertEquals(listOf(block.to), view.shown.targetPane.sectionPaths())
+        assertEquals(listOf(block.to), view.shown.relatedPane.sectionPaths())
         assertEquals(block, view.shown.items[view.shown.selectedIndex()!!].block)
         assertAligned(view.shown, 0)
         view.named<JCheckBox>("moves-document-only-unviewed").doClick()
@@ -398,7 +399,7 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
     fun testResizingUpdatesTheScrollbarsWithoutMovingTheCamera() {
         val view = view()
         val panel = view.shown
-        val pane = panel.targetPane
+        val pane = panel.relatedPane
         val bar = descendants(pane.parent as Container).filterIsInstance<JScrollBar>().single { it.orientation == JScrollBar.HORIZONTAL }
 
         fun resize(width: Int) {
@@ -417,10 +418,10 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
 
     fun testHeadersOpenDiffsAndGiveContext() {
         val panel = view().shown
-        paintOnce(panel.targetPane)
-        val path = panel.targetPane.fileInView()!!
-        val link = panel.targetPane.linkArea(path)!!
-        clickAt(panel.targetPane, Point2D.Double(link.centerX, link.centerY))
+        paintOnce(panel.relatedPane)
+        val path = panel.relatedPane.fileInView()!!
+        val link = panel.relatedPane.linkArea(path)!!
+        clickAt(panel.relatedPane, Point2D.Double(link.centerX, link.centerY))
         assertEquals(listOf(path), opened)
 
         fun popup(
@@ -430,15 +431,15 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         ) = component.dispatchEvent(
             MouseEvent(component, MouseEvent.MOUSE_PRESSED, 0, 0, x.toInt(), y.toInt(), 1, true, MouseEvent.BUTTON3),
         )
-        popup(panel.targetPane, link.centerX, link.centerY)
+        popup(panel.relatedPane, link.centerX, link.centerY)
         assertEquals(MoveContext.File(path), contexts.removeLast())
-        val row = panel.top(0, MoveSide.SOURCE) + 5
+        val row = panel.top(0, MoveSide.MAIN) + 5
         val move = panel.items[0].block.let { MoveContext.Move(MoveSelection(it.from, it.to), it) }
-        popup(panel.sourcePane, 200.0, row)
+        popup(panel.mainPane, 200.0, row)
         assertEquals(move, contexts.removeLast())
         popup(panel.gutter, 5.0, row)
         assertEquals(move, contexts.removeLast())
-        assertEquals("The keyboard acts on the selected move", move, panel.sourcePane.keyTarget()?.first)
+        assertEquals("The keyboard acts on the selected move", move, panel.mainPane.keyTarget()?.first)
     }
 
     fun testABandedRowHasTheSameColorOnBothSides() {
@@ -466,8 +467,8 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
             panel.align(index, null, null)
             for (shown in listOf(index, 1 - index)) {
                 panel.align(shown, null, null)
-                val source = pixel(panel.sourcePane, shown)
-                assertEquals("Move $shown", source, pixel(panel.targetPane, shown))
+                val source = pixel(panel.mainPane, shown)
+                assertEquals("Move $shown", source, pixel(panel.relatedPane, shown))
                 assertNotEquals(
                     EditorColorsManager
                         .getInstance()
@@ -484,10 +485,10 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         val panel = view(files, moves).shown
         val shared = panel.items.filter { it.block.to == "app/orders/OrderValidator.kt" }
         assertEquals("Several blocks between the same files", 3, shared.size)
-        panel.sourcePane.zoomTo(0.25)
+        panel.mainPane.zoomTo(0.25)
         for (item in shared) {
-            for (component in listOf<Component>(panel.sourcePane, panel.gutter)) {
-                val y = panel.top(item.index, MoveSide.SOURCE) + 2
+            for (component in listOf<Component>(panel.mainPane, panel.gutter)) {
+                val y = panel.top(item.index, MoveSide.MAIN) + 2
                 component.dispatchEvent(
                     MouseEvent(
                         component,
@@ -536,17 +537,17 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         val scheme = EditorColorsManager.getInstance().globalScheme
         val size = scheme.editorFontSize
         val old = view.shown
-        val top = old.top(2, MoveSide.SOURCE)
-        val height = old.screenSpan(2, MoveSide.SOURCE).height
+        val top = old.top(2, MoveSide.MAIN)
+        val height = old.screenSpan(2, MoveSide.MAIN).height
         try {
             scheme.editorFontSize = size + 8
             view.updateUI()
             layOut(view)
             assertNotSame(old, view.shown)
-            assertTrue("Rows grew", view.shown.screenSpan(2, MoveSide.SOURCE).height > height)
+            assertTrue("Rows grew", view.shown.screenSpan(2, MoveSide.MAIN).height > height)
             assertEquals(2, view.shown.selectedIndex())
-            assertEquals(top, view.shown.top(2, MoveSide.SOURCE), 1.0)
-            assertEquals(top, view.shown.top(2, MoveSide.TARGET), 1.0)
+            assertEquals(top, view.shown.top(2, MoveSide.MAIN), 1.0)
+            assertEquals(top, view.shown.top(2, MoveSide.RELATED), 1.0)
         } finally {
             scheme.editorFontSize = size
         }
@@ -573,8 +574,8 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertAligned(panel, 1)
         press("F4")
         assertEquals(listOf("app/orders/OrderService.kt"), opened)
-        val description = panel.sourcePane.accessibleContext.accessibleDescription
-        assertTrue(description, description.startsWith("OrderService.kt 77–100 → OrderValidator.kt 217–240"))
+        val description = panel.mainPane.accessibleContext.accessibleDescription
+        assertTrue(description, description.startsWith("Outgoing · OrderService.kt 77–100 → OrderValidator.kt 217–240"))
     }
 
     private fun point(
@@ -585,7 +586,7 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
 
     fun testRestingOnAMoveHighlightsItEverywhere() {
         val panel = view().shown
-        val y = panel.top(0, MoveSide.SOURCE) + 5
+        val y = panel.top(0, MoveSide.MAIN) + 5
         point(panel.gutter, 5.0, y)
         assertEquals("Not at once", MoveEmphasis.IDLE, panel.emphasis(1))
         assertTrue(panel.hover.isPending)
@@ -594,12 +595,12 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertEquals(MoveEmphasis.DIMMED, panel.emphasis(1))
         assertEquals(MoveEmphasis.DIMMED.strength, panel.strength(1))
         val tooltip = panel.gutter.getToolTipText(MouseEvent(panel.gutter, MouseEvent.MOUSE_MOVED, 0, 0, 5, y.toInt(), 0, false))
-        assertTrue(tooltip, tooltip!!.startsWith("OrderService.kt 1–") && tooltip.endsWith(" lines"))
+        assertTrue(tooltip, tooltip!!.startsWith("Outgoing · OrderService.kt 1–") && tooltip.endsWith(" lines"))
         panel.gutter.dispatchEvent(MouseEvent(panel.gutter, MouseEvent.MOUSE_EXITED, 0, 0, -1, -1, 0, false))
         assertEquals("Still lit on the way to another part of the move", MoveEmphasis.ACTIVE, panel.emphasis(0))
-        point(panel.sourcePane, 200.0, y)
+        point(panel.mainPane, 200.0, y)
         assertFalse("Back on it", panel.hover.isPending)
-        panel.sourcePane.dispatchEvent(MouseEvent(panel.sourcePane, MouseEvent.MOUSE_EXITED, 0, 0, -1, -1, 0, false))
+        panel.mainPane.dispatchEvent(MouseEvent(panel.mainPane, MouseEvent.MOUSE_EXITED, 0, 0, -1, -1, 0, false))
         panel.hover.settle()
         assertEquals(MoveEmphasis.IDLE, panel.emphasis(1))
     }
@@ -607,24 +608,24 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
     fun testScrollingNeverHighlights() {
         val panel = view().shown
         panel.align(1, null, null)
-        val y = panel.top(1, MoveSide.SOURCE) + 5
-        point(panel.sourcePane, 200.0, y)
-        wheel(panel.sourcePane, 1)
+        val y = panel.top(1, MoveSide.MAIN) + 5
+        point(panel.mainPane, 200.0, y)
+        wheel(panel.mainPane, 1)
         assertFalse("Scrolling drops what was about to light up", panel.hover.isPending)
         assertNull(panel.hover.lit)
 
-        point(panel.sourcePane, 201.0, panel.top(1, MoveSide.SOURCE) + 30)
+        point(panel.mainPane, 201.0, panel.top(1, MoveSide.MAIN) + 30)
         panel.hover.settle()
         assertEquals(1, panel.hover.lit)
-        wheel(panel.sourcePane, 1)
+        wheel(panel.mainPane, 1)
         assertEquals("Lit while scrolling", 1, panel.hover.lit)
         panel.hover.settle()
         assertEquals("Still under the pointer", 1, panel.hover.lit)
-        repeat(10) { wheel(panel.sourcePane, 10) }
+        repeat(10) { wheel(panel.mainPane, 10) }
         panel.hover.settle()
         assertNull("Scrolled away", panel.hover.lit)
 
-        point(panel.sourcePane, 200.0, 300.0)
+        point(panel.mainPane, 200.0, 300.0)
         panel.step(1)
         assertNull(panel.hover.lit)
         assertFalse("A chosen move is not outshone by the pointer", panel.hover.isPending)
@@ -634,18 +635,50 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         val previous = UiMotion.reducedMotionOverride
         val panel = view().shown
         try {
-            point(panel.sourcePane, 200.0, panel.top(0, MoveSide.SOURCE) + 5)
+            point(panel.mainPane, 200.0, panel.top(0, MoveSide.MAIN) + 5)
             assertTrue(panel.hover.isPending)
             UiMotion.reducedMotionOverride = false
-            panel.sourcePane.animated = true
-            panel.targetPane.animated = true
-            panel.moveToEnd(MoveSide.SOURCE, last = true)
+            panel.mainPane.animated = true
+            panel.relatedPane.animated = true
+            panel.moveToEnd(MoveSide.MAIN, last = true)
             assertTrue(panel.isFlying)
             assertFalse(panel.hover.isPending)
             assertNull(panel.hover.lit)
         } finally {
             UiMotion.reducedMotionOverride = previous
         }
+    }
+
+    fun testCrowdedLinksKeepTheArrowheadsOfTheMostImportantMoves() {
+        val short = "val taxRate = loadTaxRate(region)\nval taxFloor = minimumTax(region)\nval taxNote = describeTax(region)\n"
+        val long =
+            "check(cart.isOpen())\ncart.lock(owner, timeout)\ncart.items.forEach(::reserve)\ncart.publish(CartReserved(owner))\n"
+        val longer =
+            "logger.info(\"Shipping started\")\nqueue += parcel.label()\ncourier.notify(parcel.address)\n" +
+                "parcel.status = Status.SENT\narchive.store(parcel.history)\n"
+        val files =
+            listOf(
+                movesFile("A.kt", listOf('-' to long, '-' to longer, '-' to short)),
+                movesFile("B.kt", listOf('+' to longer, '+' to long, '+' to short)),
+            )
+        val panel = view(files).shown
+        while (panel.canGoBack()) panel.goBack()
+        panel.mainPane.zoomTo(0.1)
+        assertNull(panel.selectedIndex())
+        assertEquals(3, panel.items.size)
+        val item = panel.items.minBy { it.block.lines }
+        val longest = panel.items.maxBy { it.block.lines }
+        assertTrue("The longest move comes first", longest.index in panel.gutter.arrowheadAreas())
+        assertMarksApart(panel)
+        assertEquals("Pills are for verdicts only", emptyMap<Int, Any>(), panel.gutter.badgeAreas())
+
+        checks[item.block.selection] = MoveCheck.Done(mapOf(item.block to MoveVerdict(0.87, 0.9)), 1)
+        assertEquals(
+            "87%",
+            panel.gutter
+                .badgeAreas()[item.index]
+                ?.first,
+        )
     }
 
     fun testVerifyingShowsVerdictsOnTheLinksAndInTheBar() {
@@ -657,7 +690,7 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         val format = MoveSelection("app/orders/OrderService.kt", "app/orders/OrderFormat.kt")
         assertEquals("Verify moves", button.text)
         assertFalse(verdict.isVisible)
-        assertTrue(panel.gutter.badgeAreas().isEmpty())
+        assertEquals(emptyMap<Int, Any>(), panel.gutter.badgeAreas())
         button.doClick()
         assertEquals(setOf(validator, format), asked.single().toSet())
 
@@ -697,9 +730,10 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
 
         checks[format] = MoveCheck.Done(mapOf(panel.items[3].block to MoveVerdict(1.0, 0.9)), 1)
         assertEquals("Check again", button.text)
-        panel.sourcePane.zoomTo(0.25)
+        panel.mainPane.zoomTo(0.25)
         val areas = panel.gutter.badgeAreas()
         assertEquals("Every link has its verdict, also where links cross", (0..3).toSet(), areas.keys)
+        assertMarksApart(panel)
         layOut(view)
         val image = BufferedImage(view.width, view.height, BufferedImage.TYPE_INT_ARGB)
         view.paint(image.createGraphics())
@@ -708,8 +742,48 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertEquals("A badge leads to its move", move, panel.selectedIndex())
 
         checks.clear()
-        assertTrue(panel.gutter.badgeAreas().isEmpty())
+        assertEquals(emptyMap<Int, Any>(), panel.gutter.badgeAreas())
         assertEquals("Verify moves", button.text)
+    }
+
+    fun testALinkHasOneArrowheadThatAvoidsChips() {
+        val panel = view().shown
+        val gutter = panel.gutter
+        val width = gutter.width.toDouble()
+        panel.align(0, null, null)
+        val (pointsRight, arriving) = gutter.arrowheadAreas().getValue(0)
+        assertTrue(pointsRight)
+        assertTrue("At the end the code went to", arriving.minX > width / 2)
+        assertMarksApart(panel)
+
+        // Where the code went is scrolled out of view, so a chip stands there.
+        panel.setScrollTogether(false)
+        panel.moveToEnd(MoveSide.RELATED, last = true)
+        assertTrue(gutter.chipAreas().any { (chip, _) -> chip.side == MoveSide.RELATED && 0 in chip.blocks })
+        val (stillPointsRight, leaving) = gutter.arrowheadAreas().getValue(0)
+        assertTrue("It points the same way", stillPointsRight)
+        assertTrue("At the end still in view", leaving.maxX < width / 2)
+        assertMarksApart(panel)
+
+        for ((selection, blocks) in panel.items.map { it.block }.groupBy { it.selection }) {
+            checks[selection] = MoveCheck.Done(blocks.associateWith { MoveVerdict(0.87, 0.9) }, blocks.size)
+        }
+        assertTrue(gutter.badgeAreas().isNotEmpty())
+        assertMarksApart(panel)
+    }
+
+    /** No arrowhead, pill or chip in the gutter covers another. */
+    private fun assertMarksApart(panel: MovesDocumentPanel) {
+        val gutter = panel.gutter
+        val marks =
+            gutter.arrowheadAreas().map { (move, head) -> "arrowhead $move" to head.second } +
+                gutter.badgeAreas().map { (move, badge) -> "pill $move" to badge.second } +
+                gutter.chipAreas().map { (chip, area) -> "chip ${chip.blocks}" to area }
+        for ((at, mark) in marks.withIndex()) {
+            for (other in marks.drop(at + 1)) {
+                assertFalse("${mark.first} covers ${other.first}", mark.second.intersects(other.second.bounds2D))
+            }
+        }
     }
 
     fun testStatesWithoutMoves() {
@@ -732,12 +806,47 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertEquals(1, view.shown.selectedIndex())
 
         val missing = view(files.filter { it.path != "app/orders/OrderFormat.kt" }, moves).shown
-        assertEquals(2, missing.targetPane.sectionPaths().size)
+        assertEquals(2, missing.relatedPane.sectionPaths().size)
         missing.align(3, null, null)
         assertAligned(missing, 3)
     }
 
-    fun testFocusingAFileShowsItsMovesOrTheMovesIntoIt() {
+    fun testTwoFilesExchangeCodeAtTheSameLineNumbers() {
+        val first = body("calculateTax", 13)
+        val second = body("calculateFee", 17)
+        val files =
+            listOf(
+                movesFile("A.kt", listOf('-' to first, '+' to second)),
+                movesFile("B.kt", listOf('-' to second, '+' to first)),
+            )
+        val view = view(files)
+        view.focusFile("B.kt")
+        layOut(view)
+        val panel = view.shown
+        assertEquals(listOf("B.kt"), panel.mainPane.sectionPaths())
+        assertEquals(listOf("A.kt"), panel.relatedPane.sectionPaths())
+        assertTrue(SwingUtilities.convertPoint(panel.mainPane, 0, 0, panel).x < panel.gutter.x)
+        assertTrue(SwingUtilities.convertPoint(panel.relatedPane, 0, 0, panel).x > panel.gutter.x)
+        assertEquals(listOf(false, true), panel.items.map { it.incoming })
+        assertNotEquals(panel.items[0].color, panel.items[1].color)
+        assertTrue(panel.top(0, MoveSide.MAIN) < panel.top(1, MoveSide.MAIN))
+        assertTrue(panel.top(0, MoveSide.RELATED) > panel.top(1, MoveSide.RELATED))
+        for (item in panel.items) {
+            panel.align(item.index, null, null)
+            assertAligned(panel, item.index)
+            assertEquals(
+                !item.incoming,
+                panel.gutter
+                    .arrowheadAreas()
+                    .getValue(item.index)
+                    .first,
+            )
+        }
+        view.named<AbstractButton>("moves-document-verify").doClick()
+        assertEquals(setOf(MoveSelection("A.kt", "B.kt"), MoveSelection("B.kt", "A.kt")), asked.single().toSet())
+    }
+
+    fun testFocusingAFileShowsAllItsMoves() {
         val service = "app/orders/OrderService.kt"
         val validator = "app/orders/OrderValidator.kt"
         val format = "app/orders/OrderFormat.kt"
@@ -748,30 +857,35 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         view.named<JLabel>("moves-document-loading")
         view.show(files, moves)
         layOut(view)
-        assertEquals("A file that is both is shown as a source", validator, state.source)
+        assertEquals("A file that is both stays on the left", validator, state.mainPath)
         assertAligned(view.shown, 0)
 
-        // The new file only receives code, so its largest incoming move is shown.
+        // The new file only receives code, so both contributors are shown.
         view.focusFile(format)
         layOut(view)
-        val incoming = moves.sources.maxBy { source -> source.targets.filter { it.path == format }.sumOf { it.lines } }
-        assertEquals(incoming.path, state.source)
-        val opened = view.shown.selectedIndex()!!
-        assertEquals(largestBlock(incoming.targets.single { it.path == format }.blocks), view.shown.items[opened].block)
-        assertAligned(view.shown, opened)
+        assertEquals(format, state.mainPath)
+        assertEquals(listOf(format), view.shown.mainPane.sectionPaths())
+        assertEquals(
+            setOf(service, validator),
+            view.shown.relatedPane
+                .sectionPaths()
+                .toSet(),
+        )
+        assertTrue(view.shown.items.all { it.incoming })
+        assertAligned(view.shown, 0)
 
         view.focusFile("Other.kt")
         assertNull(view.panel)
         assertEquals("No moves found for Other.kt.", view.named<JLabel>("moves-document-empty-file").text)
-        val previous = state.source!!
-        val choice = view.named<PillComboBox<FileMoves>>("moves-document-file")
+        val previous = state.mainPath!!
+        val choice = view.named<PillComboBox<DocumentFile>>("moves-document-file")
         assertNull(choice.selectedItem)
-        choice.selectedItem = moves.sources.single { it.path == previous }
-        assertEquals("The file shown before can be chosen again", previous, view.shown.let { state.source })
+        choice.selectedIndex = (0 until choice.itemCount).single { choice.getItemAt(it).path == previous }
+        assertEquals("The file shown before can be chosen again", previous, view.shown.let { state.mainPath })
 
         view.focusFile("Other.kt")
         view.focusFile(null)
-        assertEquals(previous, state.source)
+        assertEquals(previous, state.mainPath)
         assertNotNull(view.panel)
 
         view.focusFile("Other.kt")
@@ -787,7 +901,7 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         viewed.clear()
         view.show(files, moves)
         layOut(view)
-        assertEquals("Shown once its moves are", service, state.source)
+        assertEquals("Shown once its moves are", service, state.mainPath)
         assertNotNull(view.panel)
     }
 
@@ -800,7 +914,7 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
 
         fun assertShows(block: MovedBlock) {
             layOut(view)
-            assertEquals(block.from, state.source)
+            assertEquals(block.from, state.mainPath)
             val index = view.shown.selectedIndex()!!
             assertEquals(block, view.shown.items[index].block)
             assertAligned(view.shown, index)
@@ -844,7 +958,7 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
             val image = BufferedImage(panel.width, panel.height, BufferedImage.TYPE_INT_ARGB)
             panel.paint(image.createGraphics())
         }
-        panel.sourcePane.zoomTo(0.25)
+        panel.mainPane.zoomTo(0.25)
         assertTrue(panel.gutter.chipAreas().any { it.first.collapsed })
         val areas = panel.gutter.chipAreas().map { it.second }
         assertTrue(areas.all { a -> areas.none { b -> a !== b && a.intersects(b) } })

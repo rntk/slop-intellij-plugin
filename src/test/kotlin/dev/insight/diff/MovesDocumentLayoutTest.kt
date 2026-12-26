@@ -3,7 +3,6 @@ package dev.insight.diff
 import dev.insight.review.ui.DocumentCamera
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -12,17 +11,17 @@ import java.awt.geom.Rectangle2D
 
 class MovesDocumentLayoutTest {
     private fun cameras(
-        source: Double,
-        target: Double,
+        left: Double,
+        right: Double,
         zoom: Double = 1.0,
-    ) = MovesCameras(DocumentCamera(zoom, 0.0, source), DocumentCamera(zoom, 0.0, target))
+    ) = MovesCameras(DocumentCamera(zoom, 0.0, left), DocumentCamera(zoom, 0.0, right))
 
-    private val last: (MoveSide) -> Double = { if (it == MoveSide.SOURCE) 1000.0 else 300.0 }
+    private val last: (MoveSide) -> Double = { if (it == MoveSide.LEFT) 1000.0 else 300.0 }
 
     private fun MovesCameras.scroll(
         dy: Double,
         together: Boolean = true,
-        side: MoveSide = MoveSide.SOURCE,
+        side: MoveSide = MoveSide.LEFT,
     ) = MovesScrolling.scroll(this, side, dy, together, last)
 
     @Test
@@ -30,26 +29,26 @@ class MovesDocumentLayoutTest {
         val start = cameras(100.0, 50.0)
         val past = start.scroll(600.0)
         val shown = MovesScrolling.shown(past, last)
-        assertEquals(700.0, shown.source.y, 0.0)
-        assertEquals("The shorter document stops at its end", 300.0, shown.target.y, 0.0)
+        assertEquals(700.0, shown.left.y, 0.0)
+        assertEquals("The shorter document stops at its end", 300.0, shown.right.y, 0.0)
         assertEquals(start, MovesScrolling.shown(past.scroll(-600.0), last))
-        assertEquals("From either pane", start, past.scroll(-600.0, side = MoveSide.TARGET))
+        assertEquals("From either pane", start, past.scroll(-600.0, side = MoveSide.RIGHT))
     }
 
     @Test
     fun testScrollingTogetherStopsWhereBothDocumentsEnd() {
         val end = cameras(100.0, 50.0).scroll(5000.0)
-        assertEquals(1000.0, end.source.y, 0.0)
-        assertEquals(950.0, end.target.y, 0.0)
-        assertEquals("No dead scrolling on the way back", 990.0, end.scroll(-10.0).source.y, 0.0)
+        assertEquals(1000.0, end.left.y, 0.0)
+        assertEquals(950.0, end.right.y, 0.0)
+        assertEquals("No dead scrolling on the way back", 990.0, end.scroll(-10.0).left.y, 0.0)
         val top = cameras(100.0, 50.0).scroll(-5000.0)
-        assertEquals(0.0, top.source.y, 0.0)
-        assertEquals(-50.0, top.target.y, 0.0)
+        assertEquals(0.0, top.left.y, 0.0)
+        assertEquals(-50.0, top.right.y, 0.0)
     }
 
     @Test
     fun testScrollingApartMovesOneDocumentInsideItsEnds() {
-        val moved = cameras(100.0, 50.0).scroll(5000.0, together = false, side = MoveSide.TARGET)
+        val moved = cameras(100.0, 50.0).scroll(5000.0, together = false, side = MoveSide.RIGHT)
         assertEquals(cameras(100.0, 300.0), moved)
     }
 
@@ -57,7 +56,7 @@ class MovesDocumentLayoutTest {
     fun testZoomingAroundAPointKeepsBothDocumentsAligned() {
         val before = cameras(500.0, 200.0)
         val after = MovesScrolling.zoom(before, 0.0, 240.0, 0.5)
-        assertEquals(500.0 + 240 - 480, after.source.y, 1e-9)
+        assertEquals(500.0 + 240 - 480, after.left.y, 1e-9)
         assertTrue(MovesAlignment.isAligned(before, 600.0, 300.0))
         assertTrue(MovesAlignment.isAligned(after, 600.0, 300.0))
         assertFalse(MovesAlignment.isAligned(after, 600.0, 302.0))
@@ -66,13 +65,13 @@ class MovesDocumentLayoutTest {
     @Test
     fun testAligningUsesThePreferredHeightUnlessADocumentTopIsHigher() {
         val now = cameras(0.0, 0.0, zoom = 0.25)
-        val free = MovesAlignment.align(now, source = 900.0, target = 700.0, preferred = 200.0, zoom = 1.0)
-        assertEquals(200.0, 900 - free.source.y, 1e-9)
-        assertEquals(200.0, 700 - free.target.y, 1e-9)
-        // The source block starts 40 pixels into its file, so neither may stand lower than that.
-        val top = MovesAlignment.align(now, source = 40.0, target = 700.0, preferred = 200.0, zoom = 2.0)
-        assertEquals(0.0, top.source.y, 1e-9)
-        assertEquals(80.0, (700 - top.target.y) * 2, 1e-9)
+        val free = MovesAlignment.align(now, left = 900.0, right = 700.0, preferred = 200.0, zoom = 1.0)
+        assertEquals(200.0, 900 - free.left.y, 1e-9)
+        assertEquals(200.0, 700 - free.right.y, 1e-9)
+        // The left block starts 40 pixels into its file, so neither may stand lower than that.
+        val top = MovesAlignment.align(now, left = 40.0, right = 700.0, preferred = 200.0, zoom = 2.0)
+        assertEquals(0.0, top.left.y, 1e-9)
+        assertEquals(80.0, (700 - top.right.y) * 2, 1e-9)
     }
 
     @Test
@@ -94,10 +93,10 @@ class MovesDocumentLayoutTest {
             assertTrue(flight.durationMs in 200.0..700.0)
             for (step in 1..9) {
                 val at = flight.at(step / 10.0)
-                assertEquals(at.source.zoom, at.target.zoom, 0.0)
+                assertEquals(at.left.zoom, at.right.zoom, 0.0)
             }
-            assertEquals(from.source.y, flight.at(1e-6).source.y, 1.0)
-            assertEquals(to.target.y, flight.at(1 - 1e-6).target.y, 1.0)
+            assertEquals(from.left.y, flight.at(1e-6).left.y, 1.0)
+            assertEquals(to.right.y, flight.at(1 - 1e-6).right.y, 1.0)
         }
         assertTrue("A long way is flown zoomed out", MovesFlight(from, cameras(3000.0, 100.0), 800.0, 600.0).at(0.5).zoom < 0.8)
         assertEquals(1.0, MovesFlight(from, cameras(10.0, 4010.0), 800.0, 600.0).at(0.5).zoom, 1e-9)
@@ -127,18 +126,18 @@ class MovesDocumentLayoutTest {
         ) = ChipRequest(block, side, edge, distance, otherY, pinned)
         val requests =
             listOf(
-                request(0, MoveSide.TARGET, MoveEdge.BELOW, 10.0, 50.0),
-                request(1, MoveSide.TARGET, MoveEdge.BELOW, 900.0, 10.0, pinned = true),
-                request(2, MoveSide.TARGET, MoveEdge.BELOW, 30.0, 70.0),
-                request(3, MoveSide.TARGET, MoveEdge.BELOW, 20.0, 90.0),
-                request(4, MoveSide.SOURCE, MoveEdge.BELOW, 5.0, 5.0),
-                request(5, MoveSide.SOURCE, MoveEdge.ABOVE, 5.0, 5.0),
+                request(0, MoveSide.RIGHT, MoveEdge.BELOW, 10.0, 50.0),
+                request(1, MoveSide.RIGHT, MoveEdge.BELOW, 900.0, 10.0, pinned = true),
+                request(2, MoveSide.RIGHT, MoveEdge.BELOW, 30.0, 70.0),
+                request(3, MoveSide.RIGHT, MoveEdge.BELOW, 20.0, 90.0),
+                request(4, MoveSide.LEFT, MoveEdge.BELOW, 5.0, 5.0),
+                request(5, MoveSide.LEFT, MoveEdge.ABOVE, 5.0, 5.0),
             )
         val chips = MovesChips.stack(requests, limit = 3)
-        val target = chips.filter { it.side == MoveSide.TARGET }
+        val right = chips.filter { it.side == MoveSide.RIGHT }
         // From the edge up: the rest, then ends lower on the other side first, so ribbons don't cross.
-        assertEquals(listOf(listOf(2, 3), listOf(0), listOf(1)), target.sortedBy { it.row }.map { it.blocks })
-        assertTrue(target.first { it.blocks.size == 2 }.collapsed)
+        assertEquals(listOf(listOf(2, 3), listOf(0), listOf(1)), right.sortedBy { it.row }.map { it.blocks })
+        assertTrue(right.first { it.blocks.size == 2 }.collapsed)
         for (edge in MoveEdge.entries) {
             val rows = chips.filter { it.edge == edge }.map { it.row }
             assertEquals("One chip per row unless both fit", rows.distinct(), rows)
@@ -164,18 +163,6 @@ class MovesDocumentLayoutTest {
         assertEquals("The thinner ribbon wins", 0, MovesRibbon.hit(listOf(flat, steep), 50.0, 210.0, 100.0, 2.0)?.block)
         assertEquals(1, MovesRibbon.hit(listOf(flat, steep), 50.0, 300.0, 100.0, 2.0)?.block)
         assertNull(MovesRibbon.hit(listOf(steep), 50.0, 300.0, 100.0, 2.0))
-    }
-
-    @Test
-    fun testNeighborsOnEitherSideDifferInColor() {
-        val source = (0 until 200).toList()
-        // Every seventh move follows its predecessor in the target, where a plain cycle of colors would repeat.
-        val target = source.sortedWith(compareBy({ it % 8 }, { it }))
-        val colors = MovesColors.assign(source, target, 8)
-        for (order in listOf(source, target)) {
-            order.zipWithNext { a, b -> assertNotEquals("$a and $b", colors[a], colors[b]) }
-        }
-        assertEquals(colors, MovesColors.assign(source, target, 8))
     }
 
     @Test

@@ -446,7 +446,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
 
             view.panel!!.align(1, null, null)
             val source = descendants(canvas).single { it.name == "moves-document-file" } as JComboBox<*>
-            val shown = (source.selectedItem as FileMoves).path
+            val shown = (source.selectedItem as DocumentFile).path
 
             (descendants(canvas).single { it.name == "moves-document-remove" } as InplaceButton).doClick()
             descendants(canvas).filterIsInstance<InplaceButton>().single { it.toolTipText == "Remove moved code" }.doClick()
@@ -463,7 +463,7 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             assertSame(view, descendants(canvas).filterIsInstance<MovesDocumentView>().single())
             assertEquals(1, documents().single().selectedIndex())
             val again = descendants(canvas).single { it.name == "moves-document-file" } as JComboBox<*>
-            assertEquals(shown, (again.selectedItem as FileMoves).path)
+            assertEquals(shown, (again.selectedItem as DocumentFile).path)
         } finally {
             Disposer.dispose(canvas)
         }

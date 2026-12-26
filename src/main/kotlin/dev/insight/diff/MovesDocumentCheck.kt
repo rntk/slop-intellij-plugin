@@ -18,7 +18,7 @@ internal class MovesDocumentCheck(
     val toVerify: List<MoveSelection>,
 ) {
     companion object {
-        /** Reads the checks of the moves of [blocks], all from one source file, with [selected] being read. */
+        /** Reads the checks of the moves of [blocks], in either direction, with [selected] being read. */
         fun of(
             blocks: List<MovedBlock>,
             selected: MovedBlock?,

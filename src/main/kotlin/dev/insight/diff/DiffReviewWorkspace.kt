@@ -488,7 +488,7 @@ internal class DiffReviewWorkspace(
                 when (page) {
                     CanvasTabKey.MovePage.CHART -> "Chart where each file's code went"
                     CanvasTabKey.MovePage.DOCUMENT ->
-                        "Read a source file's diff beside its destinations' diffs, with links between the moved blocks"
+                        "Read a file's diff beside the files it exchanged code with, with links between the moved blocks"
                 }
             ReviewViewOption(page, page.label, hint)
         }

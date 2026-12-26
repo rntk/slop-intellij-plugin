@@ -57,9 +57,9 @@ internal class MovesDocumentActions(
 )
 
 /**
- * The Moves "Document" view: a control bar above two documents read side by side, a source file and the files its code
- * moved to ([MovesDocumentPanel]). Call [show] with each new comparison; the [state] keeps the reader's place across
- * calls, and across views when the host builds a new one.
+ * The Moves "Document" view: a control bar above two documents read side by side, the selected file on the left
+ * and related files on the right ([MovesDocumentPanel]). Call [show] with each new comparison; the [state] keeps the
+ * reader's place across calls, and across views when the host builds a new one.
  */
 internal class MovesDocumentView(
     private val project: Project?,
@@ -149,10 +149,10 @@ internal class MovesDocumentView(
             val old = panel
             releasePanel()
             removeAll()
-            val sources = visible?.sources.orEmpty()
-            openRequested(sources)
-            val current =
-                if (requested != null) null else sources.firstOrNull { it.path == state.source } ?: sources.firstOrNull()
+            val choices = visible?.documentFiles().orEmpty()
+            val path = requested ?: state.mainPath
+            val current = choices.firstOrNull { it.path == path } ?: if (requested == null) choices.firstOrNull() else null
+            if (current != null) requested = null
             // A review still loading, or filtered to nothing for now, may bring the reader's file back.
             if (current != null) {
                 val byPath = files.associateBy { it.path }
@@ -161,16 +161,13 @@ internal class MovesDocumentView(
                 panel = MovesDocumentPanel(project, current, byPath, state, actions)
                 if (keepPlace && old != null) panel?.carryPlaces(old)
             }
-            add(header(sources, current), BorderLayout.NORTH)
+            add(header(choices, current), BorderLayout.NORTH)
             add(panel ?: message(), BorderLayout.CENTER)
             revalidate()
             repaint()
         }
 
-    /**
-     * Shows the moves of the file at [path] once they are found: those out of it, else those into it, read from the file
-     * that most of them came from. A file without moves is named in the message. Null returns to where the reader was.
-     */
+    /** Keep the requested file on the left, including when it only receives code. */
     fun focusFile(path: String?) {
         if (path == requested) return
         requested = path
@@ -184,25 +181,9 @@ internal class MovesDocumentView(
         if (built && !disposed) rebuild()
     }
 
-    /** Turns to the [requested] file if [sources] have moves of it. */
-    private fun openRequested(sources: List<FileMoves>) {
-        val path = requested ?: return
-        if (sources.any { it.path == path }) {
-            state.choose(path)
-        } else {
-            val (source, target) =
-                sources
-                    .mapNotNull { source -> source.targets.firstOrNull { it.path == path }?.let { source to it } }
-                    .maxByOrNull { (_, target) -> target.lines } ?: return
-            state.open(source.path, largestBlock(target.blocks))
-        }
-        requested = null
-    }
-
-    /** Shows [path]'s moves, starting at its first one. */
-    fun chooseSource(path: String) {
-        if (visible?.sources?.none { it.path == path } != false) return
-        if (path == state.source && requested == null) return
+    /** Shows [path] at its first move. */
+    fun chooseFile(path: String) {
+        if (path == state.mainPath && requested == null) return
         requested = null
         state.choose(path)
         rebuild()
@@ -232,25 +213,25 @@ internal class MovesDocumentView(
         }
 
     private fun header(
-        sources: List<FileMoves>,
-        current: FileMoves?,
+        choices: List<DocumentFile>,
+        current: DocumentFile?,
     ): JComponent {
         val small = JBFont.small()
         val shown = panel
-        val sourceChoice =
-            sources.takeIf { it.isNotEmpty() }?.let {
+        val fileChoice =
+            choices.takeIf { it.isNotEmpty() }?.let {
                 PillComboBox(
-                    sources,
+                    choices,
                     name = "moves-document-file",
                     prefix = InsightBundle.message("diff.moves.document.file"),
                     tooltip = InsightBundle.message("diff.moves.document.file.tooltip"),
                 ).apply {
                     font = small
-                    renderer = SourceRenderer()
+                    renderer = FileRenderer()
                     // Nothing is chosen while the file asked for has no moves.
                     selectedItem = current
                     accessibleAs(InsightBundle.message("diff.moves.document.file"), toolTipText)
-                    addActionListener { (selectedItem as? FileMoves)?.let { file -> chooseSource(file.path) } }
+                    addActionListener { (selectedItem as? DocumentFile)?.let { file -> chooseFile(file.path) } }
                 }
             }
         val filter =
@@ -294,7 +275,7 @@ internal class MovesDocumentView(
                 ) { close() }.apply { name = "moves-document-remove" }
             }
         return pillToolbarRow(
-            listOfNotNull(sourceChoice),
+            listOfNotNull(fileChoice),
             shown?.let(::moveControls).orEmpty(),
             shown?.let(::checkControls).orEmpty(),
             listOfNotNull(together, filter),
@@ -412,11 +393,11 @@ internal class MovesDocumentView(
         clear()
     }
 
-    /** A file's name; in the list also its folder, how much of it moved, and to how many files. */
-    private class SourceRenderer : ColoredListCellRenderer<FileMoves>() {
+    /** A file's name; in the list also its folder, the moved line count and the number of related files. */
+    private class FileRenderer : ColoredListCellRenderer<DocumentFile>() {
         override fun customizeCellRenderer(
-            list: JList<out FileMoves>,
-            value: FileMoves?,
+            list: JList<out DocumentFile>,
+            value: DocumentFile?,
             index: Int,
             selected: Boolean,
             hasFocus: Boolean,
@@ -429,7 +410,7 @@ internal class MovesDocumentView(
             }
             val folder = value.path.substringBeforeLast('/', "")
             if (folder.isNotEmpty()) append("  $folder", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-            val counts = InsightBundle.message("diff.moves.document.file.counts", value.moved, value.targets.size)
+            val counts = InsightBundle.message("diff.moves.document.file.counts", value.moved, value.related.size)
             append("  ·  $counts", SimpleTextAttributes.GRAYED_ATTRIBUTES)
         }
     }

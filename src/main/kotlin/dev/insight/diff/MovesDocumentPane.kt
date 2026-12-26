@@ -23,7 +23,6 @@ import dev.insight.review.ui.ReviewCodeNavigation
 import dev.insight.review.ui.forReviewName
 import dev.insight.ui.installContextKeys
 import java.awt.BasicStroke
-import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Graphics2D
@@ -34,15 +33,26 @@ import java.awt.geom.Point2D
 import java.awt.geom.Rectangle2D
 import kotlin.math.roundToInt
 
-/** A moved block of the shown source file with its color; [index] is its place in source line order. */
+/** A block in main-file patch order. The main file is always on the left. */
 internal class MoveItem(
     val index: Int,
     val block: MovedBlock,
-    val color: Color,
+    val incoming: Boolean,
 ) {
+    val color = if (incoming) INCOMING else OUTGOING
+
+    fun isRemoval(side: MoveSide) = (side == MoveSide.RELATED) == incoming
+
+    fun path(side: MoveSide) = if (isRemoval(side)) block.from else block.to
+
+    private companion object {
+        val INCOMING = JBColor(0x007D83, 0x45C4D0)
+        val OUTGOING = JBColor(0x7941BD, 0xBB91F2)
+    }
+
     val description: String =
         InsightBundle.message(
-            "diff.moves.document.move",
+            if (incoming) "diff.moves.document.incoming" else "diff.moves.document.outgoing",
             block.from.substringAfterLast('/'),
             lines(block.fromLines),
             block.to.substringAfterLast('/'),
@@ -137,7 +147,7 @@ internal interface MovesPaneHost {
  * moves the other document along. The document ends in blank room, so any row can be brought to any height.
  */
 internal class MovesDocumentPane(
-    private val side: MoveSide,
+    val side: MoveSide,
     files: List<FileEntry>,
     private val items: List<MoveItem>,
     private val project: Project?,
@@ -148,8 +158,29 @@ internal class MovesDocumentPane(
     class FileEntry(
         val path: String,
         val file: ReviewFile?,
-        val movedLines: Int,
-    )
+        blocks: List<MovedBlock>,
+    ) {
+        val movedLines = blocks.sumOf { it.lines }
+        val index = PatchLineIndex(file?.patch?.takeIf { it.isNotBlank() } ?: InsightBundle.message("diff.moves.document.missing"))
+        val rows: Map<MovedBlock, MoveRows>
+
+        init {
+            val old = HashMap<Int, Int>()
+            val new = HashMap<Int, Int>()
+            for (row in 0 until index.lineCount) {
+                index.oldLine(row)?.let { old.putIfAbsent(it, row + 1) }
+                index.newLine(row)?.let { new.putIfAbsent(it, row + 1) }
+            }
+            rows =
+                blocks.associateWith { block ->
+                    if (block.from == path) {
+                        MoveRows.of(block.fromLines, block.fromMatches, old::get)
+                    } else {
+                        MoveRows.of(block.toLines, block.toMatches, new::get)
+                    }
+                }
+        }
+    }
 
     private class Section(
         val entry: FileEntry,
@@ -183,28 +214,15 @@ internal class MovesDocumentPane(
     override val contentSize: Dimension get() = Dimension(sectionWidth + 2 * pad, documentHeight)
 
     init {
-        name = if (side == MoveSide.SOURCE) "moves-document-source" else "moves-document-targets"
+        name = if (side == MoveSide.MAIN) "moves-document-main" else "moves-document-related"
         var y = pad
+        val itemsByFile = items.groupBy { it.path(side) }
         sections =
             files.map { entry ->
-                val patch = entry.file?.patch?.takeIf { it.isNotBlank() }
-                val index = PatchLineIndex(patch ?: InsightBundle.message("diff.moves.document.missing"))
+                val index = entry.index
                 val view = PatchView(index.patch, 0, 1.0, maxLines = Int.MAX_VALUE, index = index)
-                if (patch != null) view.enableNavigation(project, entry.file)
-                val rowOf = HashMap<Int, Int>()
-                for (row in 0 until index.lineCount) {
-                    (if (side == MoveSide.SOURCE) index.oldLine(row) else index.newLine(row))?.let { rowOf.putIfAbsent(it, row + 1) }
-                }
-                val rows =
-                    items.filter { pathOf(it.block) == entry.path }.associate { item ->
-                        val block = item.block
-                        item.index to
-                            if (side == MoveSide.SOURCE) {
-                                MoveRows.of(block.fromLines, block.fromMatches, rowOf::get)
-                            } else {
-                                MoveRows.of(block.toLines, block.toMatches, rowOf::get)
-                            }
-                    }
+                if (!entry.file?.patch.isNullOrBlank()) view.enableNavigation(project, entry.file)
+                val rows = itemsByFile.getValue(entry.path).associate { it.index to entry.rows.getValue(it.block) }
                 val moveByRow = HashMap<Int, Int>()
                 rows.forEach { (move, part) -> part.context.forEach { run -> run.forEach { moveByRow.putIfAbsent(it, move) } } }
                 rows.forEach { (move, part) -> part.matched.forEach { run -> run.forEach { moveByRow[it] = move } } }
@@ -241,8 +259,6 @@ internal class MovesDocumentPane(
             )
         }
     }
-
-    private fun pathOf(block: MovedBlock) = if (side == MoveSide.SOURCE) block.from else block.to
 
     /** Sections fill the pane at 100%, and are wider when their code is. */
     private fun fitWidth() {
@@ -513,8 +529,8 @@ internal class MovesDocumentPane(
         section: Section,
         visible: Rectangle2D,
     ) {
-        val from = if (side == MoveSide.SOURCE) (pad + sectionWidth).toDouble() else visible.x
-        val to = if (side == MoveSide.SOURCE) visible.maxX else pad.toDouble()
+        val from = if (side == MoveSide.LEFT) (pad + sectionWidth).toDouble() else visible.x
+        val to = if (side == MoveSide.LEFT) visible.maxX else pad.toDouble()
         if (to <= from) return
         for ((move, rows) in section.rows) {
             val span = spans.getValue(move)
