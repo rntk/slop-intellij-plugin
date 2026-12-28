@@ -26,7 +26,7 @@ if [[ ! -x "$IDE_DIR/bin/idea" ]]; then
   rm "${archive:?}"
 fi
 
-if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
+if [[ "${SKIP_BUILD:-0}" != 1 && -z "${PLUGIN_ZIP:-}" ]]; then
   echo "Building the plugin..."
   # Maven Central can answer 429 to a cold cache; every attempt keeps what it has downloaded.
   for attempt in 1 2 3 4 5; do
@@ -38,7 +38,8 @@ if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
     sleep $((attempt * 15))
   done
 fi
-plugin_zip="$(ls -t "$REPO_DIR"/build/distributions/*.zip | head -1)"
+# PLUGIN_ZIP installs a plugin built elsewhere, such as from another branch.
+plugin_zip="${PLUGIN_ZIP:-$(ls -t "$REPO_DIR"/build/distributions/*.zip | head -1)}"
 plugin_folder="$(python3 -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).namelist()[0].split("/")[0])' "$plugin_zip")"
 mkdir -p "$PROFILE_DIR/plugins"
 # An older build's jars must not stay beside the new ones.

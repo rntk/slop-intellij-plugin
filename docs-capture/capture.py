@@ -21,6 +21,9 @@ MOVES_BASE, MOVES_TARGET = "cbe5d3e~1", "becabf2"
 # Every file touched in the range is counted at every commit, so commits that touch hundreds of files take minutes.
 TREND_RANGE = "HEAD~4..HEAD"
 CODE_FOLDER = "src/main/kotlin/dev/insight/callgraph"
+# The radar draws a spoke for each file, so it takes a folder with fewer of them.
+RADAR_FOLDER = "src/main/kotlin/dev/insight/llm"
+REPORT = "flows/callgraph.md"
 SYMBOL = "callgraph/CallGraphAnalyzer.kt:41:12"
 
 shots: list[dict] = []
@@ -47,6 +50,8 @@ def search_everywhere(shortcut: str, text: str) -> None:
     """Accepts the first result for [text]. Results arrive late, and Enter does nothing before them, so it is repeated."""
     ide.key(shortcut)
     ide.wait_class("SeTextField")
+    # The popup drops what is typed while it is still opening.
+    time.sleep(1)
     ide.type_text(text, delay=12)
     for _ in range(8):
         time.sleep(1.5)
@@ -65,8 +70,12 @@ def run_action(name: str) -> None:
 
 
 def open_start_page() -> None:
+    # Not through the tool window button: with every tab closed it can freeze the IDE, as the plugin then opens the page from
+    # inside the tool window's event.
     if not ide.find("review-start-source-diff-revisions"):
-        ide.click(ide.wait("Code Review", "SquareStripeButton"))
+        run_action("Open Diff Review")
+        if ide.wait("review-tile-source|review-start-source-diff-revisions")["name"] == "review-tile-source":
+            ide.click(ide.wait("review-tile-source"))
     ide.wait("review-start-source-diff-revisions")
 
 
@@ -140,6 +149,7 @@ def choose_level(selector: str, level: int) -> None:
 
 
 DIFF_VIEWS = [
+    ("summaries", "summary-diff", "Summaries · Diff: a folder's diffs beside the file tree"),
     ("file-tree", "hierarchy", "File tree · Hierarchy: folders and files in columns"),
     ("file-tree", "chart-tree", "File tree · Tree: the changed files on a pannable board"),
     ("file-tree", "document", "File tree · Document: the changed files as one continuous document"),
@@ -164,11 +174,22 @@ MOVE_VIEWS = [
 CODE_VIEWS = [
     ("file-tree", "hierarchy", "File tree · Hierarchy: the folder's files in columns"),
     ("file-tree", "chart-tree", "File tree · Tree: the folder on a pannable board"),
+    ("file-tree", "document", "File tree · Document: the folder's files as one continuous document"),
+    ("charts", "chart-lines", "Charts · File metrics: lines, size and declarations by file"),
+    ("charts", "chart-circles", "Charts · Circles: the folder as nested circles"),
+    ("words", "code-word-page-words", "Words: the most frequent words of the source"),
+    ("words", "code-word-page-constructs", "Words · Constructs: the most frequent kinds of syntax"),
     ("wall", None, "Code wall: the source of every file in scope on one canvas"),
     ("metrics", "metric-page-metrics", "Metrics: code metrics of the scope"),
     ("metrics", "metric-page-complexity", "Metrics · Complexity: the scope's functions by complexity"),
     ("constructs", None, "Constructs: where error handling, conditions and loops are"),
 ]
+
+
+def prepare_summary_diff() -> None:
+    choose_level("summary-level-selector", 7)
+    ide.click(ide.wait(r"summary-diff-tree:directory:src/main/kotlin/dev/insight/review"))
+    ide.settle()
 
 
 def prepare_hierarchy() -> None:
@@ -183,13 +204,27 @@ def prepare_lines() -> None:
 
 
 def prepare_radar() -> None:
-    choose_level("charts-radar-level-selector", 3)
+    # A folder without subfolders has no levels to choose from.
+    if ide.find("charts-radar-level-selector"):
+        choose_level("charts-radar-level-selector", 3)
+
+
+def reset_document_zoom() -> None:
+    """The view remembers its zoom."""
+    if (reset := ide.wait("document-zoom-reset"))["enabled"]:
+        ide.click(reset)
+
+
+def prepare_source_document() -> None:
+    prepare_document()
+    # From the left edge, as the view remembers its position too, past the empty column before the files. The folder cards show
+    # on their right.
+    ide.scroll((900, 600), -60, modifier="shift", delay=0.02)
+    ide.scroll((900, 600), 13, modifier="shift")
 
 
 def prepare_document() -> None:
-    # From 100%, as the view remembers its zoom.
-    if (reset := ide.wait("document-zoom-reset"))["enabled"]:
-        ide.click(reset)
+    reset_document_zoom()
     for _ in range(3):
         ide.click(ide.wait("document-zoom-out"))
 
@@ -204,10 +239,12 @@ def prepare_trend() -> None:
 
 
 PREPARE = {
+    "summary-diff": prepare_summary_diff,
     "hierarchy": prepare_hierarchy,
     "chart-lines": prepare_lines,
     "chart-radar": prepare_radar,
     "document": prepare_document,
+    "code-document": prepare_source_document,
     "metric-page-trend": prepare_trend,
 }
 
@@ -215,9 +252,9 @@ PREPARE = {
 def capture_views(prefix: str, views) -> None:
     for category, page, caption in views:
         view(category, page)
-        if page in PREPARE:
-            PREPARE[page]()
-        shoot(f"{prefix}-{page or category}", caption)
+        if prepare := PREPARE.get(f"{prefix}-{page}") or PREPARE.get(page):
+            prepare()
+        shoot(f"{prefix}-{(page or category).removeprefix(f'{prefix}-')}", caption)
 
 
 def diff_views() -> None:
@@ -232,18 +269,45 @@ def moves() -> None:
     capture_views("moves", MOVE_VIEWS)
 
 
-def code_views() -> None:
+def pick_folder(folder: str) -> None:
     close_tabs()
     open_start_page()
     ide.click(ide.wait("review-start-source-code-folder"))
-    fill("Path", CODE_FOLDER)
-    ide.key("Tab")
-    ide.wait_gone("Choose a project folder or file.")
+    fill("Path", folder)
+    # Past the Exclude field, whose blinking caret would keep the picture from settling.
+    ide.key("Tab", "Tab")
+    # The page lists the files half a second after the last edit.
+    time.sleep(1)
+    ide.wait(r"[1-9]\d* files (in scope|· \d+ skipped.*)")
     ide.settle()
+
+
+def code_views() -> None:
+    pick_folder(CODE_FOLDER)
     shoot("code-start-page", "Start page: a code review of one folder")
     start()
-    shoot("code-hub", "Code Review hub: every view of the chosen folder")
     capture_views("code", CODE_VIEWS)
+    # Last, as the tiles show the counts of the views opened so far.
+    hub()
+    shoot("code-hub", "Code Review hub: every view of the chosen folder")
+
+
+def code_radar() -> None:
+    pick_folder(RADAR_FOLDER)
+    start()
+    capture_views("code", [("charts", "chart-radar", "Charts · Radar: a folder's files compared on a radar")])
+
+
+def report_viewer() -> None:
+    close_tabs()
+    compare(BASE, "HEAD")
+    start()
+    ide.click(ide.wait("review-tile-tool-report-viewer"))
+    ide.click(ide.wait("report-viewer-file-filter"))
+    ide.type_text(REPORT)
+    ide.click(ide.wait(re.escape(REPORT), "list-row"), count=2)
+    ide.wait("report-viewer-pane")
+    shoot("report-viewer", "Report viewer: file paths and symbols in a report open the code")
 
 
 def open_symbol(place: str) -> None:
@@ -290,7 +354,7 @@ def canvas_session() -> None:
     ide.click(ide.wait("CallGraphAnalyzer.kt", "ActionLink"))
     ide.settle()
     open_card("PsiLines")
-    shoot("canvas-session-card", "Canvas session: a clicked name opens as a card, joined to the code it came from")
+    shoot("canvas-session-cards", "Canvas session: a clicked name opens as a card, joined to the code it came from")
     for _ in range(5):
         ide.click(ide.wait("−", "JButton"))
     # The IDE shows a font size hint over the zoomed source for a few seconds.
@@ -320,6 +384,8 @@ SCENES = {
     "diff-views": diff_views,
     "moves": moves,
     "code-views": code_views,
+    "code-radar": code_radar,
+    "report-viewer": report_viewer,
     "call-graph": call_graph,
     "canvas-session": canvas_session,
     "side-by-side": side_by_side,
@@ -350,6 +416,8 @@ def main(names: list[str]) -> int:
     for name in names or SCENES:
         print(name)
         try:
+            # After a start the IDE can open the project tree later than the project.
+            hide_project_tree()
             SCENES[name]()
         except Exception:
             traceback.print_exc()

@@ -29,6 +29,21 @@ python3 docs-capture/driver.py find Radar    # components on screen whose name o
 docs-capture/ide.sh stop
 ```
 
+## Updating the docs site
+
+The site's pages and images are on the `page` branch. Check that branch out in a second folder, build the plugin there, so
+the pictures match the pages, and export the images into it:
+
+```sh
+PLUGIN_ZIP=<page checkout>/build/distributions/<plugin>.zip docs-capture/setup.sh
+docs-capture/ide.sh start
+python3 docs-capture/capture.py
+python3 docs-capture/export.py <page checkout>/docs/img    # or only some: ... docs/img diff-wall code-hub
+```
+
+`export.py` cuts off the window around the view and writes WebP files of 10 to 170 KB. It needs Pillow. The
+captions are in the site's own content files; `scripts/docs/README.md` on that branch explains how to rebuild the pages.
+
 ## How it works
 
 - `setup.sh` downloads the IDE, builds the plugin with `build.sh`, and clones this repository as the sample project.
@@ -50,6 +65,7 @@ Set in the environment; see `env.sh`: `CAPTURE_HOME`, `CAPTURE_OUT`, `IDE_VERSIO
 
 - Summaries, topics, walkthroughs, atoms and chats need an LLM, and the heatmap and code match need the Decisions API. They
   are not captured.
+- The scenes open the Start page from the Tools menu. Its tool window button can freeze the IDE when no tab is open.
 - "Open Side by Side" resolves the references of the whole project first, about 8 minutes on 4 cores. Its scene is last, as the
   progress would show in the other pictures.
 - The sample's libraries are the IDE's own jars, which lack JUnit and the platform test framework, so test files show
