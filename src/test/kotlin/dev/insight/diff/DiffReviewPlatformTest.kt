@@ -958,6 +958,39 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun `test opening the Start page while it opens does not open it again`() {
+        val launcher =
+            dev.insight.review.ui.ReviewLauncher
+                .getInstance(project)
+        val manager = FileEditorManager.getInstance(project)
+        val panel = DiffReviewPanel(project)
+        try {
+            awaitLoaded(panel)
+            launcher.close()
+            var opening = 0
+            project.messageBus.connect(panel).subscribe(
+                com.intellij.openapi.fileEditor.FileEditorManagerListener.Before.FILE_EDITOR_MANAGER,
+                object : com.intellij.openapi.fileEditor.FileEditorManagerListener.Before {
+                    override fun beforeFileOpened(
+                        source: FileEditorManager,
+                        file: com.intellij.openapi.vfs.VirtualFile,
+                    ) {
+                        // The second review can hear here that the tool window was shown. A second opening would never return.
+                        if (file === launcher.file && ++opening == 1) launcher.open()
+                    }
+                },
+            )
+            launcher.open()
+            assertEquals(1, opening)
+            assertTrue(manager.isFileOpen(launcher.file))
+            launcher.close()
+            launcher.open()
+            assertEquals("A closed page opens again", 2, opening)
+        } finally {
+            Disposer.dispose(panel)
+        }
+    }
+
     fun `test a comparison that cannot load brings the Start page back with the reason`() {
         val repository = ReviewRepository(project.basePath!!, listOf("HEAD", "main"))
         ExtensionTestUtil.maskExtensions(

@@ -76,6 +76,9 @@ internal class ReviewLauncher(
     }
 
     private var disposed = false
+
+    /** Whether [open] is waiting for the page's editor. */
+    private var opening = false
     private val screens = sortedMapOf<Side, ReviewStartScreen>()
     private val reportViewers = mutableMapOf<Side, () -> Unit>()
     private var rows = emptyList<SourceRow>()
@@ -368,12 +371,20 @@ internal class ReviewLauncher(
         sources.remember()
     }
 
-    /** Shows the Start page; [focus] moves the keyboard focus to it. */
+    /**
+     * Shows the Start page; [focus] moves the keyboard focus to it. Opening an editor dispatches events, and both reviews open this
+     * page when their tool window is shown. The second call would come while the first is waiting for the editor, and then wait for
+     * the first forever, so it is ignored.
+     */
     fun open(focus: Boolean = true) {
-        if (!disposed && !project.isDisposed) {
+        if (opening || disposed || project.isDisposed) return
+        opening = true
+        try {
             openReviewCanvas(project, file, focus)
-            inputsChanged()
+        } finally {
+            opening = false
         }
+        inputsChanged()
     }
 
     /** Closes the Start page, once a review starts. */
