@@ -32,7 +32,7 @@ idea.log.path=$PROFILE_DIR/log
 EOF
   # The first-run options are the ones Gradle's runIde task uses for a development IDE.
   cat >"$run_dir/idea.vmoptions" <<EOF
--Xmx4096m
+-Xmx6g
 -javaagent:$CAPTURE_HOME/agent/capture-agent.jar=$CAPTURE_PORT
 -Dsun.java2d.uiScale=2
 -Dsun.java2d.vulkan=false

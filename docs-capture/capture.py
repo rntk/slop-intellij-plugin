@@ -332,6 +332,15 @@ def ready() -> None:
     hide_project_tree()
 
 
+def write_manifest() -> None:
+    """Adds the new captions to those of earlier runs."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    manifest = OUT / "manifest.json"
+    known = {shot["file"]: shot for shot in json.loads(manifest.read_text(encoding="utf-8"))} if manifest.exists() else {}
+    known.update({shot["file"]: shot for shot in shots})
+    manifest.write_text(json.dumps(list(known.values()), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def main(names: list[str]) -> int:
     unknown = [name for name in names if name not in SCENES]
     if unknown:
@@ -346,11 +355,7 @@ def main(names: list[str]) -> int:
             traceback.print_exc()
             ide.screenshot(OUT / "failures" / f"{name}.png")
             failed.append(name)
-    manifest = OUT / "manifest.json"
-    known = {shot["file"]: shot for shot in json.loads(manifest.read_text())} if manifest.exists() else {}
-    known.update({shot["file"]: shot for shot in shots})
-    OUT.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps(list(known.values()), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        write_manifest()
     if failed:
         print(f"Failed: {', '.join(failed)}; see {OUT / 'failures'}", file=sys.stderr)
     return 1 if failed else 0
