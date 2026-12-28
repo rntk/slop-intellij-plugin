@@ -672,6 +672,7 @@ internal class NoteCanvas(
         val inner = bodyScroll(card) ?: return
         val target = descendantsOf(card).filterIsInstance<HierarchyColumnsPanel>().firstOrNull() ?: return
         stickyTargets[key] = target
+        inner.viewport.scrollMode = javax.swing.JViewport.SIMPLE_SCROLL_MODE
         inner.viewport.addChangeListener { updateStickyScrolling(key, page) }
         if (page.getClientProperty("diff.stickyScrolling") != true) {
             page.putClientProperty("diff.stickyScrolling", true)
@@ -716,7 +717,7 @@ internal class NoteCanvas(
         if (old === card && key == CanvasTabKey.MovePage.DOCUMENT) return
         val container = old.parent ?: return
         val hierarchyFocus = stickyTargets.remove(key)?.captureCardFocus()
-        val horizontal = bodyScroll(old)?.horizontalScrollBar?.value
+        val horizontal = bodyScroll(old)?.takeIf { it.viewport.extentSize.width > 0 }?.horizontalScrollBar?.value
         keepFocusWithin(editorPages[key] ?: this) {
             container.remove(old)
             container.add(card, BorderLayout.CENTER)

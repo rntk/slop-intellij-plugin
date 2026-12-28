@@ -42,6 +42,7 @@ import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.Point
 import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComponent
@@ -630,6 +631,7 @@ internal class SummariesCanvasCards(
             )
             return card
         }
+        if (hierarchy) card.putClientProperty(FILLS_VIEWPORT, true)
         val body =
             if (linkTree != null) {
                 linkTree
@@ -655,6 +657,7 @@ internal class SummariesCanvasCards(
                                             { identity ->
                                                 summariesView.browse(identity, tree)
                                                 tab.scroll = 0
+                                                tab.scrollX = 0
                                                 refreshSummaries(tab)
                                             }
                                         } else {
@@ -665,6 +668,7 @@ internal class SummariesCanvasCards(
                                             {
                                                 summariesView.explorerBack()
                                                 tab.scroll = 0
+                                                tab.scrollX = 0
                                                 refreshSummaries(tab)
                                             }
                                         } else {
@@ -679,12 +683,42 @@ internal class SummariesCanvasCards(
         val maxBody = scaled(if (document) MAX_TOPICS_HEIGHT else MAX_SUMMARIES_HEIGHT)
         val bodyScroll =
             object : JBScrollPane(body) {
+                private var pendingPosition: Point? = Point(tab.scrollX, tab.scroll)
+
                 override fun getPreferredSize(): Dimension =
                     if (split != null && summariesView.softWrap) {
                         Dimension(width, minOf(body.preferredSize.height + horizontalScrollBar.preferredSize.height, maxBody))
                     } else {
                         super.getPreferredSize()
                     }
+
+                override fun doLayout() {
+                    super.doLayout()
+                    val position = pendingPosition ?: return
+                    val extent = viewport.extentSize
+                    if (extent.width <= 0 || extent.height <= 0) return
+                    viewport.doLayout()
+                    val size = viewport.viewSize
+                    viewport.viewPosition =
+                        Point(
+                            position.x.coerceIn(0, (size.width - extent.width).coerceAtLeast(0)),
+                            position.y.coerceIn(0, (size.height - extent.height).coerceAtLeast(0)),
+                        )
+                    pendingPosition = null
+                    if (currentCards[key] === card) {
+                        tab.scrollX = viewport.viewPosition.x
+                        tab.scroll = viewport.viewPosition.y
+                    }
+                }
+
+                init {
+                    viewport.addChangeListener {
+                        if (currentCards[key] === card && pendingPosition == null) {
+                            tab.scrollX = viewport.viewPosition.x
+                            tab.scroll = viewport.viewPosition.y
+                        }
+                    }
+                }
             }.apply {
                 border = null
                 isOpaque = false
@@ -692,9 +726,6 @@ internal class SummariesCanvasCards(
                 if (split != null) {
                     // One-line summaries usually outgrow the viewport; keep the sideways reading position across folding.
                     horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS
-                    val restoreX = tab.scrollX
-                    horizontalScrollBar.addAdjustmentListener { if (currentCards[key] === card) tab.scrollX = it.value }
-                    SwingUtilities.invokeLater { if (currentCards[key] === card) horizontalScrollBar.value = restoreX }
                 }
                 // A deep hierarchy or document rail may scroll sideways; leave room for that scroll bar.
                 val sideways =
@@ -710,12 +741,8 @@ internal class SummariesCanvasCards(
                 preferredSize = Dimension(width, minOf(body.preferredSize.height + sideways, maxBody))
                 verticalScrollBar.unitIncrement = scaled(16)
                 horizontalScrollBar.unitIncrement = scaled(16)
-                // The viewport has no size yet; restore the reading position after layout.
-                val restore = tab.scroll
-                verticalScrollBar.addAdjustmentListener { if (currentCards[key] === card) tab.scroll = it.value }
                 SwingUtilities.invokeLater {
                     if (currentCards[key] !== card) return@invokeLater
-                    verticalScrollBar.value = restore
                     // A jump to a traced summary scrolls its row into view once the rebuilt card is laid out.
                     val target = summariesView.reveal ?: return@invokeLater
                     summariesView.reveal = null
@@ -899,6 +926,7 @@ internal class SummariesCanvasCards(
 
             fun refresh() {
                 tab.scroll = 0
+                tab.scrollX = 0
                 refreshSummaries(tab)
             }
             add(
@@ -1097,6 +1125,7 @@ internal class SummariesCanvasCards(
     fun showInTree(path: String) {
         val tab = treeSummaries
         tab.scroll = 0
+        tab.scrollX = 0
         tab.navigatePath = path
         tab.pendingNavigate = path
         refreshSummaries(tab)

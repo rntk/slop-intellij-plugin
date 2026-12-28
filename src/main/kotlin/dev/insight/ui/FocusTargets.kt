@@ -11,6 +11,9 @@ import java.awt.event.HierarchyListener
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.lang.ref.WeakReference
+import java.util.Collections
+import java.util.WeakHashMap
 import javax.swing.AbstractAction
 import javax.swing.JComponent
 import javax.swing.JList
@@ -23,6 +26,28 @@ import javax.swing.SwingUtilities
 
 private const val FIRST_FOCUS = "insight.firstFocus"
 private const val ITEM_FOCUS = "insight.itemFocus"
+private val restoringFocus = Collections.newSetFromMap(WeakHashMap<Component, Boolean>())
+private var lastRestoredFocus: WeakReference<Component>? = null
+
+internal fun requestRestoredFocus(target: Component): Boolean {
+    restoringFocus += target
+    lastRestoredFocus = WeakReference(target)
+    val accepted = target.requestFocusInWindow()
+    if (!accepted) {
+        restoringFocus -= target
+        if (lastRestoredFocus?.get() === target) lastRestoredFocus = null
+    }
+    return accepted
+}
+
+internal fun consumeRestoredFocus(component: Component): Boolean {
+    val restored = restoringFocus.remove(component)
+    if (!restored || lastRestoredFocus?.get() === component) {
+        restoringFocus.clear()
+        lastRestoredFocus = null
+    }
+    return restored
+}
 
 /**
  * Declares what takes the keyboard when the view under this component opens: its logical first item, such as a topic card,
@@ -103,7 +128,7 @@ internal fun <R> keepFocusWithin(
             waiting -> host.firstItem()
             else -> null
         }
-    if (target != null) target.requestFocusInWindow()
+    if (target != null) requestRestoredFocus(target)
     return result
 }
 

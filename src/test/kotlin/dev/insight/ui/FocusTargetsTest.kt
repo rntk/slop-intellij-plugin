@@ -1,8 +1,10 @@
 package dev.insight.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.awt.BorderLayout
 import java.awt.Component
@@ -170,5 +172,33 @@ class FocusTargetsTest {
         requested.clear()
         withOwner(item) { page.dispatchEvent(press) }
         assertEquals(emptyList<Component>(), requested)
+    }
+
+    @Test
+    fun testRestoredFocusFlagIsConsumedOrRolledBack() {
+        val accepted = Item("accepted")
+        val superseded = Item("superseded")
+        val rejected =
+            object : JPanel() {
+                override fun requestFocusInWindow(): Boolean = false
+            }
+
+        assertTrue(requestRestoredFocus(accepted))
+        assertTrue(consumeRestoredFocus(accepted))
+        assertFalse(consumeRestoredFocus(accepted))
+
+        assertTrue(requestRestoredFocus(accepted))
+        assertTrue(requestRestoredFocus(superseded))
+        assertTrue(consumeRestoredFocus(superseded))
+        assertFalse(consumeRestoredFocus(accepted))
+
+        assertTrue(requestRestoredFocus(accepted))
+        assertFalse(requestRestoredFocus(rejected))
+        assertTrue(consumeRestoredFocus(accepted))
+
+        // A non-restored focus gain clears any stale pending restoration flag.
+        assertTrue(requestRestoredFocus(accepted))
+        assertFalse(consumeRestoredFocus(superseded))
+        assertFalse(consumeRestoredFocus(accepted))
     }
 }

@@ -15,8 +15,10 @@ import dev.insight.InsightBundle
 import dev.insight.canvas.onLeftClick
 import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewVocabulary
+import dev.insight.ui.consumeRestoredFocus
 import dev.insight.ui.firstFocus
 import dev.insight.ui.pixelBorder
+import dev.insight.ui.requestRestoredFocus
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
 import java.awt.BorderLayout
@@ -331,7 +333,7 @@ internal abstract class HierarchyColumnsPanel(
         val listener =
             object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) {
-                    if (SwingUtilities.isLeftMouseButton(e)) card.requestFocusInWindow()
+                    if (SwingUtilities.isLeftMouseButton(e)) card.requestFocusInWindow(FocusEvent.Cause.MOUSE_EVENT)
                 }
 
                 override fun mouseClicked(e: MouseEvent) {
@@ -369,7 +371,8 @@ internal abstract class HierarchyColumnsPanel(
             val focus =
                 object : FocusAdapter() {
                     override fun focusGained(e: FocusEvent) {
-                        revealHeading()
+                        val restored = consumeRestoredFocus(e.component)
+                        if (!restored && e.cause != FocusEvent.Cause.MOUSE_EVENT) revealHeading()
                         repaint()
                     }
 
@@ -478,7 +481,7 @@ internal abstract class HierarchyColumnsPanel(
         val cards = columns.values.flatten()
         val card = focus.path.firstNotNullOfOrNull { key -> cards.firstOrNull { it.identity == key } } ?: cards.firstOrNull() ?: return
         val target = if (focus.onFoldControl && card.identity == focus.path.first()) card.fold ?: card else card
-        target.requestFocusInWindow()
+        requestRestoredFocus(target)
     }
 
     /** Folding hides a node's children to the right, so the arrows point along the hierarchy as in the article view. */

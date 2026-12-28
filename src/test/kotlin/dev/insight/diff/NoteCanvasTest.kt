@@ -53,6 +53,7 @@ import dev.insight.testing.descendants
 import java.awt.Component
 import java.awt.Container
 import java.awt.Point
+import java.awt.event.FocusEvent
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
@@ -2046,7 +2047,210 @@ class NoteCanvasTest : BasePlatformTestCase() {
         ),
     )
 
-    /** [block]'s heading stays visible while either the page or the hierarchy [inner] scrolls [block] past its top. */
+    fun testHierarchyHasSingleHorizontalScrollbar() {
+        val files =
+            (1..20).map { index ->
+                val path = "a/b/c/d/file$index.kt"
+                ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+            }
+        val topics = files.fold(ReviewTopics(files)) { result, file -> result.assign(file.path, "Area>Module>Sub>Leaf") }
+        val tree = buildSummaryTree(files)
+        val summaries = ReviewSummaries(tree)
+        val canvas = NoteCanvas({}, {}).apply { setSize(500, 400) }
+        try {
+            canvas.showNotes(
+                CanvasState(
+                    emptyList(),
+                    summaries = SummariesCard(summaries, running = false, canRun = false, pages = setOf(CanvasTabKey.Hierarchy)),
+                    topics = TopicsCard(topics, summaries, canRun = false),
+                ),
+            )
+            // Topic Hierarchy
+            canvas.focusCard(canvas.pageKeys.first { it is CanvasTabKey.TopicPage || it == CanvasTabKey.Topics })
+            relayout(canvas)
+            val topicOuter = canvas.tabs.selectedComponent as JScrollPane
+            val topicHierarchy = descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().single()
+            val topicBodyScroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, topicHierarchy) as JScrollPane
+            assertFalse("Topic Hierarchy outer horizontal scrollbar should be hidden", topicOuter.horizontalScrollBar.isVisible)
+            assertFalse("Topic Hierarchy outer vertical scrollbar should be hidden", topicOuter.verticalScrollBar.isVisible)
+            assertTrue("Topic Hierarchy body horizontal scrollbar should be visible", topicBodyScroll.horizontalScrollBar.isVisible)
+            assertTrue(topicBodyScroll.horizontalScrollBar.maximum > topicBodyScroll.horizontalScrollBar.visibleAmount)
+
+            // Summary Hierarchy
+            canvas.focusCard(CanvasTabKey.Hierarchy)
+            relayout(canvas)
+            val summaryOuter = canvas.tabs.selectedComponent as JScrollPane
+            val summaryHierarchy = descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().single()
+            val summaryBodyScroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, summaryHierarchy) as JScrollPane
+            assertFalse("Summary Hierarchy outer horizontal scrollbar should be hidden", summaryOuter.horizontalScrollBar.isVisible)
+            assertFalse("Summary Hierarchy outer vertical scrollbar should be hidden", summaryOuter.verticalScrollBar.isVisible)
+            assertTrue("Summary Hierarchy body horizontal scrollbar should be visible", summaryBodyScroll.horizontalScrollBar.isVisible)
+            assertTrue(summaryBodyScroll.horizontalScrollBar.maximum > summaryBodyScroll.horizontalScrollBar.visibleAmount)
+        } finally {
+            canvas.dispose()
+        }
+    }
+
+    fun testTopicHierarchyFoldAndUnfoldPreserveScrollPosition() {
+        val files =
+            (1..24).map { index ->
+                val path = "src/area/sub/file$index.kt"
+                ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+            }
+        val topics =
+            files.foldIndexed(ReviewTopics(files)) { index, result, file ->
+                if (index < 12) {
+                    result.assign(file.path, "Storage>User>Auth")
+                } else {
+                    result.assign(file.path, "UI>Checkout>Payment")
+                }
+            }
+        val tree = buildSummaryTree(files)
+        val summaries = ReviewSummaries(tree)
+        val canvas = NoteCanvas({}, {}).apply { setSize(500, 350) }
+        try {
+            canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, summaries, canRun = false)))
+            relayout(canvas)
+
+            fun panel() = descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().single()
+
+            fun bodyScroll() = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, panel()) as JScrollPane
+
+            fun click(component: Component) {
+                component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
+                relayout(canvas)
+                com.intellij.testFramework.PlatformTestUtil
+                    .dispatchAllInvocationEventsInIdeEventQueue()
+            }
+
+            val initial = bodyScroll()
+            val maxX = (initial.horizontalScrollBar.maximum - initial.horizontalScrollBar.visibleAmount).coerceAtLeast(0)
+            val maxY = (initial.verticalScrollBar.maximum - initial.verticalScrollBar.visibleAmount).coerceAtLeast(0)
+            val targetX = 80.coerceAtMost(maxX)
+            val targetY = 180.coerceAtMost(maxY)
+            assertTrue("Expected horizontal overflow", targetX > 0)
+            assertTrue("Expected vertical overflow", targetY > 0)
+            initial.viewport.viewPosition = Point(targetX, targetY)
+            assertEquals(Point(targetX, targetY), initial.viewport.viewPosition)
+
+            // Focus the toggle card via mouse click (must not jump scroll).
+            val storageCard = panel().components.single { it.name == "topic:0:storage" }
+            storageCard.dispatchEvent(MouseEvent(storageCard, MouseEvent.MOUSE_PRESSED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
+            val toggle = descendants(panel()).single { it.name == "toggle:1:storage > user" }
+            click(toggle)
+            val afterFold = bodyScroll().viewport.viewPosition
+            assertEquals(targetX, afterFold.x)
+            val maxAfterFoldY = (bodyScroll().viewport.viewSize.height - bodyScroll().viewport.extentSize.height).coerceAtLeast(0)
+            assertEquals(targetY.coerceAtMost(maxAfterFoldY), afterFold.y)
+
+            // Scroll down after folding and unfold again — scroll must stay preserved.
+            val beforeUnfold = Point(targetX, maxAfterFoldY.coerceAtLeast(0))
+            bodyScroll().viewport.viewPosition = beforeUnfold
+            val unfoldToggle = descendants(panel()).single { it.name == "toggle:1:storage > user" }
+            click(unfoldToggle)
+            assertEquals(beforeUnfold, bodyScroll().viewport.viewPosition)
+        } finally {
+            canvas.dispose()
+        }
+    }
+
+    fun testSummaryHierarchyFoldAndUnfoldPreserveScrollPosition() {
+        val files =
+            (1..24).map { index ->
+                val folder = if (index <= 12) "alpha/nested/deep" else "beta/nested/deep"
+                val path = "$folder/file$index.kt"
+                ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+            }
+        val tree = buildSummaryTree(files)
+        val summaries = ReviewSummaries(tree)
+        val canvas = NoteCanvas({}, {}).apply { setSize(500, 350) }
+        try {
+            canvas.summariesView(CanvasTabKey.Hierarchy)?.let {
+                it.selectLevel(ChangeSummariesViewState.branchLevels(tree), tree)
+            }
+            canvas.showNotes(
+                CanvasState(
+                    emptyList(),
+                    summaries = SummariesCard(summaries, running = false, canRun = false, pages = setOf(CanvasTabKey.Hierarchy)),
+                ),
+            )
+            canvas.focusCard(CanvasTabKey.Hierarchy)
+            relayout(canvas)
+
+            fun panel() = descendants(canvas).filterIsInstance<ChangeSummaryHierarchyPanel>().single()
+
+            fun bodyScroll() = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, panel()) as JScrollPane
+
+            fun click(component: Component) {
+                component.dispatchEvent(MouseEvent(component, MouseEvent.MOUSE_CLICKED, 0, 0, 5, 5, 1, false, MouseEvent.BUTTON1))
+                relayout(canvas)
+                com.intellij.testFramework.PlatformTestUtil
+                    .dispatchAllInvocationEventsInIdeEventQueue()
+            }
+
+            val alphaToggleName =
+                descendants(panel()).first { it.name?.startsWith("toggle:") == true && it.name!!.contains("alpha") }.name!!
+            val initial = bodyScroll()
+            val maxX = (initial.horizontalScrollBar.maximum - initial.horizontalScrollBar.visibleAmount).coerceAtLeast(0)
+            val maxY = (initial.verticalScrollBar.maximum - initial.verticalScrollBar.visibleAmount).coerceAtLeast(0)
+            val targetX = 80.coerceAtMost(maxX)
+            val targetY = 200.coerceAtMost(maxY)
+            assertTrue("Expected horizontal overflow", targetX > 0)
+            assertTrue("Expected vertical overflow", targetY > 0)
+            initial.viewport.viewPosition = Point(targetX, targetY)
+            assertEquals(Point(targetX, targetY), initial.viewport.viewPosition)
+
+            click(descendants(panel()).single { it.name == alphaToggleName })
+            val afterFold = bodyScroll().viewport.viewPosition
+            assertEquals(targetX, afterFold.x)
+            val maxAfterFoldY = (bodyScroll().viewport.viewSize.height - bodyScroll().viewport.extentSize.height).coerceAtLeast(0)
+            assertEquals(targetY.coerceAtMost(maxAfterFoldY), afterFold.y)
+
+            val beforeUnfold = Point(targetX, maxAfterFoldY.coerceAtLeast(0))
+            bodyScroll().viewport.viewPosition = beforeUnfold
+            click(descendants(panel()).single { it.name == alphaToggleName })
+            assertEquals(beforeUnfold, bodyScroll().viewport.viewPosition)
+        } finally {
+            canvas.dispose()
+        }
+    }
+
+    fun testHierarchyMouseFocusDoesNotJumpScrollWhileKeyboardFocusRevealsHeading() {
+        val files =
+            (1..24).map { index ->
+                val path = "src/file$index.kt"
+                ReviewFile(path, "/repo/$path", null, "modified", "@@ -1 +1 @@\n-old\n+new\n", "1")
+            }
+        val topics = files.fold(ReviewTopics(files)) { result, file -> result.assign(file.path, "Storage>User") }
+        val tree = buildSummaryTree(files)
+        val summaries = ReviewSummaries(tree)
+        val canvas = NoteCanvas({}, {}).apply { setSize(600, 350) }
+        try {
+            canvas.showNotes(CanvasState(emptyList(), topics = TopicsCard(topics, summaries, canRun = false)))
+            relayout(canvas)
+            val panel = descendants(canvas).filterIsInstance<ChangeTopicHierarchyPanel>().single()
+            val bodyScroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, panel) as JScrollPane
+            val topLeaf = panel.components.single { it.name == "file:src/file1.kt" }
+            bodyScroll.viewport.viewPosition = Point(0, 220)
+            assertEquals(220, bodyScroll.viewport.viewPosition.y)
+
+            // Mouse-caused focus on an off-screen card must not jump the scroll position.
+            topLeaf.focusListeners.forEach {
+                it.focusGained(FocusEvent(topLeaf, FocusEvent.FOCUS_GAINED, false, null, FocusEvent.Cause.MOUSE_EVENT))
+            }
+            assertEquals(220, bodyScroll.viewport.viewPosition.y)
+
+            // Keyboard traversal focus (not restored, not mouse) still scrolls the card's heading into view.
+            topLeaf.focusListeners.forEach {
+                it.focusGained(FocusEvent(topLeaf, FocusEvent.FOCUS_GAINED, false, null, FocusEvent.Cause.TRAVERSAL_FORWARD))
+            }
+            assertTrue("Expected keyboard focus to reveal card heading", bodyScroll.viewport.viewPosition.y < 220)
+        } finally {
+            canvas.dispose()
+        }
+    }
+
+    /** [block]'s heading stays visible while the hierarchy [inner] scrolls [block] past its top; [outer] has no scrollbars. */
     private fun assertHeadingStaysInView(
         outer: JScrollPane,
         inner: JScrollPane,
@@ -2054,12 +2258,11 @@ class NoteCanvasTest : BasePlatformTestCase() {
         past: Int,
     ) {
         val heading = block.components.first()
-        outer.verticalScrollBar.value = SwingUtilities.convertPoint(block, 0, 0, outer.viewport.view).y + past
+        assertFalse("Hierarchy outer page should not scroll horizontally", outer.horizontalScrollBar.isVisible)
+        assertFalse("Hierarchy outer page should not scroll vertically", outer.verticalScrollBar.isVisible)
+        inner.verticalScrollBar.value = past.coerceAtLeast(120)
         assertTrue(heading.y > block.insets.top)
-        assertTrue(SwingUtilities.convertPoint(heading, 0, 0, outer.viewport).y >= 0)
-        outer.verticalScrollBar.value = 0
-        inner.verticalScrollBar.value = 120
-        assertTrue(heading.y > block.insets.top)
+        assertTrue(SwingUtilities.convertPoint(heading, 0, 0, inner.viewport).y >= 0)
         assertTrue(heading.y + heading.height <= block.height - block.insets.bottom)
     }
 

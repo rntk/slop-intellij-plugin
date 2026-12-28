@@ -732,7 +732,8 @@ internal class TopicsCanvasCard(
                     card.putClientProperty(FILLS_VIEWPORT, true)
                     cameraReadingArea(columns, columns.preferredDocumentSize(), scaled(MAX_TOPICS_HEIGHT), keys = camera?.ownsKeys != true)
                 }
-                else ->
+                else -> {
+                    if (hierarchy) card.putClientProperty(FILLS_VIEWPORT, true)
                     chart?.let {
                         HierarchyPreviewPanel(
                             it,
@@ -743,6 +744,7 @@ internal class TopicsCanvasCard(
                             contextHost = sourceContextHost(),
                         ).also { preview -> hierarchyPreview = preview }
                     } ?: bodyScroll
+                }
             }
         card.add(readingArea, BorderLayout.CENTER)
         currentCard = card
