@@ -930,6 +930,34 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
     }
 
+    fun `test the Start page can list the files while it opens`() {
+        val launcher =
+            dev.insight.review.ui.ReviewLauncher
+                .getInstance(project)
+        val manager = FileEditorManager.getInstance(project)
+        var preview: Result<Unit>? = null
+
+        // Opening an editor dispatches events, so the page's preview can run before the panel's constructor returns.
+        fun previewOnceOpen() {
+            if (project.isDisposed || preview != null) return
+            if (manager.isFileOpen(launcher.file)) {
+                preview = runCatching { launcher.showSources(dev.insight.review.ui.ReviewLauncher.Side.DIFF) }
+            } else {
+                javax.swing.SwingUtilities.invokeLater(::previewOnceOpen)
+            }
+        }
+        javax.swing.SwingUtilities.invokeLater(::previewOnceOpen)
+        val panel = DiffReviewPanel(project)
+        try {
+            assertNotNull("The page should open, and dispatch events, in the constructor", preview)
+            preview?.getOrThrow()
+            awaitLoaded(panel)
+        } finally {
+            preview = preview ?: Result.success(Unit)
+            Disposer.dispose(panel)
+        }
+    }
+
     fun `test a comparison that cannot load brings the Start page back with the reason`() {
         val repository = ReviewRepository(project.basePath!!, listOf("HEAD", "main"))
         ExtensionTestUtil.maskExtensions(

@@ -519,6 +519,7 @@ internal class CodeReviewPanel(
             )
         }
         skippedFiles.show(emptyList())
+        host.openStartPage()
         // Loading runs in the background; summaries start only on request.
         try {
             setScope(readSynchronously { codeScope(project, "") })

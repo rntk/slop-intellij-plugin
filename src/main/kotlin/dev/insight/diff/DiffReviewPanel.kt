@@ -307,6 +307,7 @@ internal class DiffReviewPanel(
             },
             this,
         )
+        host.openStartPage()
         repositories.load()
         reloader.refresh()
     }
