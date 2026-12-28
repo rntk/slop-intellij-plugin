@@ -2,7 +2,7 @@
 
 The Summaries hub tile opens a category tab with tiles for the [summaries](summaries.md) presentations—Split, Outline, Explorer, and Tree (plus Diff in Diff Review)—from an outline to a claim tree that unfolds source or diff viewers at files. Clicking any subview tile opens that presentation in its own editor tab without a View selector in the control panel. Readers can search, hover a claim to see the words and evidence behind it, and mark entries as viewed.
 
-In Split, clicking a file or part summary opens a reader with the summary pinned in a compact header above its diff or source. Longer summaries scroll within the header while the diff or source scrolls independently. Entries without source, such as folders, open a summary-only reader.
+In Split, clicking a file or part summary opens a reader with the summary pinned in a compact header above its diff or source. Clicking a folder summary in Diff Review pins the folder summary above all its file diffs, including files in subfolders. As the diffs scroll, the current file's name and summary stick just below the folder summary. Longer summaries scroll within the reader's top header. Folders without diffs open a summary-only reader.
 
 The Outline is a one-pager to skim: the scope summary leads, top-level folders read as separate cards, and repeated or secondary prose is folded away until asked for. The Explorer walks the file hierarchy one page at a time: each page leads with its own summary, then the folders to step into and the files to open.
 

@@ -3,6 +3,7 @@ package dev.insight.review.ui
 import com.intellij.openapi.Disposable
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.SummaryNode
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -52,6 +53,15 @@ internal interface CanvasExtension : Disposable {
         zoom: Double,
         actions: ChangeSummaryActions,
     ): SummaryDiffView?
+
+    /** The file diffs beneath a directory summary in Split mode. */
+    fun summaryDirectoryDiffs(
+        card: SummariesCard,
+        directory: SummaryNode,
+        zoom: Double,
+        actions: ChangeSummaryActions,
+        owner: Disposable,
+    ): JComponent? = null
 }
 
 /** The content of the summaries Diff mode beside its file tree. */

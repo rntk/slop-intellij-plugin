@@ -77,7 +77,17 @@ internal class ChangeSummarySplitPanel(
     private val actions: ChangeSummaryActions,
     private val vocabulary: ReviewVocabulary = ReviewVocabulary.DIFF,
     private val project: Project? = null,
+    private val extension: CanvasExtension?,
 ) {
+    constructor(
+        card: SummariesCard,
+        state: ChangeSummariesViewState,
+        zoom: Double,
+        actions: ChangeSummaryActions,
+        vocabulary: ReviewVocabulary = ReviewVocabulary.DIFF,
+        project: Project? = null,
+    ) : this(card, state, zoom, actions, vocabulary, project, extension = null)
+
     private val summaries = card.summaries
     private val wordWeights = SummaryWordWeights(summaries)
     private val tree = summaries.tree
@@ -388,6 +398,7 @@ internal class ChangeSummarySplitPanel(
                         tree,
                         { menu(node) },
                         project,
+                        directoryDiffs = { owner -> extension?.summaryDirectoryDiffs(card, node, zoom, actions, owner) },
                     ).show()
                 }
             }.apply { isRepeats = false }

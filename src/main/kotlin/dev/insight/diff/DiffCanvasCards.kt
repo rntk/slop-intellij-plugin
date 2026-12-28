@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -29,6 +30,7 @@ import dev.insight.review.ReviewNoteKey
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
+import dev.insight.review.SummaryNode
 import dev.insight.review.WallLine
 import dev.insight.review.WordScope
 import dev.insight.review.ui.CanvasExtension
@@ -46,6 +48,7 @@ import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.event.HierarchyEvent
+import javax.swing.JComponent
 import javax.swing.JPanel
 
 /** Diff card viewers kept live at once; off-screen cards beyond this show a placeholder until shown again. */
@@ -429,6 +432,23 @@ internal class DiffCanvasCards(
         zoom: Double,
         actions: ChangeSummaryActions,
     ): SummaryDiffView = ChangeSummaryDiffPanel(card, state, zoom, actions, project, openWallDiff)
+
+    override fun summaryDirectoryDiffs(
+        card: SummariesCard,
+        directory: SummaryNode,
+        zoom: Double,
+        actions: ChangeSummaryActions,
+        owner: Disposable,
+    ): JComponent? {
+        val diffs = ChangeSummaryDiffPanel(card, ChangeSummariesViewState(), zoom, actions, project, openWallDiff, directory)
+        val viewer = diffs.directoryDiffs()
+        if (viewer == null) {
+            Disposer.dispose(diffs)
+        } else {
+            Disposer.register(owner, diffs)
+        }
+        return viewer
+    }
 
     internal fun revealWallContext(
         file: ReviewFile,

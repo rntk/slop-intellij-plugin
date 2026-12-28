@@ -72,7 +72,17 @@ internal class ChangeSummaryDiffPanel(
     private val actions: ChangeSummaryActions,
     private val project: Project? = null,
     private val openDiff: ((ReviewFile, WallLine?) -> Unit)? = null,
+    private val directory: SummaryNode?,
 ) : SummaryDiffView {
+    constructor(
+        card: SummariesCard,
+        state: ChangeSummariesViewState,
+        zoom: Double,
+        actions: ChangeSummaryActions,
+        project: Project? = null,
+        openDiff: ((ReviewFile, WallLine?) -> Unit)? = null,
+    ) : this(card, state, zoom, actions, project, openDiff, directory = null)
+
     private val tree = card.summaries.tree
 
     private fun scaled(value: Int) = zoomScaled(value, zoom)
@@ -112,7 +122,7 @@ internal class ChangeSummaryDiffPanel(
         JPanel(BorderLayout()).apply {
             name = "summary-diff-content"
             background = UIUtil.getListBackground()
-            add(heading, BorderLayout.NORTH)
+            if (directory == null) add(heading, BorderLayout.NORTH)
         }
 
     private val highlights = DiffBlockHighlights(project).also { Disposer.register(this, it) }
@@ -139,7 +149,7 @@ internal class ChangeSummaryDiffPanel(
     private var positionLabel: JLabel? = null
 
     init {
-        installTreeKeyboardSupport()
+        if (directory == null) installTreeKeyboardSupport()
         content.addComponentListener(
             object : ComponentAdapter() {
                 override fun componentResized(e: ComponentEvent) = rewrap()
@@ -147,25 +157,29 @@ internal class ChangeSummaryDiffPanel(
         )
 
         fun collect(node: SummaryNode) {
-            if (!state.shows(node, card.summaries) || node.kind == SummaryKind.CHUNK) return
+            if (node.kind == SummaryKind.CHUNK || (directory == null && !state.shows(node, card.summaries))) return
             visible[node.id] = node
             if (node.file == null) tree.shownChildren(node).forEach(::collect)
         }
-        collect(tree.root)
-        val initial =
-            visible.values.firstOrNull { it.identity == state.selected }
-                ?: visible.values.firstOrNull { it.file is ReviewFile }
-        if (initial != null) {
-            select(initial)
+        collect(directory ?: tree.root)
+        if (directory != null) {
+            showFiles(fileNodes(directory))
         } else {
-            val emptyMessage =
-                if (state.showOnlyUnviewed && state.fuzzy.isBlank() && state.crumbs.isEmpty()) {
-                    "No unviewed files."
-                } else {
-                    "No matching file diffs"
-                }
-            content.add(JLabel(emptyMessage, SwingConstants.CENTER), BorderLayout.CENTER)
-            rebuildTree()
+            val initial =
+                visible.values.firstOrNull { it.identity == state.selected }
+                    ?: visible.values.firstOrNull { it.file is ReviewFile }
+            if (initial != null) {
+                select(initial)
+            } else {
+                val emptyMessage =
+                    if (state.showOnlyUnviewed && state.fuzzy.isBlank() && state.crumbs.isEmpty()) {
+                        "No unviewed files."
+                    } else {
+                        "No matching file diffs"
+                    }
+                content.add(JLabel(emptyMessage, SwingConstants.CENTER), BorderLayout.CENTER)
+                rebuildTree()
+            }
         }
     }
 
@@ -180,6 +194,17 @@ internal class ChangeSummaryDiffPanel(
         state.selected = node.identity
         // A directory, or All changes at the root, shows each matching file's diff one after another.
         val nodes = fileNodes(node)
+        showFiles(nodes)
+        updateHeading(node, nodes)
+        rebuildTree()
+        content.revalidate()
+        content.repaint()
+    }
+
+    /** The file stack for a reader that supplies its own directory header. */
+    internal fun directoryDiffs(): JComponent? = content.takeIf { directory != null && blockEntries.isNotEmpty() }
+
+    private fun showFiles(nodes: List<SummaryNode>) {
         val files = nodes.map { it.file as ReviewFile }
         if (files != shown) {
             shown = files
@@ -203,6 +228,12 @@ internal class ChangeSummaryDiffPanel(
                 diffListPanel = null
             }
         }
+    }
+
+    private fun updateHeading(
+        node: SummaryNode,
+        nodes: List<SummaryNode>,
+    ) {
         heading.removeAll()
         headingProses.clear()
         positionLabel = null
@@ -233,9 +264,6 @@ internal class ChangeSummaryDiffPanel(
         } else {
             heading.border = null
         }
-        rebuildTree()
-        content.revalidate()
-        content.repaint()
     }
 
     private fun blockView(node: SummaryNode): SummaryDiffBlockView {
@@ -300,8 +328,7 @@ internal class ChangeSummaryDiffPanel(
                 name = "summary-diff-files"
                 background = UIUtil.getListBackground()
                 border = JBUI.Borders.emptyBottom(8)
-                // A lone file is named by the pane heading, so its header is just its summary.
-                val titled = nodes.size > 1
+                val titled = directory != null || nodes.size > 1
                 nodes.forEach { node ->
                     val view = blockView(node)
                     val header = buildFileHeader(node, titled, sticky = false)
@@ -762,7 +789,7 @@ internal class ChangeSummaryDiffPanel(
             stickyProses.clear()
             fileHeader(
                 entry.node,
-                blockEntries.size > 1,
+                directory != null || blockEntries.size > 1,
                 sticky = true,
                 includeSummary = hasSummary,
                 forceClampSummary = clampStickySummary,
@@ -1075,8 +1102,10 @@ internal class ChangeSummaryDiffPanel(
         bindBoth(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.SHIFT_DOWN_MASK), "summary-diff-prev-block") {
             switchDiffBlock(-1)
         }
-        bindBoth(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "summary-diff-focus-tree") {
-            treeRows.requestFocusInWindow()
+        if (directory == null) {
+            bindBoth(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "summary-diff-focus-tree") {
+                treeRows.requestFocusInWindow()
+            }
         }
         for (stroke in listOf(
             KeyStroke.getKeyStroke(KeyEvent.VK_F10, InputEvent.SHIFT_DOWN_MASK),

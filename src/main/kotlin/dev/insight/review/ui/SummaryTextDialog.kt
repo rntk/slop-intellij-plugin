@@ -37,7 +37,7 @@ import javax.swing.text.ViewFactory
 
 /**
  * A compact reader that keeps the original paragraphs instead of the split view's flattened line. A file or part also
- * shows the source or diff it was written from beneath the text, so the summary can be read against the code in place.
+ * shows the source or diff it was written from beneath the text. A directory can show a stack of its file diffs.
  */
 internal class SummaryTextDialog(
     private val parent: Component,
@@ -49,6 +49,7 @@ internal class SummaryTextDialog(
     tree: ReviewSummaryTree? = null,
     entryMenu: (() -> JPopupMenu)? = null,
     private val project: Project? = null,
+    private val directoryDiffs: ((Disposable) -> JComponent?)? = null,
 ) : DialogWrapper(parent, false) {
     private val text =
         object : JTextPane() {
@@ -132,7 +133,9 @@ internal class SummaryTextDialog(
     public override fun createCenterPanel(): JComponent = centerPanel
 
     private fun buildCenterPanel(): JComponent {
-        val viewer = sourceViewer(node, project) ?: return summaryScroll
+        val viewer =
+            (if (isFolderBranch(node)) directoryDiffs?.invoke(disposable) else sourceViewer(node, project))
+                ?: return summaryScroll
         ReviewCodeNavigation.inheritContext(viewer, parent)
         (viewer as? Disposable)?.let { Disposer.register(disposable, it) }
         text.border = JBUI.Borders.empty(4, 8)
@@ -150,13 +153,15 @@ internal class SummaryTextDialog(
             JPanel(BorderLayout()).apply {
                 name = "summary-reader-source"
                 border = JBUI.Borders.customLineTop(JBColor.border())
-                add(
-                    JLabel(node.location).apply {
-                        border = JBUI.Borders.empty(4, 8)
-                        toolTipText = node.location
-                    },
-                    BorderLayout.NORTH,
-                )
+                if (node.file != null) {
+                    add(
+                        JLabel(node.location).apply {
+                            border = JBUI.Borders.empty(4, 8)
+                            toolTipText = node.location
+                        },
+                        BorderLayout.NORTH,
+                    )
+                }
                 add(viewer, BorderLayout.CENTER)
             }
         return object : JPanel(BorderLayout()) {

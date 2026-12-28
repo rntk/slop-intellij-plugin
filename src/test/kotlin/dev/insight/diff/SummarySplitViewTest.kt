@@ -510,11 +510,13 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         }
     }
 
-    fun testReaderPinsACompactFileSummaryAboveItsDiff() {
-        val tree = buildSummaryTree(files.map { it.copy(before = "old\n", after = "new\n") })
+    fun testReaderPinsSummariesAboveFileAndDirectoryDiffs() {
+        val lines = (1..90).map { "val line$it = $it" }
+        val patch = "@@ -0,0 +1,${lines.size} @@\n" + lines.joinToString("") { "+$it\n" }
+        val tree = buildSummaryTree(files.map { it.copy(status = "added", patch = patch, before = "", after = lines.joinToString("\n")) })
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
         val canvas =
-            NoteCanvas({}, {}, project = project).apply {
+            NoteCanvas({}, {}, project = project, extension = DiffCanvasCards({}, project)).apply {
                 setSize(1600, 900)
                 summariesView.mode = ReviewSummariesMode.SPLIT
                 summariesView.showDirectorySummaries = true
@@ -532,12 +534,24 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                                 val panel = dialog.createCenterPanel()
                                 panel.setSize(panel.preferredSize)
                                 repeat(3) { layoutTree(panel) }
-                                descendants(panel).firstOrNull { it.name == "summary-reader-header" }?.let { header ->
-                                    val source = descendants(panel).single { it.name == "summary-reader-source" }
-                                    assertEquals(0, header.y)
-                                    assertEquals(header.height, source.y)
-                                    heights[identity] =
-                                        header.height to panel.height
+                                val header = descendants(panel).single { it.name == "summary-reader-header" }
+                                val source = descendants(panel).single { it.name == "summary-reader-source" }
+                                assertEquals(0, header.y)
+                                assertEquals(header.height, source.y)
+                                heights[identity] = header.height to panel.height
+                                if (identity == "directory:src") {
+                                    val scroll = descendants(source).single { it.name == "summary-diff-scroll" } as JScrollPane
+                                    val slot = descendants(source).single { it.name == "summary-diff-sticky" }
+                                    for (path in listOf("src/nested/b.kt", "src/a.kt")) {
+                                        val fileHeader = descendants(source).single { it.name == "summary-diff-header:file:$path" }
+                                        scroll.verticalScrollBar.value = fileHeader.y + 120
+                                        assertTrue(slot.isVisible)
+                                        assertTrue(descendants(slot).any { it.name == "summary-diff-sticky-summary:file:$path" })
+                                        assertEquals(0, header.y)
+                                        val fileSummaryY = SwingUtilities.convertPoint(slot, 0, 0, panel).y
+                                        assertEquals(SwingUtilities.convertPoint(scroll.viewport, 0, 0, panel).y, fileSummaryY)
+                                        assertTrue(fileSummaryY >= header.height)
+                                    }
                                 }
                                 viewers[identity] = descendants(panel).mapNotNull { it.name } +
                                     descendants(panel).filterIsInstance<DiffFileEditor>().map { "diff:${it.file.path}" }
@@ -559,7 +573,10 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                 heights.getValue("file:src/a.kt").let { (header, panel) -> header in 1 until panel / 8 },
             )
             assertTrue("The diff is shown beneath it, in the same window", "diff:src/a.kt" in file && "summary-reader-source" in file)
-            assertFalse("A folder has no single diff to show", viewers.getValue("directory:src").any { it.startsWith("diff:") })
+            assertEquals(
+                setOf("summary-diff-viewer:src/a.kt", "summary-diff-viewer:src/nested/b.kt"),
+                viewers.getValue("directory:src").filter { it.startsWith("summary-diff-viewer:") }.toSet(),
+            )
         } finally {
             UiInterceptors.clear()
             canvas.dispose()

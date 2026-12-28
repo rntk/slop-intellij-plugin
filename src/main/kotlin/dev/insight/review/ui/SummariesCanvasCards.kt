@@ -517,7 +517,12 @@ internal class SummariesCanvasCards(
         // A word's To file and To directory targets offer the Context picker too.
         if (project != null) summariesView.pickNode = panelActions::pickNode
         val inner = width - scaled(2 * PADDING + 4) - scaled(16)
-        val split = if (splitMode) ChangeSummarySplitPanel(content, summariesView, zoom, panelActions, vocabulary, project) else null
+        val split =
+            if (splitMode) {
+                ChangeSummarySplitPanel(content, summariesView, zoom, panelActions, vocabulary, project, extension)
+            } else {
+                null
+            }
         val diff =
             if (diffMode) {
                 extension
