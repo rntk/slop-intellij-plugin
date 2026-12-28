@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.UISettings
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
@@ -7,6 +8,7 @@ import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.focusOnPress
@@ -21,12 +23,17 @@ import java.awt.Font
 import java.awt.FontMetrics
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.GraphicsEnvironment
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
+import java.awt.event.ActionEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.Line2D
+import javax.swing.AbstractAction
+import javax.swing.Icon
+import javax.swing.KeyStroke
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -60,6 +67,11 @@ internal class CodeMoveChart(
     private val focusSource: (String) -> Unit,
     /** Asks the host for the Context menu or picker of a file or a move, from a right-click or the keyboard. */
     private val onContext: ContextRequest<MoveContext>? = null,
+    /** Viewed files get a check mark, and V toggles the file under the pointer or the keyboard; null leaves both out. */
+    private val marks: ViewedMarks? = null,
+    private val pointerPosition: (CodeMoveChart) -> Point? = { chart ->
+        if (chart.isShowing && !GraphicsEnvironment.isHeadless()) chart.mousePosition else null
+    },
 ) : AccessibleCanvas() {
     internal data class Node(
         val label: String,
@@ -165,8 +177,25 @@ internal class CodeMoveChart(
                 }
             }
         }
+        if (marks != null) {
+            getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("V"), TOGGLE_VIEWED)
+            actionMap.put(
+                TOGGLE_VIEWED,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: ActionEvent) {
+                        val node = pointerPosition(this@CodeMoveChart)?.let(::nodeAt) ?: items.getOrNull(current) as? Node ?: return
+                        pathOf(node)?.let(marks::toggle)
+                    }
+                },
+            )
+        }
         initialized = true
     }
+
+    /** The file [node] stands for; null for the code that stayed or was removed. */
+    private fun pathOf(node: Node): String? = node.source ?: if (node.left) node.selection?.source else node.selection?.target
+
+    internal fun isViewed(node: Node): Boolean = marks != null && pathOf(node)?.let(marks.isViewed) == true
 
     override fun updateUI() {
         super.updateUI()
@@ -230,7 +259,7 @@ internal class CodeMoveChart(
             itemAnnouncement(
                 overview,
                 when (item) {
-                    is Node -> "${if (item.left) "before" else "after"} file ${item.label}"
+                    is Node -> "${if (item.left) "before" else "after"} file ${item.label}" + if (isViewed(item)) ", viewed" else ""
                     is Link -> "move ${plain(item.tooltip)}"
                     else -> null
                 },
@@ -393,13 +422,14 @@ internal class CodeMoveChart(
         rightLabels: List<String>,
     ): Int {
         val gap = JBUI.scale(8)
+        val check = if (marks != null) CHECK.iconWidth + JBUI.scale(CHECK_GAP) else 0
         val defaultLeft = (chartWidth * 0.38).roundToInt()
         val defaultRight = (chartWidth * 0.62).roundToInt()
         val maxLeft = leftLabels.maxOfOrNull(metrics::stringWidth) ?: 0
-        leftX = maxOf(defaultLeft, maxLeft + gap * 2)
+        leftX = maxOf(defaultLeft, maxLeft + check + gap * 2)
         rightX = leftX + (defaultRight - defaultLeft)
         val maxRight = rightLabels.maxOfOrNull(metrics::stringWidth) ?: 0
-        return maxOf(rightX + (chartWidth - defaultRight), rightX + maxRight + gap * 2)
+        return maxOf(rightX + (chartWidth - defaultRight), rightX + maxRight + check + gap * 2)
     }
 
     private fun node(
@@ -443,7 +473,14 @@ internal class CodeMoveChart(
                     maxOf(JBUI.scale(4).toDouble(), it.stroke / 2.0)
             }.maxByOrNull { it.stroke }
 
-    override fun getToolTipText(event: MouseEvent): String? = (nodeAt(event)?.tooltip ?: linkAt(event)?.tooltip)?.let { "<html>$it</html>" }
+    override fun getToolTipText(event: MouseEvent): String? =
+        (nodeAt(event)?.let { it.tooltip + viewedHint(it) } ?: linkAt(event)?.tooltip)?.let { "<html>$it</html>" }
+
+    private fun viewedHint(node: Node): String {
+        if (marks == null || pathOf(node) == null) return ""
+        val key = if (isViewed(node)) "diff.moves.document.viewed.unmark" else "diff.moves.document.viewed.mark"
+        return "<br>" + InsightBundle.message(key)
+    }
 
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
@@ -510,6 +547,11 @@ internal class CodeMoveChart(
                 g2.color = it.color
                 g2.fillOval((if (it.left) leftX else rightX) - dot / 2, it.y - dot / 2, dot, dot)
                 g2.drawString(it.label, it.bounds.x, it.bounds.y + metrics.ascent)
+                if (isViewed(it)) {
+                    val gap = JBUI.scale(CHECK_GAP)
+                    val x = if (it.left) it.bounds.x - gap - CHECK.iconWidth else it.bounds.x + it.bounds.width + gap
+                    CHECK.paintIcon(this, g2, x, it.y - CHECK.iconHeight / 2)
+                }
             }
         } finally {
             g2.dispose()
@@ -518,6 +560,9 @@ internal class CodeMoveChart(
 
     private companion object {
         const val FONT_SCALE = 1.2f
+        const val TOGGLE_VIEWED = "move-chart-viewed"
+        const val CHECK_GAP = 4
+        val CHECK: Icon = AllIcons.Actions.Checked
         val PALETTE = listOf(0x3A2BD9, 0x9B4DE0, 0xE8517A, 0xF28C1F, 0xD9A400, 0x1E8C93).map { JBColor(Color(it), Color(it).brighter()) }
         val STAYED = JBColor(Color(0x7F8C8D), Color(0x9AA5A6))
         val REMOVED = JBColor(Color(0xC0392B), Color(0xE8836E))

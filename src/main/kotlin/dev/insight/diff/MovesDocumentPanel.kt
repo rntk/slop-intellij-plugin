@@ -165,6 +165,7 @@ internal class MovesDocumentPanel(
                 Triple("moves-document-previous", listOf("P", "shift TAB")) { step(-1) },
                 Triple("moves-document-align", listOf("ENTER", "SPACE")) { activateCurrent() },
                 Triple("moves-document-open", listOf("F4")) { openInView(actions) },
+                Triple("moves-document-viewed", listOf("V")) { toggleViewed() },
             ),
         )
 
@@ -453,6 +454,26 @@ internal class MovesDocumentPanel(
     private fun openInView(actions: MovesDocumentActions) {
         lastFocused.fileInView()?.let(actions.open)
     }
+
+    /** Toggles the viewed mark of the file under the pointer on either side, else of the one in view where the focus is. */
+    private fun toggleViewed() {
+        val pane = panes().firstOrNull { it.pointedFile() != null } ?: lastFocused
+        (pane.pointedFile() ?: pane.fileInView())?.let(pane::toggleViewed)
+    }
+
+    /** The files on both sides that can be marked as viewed. */
+    fun markablePaths(): List<String> = panes().flatMap { it.markablePaths() }
+
+    fun allViewed(): Boolean = panes().all { it.allViewed() }
+
+    /** Marks the files on both sides as viewed, or as unviewed when all are. */
+    fun toggleAllViewed() {
+        val paths = markablePaths()
+        if (paths.isNotEmpty()) actions.setViewed?.invoke(paths, !allViewed())
+    }
+
+    /** Files were marked as viewed or not. */
+    fun viewedChanged() = panes().forEach { it.repaint() }
 
     override fun selectedIndex(): Int? = selected
 

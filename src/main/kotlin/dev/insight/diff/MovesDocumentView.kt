@@ -44,8 +44,10 @@ internal class MovesDocumentActions(
     val open: (String) -> Unit,
     /** Shows the Context menu or picker of a file or a move; null leaves them out. */
     val context: ContextRequest<MoveContext>? = null,
-    /** Tells whether a file is marked as viewed; asked on each [MovesDocumentView.show], null leaves the filter out. */
+    /** Tells whether a file is marked as viewed; asked whenever that is shown, null leaves the filter out. */
     val isViewed: () -> ((String) -> Boolean)? = { null },
+    /** Marks files as viewed or not, and then calls [MovesDocumentView.viewedChanged]; null leaves the switches out. */
+    val setViewed: ((List<String>, Boolean) -> Unit)? = null,
     val onlyUnviewed: () -> Boolean = { false },
     val setOnlyUnviewed: (Boolean) -> Unit = {},
     /** The Decisions API's checks of the comparison's moves, shared with the chart. */
@@ -77,6 +79,7 @@ internal class MovesDocumentView(
     private var disposed = false
     private var filterable = false
     private var filterBox: PillCheckBox? = null
+    private var updateMarkAll: (() -> Unit)? = null
     private var unlisten: (() -> Unit)? = null
 
     /** The file asked for with [focusFile], until its moves are shown; it stays while there are none to show. */
@@ -135,13 +138,22 @@ internal class MovesDocumentView(
         // The filter may have been toggled elsewhere without changing what is shown.
         filterBox?.isSelected = actions.onlyUnviewed()
         val same = files == this.files && moves == this.moves && next == visible
-        if (built && same && filterable == (isViewed != null)) return
+        if (built && same && filterable == (isViewed != null)) {
+            viewedChanged()
+            return
+        }
         built = true
         filterable = isViewed != null
         this.files = files
         this.moves = moves
         visible = next
         rebuild()
+    }
+
+    /** Shows the current viewed marks in the file headers and controls; [show] applies them to the filter. */
+    fun viewedChanged() {
+        panel?.viewedChanged()
+        updateMarkAll?.invoke()
     }
 
     private fun rebuild(keepPlace: Boolean = false) =
@@ -278,7 +290,7 @@ internal class MovesDocumentView(
             listOfNotNull(fileChoice),
             shown?.let(::moveControls).orEmpty(),
             shown?.let(::checkControls).orEmpty(),
-            listOfNotNull(together, filter),
+            listOfNotNull(together, filter, shown?.let(::markAllButton)),
             listOfNotNull(shown?.controls()),
             listOfNotNull(close),
         ).apply {
@@ -287,6 +299,21 @@ internal class MovesDocumentView(
             layout = WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2))
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4, 4))
         }
+    }
+
+    /** `Mark all viewed` for the files shown on both sides, or `Mark all unviewed` once they all are. */
+    private fun markAllButton(panel: MovesDocumentPanel): JComponent? {
+        if (panel.markablePaths().isEmpty()) return null
+        val button = PillButton("", "moves-document-mark-all") { panel.toggleAllViewed() }.apply { font = JBFont.small() }
+
+        fun update() {
+            val key = if (panel.allViewed()) "diff.moves.document.unmark.all" else "diff.moves.document.mark.all"
+            button.text = InsightBundle.message(key)
+            button.toolTipText = InsightBundle.message("$key.tooltip")
+        }
+        updateMarkAll = ::update
+        update()
+        return button
     }
 
     /** `‹ Move 2 of 7 ›`, kept in step with the selection. */
@@ -384,6 +411,7 @@ internal class MovesDocumentView(
     private fun releasePanel() {
         unlisten?.invoke()
         unlisten = null
+        updateMarkAll = null
         panel?.let(Disposer::dispose)
         panel = null
     }

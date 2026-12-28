@@ -296,6 +296,7 @@ internal class DiffCanvasCards(
             project,
             diffSession,
             reviewed = { reviewed },
+            setViewed = { paths, value -> toggleReviewed?.invoke(paths, value) },
         )
 
     override fun attach(refresh: (CanvasTabKey) -> Unit) {
@@ -339,7 +340,7 @@ internal class DiffCanvasCards(
             content.defaultTrendRange,
         )
         // The moves stay while another move page needs them, so a closed chart releases its diffs here.
-        if (CanvasTabKey.MovePage.CHART !in content.movePages) metricsCards.releaseMoveDetail()
+        if (CanvasTabKey.MovePage.CHART !in content.movePages) metricsCards.releaseMovesChart()
         if (CanvasTabKey.MovePage.DOCUMENT !in content.movePages) metricsCards.releaseMovesDocument()
         val diffsByKey = content.diffs.associateBy { it.diffKey }
         diffEditors.entries.removeIf { (key, editor) ->

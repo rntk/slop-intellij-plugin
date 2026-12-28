@@ -48,6 +48,10 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
             open = { opened += it },
             context = { item, _: RelativePoint, _ -> contexts += item },
             isViewed = { { it in viewed } },
+            setViewed = { paths, value ->
+                if (value) viewed += paths else viewed -= paths.toSet()
+                views.forEach { it.viewedChanged() }
+            },
             onlyUnviewed = { onlyUnviewed },
             setOnlyUnviewed = { onlyUnviewed = it },
             checks = checks,
@@ -416,6 +420,81 @@ class MovesDocumentViewTest : BasePlatformTestCase() {
         assertEquals(camera, pane.camera)
         assertTrue("The code is wider than the pane", bar.isEnabled)
         assertEquals(pane.width, bar.visibleAmount)
+    }
+
+    private fun clickViewed(
+        pane: MovesDocumentPane,
+        path: String,
+    ) {
+        paintOnce(pane)
+        val area = pane.viewedSwitchArea(path)!!
+        clickAt(pane, Point2D.Double(area.centerX, area.centerY))
+    }
+
+    fun testFilesOnBothSidesCanBeMarkedAsViewed() {
+        val panel = view().shown
+        val main = panel.mainPane.sectionPaths().single()
+        val related = panel.relatedPane.fileInView()!!
+        val before = cameras(panel)
+        clickViewed(panel.mainPane, main)
+        assertEquals(setOf(main), viewed)
+        clickViewed(panel.relatedPane, related)
+        assertEquals(setOf(main, related), viewed)
+        clickViewed(panel.mainPane, main)
+        assertEquals(setOf(related), viewed)
+        assertEquals("Marking doesn't move the documents", before, cameras(panel))
+        assertTrue("Nor opens a diff", opened.isEmpty())
+    }
+
+    fun testAllShownFilesCanBeMarkedAsViewedAtOnce() {
+        val files = movesDocumentFiles() + movesFile("Other.kt", listOf('-' to "val a = 1\n"))
+        val view = view(files)
+        val shown = (view.shown.mainPane.sectionPaths() + view.shown.relatedPane.sectionPaths()).toSet()
+        val button = view.named<AbstractButton>("moves-document-mark-all")
+        assertEquals("Mark all viewed", button.text)
+        view.shown.mainPane.toggleViewed(shown.first())
+        assertEquals("Some are still unviewed", "Mark all viewed", button.text)
+        button.doClick()
+        assertEquals("Files not shown stay unviewed", shown, viewed)
+        assertEquals("Mark all unviewed", button.text)
+        view.shown.mainPane.toggleViewed(shown.first())
+        assertEquals("A single mark updates the button", "Mark all viewed", button.text)
+        button.doClick()
+        button.doClick()
+        assertTrue(viewed.isEmpty())
+    }
+
+    fun testVMarksTheFileUnderThePointerElseTheOneInView() {
+        val panel = view().shown
+        panel.keys.alwaysEnabled = true
+        val main = panel.mainPane.sectionPaths().single()
+        val related = panel.relatedPane.fileInView()!!
+
+        fun press() = panel.actionMap.get("moves-document-viewed").actionPerformed(ActionEvent(panel, 0, null))
+        press()
+        assertEquals(setOf(main), viewed)
+        paintOnce(panel.relatedPane)
+        val area = panel.relatedPane.viewedSwitchArea(related)!!
+        val at = MouseEvent(panel.relatedPane, MouseEvent.MOUSE_MOVED, 0, 0, area.centerX.toInt(), area.centerY.toInt(), 0, false)
+        panel.relatedPane.dispatchEvent(at)
+        assertEquals("Mark this file as viewed (V)", panel.relatedPane.getToolTipText(at))
+        press()
+        assertEquals(setOf(main, related), viewed)
+        assertEquals("Mark this file as unviewed (V)", panel.relatedPane.getToolTipText(at))
+        press()
+        assertEquals(setOf(main), viewed)
+    }
+
+    fun testAFileWithoutADiffCannotBeMarkedAsViewed() {
+        val files = movesDocumentFiles()
+        val format = "app/orders/OrderFormat.kt"
+        val panel = view(files.filter { it.path != format }, codeMoves(files)).shown
+        panel.align(3, null, null)
+        paintOnce(panel.relatedPane)
+        assertNotNull(panel.relatedPane.linkArea(format))
+        assertNull(panel.relatedPane.viewedSwitchArea(format))
+        panel.relatedPane.toggleViewed(format)
+        assertTrue(viewed.isEmpty())
     }
 
     fun testHeadersOpenDiffsAndGiveContext() {

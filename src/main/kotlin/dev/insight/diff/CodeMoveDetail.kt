@@ -16,6 +16,7 @@ import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import dev.insight.InsightBundle
 import dev.insight.model.ReviewFile
+import dev.insight.review.ui.PillCheckBox
 import dev.insight.review.ui.highlightLines
 import dev.insight.ui.labelListCellRenderer
 import java.awt.BorderLayout
@@ -63,10 +64,13 @@ internal class CodeMoveDetail(
     private val checks: MoveChecks? = null,
     /** Asks the Decisions API whether this move's blocks are really moved code; the answer arrives in [checks]. */
     private val verify: (() -> Unit)? = null,
+    /** Lets each diff's file be marked as viewed; null leaves the boxes out. */
+    private val marks: ViewedMarks? = null,
 ) : JPanel(BorderLayout()),
     Disposable {
     private val viewers = JPanel(GridLayout(if (target == null) 1 else 2, 1, 0, JBUI.scale(8))).apply { isOpaque = false }
     private val editors = mutableListOf<DiffFileEditor>()
+    private val viewedBoxes = mutableMapOf<String, PillCheckBox>()
 
     /** The side and one-based line each diff opens at. */
     private val targets = mutableMapOf<DiffFileEditor, Pair<Side, Int>>()
@@ -181,6 +185,7 @@ internal class CodeMoveDetail(
         editors.forEach(Disposer::dispose)
         editors.clear()
         targets.clear()
+        viewedBoxes.clear()
         viewers.removeAll()
         viewers.add(section("Moved from", source, Side.LEFT, block?.fromLines))
         if (target != null) viewers.add(section("Moved to", target, Side.RIGHT, block?.toLines))
@@ -192,6 +197,25 @@ internal class CodeMoveDetail(
     /** Scrolls the diffs back to the shown block, or to the chosen part of the source file. */
     fun reveal() {
         editors.forEach { editor -> targets[editor]?.let { editor.scrollTo(it.first, it.second - 1) } }
+    }
+
+    /** Files were marked as viewed or not. */
+    fun viewedChanged() {
+        if (marks != null) viewedBoxes.forEach { (path, box) -> box.isSelected = marks.isViewed(path) }
+    }
+
+    private fun viewedBox(
+        path: String,
+        marks: ViewedMarks,
+    ) = PillCheckBox(
+        InsightBundle.message("diff.moves.document.viewed"),
+        "move-viewed:$path",
+        InsightBundle.message("diff.moves.chart.viewed.tooltip", path),
+        marks.isViewed(path),
+    ).apply {
+        font = JBFont.small()
+        addActionListener { marks.toggle(path) }
+        viewedBoxes[path] = this
     }
 
     /** The Verify action or the verdict of this move, as [checks] has it now. */
@@ -285,9 +309,16 @@ internal class CodeMoveDetail(
             isOpaque = false
             border = JBUI.Borders.customLine(JBColor.border(), 1)
             add(
-                JLabel("$title · ${file.path}" + (lines?.let { " · lines ${it.first}–${it.last}" } ?: "")).apply {
-                    font = JBFont.small().asBold()
-                    border = JBUI.Borders.empty(4, 8)
+                JPanel(BorderLayout()).apply {
+                    isOpaque = false
+                    add(
+                        JLabel("$title · ${file.path}" + (lines?.let { " · lines ${it.first}–${it.last}" } ?: "")).apply {
+                            font = JBFont.small().asBold()
+                            border = JBUI.Borders.empty(4, 8)
+                        },
+                        BorderLayout.CENTER,
+                    )
+                    marks?.let { add(viewedBox(file.path, it), BorderLayout.EAST) }
                 },
                 BorderLayout.NORTH,
             )

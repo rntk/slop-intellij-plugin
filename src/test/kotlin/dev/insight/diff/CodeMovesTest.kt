@@ -8,7 +8,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.awt.Dimension
+import java.awt.Point
+import java.awt.event.ActionEvent
 import java.awt.image.BufferedImage
+import javax.swing.JViewport
+import javax.swing.SwingUtilities
 
 class CodeMovesTest {
     private val validate =
@@ -323,6 +328,43 @@ class CodeMovesTest {
         assertEquals(chart.links.last().selection, selected.single())
         assertTrue(chart.accessibleContext.accessibleDescription.contains("of ${chart.nodes.size + chart.links.size}."))
         chart.paint(BufferedImage(chart.width, chart.height, BufferedImage.TYPE_INT_ARGB).createGraphics())
+    }
+
+    @Test fun testViewedShortcutUsesTheFileUnderAStationaryPointerAfterScrolling() {
+        val before = listOf(keep, validate, map).joinToString("\n")
+        val moves =
+            codeMoves(
+                listOf(
+                    modified("src/OrderService.kt", before, 3 until 3 + validate.lines().size + map.lines().size),
+                    added("src/OrderValidator.kt", validate),
+                    added("src/OrderMapper.kt", map),
+                ),
+            )
+        val viewport = JViewport()
+        val marked = mutableListOf<String>()
+        val pointer = Point()
+        val chart =
+            CodeMoveChart(
+                moves,
+                null,
+                900,
+                {},
+                {},
+                marks = ViewedMarks({ false }, { paths, _ -> marked += paths }),
+                pointerPosition = { SwingUtilities.convertPoint(viewport, pointer, it) },
+            )
+        val (first, second) = chart.nodes.filterNot { it.left }
+        viewport.view = chart
+        viewport.viewSize = chart.preferredSize
+        viewport.extentSize = Dimension(chart.preferredSize.width, first.bounds.height)
+        pointer.setLocation(first.bounds.x + 2, first.bounds.height / 2)
+
+        fun press() = chart.actionMap.get("move-chart-viewed").actionPerformed(ActionEvent(chart, 0, null))
+        viewport.viewPosition = Point(0, first.y - pointer.y)
+        press()
+        viewport.viewPosition = Point(0, second.y - pointer.y)
+        press()
+        assertEquals(listOf(first.selection!!.target, second.selection!!.target), marked)
     }
 
     @Test fun testOriginalFileNamesAreNotShortenedOrClippedInEitherMode() {

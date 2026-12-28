@@ -82,6 +82,8 @@ internal class MetricsCanvasCards(
     private val diffSession: (() -> ReviewDiffSession?)? = null,
     /** Supplies viewed-file marks for filtering moves; null hides the unviewed switcher. */
     private val reviewed: () -> ReviewedFiles? = { null },
+    /** Marks files as viewed or not in every view of the review, which ends in [syncReviewed]. */
+    private val setViewed: ((List<String>, Boolean) -> Unit)? = null,
 ) {
     private var wordFiles = emptyList<ReviewFile>()
 
@@ -124,6 +126,9 @@ internal class MetricsCanvasCards(
     private var checkedMoves: CodeMoves? = null
     private val moveScope = lazy { uiCoroutineScope(project) }
     private val moveJobs = mutableMapOf<MoveSelection, Job>()
+
+    /** Shows changed viewed marks in the chart page as last built. */
+    private var updateChartMarks: (() -> Unit)? = null
 
     /** Limits how many moves are verified at once, as the document asks about all moves of a file. */
     private val moveSlots = Semaphore(4)
@@ -374,6 +379,7 @@ internal class MetricsCanvasCards(
                             documentMoves?.let { moveContext(it, context, at, picker) }
                         },
                     isViewed = { reviewed()?.let { it::isReviewed } },
+                    setViewed = setViewed,
                     onlyUnviewed = { moveOnlyUnviewed },
                     setOnlyUnviewed = ::setMoveOnlyUnviewed,
                     checks = moveChecks,
@@ -420,11 +426,16 @@ internal class MetricsCanvasCards(
         val reviewedFiles = reviewed()
         val onlyUnviewed = moveOnlyUnviewed && reviewedFiles != null
         val focus = moveFocus
+        val marks = viewedMarks()
+        updateChartMarks = null
         val availableMoves = if (moves != null && onlyUnviewed) moves.withoutViewed(reviewedFiles::isReviewed) else moves
         val visibleMoves = if (focus == null) availableMoves else availableMoves?.involving(focus)
         val focusPaths =
             (availableMoves?.sources.orEmpty().map { it.path } + availableMoves?.destinations.orEmpty() + listOfNotNull(focus))
                 .toSortedSet()
+        val shownPaths = visibleMoves?.let { moves -> moves.sources.map { it.path } + moves.destinations }.orEmpty().toSet()
+        val markable = wordFiles.map { it.path }.filter { it in shownPaths }
+        val markAll = marks?.takeIf { markable.isNotEmpty() }?.let { markAllMovesButton(it, markable) }
         val header =
             JPanel(BorderLayout()).apply {
                 isOpaque = false
@@ -479,6 +490,7 @@ internal class MetricsCanvasCards(
                                 },
                             )
                         }
+                        markAll?.let { add(it) }
                         add(
                             InplaceButton(
                                 IconButton("Remove moved code", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered),
@@ -551,7 +563,13 @@ internal class MetricsCanvasCards(
                         ::choose,
                         ::chooseMoveFocus,
                         contextRequest { context, at, picker -> moveContext(visibleMoves, context, at, picker) },
+                        marks,
                     )
+                updateChartMarks = {
+                    chart.repaint()
+                    markAll?.let { showMarkAll(it, marks, markable) }
+                    moveDetail?.second?.viewedChanged()
+                }
                 add(
                     FirstSizeSplitter(
                         metricScrollBody(chart, chartWidth, height).apply { minimumSize = Dimension(scaled(MOVES_MIN_CHART_WIDTH), 0) },
@@ -579,6 +597,28 @@ internal class MetricsCanvasCards(
         }
     }
 
+    private fun viewedMarks(): ViewedMarks? = reviewed()?.let { files -> setViewed?.let { ViewedMarks(files::isReviewed, it) } }
+
+    /** `Mark all viewed` for the files in the chart, or `Mark all unviewed` once they all are. */
+    private fun markAllMovesButton(
+        marks: ViewedMarks,
+        paths: List<String>,
+    ): PillButton =
+        PillButton("", "move-mark-all") { marks.toggleAll(paths) }.apply {
+            font = scaledFont(JBFont.small())
+            showMarkAll(this, marks, paths)
+        }
+
+    private fun showMarkAll(
+        button: PillButton,
+        marks: ViewedMarks,
+        paths: List<String>,
+    ) {
+        val all = marks.allViewed(paths)
+        button.text = InsightBundle.message(if (all) "diff.moves.document.unmark.all" else "diff.moves.document.mark.all")
+        button.toolTipText = InsightBundle.message(if (all) "diff.moves.chart.unmark.all.tooltip" else "diff.moves.chart.mark.all.tooltip")
+    }
+
     /** The kept selection while it is still shown, otherwise the largest move of the first source. */
     private fun validSelection(
         moves: CodeMoves,
@@ -601,7 +641,10 @@ internal class MetricsCanvasCards(
         moves: CodeMoves,
         selection: MoveSelection,
     ): JComponent {
-        moveDetail?.takeIf { it.first === moves && it.second.selection == selection }?.let { return it.second }
+        moveDetail?.takeIf { it.first === moves && it.second.selection == selection }?.let { (_, detail) ->
+            detail.viewedChanged()
+            return detail
+        }
         releaseMoveDetail()
         val source =
             wordFiles.firstOrNull { it.path == selection.source }
@@ -627,10 +670,17 @@ internal class MetricsCanvasCards(
             diffSession,
             moveChecks,
             target?.takeIf { blocks.isNotEmpty() }?.let { { verifyMove(selection, source, it, blocks) } },
+            viewedMarks(),
         ).also { moveDetail = moves to it }
     }
 
-    fun releaseMoveDetail() {
+    /** Drops what the chart page holds on to once it is closed. */
+    fun releaseMovesChart() {
+        updateChartMarks = null
+        releaseMoveDetail()
+    }
+
+    private fun releaseMoveDetail() {
         moveDetail?.second?.let(Disposer::dispose)
         moveDetail = null
     }
@@ -684,7 +734,7 @@ internal class MetricsCanvasCards(
     }
 
     fun dispose() {
-        releaseMoveDetail()
+        releaseMovesChart()
         moveJobs.clear()
         if (movesDocument.isInitialized()) Disposer.dispose(movesDocument.value)
         if (moveScope.isInitialized()) moveScope.value.cancel()
@@ -704,6 +754,8 @@ internal class MetricsCanvasCards(
 
     fun syncReviewed() {
         if (moveOnlyUnviewed) refreshMovePages()
+        updateChartMarks?.invoke()
+        if (movesDocument.isInitialized()) movesDocument.value.viewedChanged()
     }
 
     /** Refreshes every move page; the host builds no card for a page that is not shown. */

@@ -18,6 +18,7 @@ import dev.insight.review.ui.NoteCanvas
 import dev.insight.testing.descendants
 import dev.insight.ui.FirstSizeSplitter
 import java.awt.Container
+import java.awt.event.ActionEvent
 import java.awt.event.MouseEvent
 import javax.swing.AbstractButton
 import javax.swing.JCheckBox
@@ -464,6 +465,99 @@ class CodeMoveCardTest : BasePlatformTestCase() {
             assertEquals(1, documents().single().selectedIndex())
             val again = descendants(canvas).single { it.name == "moves-document-file" } as JComboBox<*>
             assertEquals(shown, (again.selectedItem as DocumentFile).path)
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testMarkingAFileInTheDocumentUpdatesTheReviewAndTheFilter() {
+        val files = files()
+        val reviewed = ReviewedFiles().apply { restore(files) }
+        val cards = DiffCanvasCards({}, project)
+        val canvas = NoteCanvas({}, {}, reviewed = reviewed, extension = cards)
+        try {
+            val pages = setOf(CanvasTabKey.MovePage.DOCUMENT)
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = codeMoves(files), movePages = pages))
+
+            fun panel() = descendants(canvas).filterIsInstance<MovesDocumentPanel>().single()
+            val shown = panel()
+            assertEquals(listOf("Service.kt"), shown.mainPane.sectionPaths())
+            shown.mainPane.toggleViewed("Service.kt")
+            assertTrue(reviewed.isReviewed("Service.kt"))
+            assertSame("Marks don't rebuild the documents", shown, panel())
+            shown.mainPane.toggleViewed("Service.kt")
+            assertFalse(reviewed.isReviewed("Service.kt"))
+
+            (descendants(canvas).single { it.name == "moves-document-only-unviewed" } as JCheckBox).doClick()
+            assertEquals(setOf("Validator.kt", "Format.kt"), panel().relatedPane.sectionPaths().toSet())
+            panel().relatedPane.toggleViewed("Validator.kt")
+            assertTrue(reviewed.isReviewed("Validator.kt"))
+            assertEquals(listOf("Format.kt"), panel().relatedPane.sectionPaths())
+
+            (descendants(canvas).single { it.name == "moves-document-mark-all" } as AbstractButton).doClick()
+            assertTrue(files.all { reviewed.isReviewed(it.path) })
+            assertTrue(descendants(canvas).any { it.name == "moves-document-empty-unviewed" })
+        } finally {
+            Disposer.dispose(canvas)
+        }
+    }
+
+    fun testFilesCanBeMarkedAsViewedInTheChart() {
+        val files = files()
+        val reviewed = ReviewedFiles().apply { restore(files) }
+        val cards = DiffCanvasCards({}, project)
+        val canvas = NoteCanvas({}, {}, reviewed = reviewed, extension = cards)
+        try {
+            val pages = setOf(CanvasTabKey.MovePage.CHART, CanvasTabKey.MovePage.DOCUMENT)
+            canvas.showNotes(cards, DiffCanvasContent(wordFiles = files, moves = codeMoves(files), movePages = pages))
+
+            fun chart() = descendants(canvas).filterIsInstance<CodeMoveChart>().single()
+
+            fun box(path: String) = descendants(canvas).single { it.name == "move-viewed:$path" } as JCheckBox
+
+            fun button(name: String) = descendants(canvas).single { it.name == name } as AbstractButton
+
+            fun viewed() = files.map { it.path }.filter(reviewed::isReviewed).toSet()
+            val chart = chart()
+            val shown = detail(canvas)
+
+            // Either diff's file, above the diff.
+            box("Service.kt").doClick()
+            box("Validator.kt").doClick()
+            assertEquals(setOf("Service.kt", "Validator.kt"), viewed())
+            assertEquals(2, chart.nodes.count(chart::isViewed))
+            assertSame("Marks don't rebuild the chart", chart, chart())
+            assertSame(shown, detail(canvas))
+
+            // Without a pointer, V marks the file selected by the keyboard.
+            fun press(action: String) = chart.actionMap.get(action).actionPerformed(ActionEvent(chart, 0, action))
+            press("move-chart-viewed")
+            assertEquals("No file selected, no mark changed", setOf("Service.kt", "Validator.kt"), viewed())
+            press("insight.item.next")
+            press("insight.item.next")
+            assertTrue(chart.accessibleContext.accessibleDescription.contains("Format.kt"))
+            press("move-chart-viewed")
+            assertEquals(files.map { it.path }.toSet(), viewed())
+            assertEquals("Mark all unviewed", button("move-mark-all").text)
+            assertEquals("The document follows", "Mark all unviewed", button("moves-document-mark-all").text)
+            press("insight.item.next")
+            assertTrue(chart.accessibleContext.accessibleDescription.contains("Validator.kt"))
+            press("move-chart-viewed")
+            assertFalse(box("Validator.kt").isSelected)
+            assertEquals("Mark all viewed", button("move-mark-all").text)
+
+            button("moves-document-mark-all").doClick()
+            assertTrue("The chart follows the document", box("Validator.kt").isSelected)
+            button("move-mark-all").doClick()
+            assertEquals(emptySet<String>(), viewed())
+
+            // With the filter on, a marked file's moves leave the chart.
+            button("move-only-unviewed").doClick()
+            box("Validator.kt").doClick()
+            assertEquals(listOf("Format.kt"), chart().links.map { it.selection.target })
+            button("move-mark-all").doClick()
+            assertEquals("Files hidden by the filter keep their marks", files.map { it.path }.toSet(), viewed())
+            assertTrue(descendants(canvas).any { it.name == "moves-empty-unviewed" })
         } finally {
             Disposer.dispose(canvas)
         }

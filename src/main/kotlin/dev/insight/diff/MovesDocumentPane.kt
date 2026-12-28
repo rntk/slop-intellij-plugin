@@ -25,6 +25,7 @@ import dev.insight.ui.installContextKeys
 import java.awt.BasicStroke
 import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.Font
 import java.awt.Graphics2D
 import java.awt.Point
 import java.awt.Rectangle
@@ -209,6 +210,9 @@ internal class MovesDocumentPane(
 
     /** File name links painted in the last frame, in screen pixels. */
     private val links = mutableListOf<Pair<Rectangle2D, Section>>()
+
+    /** Viewed switches painted in the last frame, in screen pixels. */
+    private val viewedSwitches = mutableListOf<Pair<Rectangle2D, Section>>()
     private var pointer: Point? = null
 
     /** The keys work on both documents alike, so which one has the focus is not worth a frame. */
@@ -370,6 +374,34 @@ internal class MovesDocumentPane(
         return section.view.rowAt((y - section.bodyTop).toInt())?.let { section to it }
     }
 
+    /** The file under the pointer now, by its header or its code, if the pointer is here. */
+    fun pointedFile(): String? {
+        val point = pointer ?: return null
+        val y = toDocument(point).y
+        val section = headerAt(point) ?: sections.firstOrNull { y >= it.top && y < it.top + it.height }
+        return section?.entry?.path
+    }
+
+    /** Whether the file of [section] is marked as viewed, or null when it can't be marked. */
+    private fun viewedMark(section: Section): Boolean? {
+        if (actions.setViewed == null || section.entry.file == null) return null
+        return actions.isViewed()?.invoke(section.entry.path)
+    }
+
+    fun markablePaths(): List<String> = sections.filter { viewedMark(it) != null }.map { it.entry.path }
+
+    /** Whether no file that can be marked is still unviewed. */
+    fun allViewed(): Boolean = sections.none { viewedMark(it) == false }
+
+    /** Marks the file at [path] as viewed, or as unviewed when it is; does nothing when it can't be marked. */
+    fun toggleViewed(path: String) {
+        val viewed = sections.firstOrNull { it.entry.path == path }?.let(::viewedMark) ?: return
+        // With the unviewed filter on, this may replace the whole panel.
+        actions.setViewed?.invoke(listOf(path), !viewed)
+    }
+
+    private fun viewedSwitchAt(screen: Point): Section? = viewedSwitches.lastOrNull { it.first.contains(screen) }?.second
+
     /** The move under the pointer now, if the pointer is here. */
     fun pointedMove(): Int? = pointer?.let(::moveAt)
 
@@ -415,7 +447,7 @@ internal class MovesDocumentPane(
         pointer = screen
         val move = screen?.let(::moveAt)
         cursor =
-            if (move != null || (screen != null && links.any { it.first.contains(screen) })) {
+            if (move != null || (screen != null && (viewedSwitchAt(screen) != null || links.any { it.first.contains(screen) }))) {
                 Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
             } else {
                 Cursor.getDefaultCursor()
@@ -427,6 +459,10 @@ internal class MovesDocumentPane(
         document: Point2D.Double,
         screen: Point,
     ) {
+        viewedSwitchAt(screen)?.let {
+            toggleViewed(it.entry.path)
+            return
+        }
         links.lastOrNull { it.first.contains(screen) }?.let { (_, section) ->
             if (section.entry.file != null) actions.open(section.entry.path)
             return
@@ -457,7 +493,9 @@ internal class MovesDocumentPane(
     }
 
     override fun getToolTipText(event: MouseEvent): String? =
-        links.lastOrNull { it.first.contains(event.point) }?.let {
+        viewedSwitchAt(event.point)?.let(::viewedMark)?.let { viewed ->
+            InsightBundle.message(if (viewed) "diff.moves.document.viewed.unmark" else "diff.moves.document.viewed.mark")
+        } ?: links.lastOrNull { it.first.contains(event.point) }?.let {
             InsightBundle.message("diff.moves.document.open.tooltip", it.second.entry.path)
         }
             ?: headerAt(event.point)?.entry?.path
@@ -546,6 +584,7 @@ internal class MovesDocumentPane(
     override fun paintScreen(g: Graphics2D) {
         UISettings.setupAntialiasing(g)
         links.clear()
+        viewedSwitches.clear()
         for (section in sections) headerOf(section)?.let { paintHeader(g, section, it) }
     }
 
@@ -573,10 +612,13 @@ internal class MovesDocumentPane(
             val icon = FileTypeManager.getInstance().getFileTypeByFileName(name).icon ?: AllIcons.FileTypes.Any_type
             icon.paintIcon(this, inner, (area.x + inset).roundToInt(), (centerY - icon.iconHeight / 2.0).roundToInt())
 
+            val switchLeft = paintViewedSwitch(inner, section, area, scale, small)
+            var right = (switchLeft ?: area.maxX) - inset
+
             val title = headerFont.deriveFont((headerFont.size2D * scale).toFloat())
             val titleMetrics = inner.getFontMetrics(title)
             val titleX = area.x + inset + icon.iconWidth + JBUI.scale(6) * scale
-            val shownName = elide(name, (area.maxX - inset - titleX).toInt().coerceAtLeast(0), titleMetrics::stringWidth)
+            val shownName = elide(name, (right - titleX).toInt().coerceAtLeast(0), titleMetrics::stringWidth)
             val titleWidth = titleMetrics.stringWidth(shownName).toDouble()
             inner.font = title
             inner.color = if (entry.file != null) JBUI.CurrentTheme.Link.Foreground.ENABLED else UIUtil.getLabelForeground()
@@ -592,7 +634,6 @@ internal class MovesDocumentPane(
             var left = titleX + titleWidth + inset
             val count = InsightBundle.message("diff.moves.document.moved.lines", entry.movedLines)
             val countWidth = smallMetrics.stringWidth(count)
-            var right = area.maxX - inset
             if (right - countWidth >= left) {
                 right -= countWidth
                 inner.drawString(count, right.toFloat(), smallBaseline)
@@ -606,6 +647,40 @@ internal class MovesDocumentPane(
             inner.dispose()
         }
     }
+
+    /** Paints the Viewed switch at the right end of a header; returns its left edge, or null when there is none or no room. */
+    private fun paintViewedSwitch(
+        g: Graphics2D,
+        section: Section,
+        area: Rectangle2D.Double,
+        scale: Double,
+        font: Font,
+    ): Double? {
+        val viewed = viewedMark(section) ?: return null
+        val metrics = g.getFontMetrics(font)
+        val text = InsightBundle.message("diff.moves.document.viewed")
+        val check = AllIcons.Actions.Checked
+        val inset = JBUI.scale(8) * scale
+        val gap = JBUI.scale(2) * scale
+        // The check's room is kept while unchecked, so the header stands still.
+        val width = check.iconWidth + gap + metrics.stringWidth(text) + inset
+        if (area.width < width * MIN_HEADER_SWITCHES) return null
+        val left = area.maxX - width
+        val centerY = area.y + area.height / 2
+        if (viewed) check.paintIcon(this, g, left.roundToInt(), (centerY - check.iconHeight / 2.0).roundToInt())
+        g.font = font
+        g.color = if (viewed) JBUI.CurrentTheme.Link.Foreground.ENABLED else UIUtil.getContextHelpForeground()
+        g.drawString(
+            text,
+            (left + check.iconWidth + gap).toFloat(),
+            (centerY + (metrics.ascent - metrics.descent) / 2.0).toFloat(),
+        )
+        viewedSwitches += Rectangle2D.Double(left, area.y, width, area.height) to section
+        return left
+    }
+
+    /** Where the Viewed switch of the file at [path] was painted, for tests. */
+    internal fun viewedSwitchArea(path: String): Rectangle2D? = viewedSwitches.lastOrNull { it.second.entry.path == path }?.first
 
     /** Where the name of the file at [path] was painted, for tests. */
     internal fun linkArea(path: String): Rectangle2D? = links.lastOrNull { it.second.entry.path == path }?.first
@@ -624,6 +699,9 @@ internal class MovesDocumentPane(
         /** Headers shrink with the document only down to this scale, so they stay readable in an overview. */
         const val HEADER_MIN_SCALE = 0.85
         const val MIN_HEADER = 8
+
+        /** A header narrower than this many Viewed switches leaves its room to the file name. */
+        const val MIN_HEADER_SWITCHES = 2.5
 
         /** Below this many screen pixels per line, code is drawn as bars instead of unreadable text. */
         const val MIN_READABLE_ROW = 6
