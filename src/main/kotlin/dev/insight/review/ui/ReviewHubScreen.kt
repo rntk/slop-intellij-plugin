@@ -1,10 +1,13 @@
 package dev.insight.review.ui
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.JBPopupMenu
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.components.panels.HorizontalLayout
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -12,16 +15,30 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
 import dev.insight.ui.CardChrome
 import dev.insight.ui.UiMotion
+import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
 import dev.insight.ui.focusOnBackgroundPress
 import dev.insight.ui.keepFocusWithin
+import dev.insight.ui.keyboardReachable
+import dev.insight.ui.paintFocusRing
 import java.awt.BorderLayout
+import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.geom.RoundRectangle2D
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.ScrollPaneConstants
+import javax.swing.SwingConstants
 import javax.swing.Timer
+import javax.swing.event.PopupMenuEvent
+import javax.swing.event.PopupMenuListener
 import kotlin.math.roundToInt
 
 /**
@@ -34,8 +51,11 @@ internal class ReviewHubScreen(
     private val vocabulary: ReviewVocabulary,
     /** Opens the Report viewer on the review canvas. */
     openReportViewer: () -> Unit,
+    /** Removes the notes, cards and views from the canvas; summaries and topics are kept. */
+    private val onClearCanvas: () -> Unit = {},
 ) : Disposable {
     private var disposed = false
+    private var actionsMenuOpen = false
 
     /** Holds the review's scope line and tiles; see [showReview]. */
     private val reviewHost = JPanel(BorderLayout())
@@ -140,6 +160,85 @@ internal class ReviewHubScreen(
     /** The tiles of the pages that do not depend on the review's source; internal for tests. */
     internal val toolsGrid get() = tools.grid
 
+    /** Builds the hub header's overflow menu; internal for tests. */
+    internal fun actionsMenu(): JPopupMenu =
+        JBPopupMenu().apply {
+            add(
+                JMenuItem("Clear canvas").apply {
+                    name = "review-hub-clear-canvas"
+                    toolTipText = "Remove the notes, cards and views from the canvas; summaries and topics are kept"
+                    addActionListener { onClearCanvas() }
+                },
+            )
+        }
+
+    /** Overflow button beside the hub heading; opens [actionsMenu]. */
+    internal val actionsButton: JButton =
+        object : JButton(AllIcons.Actions.More) {
+            override fun getPreferredSize(): Dimension = JBUI.size(26, 26)
+
+            override fun getMinimumSize(): Dimension = preferredSize
+
+            override fun paintComponent(g: Graphics) {
+                val pressed = isEnabled && model.isPressed && model.isArmed
+                val hovered = isEnabled && (model.isRollover || actionsMenuOpen)
+                if (pressed || hovered) {
+                    val g2 = g.create() as Graphics2D
+                    try {
+                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                        val arc = JBUI.scale(6).toDouble()
+                        g2.color =
+                            if (pressed) {
+                                JBUI.CurrentTheme.ActionButton.pressedBackground()
+                            } else {
+                                JBUI.CurrentTheme.ActionButton.hoverBackground()
+                            }
+                        g2.fill(RoundRectangle2D.Double(0.0, 0.0, width.toDouble(), height.toDouble(), arc, arc))
+                    } finally {
+                        g2.dispose()
+                    }
+                }
+                icon?.let { it.paintIcon(this, g, (width - it.iconWidth) / 2, (height - it.iconHeight) / 2) }
+                paintFocusRing(g, this, arc = 6)
+            }
+        }.apply {
+            name = "review-hub-actions"
+            toolTipText = "More actions"
+            accessibleAs("More actions")
+            keyboardReachable()
+            isOpaque = false
+            isContentAreaFilled = false
+            isBorderPainted = false
+            isFocusPainted = false
+            isRolloverEnabled = true
+            margin = JBUI.emptyInsets()
+            border = JBUI.Borders.empty()
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            addActionListener {
+                if (!isShowing) return@addActionListener
+                val menu = actionsMenu()
+                menu.addPopupMenuListener(
+                    object : PopupMenuListener {
+                        override fun popupMenuWillBecomeVisible(e: PopupMenuEvent) {
+                            actionsMenuOpen = true
+                            repaint()
+                        }
+
+                        override fun popupMenuWillBecomeInvisible(e: PopupMenuEvent) {
+                            actionsMenuOpen = false
+                            repaint()
+                        }
+
+                        override fun popupMenuCanceled(e: PopupMenuEvent) {
+                            actionsMenuOpen = false
+                            repaint()
+                        }
+                    },
+                )
+                menu.show(this, 0, height)
+            }
+        }
+
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
         JPanel(BorderLayout()).apply {
@@ -149,7 +248,13 @@ internal class ReviewHubScreen(
             add(
                 JPanel(VerticalLayout(10)).apply {
                     border = JBUI.Borders.emptyBottom(12)
-                    add(JLabel(vocabulary.hubHeading).apply { font = JBFont.label().asBold().biggerOn(4f) })
+                    add(
+                        JPanel(HorizontalLayout(JBUI.scale(6), SwingConstants.CENTER)).apply {
+                            isOpaque = false
+                            add(JLabel(vocabulary.hubHeading).apply { font = JBFont.label().asBold().biggerOn(4f) })
+                            add(actionsButton)
+                        },
+                    )
                     add(
                         JBTextArea(vocabulary.hubHint).apply {
                             isEditable = false

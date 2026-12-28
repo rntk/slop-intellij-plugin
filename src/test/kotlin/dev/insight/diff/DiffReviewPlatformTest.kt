@@ -81,6 +81,7 @@ import java.nio.file.Files
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JRootPane
 import javax.swing.JTree
 import javax.swing.SwingUtilities
@@ -480,7 +481,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue(pageDescendants(tab.canvas).none { it is WordChangeChart })
 
             chooseWordsSubView(tab, "Diff overview")
-            pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            tab.clearCanvas()
             assertFalse(tab.state.isShown(CanvasTabKey.DiffOverview))
         } finally {
             Disposer.dispose(tab)
@@ -603,7 +604,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(start, blocks().first().location)
             assertTrue(pageDescendants(tab.canvas).filterIsInstance<JLabel>().any { it.text == "Diffs wall · Subset · 2 files" })
 
-            pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            tab.clearCanvas()
             assertNull(tab.state.pages.wallScope)
             assertTrue(pageDescendants(tab.canvas).none { it is WallBlockView })
         } finally {
@@ -1731,7 +1732,12 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     .text,
             )
             pageDescendants(first.chat).filterIsInstance<JButton>().single { it.text == "New chat" }.doClick()
-            pageDescendants(first).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            panel.hub
+                .actionsMenu()
+                .components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Clear canvas" }
+                .doClick()
             assertTrue(first.session.messages.isEmpty())
             assertTrue(first.state.notes.isEmpty())
             assertEquals("The review stays the panel's one review", first, panel.review)
@@ -1766,7 +1772,12 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertFalse(tab.session.busy)
             assertEquals(1, pageDescendants(tab.canvas).count { it.name == "summary-split-panels" })
             assertTrue(pageDescendants(tab.canvas).filterIsInstance<JButton>().single { it.text == "Regenerate" }.isEnabled)
-            pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            panel.hub
+                .actionsMenu()
+                .components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Clear canvas" }
+                .doClick()
             assertFalse(tab.state.isShown(CanvasTabKey.SummarySplit))
             assertTrue(pageDescendants(tab.canvas).none { it.name == "summary-split-panels" })
             open()

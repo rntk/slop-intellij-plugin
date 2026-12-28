@@ -314,7 +314,13 @@ internal class CodeReviewPanel(
         }
 
     /** The hub in the editor area, with the tiles of the review's views; the tool window's stripe button opens it. */
-    internal val hub = ReviewHubScreen(project, ReviewVocabulary.CODE, openReportViewer = { review.openReportViewer() })
+    internal val hub =
+        ReviewHubScreen(
+            project,
+            ReviewVocabulary.CODE,
+            openReportViewer = { review.openReportViewer() },
+            onClearCanvas = { review.clearCanvas() },
+        )
 
     /** The Start page in the editor area, where the scope is chosen and its files browsed; the Scope tile opens it. */
     internal val start: ReviewStartScreen =

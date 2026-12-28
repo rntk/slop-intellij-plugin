@@ -5,7 +5,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
-import com.intellij.ui.JBSplitter
 import com.intellij.ui.ScreenUtil
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
@@ -122,22 +121,33 @@ internal class SummaryTextDialog(
             verticalScrollBar.unitIncrement = text.getFontMetrics(text.font).height
         }
 
+    private val centerPanel by lazy { buildCenterPanel() }
+
     init {
         title = "Summary · ${summaryNodeTitle(node, tree)}"
         setCancelButtonText("Close")
         init()
     }
 
-    /** The summary alone for an entry without a single file, such as a folder; otherwise the summary above its source or diff. */
-    public override fun createCenterPanel(): JComponent {
+    public override fun createCenterPanel(): JComponent = centerPanel
+
+    private fun buildCenterPanel(): JComponent {
         val viewer = sourceViewer(node, project) ?: return summaryScroll
         ReviewCodeNavigation.inheritContext(viewer, parent)
         (viewer as? Disposable)?.let { Disposer.register(disposable, it) }
-        // A diff viewer reports a large minimum size; without a cap it would squeeze the summary out of the splitter.
+        text.border = JBUI.Borders.empty(4, 8)
+        text.background = SummaryEntryStyle.SECTION_BACKGROUND
+        summaryScroll.viewport.background = text.background
+        val header =
+            SummarySection(BorderLayout(), JBUI.scale(8), 0).apply {
+                name = "summary-reader-header"
+                border = JBUI.Borders.empty(2, 8, 4, 8)
+                add(summaryScroll, BorderLayout.CENTER)
+            }
+        summaryScroll.isOpaque = false
+        val measurement = WrappedTextMeasurement(text, null)
         val source =
-            object : JPanel(BorderLayout()) {
-                override fun getMinimumSize(): Dimension = Dimension(JBUI.scale(280), JBUI.scale(120))
-            }.apply {
+            JPanel(BorderLayout()).apply {
                 name = "summary-reader-source"
                 border = JBUI.Borders.customLineTop(JBColor.border())
                 add(
@@ -149,12 +159,24 @@ internal class SummaryTextDialog(
                 )
                 add(viewer, BorderLayout.CENTER)
             }
-        return JBSplitter(true, 0.35f).apply {
-            setHonorComponentsMinimumSize(true)
-            name = "summary-reader-split"
-            firstComponent = summaryScroll
-            secondComponent = source
+        return object : JPanel(BorderLayout()) {
+            override fun doLayout() {
+                val headerWidth = (width - header.insets.left - header.insets.right).coerceAtLeast(1)
+                measurement.wrapAt(headerWidth)
+                val lineHeight = text.getFontMetrics(text.font).height
+                val maxHeight = lineHeight * 3 + text.insets.top + text.insets.bottom + JBUI.scale(8)
+                val measuredHeight = measurement.preferredSize()?.height ?: maxHeight
+                val summaryHeight = minOf(measuredHeight, maxHeight)
+                if (summaryScroll.preferredSize.height != summaryHeight) {
+                    summaryScroll.preferredSize = Dimension(summaryScroll.preferredSize.width, summaryHeight)
+                }
+                super.doLayout()
+            }
+        }.apply {
+            add(header, BorderLayout.NORTH)
+            add(source, BorderLayout.CENTER)
             preferredSize = Dimension(JBUI.scale(820), JBUI.scale(680))
+            minimumSize = Dimension(JBUI.scale(280), JBUI.scale(240))
         }
     }
 

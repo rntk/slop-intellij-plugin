@@ -41,6 +41,8 @@ data class CodeContext(
     val isPatch: Boolean = false,
     val symbol: ContextSymbol? = null,
     val files: List<String> = listOfNotNull(path),
+    /** Shown in the picker in place of the scope's usual preview; actions never read it. */
+    val preview: String? = null,
 )
 
 /** `path:10-20`, `path:42` or `path`; a multi-file context names its file count. */

@@ -1,9 +1,11 @@
 package dev.insight.diff
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.FileEditorManagerTestCase
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.API_LOGS_TOOL
 import dev.insight.review.ui.CANVAS_SESSIONS_TOOL
@@ -12,6 +14,8 @@ import dev.insight.review.ui.ReviewCanvasFile
 import dev.insight.review.ui.ReviewHubScreen
 import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.settings.ChatSettings
+import javax.swing.JLabel
+import javax.swing.JMenuItem
 
 @Suppress("ktlint:standard:function-naming")
 class ReviewHubPlatformTest : FileEditorManagerTestCase() {
@@ -108,6 +112,39 @@ class ReviewHubPlatformTest : FileEditorManagerTestCase() {
             manager.openFiles.filterIsInstance<ReviewCanvasFile>().forEach(manager::closeFile)
             Disposer.dispose(hub1)
             Disposer.dispose(hub2)
+        }
+    }
+
+    fun testHubActionsButtonOpensMenuWithClearCanvas() {
+        var cleared = 0
+        val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, {}, onClearCanvas = { cleared++ })
+        try {
+            val button = hub.actionsButton
+            assertEquals("review-hub-actions", button.name)
+            assertEquals(AllIcons.Actions.More, button.icon)
+            assertEquals("More actions", button.toolTipText)
+            assertEquals("More actions", button.accessibleContext.accessibleName)
+
+            val heading = UIUtil.findComponentsOfType(hub.page, JLabel::class.java).single { it.text == ReviewVocabulary.DIFF.hubHeading }
+            assertSame(heading.parent, button.parent)
+
+            val items = hub.actionsMenu().components.filterIsInstance<JMenuItem>()
+            assertEquals(1, items.size)
+            val clearItem = items.single()
+            assertEquals("Clear canvas", clearItem.text)
+            assertEquals("review-hub-clear-canvas", clearItem.name)
+            assertEquals(
+                "Remove the notes, cards and views from the canvas; summaries and topics are kept",
+                clearItem.toolTipText,
+            )
+
+            clearItem.doClick()
+            assertEquals(1, cleared)
+
+            // Headless click while the button is not showing must not throw IllegalComponentStateException.
+            button.doClick()
+        } finally {
+            Disposer.dispose(hub)
         }
     }
 }

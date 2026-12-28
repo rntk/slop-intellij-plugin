@@ -69,7 +69,7 @@ class CodeWallPlatformTest : BasePlatformTestCase() {
             )
             assertEquals(listOf("src/a.kt", "src/b.kt"), blocks(tab).map { it.block.path })
 
-            pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            tab.clearCanvas()
             assertNull(tab.state.pages.wallScope)
             assertTrue(blocks(tab).isEmpty())
         } finally {

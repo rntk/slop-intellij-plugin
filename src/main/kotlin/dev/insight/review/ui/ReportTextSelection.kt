@@ -109,6 +109,7 @@ internal fun reportSelectionContextPick(
             SourceSide.CURRENT,
             capContext(linked.preview),
             files = linked.files.map { it.path },
+            preview = capContext(linked.preview),
         )
     if (openOnWall != null) putWallOpeners(data, linked.files, reviewFiles, openOnWall)
     return ContextPick(ContextOrigin.OTHER, listOf(text, scope), data)

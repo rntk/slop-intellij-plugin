@@ -530,10 +530,7 @@ internal class CodeReviewWorkspace(
         chat.linkNavigator = reviewChatNavigator(project, reviewChatScope())
         installScopeLabelContext(scopeLabel, project, reviewChatScope())
         add(
-            tileArea(scopeLabel) {
-                state.clearNotes()
-                closeFileView()
-            },
+            tileArea(scopeLabel),
             BorderLayout.CENTER,
         )
         Disposer.register(this, chat)
@@ -1093,6 +1090,11 @@ internal class CodeReviewWorkspace(
             openCodeWall(selected, context.label)
         }
         return data
+    }
+
+    override fun clearCanvas() {
+        state.clearNotes()
+        closeFileView()
     }
 
     override fun clearSnapshot() = state.update(CodeSnapshot.empty())

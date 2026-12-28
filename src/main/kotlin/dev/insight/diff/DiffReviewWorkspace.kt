@@ -636,10 +636,7 @@ internal class DiffReviewWorkspace(
         chat.linkNavigator = reviewChatNavigator(project, reviewChatScope())
         installScopeLabelContext(scopeLabel, project, reviewChatScope())
         add(
-            tileArea(scopeLabel) {
-                state.clearNotes()
-                renderCanvas()
-            },
+            tileArea(scopeLabel),
             BorderLayout.CENTER,
         )
         diffCards.walkthroughActions =
@@ -1301,6 +1298,11 @@ internal class DiffReviewWorkspace(
                     diffSourceResult(file(path), side, start, end)
                 }
         }
+    }
+
+    override fun clearCanvas() {
+        state.clearNotes()
+        renderCanvas()
     }
 
     override fun clearSnapshot() = state.update(ReviewSnapshot(emptyList(), emptyList()))

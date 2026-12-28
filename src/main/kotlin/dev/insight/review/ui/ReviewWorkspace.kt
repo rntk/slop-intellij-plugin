@@ -16,7 +16,6 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.insight.InsightBundle
 import dev.insight.agent.ChatConversation
@@ -63,8 +62,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
-import java.awt.FlowLayout
-import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
@@ -512,13 +509,9 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
     }
 
     /**
-     * The workspace's controls on the hub: [scopeLabel] above the tiles, and below them a small button that empties the canvas
-     * with [clear].
+     * The workspace's controls on the hub: [scopeLabel] above the tiles.
      */
-    protected fun tileArea(
-        scopeLabel: JComponent,
-        clear: () -> Unit,
-    ): JComponent =
+    protected fun tileArea(scopeLabel: JComponent): JComponent =
         JPanel(BorderLayout(0, JBUI.scale(8))).apply {
             border = JBUI.Borders.empty(8, 4, 4, 4)
             add(scopeLabel, BorderLayout.NORTH)
@@ -534,19 +527,10 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
                 },
                 BorderLayout.CENTER,
             )
-            add(
-                JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                    add(
-                        JButton("Clear canvas").apply {
-                            font = JBFont.small()
-                            toolTipText = "Remove the notes, cards and views from the canvas; summaries and topics are kept"
-                            addActionListener { clear() }
-                        },
-                    )
-                },
-                BorderLayout.SOUTH,
-            )
         }
+
+    /** Removes the notes, cards and views from the canvas; summaries and topics are kept. */
+    abstract fun clearCanvas()
 
     /**
      * View tiles open only while the review has files and is not refreshing, or while it waits for an on-demand load that

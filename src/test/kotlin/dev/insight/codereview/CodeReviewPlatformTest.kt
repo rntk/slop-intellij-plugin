@@ -45,6 +45,7 @@ import java.awt.event.ActionEvent
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JRootPane
 import javax.swing.Timer
 import javax.swing.tree.DefaultMutableTreeNode
@@ -436,7 +437,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         try {
             tab.update(codeSnapshot(codeFile("src/a.kt", "val a = 1\n")))
             val buttons = pageDescendants(tab).filterIsInstance<JButton>().map { it.text }
-            assertTrue(buttons.contains("Clear canvas"))
+            assertFalse(buttons.contains("Clear canvas"))
             assertEquals(
                 listOf(
                     "Scope",
@@ -504,7 +505,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals(setOf(CanvasTabKey.MetricPage.METRICS, CanvasTabKey.MetricPage.COMPLEXITY), tab.state.pages.visibleMetricPages)
             assertTrue(manager.openFiles.none { it is ReviewCanvasFile && it.name.endsWith("Metrics · Trend") })
 
-            pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            tab.clearCanvas()
             assertTrue(
                 tab.state.pages.visibleMetricPages
                     .isEmpty(),
@@ -556,11 +557,34 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("Words", tab.canvas.pageTitle(CanvasTabKey.CodeWordPage.WORDS))
             assertEquals("5 distinct words", tileStats(tab, "view-words").first())
 
-            pageDescendants(tab).filterIsInstance<JButton>().single { it.text == "Clear canvas" }.doClick()
+            tab.clearCanvas()
             assertFalse(tab.state.isShown(CanvasTabKey.CodeWordPage.WORDS))
             assertFalse(CanvasTabKey.CodeWordPage.WORDS in tab.canvas.pageKeys)
         } finally {
             Disposer.dispose(tab)
+        }
+    }
+
+    fun testHubActionsMenuClearCanvasClearsCodeReviewCanvas() {
+        val panel = CodeReviewPanel(project)
+        try {
+            val review = panel.review
+            review.update(codeSnapshot(codeFile("src/a.kt", "fun a() = 1\n")))
+            review.state.addNotes(review.state.revision, listOf(ReviewNote(listOf("src/a.kt"), "Note to clear")))
+            assertTrue(review.state.isShown(CanvasTabKey.SummarySplit))
+            assertEquals(1, review.state.notes.size)
+
+            panel.hub
+                .actionsMenu()
+                .components
+                .filterIsInstance<JMenuItem>()
+                .single { it.text == "Clear canvas" }
+                .doClick()
+
+            assertTrue(review.state.notes.isEmpty())
+            assertFalse(review.state.isShown(CanvasTabKey.SummarySplit))
+        } finally {
+            Disposer.dispose(panel)
         }
     }
 

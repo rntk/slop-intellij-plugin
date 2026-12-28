@@ -40,6 +40,7 @@ internal fun treeConnectionPick(
             SourceSide.CURRENT,
             label,
             files = files.map { it.path },
+            preview = label,
         )
     val data = ContextData().put(ContextKeys.LINKED_FILES, files)
     if (destinations.isNotEmpty()) data.put(ContextKeys.REVIEW_DESTINATIONS, destinations)

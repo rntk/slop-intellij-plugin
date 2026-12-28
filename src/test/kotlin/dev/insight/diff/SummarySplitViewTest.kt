@@ -468,20 +468,24 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                     object : UiInterceptors.UiInterceptor<SummaryTextDialog>(SummaryTextDialog::class.java) {
                         override fun doIntercept(dialog: SummaryTextDialog) {
                             try {
+                                val panel = dialog.createCenterPanel()
+                                panel.setSize(panel.preferredSize)
+                                repeat(3) { layoutTree(panel) }
                                 val scroll =
-                                    dialog.createCenterPanel().let {
-                                        it as? JScrollPane
-                                            ?: descendants(it).single { c -> c.name == "summary-reader-scroll" } as JScrollPane
-                                    }
+                                    panel as? JScrollPane
+                                        ?: descendants(panel).single { it.name == "summary-reader-scroll" } as JScrollPane
                                 val area = scroll.viewport.view as JTextPane
                                 assertEquals(original, area.text)
                                 assertFalse(area.isEditable)
                                 assertTrue(area.scrollableTracksViewportWidth)
                                 assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER, scroll.horizontalScrollBarPolicy)
-                                scroll.setSize(scroll.preferredSize)
-                                repeat(3) { layoutTree(scroll) }
                                 assertTrue("Prose wraps to multiple lines", area.modelToView2D(0).y < area.modelToView2D(250).y)
                                 assertTrue("Long summaries scroll vertically", area.preferredSize.height > scroll.viewport.height)
+                                scroll.verticalScrollBar.value = scroll.verticalScrollBar.maximum
+                                assertTrue(
+                                    "The end of the summary can be reached",
+                                    scroll.viewport.viewRect.maxY >= area.modelToView2D(area.document.length - 1).maxY,
+                                )
                                 assertTrue(
                                     "Long identifiers wrap inside the reader",
                                     area.modelToView2D(area.document.length - 1).maxX <= area.width,
@@ -506,7 +510,7 @@ class SummarySplitViewTest : BasePlatformTestCase() {
         }
     }
 
-    fun testReaderShowsTheDiffOfAFileBeneathItsSummaryAndNothingForAFolder() {
+    fun testReaderPinsACompactFileSummaryAboveItsDiff() {
         val tree = buildSummaryTree(files.map { it.copy(before = "old\n", after = "new\n") })
         val summaries = ReviewSummaries(tree, tree.nodes.associate { it.id to "Summary of ${it.identity}." })
         val canvas =
@@ -528,9 +532,12 @@ class SummarySplitViewTest : BasePlatformTestCase() {
                                 val panel = dialog.createCenterPanel()
                                 panel.setSize(panel.preferredSize)
                                 repeat(3) { layoutTree(panel) }
-                                descendants(panel).firstOrNull { it.name == "summary-reader-scroll" }?.let {
+                                descendants(panel).firstOrNull { it.name == "summary-reader-header" }?.let { header ->
+                                    val source = descendants(panel).single { it.name == "summary-reader-source" }
+                                    assertEquals(0, header.y)
+                                    assertEquals(header.height, source.y)
                                     heights[identity] =
-                                        it.height to panel.height
+                                        header.height to panel.height
                                 }
                                 viewers[identity] = descendants(panel).mapNotNull { it.name } +
                                     descendants(panel).filterIsInstance<DiffFileEditor>().map { "diff:${it.file.path}" }
@@ -548,8 +555,8 @@ class SummarySplitViewTest : BasePlatformTestCase() {
             val file = viewers.getValue("file:src/a.kt")
             assertTrue("The summary stays on top", "summary-reader-scroll" in file)
             assertTrue(
-                "The viewer leaves the summary room to be read: ${heights["file:src/a.kt"]}",
-                heights.getValue("file:src/a.kt").first >= 120,
+                "A short summary leaves most of the window to the diff: ${heights["file:src/a.kt"]}",
+                heights.getValue("file:src/a.kt").let { (header, panel) -> header in 1 until panel / 8 },
             )
             assertTrue("The diff is shown beneath it, in the same window", "diff:src/a.kt" in file && "summary-reader-source" in file)
             assertFalse("A folder has no single diff to show", viewers.getValue("directory:src").any { it.startsWith("diff:") })

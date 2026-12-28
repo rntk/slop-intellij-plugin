@@ -157,7 +157,13 @@ internal class DiffReviewPanel(
     private val filesPanel = DiffFilesPanel(tree, untracked, status, onRefresh = ::refreshDiff)
 
     /** The hub in the editor area, with the tiles of the review's views; the tool window's stripe button opens it. */
-    internal val hub = ReviewHubScreen(project, ReviewVocabulary.DIFF, openReportViewer = { review.openReportViewer() })
+    internal val hub =
+        ReviewHubScreen(
+            project,
+            ReviewVocabulary.DIFF,
+            openReportViewer = { review.openReportViewer() },
+            onClearCanvas = { review.clearCanvas() },
+        )
 
     /** The Start page in the editor area, where the diff is chosen and its files browsed; the Diff tile opens it. */
     internal val start: ReviewStartScreen =

@@ -134,9 +134,22 @@ internal fun scopeDetail(
     return if (context.label == detail || context.label.endsWith(" $detail") || context.label.endsWith("($detail)")) "" else detail
 }
 
+/** Whether [context] is previewed as the paths it covers: a directory or several files, whose joined contents say little. */
+private fun previewsPaths(context: CodeContext): Boolean =
+    when (context.kind) {
+        ContextScopeKind.DIRECTORY -> context.files.isNotEmpty()
+        ContextScopeKind.CHANGE -> context.files.size > 1
+        else -> false
+    }
+
+/** What the picker's preview shows for [context]: the paths of a file set, else its text. */
+internal fun previewText(context: CodeContext): String =
+    context.preview ?: if (previewsPaths(context)) capContext(context.files.joinToString("\n")) else context.text
+
 /** A file name for [context]'s preview, which picks its syntax highlighting: a diff for patches, else the file's own name. */
 internal fun previewFileName(context: CodeContext): String =
     when {
+        context.preview != null || previewsPaths(context) -> "context.txt"
         context.isPatch -> "context.diff"
         else -> context.path?.substringAfterLast('/')?.takeIf { it.isNotEmpty() } ?: "context.txt"
     }

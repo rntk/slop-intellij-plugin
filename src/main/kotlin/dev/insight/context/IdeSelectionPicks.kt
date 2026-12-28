@@ -76,18 +76,18 @@ internal fun multiFilePick(
                 null,
                 null,
                 SourceSide.CURRENT,
-                // The extra file past the limit makes exports note the omission; the preview states it up front.
-                (
-                    if (files.size >
-                        MAX_EXPORT_FILES
-                    ) {
-                        "… more than $MAX_EXPORT_FILES files selected; only the first $MAX_EXPORT_FILES are used.\n\n"
-                    } else {
-                        ""
-                    }
-                ) +
-                    filesPreview(sandbox, linked.map { it.path }.zip(files)),
+                filesPreview(sandbox, linked.map { it.path }.zip(files)),
                 files = linked.map { it.path },
+                // The extra file past the limit makes exports note the omission; the preview states it up front.
+                preview =
+                    if (files.size > MAX_EXPORT_FILES) {
+                        capContext(
+                            "… more than $MAX_EXPORT_FILES files selected; only the first $MAX_EXPORT_FILES are used.\n\n" +
+                                linked.take(MAX_EXPORT_FILES).joinToString("\n") { it.path },
+                        )
+                    } else {
+                        null
+                    },
             )
     }
     for (entry in entries.take(MAX_ENTRY_SCOPES)) {
@@ -171,7 +171,7 @@ private fun projectTextFiles(
     return found.toList()
 }
 
-/** A preview of the files' starts, one block per file, read only until the preview is full. */
+/** The files' starts as the scope's text, one block per file, read only until the text is full. */
 private fun filesPreview(
     sandbox: ProjectSandbox,
     files: List<Pair<String, VirtualFile>>,

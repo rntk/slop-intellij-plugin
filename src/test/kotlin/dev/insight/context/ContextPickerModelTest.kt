@@ -129,6 +129,20 @@ class ContextPickerModelTest {
     }
 
     @Test
+    fun fileSetsPreviewTheirPathsInsteadOfTheirContents() {
+        val paths = listOf("src/a/B.kt", "src/a/C.kt")
+        val change = context(ContextScopeKind.CHANGE, null, "class B", path = null, files = paths)
+        assertEquals("src/a/B.kt\nsrc/a/C.kt", previewText(change))
+        assertEquals("src/a/B.kt\nsrc/a/C.kt", previewText(change.copy(isPatch = true)))
+        assertEquals("context.txt", previewFileName(change.copy(isPatch = true)))
+        val directory = context(ContextScopeKind.DIRECTORY, null, "class B", path = "src/a", files = paths.take(1))
+        assertEquals("src/a/B.kt", previewText(directory))
+        assertEquals("An unlisted directory's text is its listing", "B.kt", previewText(directory.copy(text = "B.kt", files = emptyList())))
+        assertEquals("One file keeps its content", "class B", previewText(change.copy(files = paths.take(1))))
+        assertEquals("A.kt:3", previewText(change.copy(preview = "A.kt:3")))
+    }
+
+    @Test
     fun previewFollowsThePathOrThePatch() {
         assertEquals("B.kt", previewFileName(context(ContextScopeKind.FILE, null, "")))
         assertEquals("context.diff", previewFileName(context(ContextScopeKind.HUNK, 1..2, "", patch = true)))

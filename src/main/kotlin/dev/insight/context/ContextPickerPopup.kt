@@ -495,7 +495,7 @@ internal class ContextPicker(
         previewCards.show(previewPane, PREVIEW_CODE)
         previewLine = context?.let(::previewFirstLine) ?: 1
         preview.settings.isLineNumbersShown = context != null && previewFirstLine(context) != null
-        val previewText = context?.text.orEmpty()
+        val previewText = context?.let(::previewText).orEmpty()
         if (!previewText.contentEquals(document.immutableCharSequence)) {
             WriteAction.run<RuntimeException> { document.setText(previewText) }
         }

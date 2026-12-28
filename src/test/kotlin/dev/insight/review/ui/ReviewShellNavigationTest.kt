@@ -16,7 +16,7 @@ import javax.swing.KeyStroke
 
 class ReviewShellNavigationTest : FileEditorManagerTestCase() {
     fun testReviewHubPreferredFocusAndCrossGridVerticalNavigation() {
-        val hub = ReviewHubScreen(project, ReviewVocabulary.CODE) {}
+        val hub = ReviewHubScreen(project, ReviewVocabulary.CODE, {})
         val grid =
             ReviewTileGrid(
                 listOf(

@@ -235,6 +235,24 @@ class ContextPickerPopupTest : BasePlatformTestCase() {
         assertFalse("Patch rows are not numbered source lines", picker.preview.settings.isLineNumbersShown)
     }
 
+    fun testFileSetPreviewListsPathsWhileActionsKeepTheContent() {
+        val files =
+            CodeContext(
+                ContextScopeKind.CHANGE,
+                "Selected files",
+                null,
+                null,
+                null,
+                SourceSide.CURRENT,
+                "class A\nclass B\n",
+                files = listOf("src/A.kt", "src/B.kt"),
+            )
+        val picker =
+            buildContextPicker(project, listOf(files), 0, ContextOrigin.OTHER, ContextData(), null, testRootDisposable) { _, _ -> }
+        assertEquals("src/A.kt\nsrc/B.kt", picker.preview.document.text)
+        assertSame(files, picker.selectedContext)
+    }
+
     fun testPreviewEditorIsReleasedWithTheParent() {
         val parent = Disposer.newDisposable()
         val picker = buildContextPicker(project, candidates, 0, ContextOrigin.EDITOR, ContextData(), null, parent) { _, _ -> }

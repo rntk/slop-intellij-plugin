@@ -3,8 +3,6 @@ package dev.insight.canvas
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import dev.insight.agent.SourceSide
-import dev.insight.context.CodeContext
 import dev.insight.context.ContextData
 import dev.insight.context.ContextKeys
 import dev.insight.context.ContextOrigin
@@ -13,6 +11,7 @@ import dev.insight.context.ContextScopeKind
 import dev.insight.context.LinkedFile
 import dev.insight.context.capturedSourcePick
 import dev.insight.context.defaultScopeIndex
+import dev.insight.context.projectDirectoryScope
 import dev.insight.core.ProjectPaths
 
 /** The Context picker's scopes for [file], around 1-based [line] of a source file; null when it has no text. Read action. */
@@ -32,20 +31,8 @@ internal fun canvasFilePick(
             line?.coerceIn(1, document.lineCount),
         )
     }
-    val path = ProjectPaths.relative(project, file.path)
-    val scope =
-        CodeContext(
-            ContextScopeKind.DIRECTORY,
-            "Directory ${path.ifEmpty { "." }}",
-            path,
-            file.path,
-            null,
-            SourceSide.CURRENT,
-            "",
-            // Unlisted: exports and references walk the directory instead of naming it as a file.
-            files = emptyList(),
-        )
-    return ContextPick(ContextOrigin.OTHER, listOf(scope), ContextData().put(ContextKeys.VIRTUAL_FILE, file))
+    val data = ContextData().put(ContextKeys.VIRTUAL_FILE, file)
+    return ContextPick(ContextOrigin.OTHER, listOf(projectDirectoryScope(project, file)), data)
 }
 
 /**
