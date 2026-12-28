@@ -3,17 +3,18 @@ package dev.insight.review.ui
 import com.intellij.openapi.project.Project
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
+import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 
 /** Two sources named after [prefix]; the first is applied until the other is. */
 internal class FakeStartSources(
     prefix: String,
+    override val fields: JComponent = JPanel().apply { add(JLabel("Input")) },
 ) : ReviewStartSources {
     override val options = listOf("one", "two").map { ReviewStartSource("$prefix-$it", "$prefix $it", "Hint of $it") }
     override var applied = options.first()
     override val shown get() = previewed ?: applied
-    override val fields = JPanel().apply { add(JLabel("Input")) }
     var selected = applied
     var previewed: ReviewStartSource? = null
     var problem: String? = null

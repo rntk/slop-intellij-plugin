@@ -17,6 +17,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.settings.PreferenceKeys
+import dev.insight.ui.tabInReadingOrder
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.event.ActionEvent
@@ -141,7 +142,7 @@ internal class ReviewLauncher(
 
     /** The page shown in the editor; internal for tests. */
     internal val page: JComponent =
-        JPanel(BorderLayout()).apply {
+        JPanel(BorderLayout()).tabInReadingOrder().apply {
             isFocusable = false
             accessibleContext.accessibleName = "Review Start"
             border = JBUI.Borders.empty(4, 6)

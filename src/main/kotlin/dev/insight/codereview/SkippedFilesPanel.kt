@@ -18,7 +18,12 @@ import dev.insight.context.ContextKeys
 import dev.insight.context.ReviewDestination
 import dev.insight.context.prepareContextPicker
 import dev.insight.model.SkippedFile
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.followRowFocus
+import dev.insight.ui.paintFocusRing
+import dev.insight.ui.paintRowFocus
 import java.awt.BorderLayout
+import java.awt.Graphics
 import java.awt.Point
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -38,14 +43,30 @@ internal class SkippedFilesPanel(
     private val destinations: () -> Map<ReviewDestination, () -> Unit>,
 ) : JPanel(BorderLayout()) {
     private val rows = DefaultListModel<String>()
-    private val list = JBList(rows).apply { emptyText.text = "No skipped files" }
+    private val list =
+        object : JBList<String>(rows) {
+            override fun paintComponent(g: Graphics) {
+                super.paintComponent(g)
+                paintRowFocus(g)
+            }
+        }.apply {
+            emptyText.text = "No skipped files"
+            accessibleAs("Skipped files")
+            followRowFocus()
+        }
     private val scroll =
         JBScrollPane(list).apply {
             preferredSize = JBUI.size(200, 90)
             isVisible = false
         }
     private val toggle =
-        JButton().apply {
+        object : JButton() {
+            // Without a painted border the look and feel shows no focus.
+            override fun paintComponent(g: Graphics) {
+                super.paintComponent(g)
+                paintFocusRing(g, this, 4)
+            }
+        }.apply {
             isBorderPainted = false
             isContentAreaFilled = false
             horizontalAlignment = SwingConstants.LEFT

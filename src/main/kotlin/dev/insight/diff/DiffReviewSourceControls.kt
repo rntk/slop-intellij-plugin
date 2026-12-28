@@ -4,11 +4,13 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.insight.review.ui.onDocumentChange
+import dev.insight.ui.accessibleAs
 import java.awt.Dimension
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.event.ActionListener
 import javax.swing.DefaultComboBoxModel
+import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JTextField
@@ -60,6 +62,9 @@ internal class DiffReviewSourceControls(
         val fieldHeight = fields.maxOf { it.preferredSize.height }
         labels.zip(fields).forEachIndexed { index, (label, field) ->
             label.labelFor = field
+            // The text of an editable combo box takes the focus itself.
+            (field.editor.editorComponent as? JComponent)?.accessibleAs(label.text)
+            field.accessibleAs(label.text)
             label.preferredSize = Dimension(labelWidth, label.preferredSize.height)
             label.minimumSize = label.preferredSize
             add(

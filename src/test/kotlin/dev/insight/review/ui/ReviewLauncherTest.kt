@@ -5,11 +5,15 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.insight.diff.DiffReviewSourceControls
+import dev.insight.diff.ReviewDiffMode
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.settings.PreferenceKeys
 import dev.insight.testing.selfAndDescendants
+import java.awt.Component
 import java.awt.event.ActionEvent
+import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.KeyStroke
@@ -17,7 +21,8 @@ import javax.swing.KeyStroke
 class ReviewLauncherTest : BasePlatformTestCase() {
     private val launcher get() = ReviewLauncher.getInstance(project)
     private val manager get() = FileEditorManager.getInstance(project)
-    private val diffSources = FakeStartSources("diff")
+    private val comparison = DiffReviewSourceControls().apply { mode = ReviewDiffMode.REVISIONS }
+    private val diffSources = FakeStartSources("diff", comparison)
     private val codeSources = FakeStartSources("code")
     private val diffStatus = JLabel("3 files")
     private val started = mutableListOf<String>()
@@ -132,6 +137,36 @@ class ReviewLauncherTest : BasePlatformTestCase() {
         press("ENTER")
         assertEquals(listOf("diff"), started)
         assertEquals("diff-two", diffSources.applied.id)
+    }
+
+    fun testTabWalksTheControlsFromTheSourceToTheToolsAndBack() {
+        pick("diff-one")
+        assertTrue("The IDE's editor tab would send every Tab to the source", launcher.page.isFocusCycleRoot)
+        val policy = launcher.page.focusTraversalPolicy
+        val combos = selfAndDescendants(comparison).filterIsInstance<JComboBox<*>>().associateBy { it.name }
+        val source = launcher.sourceButtons.getValue("diff-one")
+        val stops = generateSequence<Component>(source) { stop -> policy.getComponentAfter(launcher.page, stop).takeIf { it !== source } }
+        val order = stops.take(50).toList()
+        assertEquals(
+            listOf(
+                source,
+                combos.getValue("diffRepository"),
+                combos.getValue("diffBase").editor.editorComponent,
+                combos.getValue("diffTarget").editor.editorComponent,
+                launcher.startButton,
+            ),
+            order.take(5),
+        )
+        assertEquals("review-start-refresh", order[5].name)
+        assertEquals("Check all follows the analyses", diff.toggleAllButton, order.last { it.name.startsWith("review-start-") })
+        assertEquals("review-hub-api-logs-record", order.last().name)
+        assertTrue(order.indexOf(diff.pipelineBoxes.values.first()) in 6 until order.indexOf(diff.toggleAllButton))
+        order.zipWithNext { before, after -> assertSame(before, policy.getComponentBefore(launcher.page, after)) }
+
+        comparison.mode = ReviewDiffMode.WORKING_TREE
+        val base = combos.getValue("diffBase").editor.editorComponent
+        assertSame("A hidden revision is passed over", launcher.startButton, policy.getComponentAfter(launcher.page, base))
+        assertEquals("Base", base.accessibleContext.accessibleName)
     }
 
     fun testDetachedReviewLeavesTheList() {

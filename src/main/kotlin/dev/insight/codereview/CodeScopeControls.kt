@@ -69,7 +69,7 @@ internal class CodeScopeControls(
         }
         // Labels in one column so both fields start at the same x.
         listOf(pathLabel to field, JLabel("Exclude") to excludeField).forEachIndexed { index, (label, input) ->
-            label.labelFor = input
+            label.labelFor = if (input === field) field.textField else input
             add(
                 label,
                 GridBagConstraints().apply {

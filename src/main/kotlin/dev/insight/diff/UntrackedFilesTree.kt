@@ -5,6 +5,12 @@ import com.intellij.ui.CheckboxTreeBase
 import com.intellij.ui.CheckboxTreeHelper
 import com.intellij.ui.CheckedTreeNode
 import com.intellij.ui.TreeSpeedSearch
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.followRowFocus
+import dev.insight.ui.paintRowFocus
+import dev.insight.ui.selectFocusRowFor
+import java.awt.Graphics
+import java.awt.event.KeyEvent
 import javax.swing.JTree
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
@@ -37,12 +43,24 @@ internal class UntrackedFilesTree(
         name = "Untracked files"
         isRootVisible = false
         showsRootHandles = true
+        accessibleAs("Untracked files to include in the review")
+        followRowFocus()
         TreeSpeedSearch.installOn(this, true) { path ->
             when (val entry = (path.lastPathComponent as? CheckedTreeNode)?.userObject) {
                 is UntrackedFile -> entry.path
                 else -> entry?.toString().orEmpty()
             }
         }
+    }
+
+    override fun paintComponent(g: Graphics) {
+        super.paintComponent(g)
+        paintRowFocus(g)
+    }
+
+    override fun processKeyEvent(e: KeyEvent) {
+        selectFocusRowFor(e)
+        super.processKeyEvent(e)
     }
 
     /** The untracked files the selection covers: selected files, and the files beneath selected folders; each once, in tree order. */

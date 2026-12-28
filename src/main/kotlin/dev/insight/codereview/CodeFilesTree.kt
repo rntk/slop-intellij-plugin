@@ -7,6 +7,12 @@ import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.TreeSpeedSearch
 import com.intellij.ui.treeStructure.Tree
 import dev.insight.model.CodeFile
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.followRowFocus
+import dev.insight.ui.paintRowFocus
+import dev.insight.ui.selectFocusRowFor
+import java.awt.Graphics
+import java.awt.event.KeyEvent
 import java.util.Locale
 import javax.swing.JTree
 import javax.swing.tree.DefaultMutableTreeNode
@@ -21,6 +27,8 @@ internal class CodeFilesTree : Tree(DefaultMutableTreeNode("Files")) {
     init {
         isRootVisible = false
         showsRootHandles = true
+        accessibleAs("Files in scope")
+        followRowFocus()
         TreeSpeedSearch.installOn(this, true) { path ->
             when (val entry = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
                 is CodeFile -> entry.path
@@ -73,6 +81,16 @@ internal class CodeFilesTree : Tree(DefaultMutableTreeNode("Files")) {
                     }
                 }
             }
+    }
+
+    override fun paintComponent(g: Graphics) {
+        super.paintComponent(g)
+        paintRowFocus(g)
+    }
+
+    override fun processKeyEvent(e: KeyEvent) {
+        selectFocusRowFor(e)
+        super.processKeyEvent(e)
     }
 
     /**

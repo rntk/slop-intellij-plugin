@@ -6,6 +6,12 @@ import com.intellij.ui.treeStructure.Tree
 import dev.insight.model.ReviewFile
 import dev.insight.review.ui.openFilesOnActivate
 import dev.insight.review.ui.selectedFilePaths
+import dev.insight.ui.accessibleAs
+import dev.insight.ui.followRowFocus
+import dev.insight.ui.paintRowFocus
+import dev.insight.ui.selectFocusRowFor
+import java.awt.Graphics
+import java.awt.event.KeyEvent
 import javax.swing.JTree
 import javax.swing.UIManager
 import javax.swing.tree.DefaultMutableTreeNode
@@ -20,6 +26,8 @@ internal class ChangedFilesTree(
     init {
         isRootVisible = false
         showsRootHandles = true
+        accessibleAs("Tracked changes")
+        followRowFocus()
         TreeSpeedSearch.installOn(this, true) { path ->
             when (val entry = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
                 is ReviewFile -> entry.path
@@ -62,6 +70,16 @@ internal class ChangedFilesTree(
                 true
             } ?: false
         }
+    }
+
+    override fun paintComponent(g: Graphics) {
+        super.paintComponent(g)
+        paintRowFocus(g)
+    }
+
+    override fun processKeyEvent(e: KeyEvent) {
+        selectFocusRowFor(e)
+        super.processKeyEvent(e)
     }
 
     fun selectedFile(): ReviewFile? = (lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? ReviewFile

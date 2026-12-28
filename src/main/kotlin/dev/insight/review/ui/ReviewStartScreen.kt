@@ -17,6 +17,7 @@ import com.intellij.util.ui.UIUtil
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewVocabulary
 import dev.insight.settings.PreferenceKeys
+import dev.insight.ui.RevealFocusOnTab
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.CardLayout
@@ -380,9 +381,21 @@ internal class ColumnScrollPane(
         VERTICAL_SCROLLBAR_AS_NEEDED,
         HORIZONTAL_SCROLLBAR_NEVER,
     ) {
+    private val reveal = RevealFocusOnTab(this)
+
     init {
         border = JBUI.Borders.empty()
         viewport.isOpaque = false
         isOpaque = false
+    }
+
+    override fun addNotify() {
+        super.addNotify()
+        reveal.attach()
+    }
+
+    override fun removeNotify() {
+        reveal.detach()
+        super.removeNotify()
     }
 }

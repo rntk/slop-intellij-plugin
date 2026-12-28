@@ -10,6 +10,8 @@ The **Diff** tile in Diff Review and the **Scope** tile in Code Review reopen th
 
 **Start review**, Enter on a source or in its inputs, or a double-click on a source starts the review.
 
+The whole page works from the keyboard. The arrow keys pick a source, and Tab goes on to its inputs, **Start review**, the files, the analyses and the tools, in reading order.
+
 Picking a source only previews it: a running review keeps its source, notes, chat and runs until another one starts. A diff preview loads apart from the review and does not follow edits; **Refresh** reads it again. A scope preview lists paths without reading files, and waits while the code review is still reading its own. If a comparison cannot be loaded after the review started, the Start page comes back with the reason.
 
 The page remembers the last source started, with its revisions or path, for the next session.
@@ -21,6 +23,7 @@ Entry points for further exploration
 - [ReviewLauncher.kt](../src/main/kotlin/dev/insight/review/ui/ReviewLauncher.kt) — the page, its list of sources and when to preview
 - [ReviewStartScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewStartScreen.kt) — the right column: files and analyses
 - [ReviewStartSources.kt](../src/main/kotlin/dev/insight/review/ui/ReviewStartSources.kt) — what a review offers to the list
+- [ReadingOrderFocus.kt](../src/main/kotlin/dev/insight/ui/ReadingOrderFocus.kt) — the order Tab follows on the page
 - [DiffReviewPreview.kt](../src/main/kotlin/dev/insight/diff/DiffReviewPreview.kt) — files of a comparison picked but not reviewed yet
 - [DiffReviewPanel.kt](../src/main/kotlin/dev/insight/diff/DiffReviewPanel.kt) — comparisons and changed files
 - [CodeReviewPanel.kt](../src/main/kotlin/dev/insight/codereview/CodeReviewPanel.kt) — scopes and file browsing
