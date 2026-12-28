@@ -1,6 +1,7 @@
 package dev.insight.codereview
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -49,8 +50,11 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen
+import dev.insight.review.ui.ReviewLauncher
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.ReviewStartScreen
+import dev.insight.review.ui.ReviewStartSource
+import dev.insight.review.ui.ReviewStartSources
 import dev.insight.review.ui.ReviewStartText
 import dev.insight.review.ui.openFilesOnActivate
 import dev.insight.review.ui.putReviewSources
@@ -58,6 +62,7 @@ import dev.insight.review.ui.selectedSourcesScope
 import dev.insight.review.ui.selectionAnchor
 import dev.insight.review.ui.showReviewFileLoading
 import dev.insight.review.ui.sourcesOfEntries
+import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.focusTarget
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.cancel
@@ -269,12 +274,12 @@ internal class CodeReviewPanel(
         SkippedFilesPanel(project, skipped = { snapshot?.skipped.orEmpty() }, destinations = { review.reviewDestinations() })
     internal val status = JLabel("Choose a folder or an entry file to review")
     private val scopeControls =
-        CodeScopeControls(project, onError = { message ->
-            status.text = message
-            status.toolTipText = message
-        }) { scope ->
-            // An explicit Load or Refresh reads the files; the other ways into a scope stop at the listing.
-            setScope(scope, load = true)
+        CodeScopeControls(
+            project,
+            onEdit = { ReviewLauncher.getInstance(project).inputsChanged() },
+            onSubmit = { ReviewLauncher.getInstance(project).start() },
+        ).apply {
+            field.text = PropertiesComponent.getInstance(project).getValue(PreferenceKeys.START_CODE_PATH, "")
         }
     private val viewFile =
         JButton("View").apply {
@@ -328,19 +333,14 @@ internal class CodeReviewPanel(
             project,
             ReviewVocabulary.CODE,
             ReviewStartText(
-                heading = "Choose the code to review",
-                hint = "Pick a scope, check its files, then start the review: summaries, topics, the Code wall and words.",
-                source = "Scope",
-                sourceHint =
-                    "A project folder, or an entry file with the project files it depends on. Leave the folder empty for the " +
-                        "project root; Load reads the files below.",
                 files = "Files in scope",
                 filesHint =
                     "Double-click a file to open it; select a folder and click Use as Scope (or right-click it) to narrow the review. " +
                         "Files left out of the review are listed below the tree.",
             ),
-            scopeControls,
+            CodeStartSources(),
             filesPanel,
+            status,
             ReviewPipeline.code,
             openReportViewer = { review.openReportViewer() },
         ) { pipelines ->
@@ -528,6 +528,71 @@ internal class CodeReviewPanel(
         }
     }
 
+    /** Set while the Start page lists the scope of its own inputs. */
+    private var previewing = false
+
+    /** The whole project, or a part of it. */
+    private inner class CodeStartSources : ReviewStartSources {
+        private val project = ReviewStartSource("code-project", "Whole project", "All the source files of the project")
+        private val folder = ReviewStartSource("code-folder", "Folder or file", "A folder, or an entry file with its dependencies")
+        override val options = listOf(project, folder)
+        override val applied get() = if (scopeControls.current?.isWholeProject == false) folder else project
+        override val shown get() = applied
+        override val fields get() = scopeControls
+
+        override fun select(source: ReviewStartSource) {
+            scopeControls.wholeProject = source === project
+        }
+
+        /** A preview is only a listing; while the review reads its own files, one would stop that. */
+        override fun preview(): String? =
+            withDraft { draft ->
+                when {
+                    draft == scope -> null
+                    loading.loadingFull() -> "The files show here once the current review has read its own. You can also start right away."
+                    else -> {
+                        previewing = true
+                        try {
+                            loading.preview(draft)
+                        } finally {
+                            previewing = false
+                        }
+                        null
+                    }
+                }
+            }
+
+        /** Only lists the scope; starting the review reads its files when they are needed. */
+        override fun apply(): String? =
+            withDraft { draft ->
+                if (draft != scope) setScope(draft)
+                null
+            }
+
+        private fun withDraft(use: (CodeScope) -> String?): String? {
+            val draft =
+                try {
+                    scopeControls.draft()
+                } catch (e: IllegalArgumentException) {
+                    LOG.debug("Invalid code review scope", e)
+                    return e.message ?: "Choose a project folder or file."
+                }
+            return use(draft)
+        }
+
+        override fun refresh() = refreshScope()
+
+        override fun remember() {
+            val path = scope?.takeUnless { it.isWholeProject || it.filePaths != null }?.path ?: return
+            PropertiesComponent.getInstance(this@CodeReviewPanel.project).setValue(PreferenceKeys.START_CODE_PATH, path)
+        }
+    }
+
+    /** Reads the files of the current scope again. */
+    private fun refreshScope() {
+        scope?.let { setScope(it, load = true) }
+    }
+
     /**
      * Sets the folder or entry file [file] with the current exclusions; an invalid one is reported in the status line and
      * returns false. With [load] false, only lists the paths in scope without reading file contents.
@@ -565,7 +630,11 @@ internal class CodeReviewPanel(
     }
 
     private inner class StartPageDisplay : CodeScopeDisplay {
-        override fun showScope(scope: CodeScope) = scopeControls.show(scope)
+        override fun showScope(scope: CodeScope) {
+            scopeControls.show(scope)
+            // A scope chosen elsewhere, such as a folder of the tree, is picked in the list too.
+            if (!previewing) ReviewLauncher.getInstance(project).followSource(start.sources)
+        }
 
         override fun showStatus(
             text: String,
@@ -575,7 +644,11 @@ internal class CodeReviewPanel(
             if (toolTip != null) status.toolTipText = toolTip
         }
 
-        override fun showLoading(loading: Boolean) = showFileLoading(loading)
+        override fun showLoading(loading: Boolean) {
+            showFileLoading(loading)
+            // A preview may have waited for the review to read its files.
+            if (!loading) ReviewLauncher.getInstance(project).inputsChanged()
+        }
 
         override fun showListing(
             listed: CodeScopeListing,
@@ -618,7 +691,7 @@ internal class CodeReviewPanel(
     }
 
     private fun showFileLoading(loading: Boolean) {
-        tree.showReviewFileLoading(loading, InsightBundle.message("review.files.empty.scope"), scopeControls::apply)
+        tree.showReviewFileLoading(loading, InsightBundle.message("review.files.empty.scope"), ::refreshScope)
     }
 
     private fun updateControls() {
@@ -672,9 +745,12 @@ internal class CodeReviewPanel(
         host.openCanvas(focus)
     }
 
-    /** Opens the hub, with the review's views; a scope that has only been listed loads when a view needs its files. */
+    /**
+     * Opens the hub, with the review's views; without a review yet, the listed scope loads when a view needs its files. A review
+     * stays on its scope while the Start page previews another.
+     */
     fun openReview(focus: Boolean = false) {
-        if (scope != null && !loading.isScopeLoaded) loading.deferLoad()
+        if (snapshot == null && review.sourceLoader == null) loading.deferLoad()
         host.openDefault(focus)
     }
 

@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import com.intellij.diff.DiffManager
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -33,9 +34,13 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ui.REVIEW_TOOL_WINDOW
 import dev.insight.review.ui.ReviewHost
 import dev.insight.review.ui.ReviewHubScreen
+import dev.insight.review.ui.ReviewLauncher
 import dev.insight.review.ui.ReviewSidePages
 import dev.insight.review.ui.ReviewStartScreen
+import dev.insight.review.ui.ReviewStartSource
+import dev.insight.review.ui.ReviewStartSources
 import dev.insight.review.ui.ReviewStartText
+import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -121,19 +126,20 @@ internal class DiffReviewPanel(
 
     /** Preparing a canvas of the selected file; one at a time, as it resolves every changed file. */
     private var openJob: Job? = null
-    private val tree: ChangedFilesTree = ChangedFilesTree(onSelection = { host.highlightSelection() }, onOpen = { showDiff(it.path) })
-    private val untracked =
-        UntrackedFilesTree { file, selected -> reloader.include(file, selected) }
+    private val tree: ChangedFilesTree = ChangedFilesTree(onSelection = { host.highlightSelection() }, onOpen = { showListedDiff(it.path) })
+    private val untracked: UntrackedFilesTree =
+        UntrackedFilesTree { file, selected ->
+            if (preview.isActive) preview.include(file, selected) else reloader.include(file, selected)
+        }
     private val status = JLabel("Loading diff…")
     private val sourceControls =
-        DiffReviewSourceControls(onRefresh = { refreshDiff() }) { draft ->
-            try {
-                reloader.apply(draft)
-            } catch (e: IllegalArgumentException) {
-                LOG.debug("Invalid diff review source", e)
-                status.text = e.message
-            }
-        }
+        DiffReviewSourceControls(
+            onEdit = { ReviewLauncher.getInstance(project).inputsChanged() },
+            onSubmit = { ReviewLauncher.getInstance(project).start() },
+        )
+
+    /** Set while the review was started on a diff still loading: the Start page comes back if that fails. */
+    private var reopenOnFailure = false
 
     private val repositories =
         ReviewRepositoriesLoader(
@@ -154,7 +160,26 @@ internal class DiffReviewPanel(
             onError = sourceControls::setRepositoryError,
         )
 
-    private val filesPanel = DiffFilesPanel(tree, untracked, status, onRefresh = ::refreshDiff)
+    private val filesPanel: DiffFilesPanel = DiffFilesPanel(tree, untracked, status, onRefresh = ::refreshDiff)
+
+    /** What the review last said and whether it loads, shown again when a preview ends. */
+    private var reviewStatus = status.text
+    private var reviewLoading = false
+
+    /** The files of a comparison picked on the Start page while the review is on another. */
+    private val preview: DiffReviewPreview =
+        DiffReviewPreview(
+            scope,
+            object : DiffReloadView {
+                override fun showStatus(text: String) = setStatus(text)
+
+                override fun loadingStarted() = filesPanel.showLoading(true)
+
+                override fun loadingEnded() = filesPanel.showLoading(false)
+
+                override fun showFiles() = renderFiles()
+            },
+        ) { input -> withContext(Dispatchers.IO) { loadDiff(input) } }
 
     /** The hub in the editor area, with the tiles of the review's views; the tool window's stripe button opens it. */
     internal val hub =
@@ -171,20 +196,16 @@ internal class DiffReviewPanel(
             project,
             ReviewVocabulary.DIFF,
             ReviewStartText(
-                heading = "Choose the diff to review",
-                hint = "Pick a comparison, check its files, then start the review: summaries, topics, the Diffs wall and charts.",
-                source = "Comparison",
-                sourceHint =
-                    "Uncommitted changes, a revision against the working tree, two branches or commits, or a branch against " +
-                        "its merge base. Apply diff loads the files below.",
                 files = "Files",
                 filesHint = "Double-click a changed file to view its diff; check untracked files to include them in the review.",
             ),
-            sourceControls,
+            DiffStartSources(),
             filesPanel,
+            status,
             ReviewPipeline.diff,
             openReportViewer = { review.openReportViewer() },
         ) { pipelines ->
+            reopenOnFailure = state.refreshing
             review.schedule(pipelines)
             host.openDefault(true)
         }
@@ -194,8 +215,8 @@ internal class DiffReviewPanel(
 
     /** The panel's one review: its chat, canvas and views follow the Start page's comparison. */
     internal val review: DiffReviewWorkspace =
-        DiffReviewWorkspace(project, tree::selectedPaths, ::showDiff, openOnCanvas = ::openPathOnCanvas, cache = reviewCache)
-    private val host = ReviewHost(project, this, DIFF_REVIEW_TOOL_WINDOW, pages, startupReady, tree::selectedPaths, hub, start, review)
+        DiffReviewWorkspace(project, ::selectedPaths, ::showDiff, openOnCanvas = ::openPathOnCanvas, cache = reviewCache)
+    private val host = ReviewHost(project, this, DIFF_REVIEW_TOOL_WINDOW, pages, startupReady, ::selectedPaths, hub, start, review)
 
     private val reloader: DiffReviewReloader =
         DiffReviewReloader(
@@ -215,15 +236,17 @@ internal class DiffReviewPanel(
                 override fun update(snapshot: ReviewSnapshot) = review.update(snapshot)
             },
             object : DiffReloadView {
-                override fun showStatus(text: String) {
-                    status.text = text
+                override fun showStatus(text: String) = showReviewStatus(text)
+
+                override fun loadingStarted() = showReviewLoading(true)
+
+                override fun loadFailed() {
+                    if (reopenOnFailure) start.open(true)
                 }
 
-                override fun loadingStarted() = filesPanel.showLoading(true)
-
                 override fun loadingEnded() {
-                    filesPanel.showLoading(false)
-                    status.toolTipText = status.text
+                    reopenOnFailure = false
+                    showReviewLoading(false)
                 }
 
                 override fun showFiles() = renderFiles()
@@ -232,9 +255,7 @@ internal class DiffReviewPanel(
             afterLocalChanges = { ChangeListManager.getInstance(project).invokeAfterUpdate(true, it) },
         ) { input ->
             withBackgroundProgress(project, "Loading diff review: ${input.request.mode.title}") {
-                withContext(Dispatchers.IO) {
-                    DiffReviewLoader(project).load(input.included, input.request, input.previousFiles, input.memo)
-                }
+                withContext(Dispatchers.IO) { loadDiff(input) }
             }
         }
 
@@ -247,12 +268,12 @@ internal class DiffReviewPanel(
         val toChat =
             host.toChatAction(
                 "Focus the review's chat on the selection, with its summaries and diff in context",
-                enabled = { !state.refreshing },
+                enabled = { !state.refreshing && !preview.isActive },
                 entries = tree::selectedEntries,
             ) {
-                status.text = "The selection is not among the review's loaded changes. Retry after loading completes."
+                showReviewStatus("The selection is not among the review's loaded changes. Retry after loading completes.")
             }
-        DiffFilesMenus(project, review, tree, untracked, toChat, ::openOnCanvas).install()
+        DiffFilesMenus(project, review, tree, untracked, toChat, ::openOnCanvas, listsReview = { !preview.isActive }).install()
         project.messageBus.connect(this).apply {
             subscribe(
                 ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED,
@@ -290,10 +311,107 @@ internal class DiffReviewPanel(
         reloader.refresh()
     }
 
+    /** One source per kind of comparison. */
+    private inner class DiffStartSources : ReviewStartSources {
+        private val preferences = PropertiesComponent.getInstance(project)
+        private val modes =
+            listOf(ReviewDiffMode.LOCAL, ReviewDiffMode.MERGE_BASE, ReviewDiffMode.REVISIONS, ReviewDiffMode.WORKING_TREE).associateWith {
+                ReviewStartSource("diff-${it.name.lowercase()}", it.title, it.hint)
+            }
+        override val options = modes.values.toList()
+        override var applied = modes.getValue(ReviewDiffMode.LOCAL)
+            private set
+        override val shown get() = preview.request?.let { modes.getValue(it.mode) } ?: applied
+        override val fields get() = sourceControls
+
+        init {
+            sourceControls.showRevisions(
+                preferences.getValue(PreferenceKeys.START_DIFF_BASE, "HEAD"),
+                preferences.getValue(PreferenceKeys.START_DIFF_TARGET, "HEAD"),
+            )
+        }
+
+        override fun select(source: ReviewStartSource) {
+            sourceControls.mode = modes.entries.first { it.value === source }.key
+        }
+
+        override fun preview(): String? =
+            withDraft { draft ->
+                if (reloader.isOn(draft)) closePreview() else preview.show(draft, reloader.included)
+            }
+
+        override fun apply(): String? =
+            withDraft { draft ->
+                val include = preview.included.toSet().takeIf { preview.request == draft && draft.mode.usesWorkingTree }
+                closePreview()
+                if (!reloader.isCurrent(draft)) {
+                    applied = modes.getValue(draft.mode)
+                    reloader.apply(draft, include)
+                    // What was scheduled for the previous comparison must not run on this one.
+                    review.dropScheduledPipelines()
+                }
+            }
+
+        private fun withDraft(use: (ReviewDiffRequest) -> Unit): String? {
+            val draft =
+                try {
+                    sourceControls.draft().validated()
+                } catch (e: IllegalArgumentException) {
+                    LOG.debug("Invalid diff review source", e)
+                    return e.message ?: "Choose a comparison."
+                }
+            use(draft)
+            return null
+        }
+
+        override fun refresh() = refreshDiff()
+
+        override fun remember() {
+            val request = reloader.request
+            if (request.mode == ReviewDiffMode.LOCAL) return
+            preferences.setValue(PreferenceKeys.START_DIFF_BASE, request.base)
+            if (!request.mode.usesWorkingTree) preferences.setValue(PreferenceKeys.START_DIFF_TARGET, request.target)
+        }
+    }
+
     private fun refreshDiff() {
         repositories.load()
-        reloader.reloadAll()
+        if (preview.isActive) preview.refresh() else reloader.reloadAll()
     }
+
+    private suspend fun loadDiff(input: DiffLoad) =
+        DiffReviewLoader(project).load(input.included, input.request, input.previousFiles, input.memo)
+
+    private fun setStatus(text: String) {
+        status.text = text
+        status.toolTipText = text
+    }
+
+    private fun showReviewStatus(
+        text: String,
+        toolTip: String = text,
+    ) {
+        reviewStatus = text
+        if (preview.isActive) return
+        status.text = text
+        status.toolTipText = toolTip
+    }
+
+    private fun showReviewLoading(loading: Boolean) {
+        reviewLoading = loading
+        if (!preview.isActive) filesPanel.showLoading(loading)
+    }
+
+    /** Shows the review's own files again. */
+    private fun closePreview() {
+        if (!preview.close()) return
+        setStatus(reviewStatus)
+        renderFiles()
+        filesPanel.showLoading(reviewLoading)
+    }
+
+    /** The review's files selected on the Start page; previewed files are not among them. */
+    private fun selectedPaths(): List<String> = if (preview.isActive) emptyList() else tree.selectedPaths()
 
     fun openCanvas(focus: Boolean = false) {
         host.openCanvas(focus)
@@ -324,9 +442,9 @@ internal class DiffReviewPanel(
         review.initializeSnapshot(comparison.request) {
             review.update(snapshot)
             renderFiles()
-            status.text =
-                "Showing the captured diff of ${file.path}. Refresh or apply a comparison to review ${reloader.request.mode.title.lowercase()}."
-            status.toolTipText = status.text
+            showReviewStatus(
+                "Showing the captured diff of ${file.path}. Refresh, or start a comparison again, to review ${reloader.request.mode.title.lowercase()}.",
+            )
         }
         return review
     }
@@ -364,7 +482,7 @@ internal class DiffReviewPanel(
         val snapshot = state.snapshot
         openJob =
             scope.launch {
-                status.text = "Finding related changes for ${selected.path}…"
+                showReviewStatus("Finding related changes for ${selected.path}…")
                 try {
                     runCatchingReported(LOG, "Could not open diff on canvas") {
                         val prepared =
@@ -375,21 +493,35 @@ internal class DiffReviewPanel(
                         openCanvasSessionTab(project, prepared.file)
                         val shown = prepared.file.session.cards.size
                         val pending = prepared.file.session.pendingFiles.size
-                        status.text = diffCanvasOpenedText(shown, pending, prepared.unavailable.size)
-                        status.toolTipText = prepared.unavailable.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: status.text
+                        val text = diffCanvasOpenedText(shown, pending, prepared.unavailable.size)
+                        showReviewStatus(text, prepared.unavailable.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: text)
                     }.onFailure {
-                        status.text = "Could not open canvas: ${describeFailure(it)}"
-                        status.toolTipText = status.text
+                        showReviewStatus("Could not open canvas: ${describeFailure(it)}")
                     }
                 } catch (e: CancellationException) {
                     ensureActive()
-                    status.text = "Opening canvas cancelled. Retry from the file menu."
+                    showReviewStatus("Opening canvas cancelled. Retry from the file menu.")
                     throw e
                 }
             }
     }
 
-    private fun renderFiles() = filesPanel.showFiles(state.snapshot, reloader.request.mode.usesWorkingTree, reloader.included)
+    /** Lists the previewed files, or else the review's. */
+    private fun renderFiles() {
+        val previewed = preview.request
+        if (previewed == null) {
+            filesPanel.showFiles(state.snapshot, reloader.request.mode.usesWorkingTree, reloader.included)
+        } else {
+            val snapshot = preview.snapshot ?: ReviewSnapshot(emptyList(), emptyList())
+            filesPanel.showFiles(snapshot, previewed.mode.usesWorkingTree, preview.included)
+        }
+    }
+
+    private fun showListedDiff(path: String) {
+        if (!preview.isActive) return showDiff(path)
+        val file = preview.snapshot?.files?.firstOrNull { it.path == path } ?: return
+        DiffManager.getInstance().showDiff(project, createDiffRequest(project, file))
+    }
 
     private fun showDiff(path: String) {
         val file = state.snapshot.files.firstOrNull { it.path == path } ?: return

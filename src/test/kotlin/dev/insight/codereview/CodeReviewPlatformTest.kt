@@ -609,7 +609,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertEquals("Review: Start", panel.start.file.name)
             assertTrue(manager.isFileOpen(panel.start.file))
             assertFalse(manager.isFileOpen(panel.hub.file))
-            panel.start.continueButton.doClick()
+            panel.start.start()
             // Start opens the hub on the listing; the files load when a view needs them.
             assertNull(panel.snapshot)
             checkNotNull(panel.review.sourceLoader).start()
@@ -867,6 +867,45 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
         }
     }
 
+    fun `test starting a picked folder reviews it without a separate load`() {
+        myFixture.addFileToProject("picked/a.kt", "fun a() = 1\n")
+        val panel = CodeReviewPanel(project)
+        val preferences =
+            com.intellij.ide.util.PropertiesComponent
+                .getInstance(project)
+        try {
+            val launcher =
+                dev.insight.review.ui.ReviewLauncher
+                    .getInstance(project)
+            launcher.sourceButtons.getValue("code-folder").doClick()
+            val path =
+                pageDescendants(panel.start.sources.fields)
+                    .filterIsInstance<com.intellij.openapi.ui.TextFieldWithBrowseButton>()
+                    .single()
+            path.text = " "
+            launcher.startButton.doClick()
+            assertEquals("Choose a project folder or file.", launcher.problem.text)
+            assertTrue(FileEditorManager.getInstance(project).isFileOpen(panel.start.file))
+
+            path.text = "picked"
+            PlatformTestUtil.waitWithEventsDispatching("The folder should be listed beside the sources", {
+                panel.listedFiles() == listOf("picked/a.kt")
+            }, 20)
+            assertNull("The review is untouched", panel.review.sourceLoader)
+            launcher.startButton.doClick()
+            assertEquals("picked", panel.scope?.path)
+            assertTrue(FileEditorManager.getInstance(project).isFileOpen(panel.hub.file))
+            checkNotNull(panel.review.sourceLoader).start()
+            PlatformTestUtil.waitWithEventsDispatching("The folder should load", {
+                panel.snapshot?.files?.map { it.path } == listOf("picked/a.kt")
+            }, 20)
+        } finally {
+            Disposer.dispose(panel)
+            preferences.unsetValue(dev.insight.settings.PreferenceKeys.START_SOURCE)
+            preferences.unsetValue(dev.insight.settings.PreferenceKeys.START_CODE_PATH)
+        }
+    }
+
     fun `test the Start page button loads a listed scope`() {
         myFixture.addFileToProject("btn/a.kt", "fun a() = 1\n")
         val panel = CodeReviewPanel(project)
@@ -1049,7 +1088,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             assertNull("Excluding on a listed scope only lists", panel.snapshot)
             assertEquals("1 file in scope · 1 excluded", panel.status.text)
             val exclude =
-                pageDescendants(panel.start.page as Container).filterIsInstance<JBTextField>().single {
+                pageDescendants(panel.start.sources.fields).filterIsInstance<JBTextField>().single {
                     it.emptyText.text.startsWith("Nothing excluded")
                 }
             assertEquals("excl/sub/", exclude.text)
@@ -1059,7 +1098,8 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
             // The chosen folder itself is never excluded.
             PlatformTestUtil.waitWithEventsDispatching("The subfolder should load", { panel.listedFiles().size == 2 }, 20)
             exclude.text = "*.js"
-            pageDescendants(panel.start.page as Container).filterIsInstance<JButton>().single { it.text == "Load" }.doClick()
+            panel.start.sources.select(panel.start.sources.applied)
+            assertNull(panel.start.sources.apply())
             PlatformTestUtil.waitWithEventsDispatching(
                 "The subfolder should reload",
                 { panel.listedFiles() == listOf("excl/sub/b.kt") },

@@ -12,11 +12,13 @@ import java.util.IdentityHashMap
 enum class ReviewDiffMode(
     val title: String,
     val usesWorkingTree: Boolean,
+    /** Describes the comparison beside its title on the Start page. */
+    val hint: String,
 ) {
-    LOCAL("Uncommitted changes", true),
-    WORKING_TREE("Revision → working tree", true),
-    REVISIONS("Branches / commits", false),
-    MERGE_BASE("Branch changes (merge base)", false),
+    LOCAL("Uncommitted changes", true, "Tracked changes and the untracked files you choose"),
+    WORKING_TREE("Revision → working tree", true, "Everything since a revision, with unsaved edits"),
+    REVISIONS("Two revisions", false, "One branch, tag or commit directly against another"),
+    MERGE_BASE("Branch changes", false, "What a branch adds since it left its base"),
     ;
 
     override fun toString() = title

@@ -3,23 +3,31 @@ package dev.insight.diff
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import java.awt.BorderLayout
+import dev.insight.review.ui.onDocumentChange
 import java.awt.Dimension
-import java.awt.FlowLayout
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
-import javax.swing.Box
+import java.awt.event.ActionListener
 import javax.swing.DefaultComboBoxModel
-import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JTextField
+import javax.swing.text.JTextComponent
 
-/** Draft selection is applied explicitly, so typing a ref never starts intermediate reviews. */
+/**
+ * The repository and revisions of a comparison, showing only the ones its [mode] needs. They make up a [draft], which nothing
+ * loads until the Start page previews or applies it; [onEdit] hears of every change to them, and Enter in a revision field calls
+ * [onSubmit].
+ */
 internal class DiffReviewSourceControls(
-    onRefresh: () -> Unit = {},
-    onApply: (ReviewDiffRequest) -> Unit,
+    private val onEdit: () -> Unit = {},
+    private val onSubmit: () -> Unit = {},
 ) : JPanel(GridBagLayout()) {
-    private val mode: ComboBox<ReviewDiffMode> = ComboBox(ReviewDiffMode.entries.toTypedArray()).apply { name = "diffMode" }
+    var mode = ReviewDiffMode.LOCAL
+        set(value) {
+            field = value
+            updateFields()
+        }
     private val repository = ComboBox<ReviewRepository>().apply { name = "diffRepository" }
     private val base =
         ComboBox(arrayOf("HEAD", "HEAD^")).apply {
@@ -36,37 +44,17 @@ internal class DiffReviewSourceControls(
     private val repositoryLabel = JLabel("Repository")
     private val baseLabel = JLabel("Base")
     private val targetLabel = JLabel("Target")
-    private val applyButton: JButton =
-        JButton("Apply diff").apply {
-            addActionListener {
-                onApply(
-                    ReviewDiffRequest(
-                        mode.selectedItem as ReviewDiffMode,
-                        (repository.selectedItem as? ReviewRepository)?.path,
-                        base.editor.item
-                            ?.toString()
-                            .orEmpty(),
-                        target.editor.item
-                            ?.toString()
-                            .orEmpty(),
-                    ),
-                )
-            }
-        }
 
     init {
         listOf(base, target).forEach { combo ->
-            val field = combo.editor.editorComponent as? javax.swing.JTextField
-            if (field !=
-                null
-            ) {
-                field.addActionListener { applyButton.doClick() }
-            } else {
-                combo.editor.addActionListener { applyButton.doClick() }
-            }
+            // Enter in the open list only picks a revision.
+            val submit = ActionListener { if (!combo.isPopupVisible) onSubmit() }
+            (combo.editor.editorComponent as? JTextField)?.addActionListener(submit) ?: combo.editor.addActionListener(submit)
+            (combo.editor.editorComponent as? JTextComponent)?.document?.addDocumentListener(onDocumentChange(::edited))
+            combo.addActionListener { edited() }
         }
-        val labels = listOf(JLabel("Diff"), repositoryLabel, baseLabel, targetLabel)
-        val fields = listOf(mode, repository, base, target)
+        val labels = listOf(repositoryLabel, baseLabel, targetLabel)
+        val fields = listOf(repository, base, target)
         // Keep the field column stable when repository/ref rows are hidden.
         val labelWidth = labels.maxOf { it.preferredSize.width }
         val fieldHeight = fields.maxOf { it.preferredSize.height }
@@ -97,36 +85,50 @@ internal class DiffReviewSourceControls(
             )
         }
         help.minimumSize = Dimension(0, help.getFontMetrics(help.font).height)
-        // The buttons line up with the fields at their natural width, with the help beside them so the step takes one row less.
         add(
-            JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-                add(
-                    JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                        add(applyButton)
-                        add(Box.createHorizontalStrut(JBUI.scale(8)))
-                        add(
-                            JButton("Refresh").apply {
-                                toolTipText = "Find repositories and branches again and reload the diff"
-                                addActionListener { onRefresh() }
-                            },
-                        )
-                    },
-                    BorderLayout.WEST,
-                )
-                add(help, BorderLayout.CENTER)
-            },
+            help,
             GridBagConstraints().apply {
                 gridx = 1
-                gridy = 4
+                gridy = fields.size
                 weightx = 1.0
                 fill = GridBagConstraints.HORIZONTAL
             },
         )
         base.toolTipText = "Choose a branch or type a tag, commit hash or revision such as HEAD~3"
         target.toolTipText = base.toolTipText
-        repository.addActionListener { updateRefs() }
-        mode.addActionListener { updateFields() }
+        repository.addActionListener {
+            updateRefs()
+            edited()
+        }
+        isOpaque = false
         updateFields()
+    }
+
+    /** Uncommitted changes take none of the inputs. */
+    private fun edited() {
+        if (mode != ReviewDiffMode.LOCAL) onEdit()
+    }
+
+    /** The comparison to review; its revisions are as typed, so validate it before loading. */
+    fun draft() =
+        ReviewDiffRequest(
+            mode,
+            (repository.selectedItem as? ReviewRepository)?.path,
+            base.editor.item
+                ?.toString()
+                .orEmpty(),
+            target.editor.item
+                ?.toString()
+                .orEmpty(),
+        )
+
+    /** Fills in the revisions of an earlier comparison. */
+    fun showRevisions(
+        baseRevision: String,
+        targetRevision: String,
+    ) {
+        base.selectedItem = baseRevision
+        target.selectedItem = targetRevision
     }
 
     fun setRepositories(
@@ -140,6 +142,7 @@ internal class DiffReviewSourceControls(
             ?.let { repository.selectedItem = it }
         updateRefs()
         updateFields()
+        edited()
     }
 
     fun setRepositoryError(message: String) {
@@ -157,7 +160,7 @@ internal class DiffReviewSourceControls(
     }
 
     private fun updateFields() {
-        val selected = mode.selectedItem as ReviewDiffMode
+        val selected = mode
         listOf(repositoryLabel, repository, baseLabel, base).forEach {
             it.isVisible = selected != ReviewDiffMode.LOCAL
         }
@@ -167,13 +170,14 @@ internal class DiffReviewSourceControls(
             when {
                 selected != ReviewDiffMode.LOCAL && repositoryError != null -> repositoryError
                 selected != ReviewDiffMode.LOCAL && repository.itemCount == 0 -> "No Git repositories available"
-                selected == ReviewDiffMode.LOCAL -> "Tracked changes + chosen untracked files"
+                selected == ReviewDiffMode.LOCAL -> ""
                 selected == ReviewDiffMode.WORKING_TREE -> "Base → current working tree (includes unsaved edits)"
                 selected == ReviewDiffMode.REVISIONS -> "Base → target · tip-to-tip comparison"
                 else -> "Common ancestor of base and target → target"
             }
         help.toolTipText = help.text
-        applyButton.isEnabled = selected == ReviewDiffMode.LOCAL || repository.itemCount > 0
+        // Uncommitted changes need no input, so they take no space beneath their row.
+        help.isVisible = selected != ReviewDiffMode.LOCAL
         revalidate()
         repaint()
     }

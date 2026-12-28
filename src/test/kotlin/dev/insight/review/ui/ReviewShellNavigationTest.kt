@@ -89,14 +89,16 @@ class ReviewShellNavigationTest : FileEditorManagerTestCase() {
         }
     }
 
-    fun testLauncherPreferredFocusIsContinueButton() {
+    fun testLauncherPrefersFocusOnThePickedSource() {
         val launcher = ReviewLauncher.getInstance(project)
         val start = startScreen(project, ReviewVocabulary.DIFF)
         val manager = FileEditorManager.getInstance(project)
         try {
             launcher.open(focus = false)
             val editor = manager.getEditors(launcher.file).filterIsInstance<ReviewCanvasEditor>().single()
-            assertSame(start.continueButton, editor.preferredFocusedComponent)
+            assertSame(launcher.sourceButtons.getValue("diff-one"), editor.preferredFocusedComponent)
+            launcher.sourceButtons.getValue("diff-two").doClick()
+            assertSame(launcher.sourceButtons.getValue("diff-two"), editor.preferredFocusedComponent)
         } finally {
             Disposer.dispose(start)
         }

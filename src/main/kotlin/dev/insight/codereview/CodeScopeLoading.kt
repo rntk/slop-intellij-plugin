@@ -144,7 +144,7 @@ internal class CodeScopeLoading(
     val isScopeLoaded: Boolean get() = scope?.let { snapshot?.scope?.sameFiles(it) } == true
 
     /** Whether the current scope is being read in full, rather than listed. */
-    private fun loadingFull(): Boolean = fullLoadRequested && isReading
+    fun loadingFull(): Boolean = fullLoadRequested && isReading
 
     /**
      * Keep preview work out of the active review until the requested scope has loaded. Analyses to run load the scope now;
@@ -164,22 +164,28 @@ internal class CodeScopeLoading(
 
     /**
      * Moves the review to the current scope without reading it: the hub opens on the listing, and the first view that needs
-     * the files loads them. A review of another scope stops, as a load of this one would stop it.
+     * the files loads them, even if the Start page previews another scope by then. A review of another scope stops, as a load of
+     * this one would stop it.
      */
     fun deferLoad() {
         if (disposed || loadingFull()) return
+        val deferred = scope ?: return
         pauseActiveRefresh()
         if (snapshot != null && !review.refreshing) review.invalidate(stop = true)
         review.sourceLoader =
             ReviewSourceLoader(
-                label = ::deferredScopeLabel,
+                label = { deferredScopeLabel(deferred) },
                 isLoading = ::loadingFull,
-                start = { if (!disposed && !loadingFull()) refresh(stopRuns = false) },
+                start = {
+                    if (!disposed && !loadingFull()) {
+                        if (scope?.sameFiles(deferred) != true) showScope(deferred)
+                        refresh(stopRuns = false)
+                    }
+                },
             )
     }
 
-    private fun deferredScopeLabel(): String {
-        val current = scope ?: return "Scope: none"
+    private fun deferredScopeLabel(current: CodeScope): String {
         val listed = listing?.takeIf { it.scope.sameFiles(current) }?.paths?.size
         return "Scope: ${current.displayName}" + listed?.let { " · $it ${if (it == 1) "file" else "files"} listed" }.orEmpty()
     }
@@ -197,6 +203,16 @@ internal class CodeScopeLoading(
         if (load || isScopeLoaded) refresh(stopRuns = true) else scan()
     }
 
+    /**
+     * Lists [scope] on the Start page and leaves the review and its runs alone. The scope the review holds shows its loaded files.
+     * Not for use while the review is [loadingFull], as that would end its load.
+     */
+    fun preview(scope: CodeScope) {
+        if (disposed) return
+        applyScope(scope)
+        if (isScopeLoaded && review.sourceLoader == null) refresh(stopRuns = false) else scan()
+    }
+
     /** Opens the Code wall on [target] once the scope being read has loaded; another scope or a failed load drops it. */
     fun openWallAfterLoad(target: VirtualFile) {
         pendingWall = target
@@ -208,6 +224,10 @@ internal class CodeScopeLoading(
             pendingScopePipelines.clear()
             review.dropViewAfterLoad()
         }
+        showScope(scope)
+    }
+
+    private fun showScope(scope: CodeScope) {
         this.scope = scope
         selectedWatch =
             activeWatch?.takeIf { it.scope.sameFiles(scope) }
@@ -320,7 +340,7 @@ internal class CodeScopeLoading(
                     }
                 } catch (e: CancellationException) {
                     coroutineContext.ensureActive()
-                    display.showStatus("Listing ${scope.displayName} cancelled. Click Load or Refresh to retry.", toolTip = null)
+                    display.showStatus("Listing ${scope.displayName} cancelled. Click Refresh to retry.", toolTip = null)
                     throw e
                 } finally {
                     if (refreshJob === coroutineContext[Job]) {
@@ -400,7 +420,7 @@ internal class CodeScopeLoading(
                 when {
                     error != null -> display.showStatus("Could not load ${scope.displayName}: ${describeFailure(error)}")
                     !applied && cause is CancellationException ->
-                        display.showStatus("Loading ${scope.displayName} cancelled. Click Load or Refresh to retry.")
+                        display.showStatus("Loading ${scope.displayName} cancelled. Click Refresh to retry.")
                 }
                 display.showLoading(false)
                 display.updateControls()

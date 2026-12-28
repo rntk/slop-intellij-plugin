@@ -1,8 +1,6 @@
 package dev.insight.review.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.ide.ui.UISettings
-import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -21,6 +19,7 @@ import dev.insight.review.ReviewVocabulary
 import dev.insight.settings.PreferenceKeys
 import java.awt.BasicStroke
 import java.awt.BorderLayout
+import java.awt.CardLayout
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Graphics
@@ -28,6 +27,7 @@ import java.awt.Graphics2D
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.geom.RoundRectangle2D
+import java.beans.PropertyChangeListener
 import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComponent
@@ -37,31 +37,26 @@ import javax.swing.JViewport
 import javax.swing.Scrollable
 import javax.swing.SwingConstants
 import kotlin.math.max
-import kotlin.math.min
 
-/** The wording of a review's Start page: what is chosen there, and the titles and hints of its source and files steps. */
+/** The title and hint of a review's files on the Start page. */
 internal class ReviewStartText(
-    val heading: String,
-    val hint: String,
-    val source: String,
-    val sourceHint: String,
     val files: String,
     val filesHint: String,
 )
 
 /**
- * A review panel's column of the shared Start page ([ReviewLauncher]), where the code or diff to review is chosen and its
- * files are browsed before the summaries and the other views. One per panel, shared by its reviews. The column reads as three
- * numbered steps: [controls] choose the source, [files] list what it holds and fill the rest of the column, and the last step,
- * pinned to the bottom, picks the [pipelines] to generate and [proceed]s to run them on the review in the background and open
- * its hub, then closes the Start page.
+ * A review panel's part of the shared Start page ([ReviewLauncher]). The page's left column lists the [sources] of every panel;
+ * this is the right column while one of this panel's sources is picked: its files, and the pipelines to generate. Starting
+ * [proceed]s with the checked pipelines, which run in the background, and closes the Start page.
  */
 internal class ReviewStartScreen(
     private val project: Project,
     vocabulary: ReviewVocabulary,
-    private val wording: ReviewStartText,
-    controls: JComponent,
+    wording: ReviewStartText,
+    val sources: ReviewStartSources,
     files: JComponent,
+    /** What the current source holds, or why it could not be read; the list repeats it beside the source. */
+    val status: JLabel,
     /** The pipelines that can be scheduled from this page, in their run order. */
     pipelines: List<ReviewPipeline> = emptyList(),
     /** Opens the Report viewer on the review canvas, from the Start page's Tools. */
@@ -99,33 +94,24 @@ internal class ReviewStartScreen(
             }
         }
 
-    /** The page's primary action: a default-styled button, so it stands out from the source step's Apply or Load. */
-    internal val continueButton =
-        object : JButton() {
-            override fun getPreferredSize(): Dimension =
-                super.getPreferredSize().let { size ->
-                    Dimension(max(size.width + JBUI.scale(16), JBUI.scale(MIN_BUTTON_WIDTH)), size.height)
-                }
-        }.apply {
-            name = "review-start-continue"
-            icon = AllIcons.Actions.Execute
-            font = JBFont.label().asBold()
-            putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
-            addActionListener {
-                proceed(selectedPipelines)
-                launcher.close()
-            }
-        }
-
-    /** What the primary action does with the current choice, beside it. */
-    private val continueSummary = wrappedText("", small = true)
+    /** What the primary action does with the current choice. */
+    private val summary = wrappedText("", small = true)
 
     init {
         updatePipelineControls()
     }
 
+    /** Starts the review of the current source with the checked pipelines. */
+    fun start() {
+        launcher.remember(sources)
+        // Closed first: a source that fails to load while the hub opens brings the page back.
+        launcher.close()
+        proceed(selectedPipelines)
+    }
+
     private fun pipelinesChanged() {
         updatePipelineControls()
+        launcher.update()
         preferences.setValue(pipelinesKey, ReviewPipeline.format(selectedPipelines), "")
     }
 
@@ -138,25 +124,16 @@ internal class ReviewStartScreen(
         }
         toggleAllButton.text = if (pipelineBoxes.values.all { it.isSelected }) "Uncheck all" else "Check all"
         val selected = selectedPipelines
-        continueButton.text = if (selected.isEmpty()) "Start review" else "Start review and generate"
-        continueButton.toolTipText =
-            if (selected.isEmpty()) {
-                "Close setup and start the review of the current source"
-            } else {
-                "Close setup and generate in the background, one after another: " + selected.joinToString(", ") { it.label }
-            }
-        continueSummary.text =
+        summary.text =
             when {
-                pipelineBoxes.isEmpty() -> "Closes setup. Open review views from the hub when needed."
-                selected.isEmpty() -> "Optional: check what to generate right away. Indented steps fill in the summaries of the step above."
-                else ->
-                    "Generates " + selected.joinToString(" → ") { it.label } +
-                        " in the background; finished steps are skipped. Open results from the hub when needed."
+                pipelineBoxes.isEmpty() -> ""
+                selected.isEmpty() -> "Optional: check what to generate as soon as the review starts."
+                else -> "Runs in the background once the review starts, one after another; finished steps are skipped."
             }
     }
 
     /**
-     * The pipeline groups share up to four columns, with dependent options indented beneath their parent.
+     * The pipeline groups share up to three columns, with dependent options indented beneath their parent.
      */
     private fun pipelineOptions(): JComponent? {
         if (pipelineBoxes.isEmpty()) return null
@@ -188,90 +165,109 @@ internal class ReviewStartScreen(
         }
     }
 
-    /**
-     * The last step, pinned below the files, gives the pipeline choices the full width above the primary action.
-     */
-    private fun startSection(): JComponent {
-        val options = pipelineOptions()
+    /** The analyses, pinned below the files; null when there are none to offer. */
+    private fun pipelineSection(): JComponent? {
+        val options = pipelineOptions() ?: return null
         val content =
             JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 isOpaque = false
-                options?.let { add(it, BorderLayout.CENTER) }
+                add(options, BorderLayout.CENTER)
                 add(
                     JPanel(BorderLayout(JBUI.scale(16), 0)).apply {
-                        add(continueSummary, BorderLayout.CENTER)
-                        add(
-                            JPanel(HorizontalLayout(JBUI.scale(8), SwingConstants.CENTER)).apply {
-                                if (options != null) add(toggleAllButton)
-                                add(continueButton)
-                            },
-                            BorderLayout.EAST,
-                        )
+                        add(summary, BorderLayout.CENTER)
+                        add(toggleAllButton, BorderLayout.EAST)
                     },
                     BorderLayout.SOUTH,
                 )
             }
-        return StartSection(3, if (options == null) "Start the review" else "Generate and start", hint = null, content = content)
+        return StartSection("Generate", hint = null, content = content)
     }
 
-    /** The page shown in the editor; internal for tests. */
+    private val title = JLabel().apply { font = JBFont.label().asBold().biggerOn(1f) }
+
+    private fun header(): JComponent =
+        JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            border = JBUI.Borders.emptyLeft(8)
+            add(title, BorderLayout.CENTER)
+            add(
+                JButton("Refresh", AllIcons.Actions.Refresh).apply {
+                    name = "review-start-refresh"
+                    toolTipText = "Read the files again"
+                    addActionListener { sources.refresh() }
+                },
+                BorderLayout.EAST,
+            )
+        }
+
+    /** Why the picked source has no files to show; internal for tests. */
+    internal val notice = wrappedText("", small = false).apply { border = JBUI.Borders.empty(8) }
+    private val filesOrNotice =
+        JPanel(CardLayout()).apply {
+            add(files, FILES_CARD)
+            add(notice, NOTICE_CARD)
+        }
+
+    /** The files and analyses, beside the list of sources; internal for tests. */
     internal val page: JComponent =
         ColumnScrollPane(
-            JPanel(BorderLayout()).apply {
-                border = JBUI.Borders.empty(0, 2)
-                // The hints sit behind help icons, so the steps around the files take as few lines as possible.
-                val header =
-                    JPanel(VerticalLayout(JBUI.scale(SECTION_GAP))).apply {
-                        isOpaque = false
-                        add(titleRow(JLabel(wording.heading).apply { font = JBFont.label().asBold().biggerOn(1f) }, hint = wording.hint))
-                        add(StartSection(1, wording.source, wording.sourceHint, controls))
-                    }
-                // The files take all the remaining height, and never less than a readable list; the start step stays below.
+            JPanel(BorderLayout(0, JBUI.scale(SECTION_GAP))).apply {
+                border = JBUI.Borders.empty(4, 8, 4, 2)
+                // The files take all the remaining height, and never less than a readable list.
                 val filesSection =
-                    object : StartSection(2, wording.files, wording.filesHint, files) {
+                    object : StartSection(wording.files, wording.filesHint, filesOrNotice) {
                         override fun getPreferredSize(): Dimension =
                             super.getPreferredSize().let { Dimension(it.width, max(it.height, JBUI.scale(MIN_FILES_HEIGHT))) }
                     }
-                add(
-                    JPanel(BorderLayout(0, JBUI.scale(SECTION_GAP))).apply {
-                        isOpaque = false
-                        add(header, BorderLayout.NORTH)
-                        add(filesSection, BorderLayout.CENTER)
-                        add(startSection(), BorderLayout.SOUTH)
-                    },
-                    BorderLayout.CENTER,
-                )
+                add(header(), BorderLayout.NORTH)
+                add(filesSection, BorderLayout.CENTER)
+                pipelineSection()?.let { add(it, BorderLayout.SOUTH) }
             },
-        ).apply {
-            accessibleContext.accessibleName = wording.heading
-        }
+        ).apply { accessibleContext.accessibleName = "Files and analyses" }
+
+    private val statusListener = PropertyChangeListener { launcher.update() }
 
     init {
         launcher.attach(side, this, openReportViewer)
+        status.addPropertyChangeListener("text", statusListener)
     }
 
-    /** The shared Start page this column shows on. */
+    /** The shared Start page. */
     val file get() = launcher.file
 
-    /** Shows the Start page; [focus] moves the keyboard focus to it. */
+    /** Names the picked [source] above its files, or above the [problem] that keeps them from showing. */
+    fun show(
+        source: ReviewStartSource,
+        problem: String?,
+    ) {
+        title.text = source.title
+        notice.text = problem.orEmpty()
+        (filesOrNotice.layout as CardLayout).show(filesOrNotice, if (problem == null) FILES_CARD else NOTICE_CARD)
+    }
+
+    /** Shows the Start page on this review's current source; [focus] moves the keyboard focus to it. */
     fun open(focus: Boolean = true) {
-        if (!disposed) launcher.open(focus)
+        if (disposed) return
+        launcher.showSources(side)
+        launcher.open(focus)
     }
 
     override fun dispose() {
         disposed = true
+        status.removePropertyChangeListener("text", statusListener)
         launcher.detach(side, this)
     }
 
     private companion object {
-        const val MIN_BUTTON_WIDTH = 200
-        const val SECTION_GAP = 4
+        const val FILES_CARD = "files"
+        const val NOTICE_CARD = "notice"
+        const val SECTION_GAP = 6
         const val MAX_PIPELINE_COLUMNS = 3
         const val COLUMN_GAP = 12
 
         /**
-         * The least height of the files step: its title and a few rows of each list. Only a window too short for that scrolls the
-         * column; otherwise the lists take all the height the other steps leave and scroll on their own.
+         * The least height of the files: its title and a few rows of each list. Only a window too short for that scrolls the
+         * column; otherwise the lists take all the height the analyses leave and scroll on their own.
          */
         const val MIN_FILES_HEIGHT = 180
 
@@ -295,32 +291,31 @@ private fun wrappedText(
     foreground = UIUtil.getContextHelpForeground()
 }
 
-/** One line of [title] components, followed by the [hint] behind a help icon. */
+/** The [title], followed by the [hint] behind a help icon. */
 private fun titleRow(
-    vararg title: JComponent,
+    title: JComponent,
     hint: String?,
 ): JComponent =
     JPanel(HorizontalLayout(JBUI.scale(6), SwingConstants.CENTER)).apply {
         isOpaque = false
-        title.forEach(::add)
+        add(title)
         hint?.takeIf { it.isNotBlank() }?.let { add(ContextHelpLabel.create(it).apply { text = "" }) }
     }
 
 /**
- * A numbered step of the Start page: a rounded card in the hub tiles' colors, with one line of the step's badge, title and
+ * A section of the right column: a rounded card in the hub tiles' colors, with one line of its title and
  * hint behind a help icon above its [content]. The plain panels inside are made transparent so the card shows through.
  */
 private open class StartSection(
-    step: Int,
     title: String,
     hint: String?,
     content: JComponent,
 ) : JPanel(BorderLayout(0, JBUI.scale(4))) {
     init {
         isOpaque = false
-        getAccessibleContext().accessibleName = "Step $step: $title"
+        getAccessibleContext().accessibleName = title
         border = JBUI.Borders.empty(4, 8, 6, 8)
-        add(titleRow(StepBadge(step), JLabel(title).apply { font = JBFont.label().asBold() }, hint = hint), BorderLayout.NORTH)
+        add(titleRow(JLabel(title).apply { font = JBFont.label().asBold() }, hint = hint), BorderLayout.NORTH)
         add(content.also(::clearPanelBackgrounds), BorderLayout.CENTER)
     }
 
@@ -355,7 +350,7 @@ private open class StartSection(
  * A column's content in a scroll pane that follows the viewport's height while it is taller than the content, so the files fill
  * the column, and scrolls once the window is shorter than the content needs. It never scrolls sideways.
  */
-private class ColumnScrollPane(
+internal class ColumnScrollPane(
     content: JPanel,
 ) : JBScrollPane(
         object : JPanel(BorderLayout()), Scrollable {
@@ -389,42 +384,5 @@ private class ColumnScrollPane(
         border = JBUI.Borders.empty()
         viewport.isOpaque = false
         isOpaque = false
-    }
-}
-
-/** A step number in a small filled circle, in the color of the page's primary button. */
-private class StepBadge(
-    private val step: Int,
-) : JComponent() {
-    init {
-        font = JBFont.small().asBold()
-    }
-
-    override fun getPreferredSize(): Dimension = getFontMetrics(font).height.let { Dimension(it + JBUI.scale(4), it + JBUI.scale(4)) }
-
-    override fun getMinimumSize(): Dimension = preferredSize
-
-    override fun paintComponent(g: Graphics) {
-        val g2 = g.create() as Graphics2D
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            UISettings.setupAntialiasing(g2)
-            val size = min(width, height)
-            val top = (height - size) / 2
-            g2.color = BADGE_BACKGROUND
-            g2.fillOval(0, top, size, size)
-            g2.color = BADGE_FOREGROUND
-            g2.font = font
-            val metrics = g2.fontMetrics
-            val text = step.toString()
-            g2.drawString(text, (size - metrics.stringWidth(text)) / 2, top + (size - metrics.height) / 2 + metrics.ascent)
-        } finally {
-            g2.dispose()
-        }
-    }
-
-    private companion object {
-        val BADGE_BACKGROUND: Color = JBColor.namedColor("Button.default.startBackground", JBColor(0x3574F0, 0x3574F0))
-        val BADGE_FOREGROUND: Color = JBColor.namedColor("Button.default.foreground", JBColor(0xFFFFFF, 0xFFFFFF))
     }
 }

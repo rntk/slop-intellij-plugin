@@ -10,6 +10,12 @@ internal object PreferenceKeys {
 
     fun startPipelines(canvasTitle: String) = "${PREFIX}${canvasTitle.replace(" ", "")}.startPipelines"
 
+    /** The id of the source the Start page last started a review on, and the inputs it had. */
+    const val START_SOURCE = "${PREFIX}start.source"
+    const val START_DIFF_BASE = "${PREFIX}start.diffBase"
+    const val START_DIFF_TARGET = "${PREFIX}start.diffTarget"
+    const val START_CODE_PATH = "${PREFIX}start.codePath"
+
     fun wallMode(wallId: String) = "${PREFIX}wall.$wallId.mode"
 
     const val CONSTRUCT_IGNORE_PATTERNS = "${PREFIX}constructs.ignorePatterns"

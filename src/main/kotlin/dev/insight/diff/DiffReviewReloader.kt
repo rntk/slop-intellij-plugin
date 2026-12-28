@@ -36,6 +36,9 @@ internal interface DiffReloadView {
 
     fun loadingEnded()
 
+    /** The latest load failed, after its status was shown. */
+    fun loadFailed() = Unit
+
     /** Shows the files of the review's snapshot, for the reloader's request and included files. */
     fun showFiles()
 }
@@ -86,6 +89,9 @@ internal class DiffReviewReloader(
     /** Whether the review shows a captured diff rather than the Start page's comparison; see [pin]. */
     private var pinned = false
     private var disposed = false
+
+    /** Whether the latest load gave no snapshot, so asking for the same comparison again retries it. */
+    private var failed = false
     private val runs = LatestRun()
 
     /** Lets automatic refreshes skip reading unchanged files; an explicit refresh starts over and reads everything. */
@@ -98,9 +104,25 @@ internal class DiffReviewReloader(
     private val stalePaths = hashSetOf<String>()
     private var staleFlushQueued = false
 
-    /** Loads the comparison [draft] asks for; throws [IllegalArgumentException], changing nothing, when it is incomplete. */
-    fun apply(draft: ReviewDiffRequest) {
+    /** Whether the review is on the comparison [draft], loaded or not. */
+    fun isOn(draft: ReviewDiffRequest) = !pinned && request == draft
+
+    /** Whether the review already shows, or is loading, what [draft] asks for. */
+    fun isCurrent(draft: ReviewDiffRequest) = isOn(draft) && !failed
+
+    /**
+     * Loads the comparison [draft] asks for, with the untracked files to [include] or else those included so far; throws
+     * [IllegalArgumentException], changing nothing, when it is incomplete.
+     */
+    fun apply(
+        draft: ReviewDiffRequest,
+        include: Set<String>? = null,
+    ) {
         request = draft.validated()
+        include?.toSet()?.let {
+            includedPaths.clear()
+            includedPaths += it
+        }
         pinned = false
         invalidate()
         refresh()
@@ -201,6 +223,7 @@ internal class DiffReviewReloader(
         flushStale()
         timing.stopDelay()
         val run = runs.begin()
+        failed = false
         // Known edits, explicit refreshes and new requests already blocked the review (markStale/invalidate). A speculative
         // reload, such as after an unrelated VCS update, leaves the review's tools and saves running: update() stops them
         // only when the revision actually changes. The file trees and status show the panel's own loading state.
@@ -218,11 +241,14 @@ internal class DiffReviewReloader(
                     view.showFiles()
                     view.showStatus(diffLoadedText(snapshot, workingTree, includedPaths, removed))
                 }.onFailure {
+                    failed = true
                     view.showStatus("Could not load diff: ${describeFailure(it)}")
+                    view.loadFailed()
                     // A blocked review stays blocked until a successful refresh; an unblocked one keeps its snapshot.
                 }
             } catch (e: CancellationException) {
                 ensureActive()
+                failed = true
                 view.showStatus("Diff loading cancelled. Refresh to retry.")
                 throw e
             } finally {

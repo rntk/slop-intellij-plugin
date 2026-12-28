@@ -5,45 +5,45 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
-import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import dev.insight.core.readSynchronously
 import dev.insight.model.CodeExclusions
 import dev.insight.model.CodeScope
-import java.awt.BorderLayout
-import java.awt.FlowLayout
+import dev.insight.review.ui.onDocumentChange
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
-import javax.swing.Box
-import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.event.DocumentEvent
 
 private val LOG = logger<CodeScopeControls>()
 
 /**
- * The scope of a code review: a project folder typed or chosen, the project root, or an entry file whose dependencies make up
- * the scope, and the patterns of files and folders to exclude from it. A draft is applied explicitly with Load; applying the
- * current one again refreshes it. Invalid paths and patterns are reported through [onError].
+ * The scope of a code review: the [wholeProject], or else a folder typed or chosen or an entry file whose dependencies make up
+ * the scope, and the patterns of files and folders to exclude from it. They make up a [draft], which nothing reads until the
+ * Start page previews or applies it; [onEdit] hears of every change to them, and Enter in a field calls [onSubmit].
  */
 internal class CodeScopeControls(
     private val project: Project,
-    private val onError: (String) -> Unit,
-    private val onScope: (CodeScope) -> Unit,
-) : JPanel(BorderLayout(0, JBUI.scale(6))) {
+    private val onEdit: () -> Unit = {},
+    private val onSubmit: () -> Unit,
+) : JPanel(GridBagLayout()) {
     internal val field = TextFieldWithBrowseButton()
     internal val excludeField = JBTextField()
-    private var current: CodeScope? = null
-    internal val applyButton = JButton("Load").apply { addActionListener { apply() } }
-    private val rootButton =
-        JButton("Project root").apply {
-            toolTipText = "Review the whole project"
-            addActionListener {
-                field.text = ""
-                apply(keepFixedFiles = false)
-            }
+    private val pathLabel = JLabel("Path")
+
+    /** The applied scope; null until one is valid. */
+    var current: CodeScope? = null
+        private set
+
+    /** Reviews the project root, so no path is asked for. */
+    var wholeProject = true
+        set(value) {
+            field = value
+            pathLabel.isVisible = !value
+            this.field.isVisible = !value
+            revalidate()
+            repaint()
         }
 
     init {
@@ -56,95 +56,62 @@ internal class CodeScopeControls(
         field.addBrowseFolderListener(project, descriptor)
         field.toolTipText =
             "Project-relative or absolute folder to review, or an entry file to review with the project files it depends on " +
-            "(imports, calls and references, transitively); empty for the project root"
-        (field.textField as? JBTextField)?.emptyText?.text = "Project root"
+            "(imports, calls and references, transitively)"
+        (field.textField as? JBTextField)?.emptyText?.text = "Folder, or an entry file with its dependencies"
         excludeField.emptyText.text = "Nothing excluded, e.g. *.js, test/, src/legacy, web/**/*.min.css"
         excludeField.toolTipText = "<html>Files and folders to leave out, separated by commas:<br>" +
             "a name such as <code>*.js</code>, <code>test</code> or <code>generated/</code> matches at any depth;<br>" +
             "a path such as <code>src/legacy</code> or <code>web/**/*.js</code> matches from the project root or the folder;<br>" +
             "a trailing <code>/</code> matches folders only, <code>**</code> spans folders. An excluded folder excludes everything in it.</html>"
-        for (text in listOf(field.textField, excludeField)) {
-            text.addActionListener { apply() }
-            text.document.addDocumentListener(
-                object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) = updateButton()
+        listOf(field.textField, excludeField).forEach { text ->
+            text.addActionListener { onSubmit() }
+            text.document.addDocumentListener(onDocumentChange(onEdit))
+        }
+        // Labels in one column so both fields start at the same x.
+        listOf(pathLabel to field, JLabel("Exclude") to excludeField).forEachIndexed { index, (label, input) ->
+            label.labelFor = input
+            add(
+                label,
+                GridBagConstraints().apply {
+                    gridx = 0
+                    gridy = index
+                    anchor = GridBagConstraints.WEST
+                    insets = JBUI.insets(0, 0, 4, 8)
+                },
+            )
+            add(
+                input,
+                GridBagConstraints().apply {
+                    gridx = 1
+                    gridy = index
+                    weightx = 1.0
+                    fill = GridBagConstraints.HORIZONTAL
+                    insets = JBUI.insetsBottom(4)
                 },
             )
         }
-        // Labels in one column so both fields start at the same x.
-        val rows = listOf(JLabel("Folder or file") to field, JLabel("Exclude") to excludeField)
-        add(
-            JPanel(GridBagLayout()).apply {
-                rows.forEachIndexed { index, (label, input) ->
-                    label.labelFor = input
-                    add(
-                        label,
-                        GridBagConstraints().apply {
-                            gridx = 0
-                            gridy = index
-                            anchor = GridBagConstraints.WEST
-                            insets = JBUI.insets(0, 0, 4, 8)
-                        },
-                    )
-                    add(
-                        input,
-                        GridBagConstraints().apply {
-                            gridx = 1
-                            gridy = index
-                            // The exclusions run under the buttons too.
-                            gridwidth = if (index == 0) 1 else 2
-                            weightx = 1.0
-                            fill = GridBagConstraints.HORIZONTAL
-                            insets = JBUI.insetsBottom(4)
-                        },
-                    )
-                }
-                // The buttons follow the folder field, so the step takes no row of its own for them.
-                add(
-                    JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                        add(applyButton)
-                        add(Box.createHorizontalStrut(JBUI.scale(8)))
-                        add(rootButton)
-                    },
-                    GridBagConstraints().apply {
-                        gridx = 2
-                        gridy = 0
-                        insets = JBUI.insets(0, 8, 4, 0)
-                    },
-                )
-            },
-            BorderLayout.NORTH,
-        )
-        updateButton()
+        isOpaque = false
+        wholeProject = true
     }
 
-    /** Shows the applied scope. */
+    /** Shows the applied scope; the project root leaves the last path in place for the next folder review. */
     fun show(scope: CodeScope) {
         current = scope
-        if (!pathIs(scope)) field.text = scope.path
+        if (!scope.isWholeProject && !pathIs(scope)) field.text = scope.path
         if (draftExcludes() != scope.excludes) excludeField.text = CodeExclusions.format(scope.excludes)
-        updateButton()
     }
 
     /**
-     * Validates the draft and applies it; the folder or file must be project content and not excluded. While the path still
-     * shows a fixed list of files (adopted from a scoped view) and [keepFixedFiles], the list stays and only the exclusions
-     * apply; editing the path switches to that folder or entry file.
+     * The scope the fields ask for; its folder or file must be project content and not excluded. While the path still shows a
+     * fixed list of files (adopted from a scoped view), the list stays and only the exclusions apply; editing the path switches
+     * to that folder or entry file. Throws [IllegalArgumentException] with a message for the user when a field is invalid.
      */
-    fun apply(keepFixedFiles: Boolean = true) {
-        val fixed = current?.takeIf { keepFixedFiles && it.filePaths != null && pathIs(it) }
-        val scope =
-            try {
-                val excludes = CodeExclusions.parse(excludeField.text)
-                fixed?.copy(excludes = excludes)
-                    ?: readSynchronously { codeScope(project, field.text) }.copy(excludes = excludes)
-            } catch (e: IllegalArgumentException) {
-                LOG.debug("Invalid code review scope", e)
-                onError(e.message ?: "Choose a project folder or file.")
-                return
-            }
-        show(scope)
-        onScope(scope)
+    fun draft(): CodeScope {
+        val excludes = CodeExclusions.parse(excludeField.text)
+        val fixed = current?.takeIf { !wholeProject && it.filePaths != null && pathIs(it) }
+        if (fixed != null) return fixed.copy(excludes = excludes)
+        require(wholeProject || field.text.isNotBlank()) { "Choose a project folder or file." }
+        return readSynchronously { codeScope(project, if (wholeProject) "" else field.text) }.copy(excludes = excludes)
     }
 
     private fun pathIs(scope: CodeScope): Boolean {
@@ -163,18 +130,7 @@ internal class CodeScopeControls(
         runCatching { CodeExclusions.parse(excludeField.text) }
             .onFailure { LOG.debug("Exclude draft is invalid", it) }
             .getOrNull()
-
-    private fun draftIs(scope: CodeScope): Boolean = pathIs(scope) && draftExcludes() == scope.excludes
-
-    private fun updateButton() {
-        val refresh = current?.let(::draftIs) == true
-        applyButton.text = if (refresh) "Refresh" else "Load"
-        applyButton.toolTipText =
-            when {
-                refresh && current?.filePaths != null -> "Reload the same files; edit the path to review a folder or entry file instead"
-                refresh && current?.entry == true -> "Find the dependencies of this file again and reload them"
-                refresh -> "Reload the files of this folder"
-                else -> "Review the code in this folder, or this file and its dependencies, without the excluded files"
-            }
-    }
 }
+
+/** Whether this is the project root with all its files, rather than a list of them. */
+internal val CodeScope.isWholeProject: Boolean get() = path.isEmpty() && !entry && filePaths == null

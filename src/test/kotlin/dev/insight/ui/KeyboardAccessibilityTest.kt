@@ -5,7 +5,6 @@ import dev.insight.apilog.ApiLogStructuredView
 import dev.insight.callgraph.CallGraphCanvas
 import dev.insight.diff.DiffReviewSourceControls
 import dev.insight.diff.ReviewDiffMode
-import dev.insight.diff.ReviewDiffRequest
 import dev.insight.graph.CallGraph
 import dev.insight.graph.CallGraphEdge
 import dev.insight.graph.CallGraphNode
@@ -324,15 +323,14 @@ class KeyboardAccessibilityTest {
     }
 
     @Test
-    fun testDiffSourceControlsApplyOnEnterInTheRevisionField() {
-        val applied = mutableListOf<ReviewDiffRequest>()
-        val controls = DiffReviewSourceControls { applied += it }
+    fun testDiffSourceControlsSubmitOnEnterInTheRevisionField() {
+        var submitted = 0
+        val controls = DiffReviewSourceControls { submitted++ }
         controls.setRepositories(listOf(dev.insight.diff.ReviewRepository("/repo", listOf("HEAD", "HEAD^"))))
-        val modeCombo = descendants(controls).first { it.name == "diffMode" } as JComboBox<*>
-        modeCombo.selectedItem = ReviewDiffMode.REVISIONS
+        controls.mode = ReviewDiffMode.REVISIONS
         val baseCombo = descendants(controls).first { it.name == "diffBase" } as JComboBox<*>
         (baseCombo.editor.editorComponent as JTextField).postActionEvent()
-        assertEquals(1, applied.size)
-        assertEquals(ReviewDiffMode.REVISIONS, applied.single().mode)
+        assertEquals(1, submitted)
+        assertEquals(ReviewDiffMode.REVISIONS, controls.draft().mode)
     }
 }

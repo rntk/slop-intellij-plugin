@@ -223,6 +223,25 @@ class CodeScopeLoadingTest {
         }
 
     @Test
+    fun `a preview leaves a waiting review on its own scope`() =
+        test {
+            val next = snapshot("next")
+            loading.setScope(next.scope)
+            loading.startReview(emptySet())
+            until { !loading.isReading }
+            loading.preview(snapshot("other").scope)
+            until { !loading.isReading }
+            assertEquals("other", display.listed?.scope?.path)
+            assertTrue(reader.loads.isEmpty())
+
+            checkNotNull(review.sourceLoader).start()
+            nextLoad(0).result.complete(next)
+            until { !loading.isReading }
+            assertSame(next, review.reviewed)
+            assertEquals("next", loading.scope?.path)
+        }
+
+    @Test
     fun `analyses load the scope and run once it is reviewed`() =
         test {
             val next = snapshot("next")
@@ -299,14 +318,14 @@ class CodeScopeLoadingTest {
             val next = snapshot("next")
             loading.setScope(next.scope)
             until { !loading.isReading }
-            assertEquals("Listing next cancelled. Click Load or Refresh to retry.", display.status)
+            assertEquals("Listing next cancelled. Click Refresh to retry.", display.status)
             assertEquals(next.scope.absolutePath, display.toolTip)
             assertFalse(display.loading)
 
             loading.setScope(next.scope, load = true)
             nextLoad(0).result.completeExceptionally(CancellationException("stopped"))
             until { !display.loading }
-            assertEquals("Loading next cancelled. Click Load or Refresh to retry.", display.status)
+            assertEquals("Loading next cancelled. Click Refresh to retry.", display.status)
             assertNull(loading.snapshot)
         }
 

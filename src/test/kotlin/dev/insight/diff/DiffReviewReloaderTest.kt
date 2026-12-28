@@ -66,6 +66,10 @@ class DiffReviewReloaderTest {
                     status = text
                 }
 
+                override fun loadFailed() {
+                    events += "failed"
+                }
+
                 override fun loadingStarted() {
                     events += "started"
                 }
@@ -146,7 +150,7 @@ class DiffReviewReloaderTest {
         reloader.refresh()
         loads[1].result.completeExceptionally(CancellationException("stopped"))
         assertEquals("Diff loading cancelled. Refresh to retry.", status)
-        assertEquals(listOf("started", "ended", "started", "ended"), events)
+        assertEquals(listOf("started", "failed", "ended", "started", "ended"), events)
         assertSame(before, shown)
     }
 
@@ -245,6 +249,26 @@ class DiffReviewReloaderTest {
         assertEquals(2, loads.size)
         afterLocalChanges.single()()
         assertNotSame(memo, loads[2].input.memo)
+    }
+
+    @Test
+    fun `a comparison is current until it fails, is replaced or is pinned over`() {
+        val branches = ReviewDiffRequest(ReviewDiffMode.REVISIONS, "/repo", "main", "topic")
+        loaded(snapshot("a.kt"))
+        assertTrue(reloader.isCurrent(ReviewDiffRequest()))
+        assertFalse(reloader.isCurrent(branches))
+
+        reloader.apply(branches)
+        assertTrue("A load under way need not start again", reloader.isCurrent(branches))
+        loads.single().result.completeExceptionally(IOException("No such revision"))
+        assertEquals(listOf("invalidate null", "started", "failed", "ended"), events)
+        assertFalse("Asking again retries a failed load", reloader.isCurrent(branches))
+
+        reloader.apply(branches)
+        loads.last().result.complete(snapshot("b.kt"))
+        assertTrue(reloader.isCurrent(branches))
+        reloader.pin()
+        assertFalse(reloader.isCurrent(branches))
     }
 
     @Test

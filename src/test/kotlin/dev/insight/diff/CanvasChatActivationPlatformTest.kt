@@ -82,7 +82,7 @@ class CanvasChatActivationPlatformTest : FileEditorManagerTestCase() {
             assertTrue("The Start page opens first", manager.isFileOpen(start.file))
             assertFalse(manager.isFileOpen(hub.file))
             assertFalse("The views open from their tiles", manager.isFileOpen(original))
-            start.continueButton.doClick()
+            start.start()
             assertTrue("Start opens the hub", manager.isFileOpen(hub.file))
             assertFalse("Start closes the Start page", manager.isFileOpen(start.file))
             val host =

@@ -893,14 +893,19 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val manager = FileEditorManager.getInstance(project)
         try {
             val first = panel.review
-            // The Start page opens first, with the diff beside the code scope; Start opens the hub with the review and its tiles,
+            // The Start page opens first, on its list of sources; Start opens the hub with the review and its tiles,
             // and the Diff tile opens the Start page again.
             assertEquals("Review: Start", panel.start.file.name)
             assertTrue(manager.isFileOpen(panel.start.file))
             assertFalse(manager.isFileOpen(panel.hub.file))
             assertFalse(manager.isFileOpen(first.canvasFile))
-            assertTrue(pageDescendants(panel.start.page as Container).filterIsInstance<JComboBox<*>>().any { it.name == "diffMode" })
-            panel.start.continueButton.doClick()
+            assertEquals(
+                ReviewDiffMode.entries.map { it.title }.toSet(),
+                panel.start.sources.options
+                    .map { it.title }
+                    .toSet(),
+            )
+            panel.start.start()
             assertFalse("Start closes the Start page", manager.isFileOpen(panel.start.file))
             assertEquals("Diff Review: Views", panel.hub.file.name)
             assertTrue("Start opens the hub", manager.isFileOpen(panel.hub.file))
@@ -923,6 +928,61 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             Disposer.dispose(panel)
         }
         assertTrue(manager.openFiles.none { it is ReviewCanvasFile })
+    }
+
+    fun `test a comparison that cannot load brings the Start page back with the reason`() {
+        val repository = ReviewRepository(project.basePath!!, listOf("HEAD", "main"))
+        ExtensionTestUtil.maskExtensions(
+            ReviewDiffProvider.EP_NAME,
+            listOf(
+                object : ReviewDiffProvider {
+                    override suspend fun repositories(project: com.intellij.openapi.project.Project) = listOf(repository)
+
+                    override fun changes(
+                        project: com.intellij.openapi.project.Project,
+                        request: ReviewDiffRequest,
+                    ): ReviewChanges? = if (request.mode == ReviewDiffMode.LOCAL) null else throw java.io.IOException("Unknown revision")
+                },
+            ),
+            testRootDisposable,
+        )
+        val panel = DiffReviewPanel(project)
+        val manager = FileEditorManager.getInstance(project)
+        try {
+            awaitLoaded(panel)
+            val sources = panel.start.sources
+            val combo = pageDescendants(sources.fields).filterIsInstance<JComboBox<*>>().single { it.name == "diffRepository" }
+            PlatformTestUtil.waitWithEventsDispatching("The repository should be found", { combo.itemCount == 1 }, 10)
+            val launcher =
+                dev.insight.review.ui.ReviewLauncher
+                    .getInstance(project)
+            launcher.sourceButtons.getValue("diff-revisions").doClick()
+            PlatformTestUtil.waitWithEventsDispatching(
+                "Picking the source should say why it has no files",
+                { "Unknown revision" in panel.start.status.text },
+                10,
+            )
+            assertEquals("The review stays on its own diff", "diff-local", sources.applied.id)
+            assertFalse(panel.review.state.refreshing)
+            launcher.sourceButtons.getValue("diff-local").doClick()
+            assertTrue(
+                panel.start.status.text,
+                panel.start.status.text
+                    .startsWith("0 files"),
+            )
+            launcher.sourceButtons.getValue("diff-revisions").doClick()
+
+            launcher.startButton.doClick()
+            assertTrue(manager.isFileOpen(panel.hub.file))
+            PlatformTestUtil.waitWithEventsDispatching("The Start page should come back", { manager.isFileOpen(panel.start.file) }, 10)
+            assertEquals("diff-revisions", sources.applied.id)
+            assertTrue(panel.start.status.text, "Unknown revision" in panel.start.status.text)
+        } finally {
+            Disposer.dispose(panel)
+            com.intellij.ide.util.PropertiesComponent
+                .getInstance(project)
+                .unsetValue(dev.insight.settings.PreferenceKeys.START_SOURCE)
+        }
     }
 
     fun `test startup waits for editor restoration and showing the tool window opens the Start page`() {
@@ -957,7 +1017,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
             assertTrue("Showing the tool window opens the Start page", manager.isFileOpen(panel.start.file))
             assertEquals("The side panel stays hidden until a chat is opened", 1, hidden)
             assertFalse(manager.isFileOpen(first.canvasFile))
-            panel.start.continueButton.doClick()
+            panel.start.start()
             assertTrue("Start opens the hub", manager.isFileOpen(panel.hub.file))
             assertFalse("Start opens the hub, not a view", manager.isFileOpen(first.canvasFile))
 
@@ -1055,9 +1115,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
         val panel = DiffReviewPanel(project)
         try {
             val combo =
-                pageDescendants(
-                    panel.start.page as Container,
-                ).filterIsInstance<JComboBox<*>>().single { it.name == "diffRepository" }
+                pageDescendants(panel.start.sources.fields).filterIsInstance<JComboBox<*>>().single { it.name == "diffRepository" }
             PlatformTestUtil.waitWithEventsDispatching("Initial discovery should finish", {
                 loads.get() > 0 && withStart(panel).filterIsInstance<JLabel>().any { it.text.startsWith("0 files") }
             }, 10)

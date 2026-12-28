@@ -30,6 +30,10 @@ class PreferenceKeysTest : BasePlatformTestCase() {
             listOf(
                 PreferenceKeys.startPipelines(ReviewVocabulary.DIFF.canvasTitle),
                 PreferenceKeys.startPipelines(ReviewVocabulary.CODE.canvasTitle),
+                PreferenceKeys.START_SOURCE,
+                PreferenceKeys.START_DIFF_BASE,
+                PreferenceKeys.START_DIFF_TARGET,
+                PreferenceKeys.START_CODE_PATH,
                 PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS,
             ),
             PreferenceKeys.allProjectPreferences().map { it.key },

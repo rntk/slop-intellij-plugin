@@ -11,12 +11,12 @@ import java.awt.Container
 import javax.swing.SwingUtilities
 
 class ReviewStartScreenTest : BasePlatformTestCase() {
-    fun testDiffStartButtonSitsBelowVisiblePipelineCheckboxes() {
+    fun testSourcesFilesAndAnalysesShowSideBySide() {
         val screen = startScreen(project, ReviewVocabulary.DIFF, ReviewPipeline.diff)
         try {
-            // The column shows on the shared Start page, beside the code column; lay out the whole page at about twice its width.
-            val page = ReviewLauncher.getInstance(project).page
-            page.setSize(JBUI.scale(1560), JBUI.scale(900))
+            val launcher = ReviewLauncher.getInstance(project)
+            val page = launcher.page
+            page.setSize(JBUI.scale(1000), JBUI.scale(900))
 
             fun layout(container: Container) {
                 container.doLayout()
@@ -24,11 +24,11 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
             }
             layout(page)
 
-            val button = screen.continueButton
+            val button = launcher.startButton
             val buttonBounds = SwingUtilities.convertRectangle(button.parent, button.bounds, page)
             for ((pipeline, box) in screen.pipelineBoxes) {
                 val bounds = SwingUtilities.convertRectangle(box.parent, box.bounds, page)
-                assertTrue("$pipeline should be above Start", bounds.y + bounds.height <= buttonBounds.y)
+                assertTrue("$pipeline should be right of Start", bounds.x >= buttonBounds.x + buttonBounds.width)
                 assertEquals("$pipeline should be fully visible", box.size, box.visibleRect.size)
             }
         } finally {
@@ -51,13 +51,13 @@ class ReviewStartScreenTest : BasePlatformTestCase() {
                 assertEquals(pipelines, screen.selectedPipelines.toList())
                 assertEquals(pipelines.toSet(), ReviewPipeline.parse(preferences.getValue(key)))
                 assertEquals("Uncheck all", screen.toggleAllButton.text)
-                assertEquals("Start review and generate", screen.continueButton.text)
+                assertEquals("Start review and generate", ReviewLauncher.getInstance(project).startButton.text)
 
                 screen.toggleAllButton.doClick()
                 assertTrue(screen.selectedPipelines.isEmpty())
                 assertTrue(ReviewPipeline.parse(preferences.getValue(key)).isEmpty())
                 assertEquals("Check all", screen.toggleAllButton.text)
-                assertEquals("Start review", screen.continueButton.text)
+                assertEquals("Start review", ReviewLauncher.getInstance(project).startButton.text)
             } finally {
                 Disposer.dispose(screen)
                 preferences.unsetValue(key)

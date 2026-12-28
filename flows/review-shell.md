@@ -1,6 +1,6 @@
 # Review shell flow
 
-Code Review and Diff Review share one shell around their views, reached from a single tool window icon. Its Start page shows both flows side by side: the diff to review on the left, the code scope on the right, each with its files and the analyses to generate. Starting either opens that review's hub, which shows the review's scope and tiles that open its views or second-level category tabs of subview tiles (such as [Summaries](summaries-views.md), **File tree**, [Charts](charts-tab.md), [Topics](topics-tab.md), [Heatmap](code-heatmap.md), and Diff Review's [Words](diff-words.md)).
+Code Review and Diff Review share one shell around their views, reached from a single tool window icon. Its [Start page](diff-scope.md) lists the sources of both reviews, and the picked source decides which review starts; its files and the analyses to generate show beside the list. Starting opens that review's hub, which shows the review's scope and tiles that open its views or second-level category tabs of subview tiles (such as [Summaries](summaries-views.md), **File tree**, [Charts](charts-tab.md), [Topics](topics-tab.md), [Heatmap](code-heatmap.md), and Diff Review's [Words](diff-words.md)).
 
 Each panel holds a single review of the chosen source. Narrower questions are answered inside it rather than by separate reviews: views take their own sub-scope (a wall, an Atoms scope, a picked file), To Chat focuses the review's chat on a file or summary, and reviewed marks track progress. Reviews opened from elsewhere, such as a folder's Topics or a file's summary, move the review to that source.
 
@@ -28,8 +28,8 @@ The Start page and each hub have a Tools section that opens pages that do not de
 
 Entry points for further exploration:
 
-- [ReviewLauncher.kt](../src/main/kotlin/dev/insight/review/ui/ReviewLauncher.kt) — Start page with both flows and the Tools section
-- [ReviewStartScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewStartScreen.kt) — one flow's column of the Start page
+- [ReviewLauncher.kt](../src/main/kotlin/dev/insight/review/ui/ReviewLauncher.kt) — Start page with the sources of both reviews and the Tools section
+- [ReviewStartScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewStartScreen.kt) — one review's files and analyses on the Start page
 - [ReviewHubScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHubScreen.kt) — hub and view tiles
 - [ReviewCategoryScreen.kt](../src/main/kotlin/dev/insight/review/ui/ReviewCategoryScreen.kt) — second-level category tab with subview tiles
 - [ReviewHost.kt](../src/main/kotlin/dev/insight/review/ui/ReviewHost.kt) — navigation between hub, Start page, and chat

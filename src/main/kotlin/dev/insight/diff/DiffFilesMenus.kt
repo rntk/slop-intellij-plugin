@@ -30,6 +30,8 @@ internal class DiffFilesMenus(
     private val untracked: UntrackedFilesTree,
     private val toChat: AnAction,
     private val openOnCanvas: (ReviewFile, line: Int?) -> Unit,
+    /** Whether the trees list the files of [review], rather than of a comparison only previewed. */
+    private val listsReview: () -> Boolean,
 ) {
     private val state get() = review.state
 
@@ -54,7 +56,7 @@ internal class DiffFilesMenus(
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
             override fun update(e: AnActionEvent) {
-                e.presentation.isEnabledAndVisible = available()
+                e.presentation.isEnabledAndVisible = listsReview() && available()
             }
 
             override fun actionPerformed(e: AnActionEvent) = show()
