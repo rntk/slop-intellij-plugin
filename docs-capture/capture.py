@@ -177,8 +177,8 @@ def prepare_hierarchy() -> None:
 
 def prepare_lines() -> None:
     for folder in ("src", "src/main", "src/main/kotlin", "src/main/kotlin/dev", "src/main/kotlin/dev/insight"):
-        fold = ide.find(f"charts-lines-fold:{folder}")
-        if fold:
+        # The view remembers what is unfolded; the label says what a click would do.
+        if fold := ide.find(f"Unfold {folder}"):
             ide.click(fold)
 
 
@@ -187,8 +187,11 @@ def prepare_radar() -> None:
 
 
 def prepare_document() -> None:
+    # From 100%, as the view remembers its zoom.
+    if (reset := ide.wait("document-zoom-reset"))["enabled"]:
+        ide.click(reset)
     for _ in range(3):
-        ide.click(ide.wait("document-zoom-in"))
+        ide.click(ide.wait("document-zoom-out"))
 
 
 def prepare_trend() -> None:
@@ -290,14 +293,15 @@ def canvas_session() -> None:
     shoot("canvas-session-card", "Canvas session: a clicked name opens as a card, joined to the code it came from")
     for _ in range(5):
         ide.click(ide.wait("−", "JButton"))
+    # The IDE shows a font size hint over the zoomed source for a few seconds.
+    ide.wait_gone("Reset to .*")
     shoot("canvas-session-overview", "Canvas session: zoomed out, showing the file and the cards opened from it")
 
 
 def open_card(symbol: str) -> None:
     """Clicks [symbol] in the source of a canvas card, which opens its declaration as another card."""
-    shown = len(ide.find_all("canvas-card-.*", "CanvasCardView"))
     ide.click(ide.wait_text(symbol))
-    ide.wait("canvas-card-.*", "CanvasCardView", index=shown)
+    ide.wait(symbol, "CanvasTitleLabel")
     ide.settle()
 
 
@@ -306,7 +310,7 @@ def side_by_side() -> None:
     close_tabs()
     open_symbol(SYMBOL)
     run_action("Open Side by Side")
-    ide.wait("Side by Side.*|.*[Cc]hain.*", "EditorTabLabel", timeout=600)
+    ide.wait("Side by side: .*", "EditorTabLabel", timeout=1200)
     ide.settle()
     shoot("side-by-side", "Side by side: a function's source beside its callers and callees")
 

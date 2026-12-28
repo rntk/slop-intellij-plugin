@@ -16,7 +16,7 @@ needs. Everything is written under `$CAPTURE_HOME` (default `~/.cache/insight-ca
 - `out/manifest.json`: a caption for each screenshot
 - `out/failures/*.png`: the screen where a scene failed
 
-The run exits with 1 when a scene fails; the other scenes still run.
+A run takes about 20 minutes after the downloads. It exits with 1 when a scene fails; the other scenes still run.
 
 ## Working on one scene
 
@@ -50,5 +50,8 @@ Set in the environment; see `env.sh`: `CAPTURE_HOME`, `CAPTURE_OUT`, `IDE_VERSIO
 
 - Summaries, topics, walkthroughs, atoms and chats need an LLM, and the heatmap and code match need the Decisions API. They
   are not captured.
-- "Open Side by Side" resolves the references of the whole project first, which takes several minutes.
+- "Open Side by Side" resolves the references of the whole project first, about 8 minutes on 4 cores. Its scene is last, as the
+  progress would show in the other pictures.
+- The sample's libraries are the IDE's own jars, which lack JUnit and the platform test framework, so test files show
+  unresolved names.
 - The IDE runs without a subscription, so its "Start Free Trial" button is visible in the toolbar.
