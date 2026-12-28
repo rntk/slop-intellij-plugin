@@ -48,6 +48,9 @@
         <!-- The preferences each feature remembers, listed on the Storage page. -->
         <extensionPoint qualifiedName="dev.insight.preferenceContributor"
                         interface="dev.insight.settings.PreferenceContributor" dynamic="true"/>
+        <!-- The pipelines each feature sends to an LLM or the Decisions API, for the prompt settings; see dev.insight.prompts.PromptPipeline. -->
+        <extensionPoint qualifiedName="dev.insight.promptContributor"
+                        interface="dev.insight.prompts.PromptContributor" dynamic="true"/>
         <!-- Clears the stores an open project keeps loaded, when the Storage page deletes their files. -->
         <extensionPoint qualifiedName="dev.insight.liveStoreCleaner"
                         interface="dev.insight.storage.LiveStoreCleaner" dynamic="true"/>
@@ -71,6 +74,9 @@
         <applicationConfigurable parentId="tools" id="dev.insight.workbench.chat"
                                  bundle="messages.InsightBundle" key="configurable.insight.chat.display.name"
                                  instance="dev.insight.settings.ChatSettingsConfigurable"/>
+        <applicationConfigurable parentId="dev.insight.workbench.chat" id="dev.insight.workbench.prompts"
+                                 bundle="messages.InsightBundle" key="configurable.insight.prompts.display.name"
+                                 instance="dev.insight.settings.prompts.PromptSettingsConfigurable"/>
         <projectConfigurable parentId="tools" id="dev.insight.workbench.storage"
                              bundle="messages.InsightBundle" key="configurable.insight.storage.display.name"
                              instance="dev.insight.storage.ui.StorageConfigurable"/>
@@ -107,10 +113,17 @@
         <storageContributor implementation="dev.insight.settings.PreferenceStorageContributor"/>
         <storageContributor implementation="dev.insight.apilog.ApiLogStorageContributor"/>
         <storageContributor implementation="dev.insight.settings.ChatSettingsStorageContributor"/>
+        <storageContributor implementation="dev.insight.settings.PromptStorageContributor"/>
         <storageContributor implementation="dev.insight.storage.OtherProjectsStorageContributor"/>
         <preferenceContributor implementation="dev.insight.review.ReviewPreferenceContributor"/>
         <preferenceContributor implementation="dev.insight.diff.DiffPreferenceContributor"/>
         <preferenceContributor implementation="dev.insight.codereview.CodePreferenceContributor"/>
+        <promptContributor implementation="dev.insight.chat.ChatPromptContributor"/>
+        <promptContributor implementation="dev.insight.canvas.CanvasPromptContributor"/>
+        <promptContributor implementation="dev.insight.callgraph.CallGraphPromptContributor"/>
+        <promptContributor implementation="dev.insight.review.ReviewPromptContributor"/>
+        <promptContributor implementation="dev.insight.diff.DiffPromptContributor"/>
+        <promptContributor implementation="dev.insight.codereview.CodePromptContributor"/>
         <liveStoreCleaner implementation="dev.insight.review.ReviewCacheCleaner"/>
         <liveStoreCleaner implementation="dev.insight.codereview.DeepTopicsCleaner"/>
         <liveStoreCleaner implementation="dev.insight.enrichment.EnrichmentCacheCleaner"/>

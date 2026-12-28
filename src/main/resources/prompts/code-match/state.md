@@ -1,0 +1,1 @@
+The reader picked a reference symbol or piece of code (`reference`) and an arbitrary query (`query`) to find matching candidate blocks within the current scope. Each question shows one candidate block with its file, declaration, and numbered code.

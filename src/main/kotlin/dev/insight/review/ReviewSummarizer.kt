@@ -1,22 +1,20 @@
 package dev.insight.review
 
-import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.logger
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
+import dev.insight.agent.applyTo
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTruncatedException
-import dev.insight.llm.clipLine
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
 import dev.insight.llm.parseJsonObjectLeniently
-import dev.insight.model.SummaryKind
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaryCodec.Citations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +25,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 private val LOG = logger<ReviewSummarizer>()
-private const val JSON_ONLY = "Answer with only the JSON object, no other text."
 
 data class ReviewSummaryOptions(
     /** Evidence characters per page; diff pages are all summarized before reducing the whole file. */
@@ -53,6 +50,9 @@ data class ReviewSummaryRun(
 
 /** What a summary request shows of a leaf (a file, or a part of a large file) and the instructions around it. */
 internal interface SummaryEvidence {
+    /** The pipeline whose user prompt and tools the requests use. */
+    val pipeline: SummaryPipeline
+
     /**
      * Inline characters of a leaf's evidence, for batching. Above [ReviewSummaryOptions.patchChars] the evidence is cut,
      * so the leaf gets a request of its own, with the read tool when there is one.
@@ -89,12 +89,16 @@ internal interface SummaryEvidence {
 
     /** Instructions shared by every leaf request of a run, with the per-run focus last so the prefix stays cached. */
     fun leafSystem(
+        prompts: Prompts,
         tree: ReviewSummaryTree,
         focus: String,
     ): String
 
     /** Instructions for nodes written from their children's summaries: folders, groups, files with parts, topics, the root. */
-    fun branchSystem(focus: String): String
+    fun branchSystem(
+        prompts: Prompts,
+        focus: String,
+    ): String
 
     /** Adds what code knows about a branch beyond its children's summaries, such as how they relate; nothing by default. */
     fun describeBranch(
@@ -109,21 +113,6 @@ internal data class SummaryEvidencePage(
     val changedRows: Set<Int>? = null,
 )
 
-/** Shared writing policy for source and diff summaries at every level of the tree. */
-internal val SUMMARY_WRITING_GUIDANCE = PromptTemplates.load("review-summary-writing.md")
-
-/** How a summary is split into segments, shared by every request. */
-internal val SUMMARY_SEGMENT_GUIDANCE = PromptTemplates.load("review-summary-segments.md")
-
-/** Citations of a leaf's own evidence lines. */
-internal val LEAF_CITATION_GUIDANCE = PromptTemplates.load("review-leaf-citations.md")
-
-/** Citations of the children's claims, which link a summary to the summaries it condenses. */
-internal val BRANCH_CITATION_GUIDANCE = PromptTemplates.load("review-branch-citations.md")
-
-/** The focus line after cacheable summary instructions, before optional query context; empty without a focus. */
-internal fun summaryFocusLine(focus: String): String = if (focus.isEmpty()) "" else "\n\nThe user asked to focus on: ${focus.clipLine(300)}"
-
 /**
  * Writes the summary tree bottom up. Code walks the tree in waves of ready nodes (leaves, then branches whose children
  * are done, up to the root), batches each wave into JSON requests and saves every answer as it arrives, so the model
@@ -133,19 +122,24 @@ internal fun summaryFocusLine(focus: String): String = if (focus.isEmpty()) "" e
  */
 class ReviewSummarizer internal constructor(
     private val complete: CompletionFn,
-    private val readTool: ChatTool?,
+    readTool: ChatTool?,
+    prompts: Prompts,
     private val options: ReviewSummaryOptions,
     internal val evidence: SummaryEvidence,
     private val maxContextChars: Int,
     private val pageReducer: ReviewSummaryPageReducer,
 ) {
+    private val readTool = prompts.tools(evidence.pipeline.pipeline).applyTo(listOfNotNull(readTool)).firstOrNull()
+    private val builder = SummaryRequests(prompts, evidence, options)
+
     internal constructor(
         complete: CompletionFn,
         readTool: ChatTool?,
+        prompts: Prompts,
         options: ReviewSummaryOptions = ReviewSummaryOptions(),
         evidence: SummaryEvidence,
         maxContextChars: Int = 64_000,
-    ) : this(complete, readTool, options, evidence, maxContextChars, ReviewSummaryPageReducer(options))
+    ) : this(complete, readTool, prompts, options, evidence, maxContextChars, ReviewSummaryPageReducer(options))
 
     /**
      * [save] stores a batch and returns the current summaries; it throws when the snapshot changed, which ends the run.
@@ -180,25 +174,7 @@ class ReviewSummarizer internal constructor(
         }
         var error: String? = null
         val mutex = Mutex()
-        val context =
-            if (queryContext.isBlank()) {
-                ""
-            } else {
-                "\n\n" +
-                    PromptTemplates.render(
-                        "review-summary-query.md",
-                        mapOf("query" to queryContext.clipLine(2_000)),
-                    )
-            }
-        val custom =
-            instructions
-                .trim()
-                .takeIf { it.isNotEmpty() }
-                ?.let { "\n\nUser instructions for this summary generation:\n$it" }
-                .orEmpty()
-        val leafSystem = evidence.leafSystem(start.tree, focus) + context + custom
-        val branchSystem = evidence.branchSystem(focus) + context + custom
-        val topicSystem = evidence.branchSystem("") + "\n\n" + TOPIC_SUMMARY_GUIDANCE + summaryFocusLine(focus) + context + custom
+        val systems = builder.systems(start.tree, focus, queryContext, instructions)
 
         suspend fun progress() =
             onProgress(
@@ -221,16 +197,7 @@ class ReviewSummarizer internal constructor(
             }
             val asked = ready.map { current.tree[it] }
             asked.forEach { tries.merge(it.id, 1, Int::plus) }
-            val batches =
-                planSummaryWaveBatches(asked, options, evidence::size).map { batch ->
-                    val system =
-                        when (batch.kind) {
-                            SummaryBatchKind.LEAF -> leafSystem
-                            SummaryBatchKind.BRANCH -> branchSystem
-                            SummaryBatchKind.TOPIC_BRANCH -> topicSystem
-                        }
-                    batch.nodes to system
-                }
+            val batches = planSummaryWaveBatches(asked, options, evidence::size).map { it.nodes to systems.of(it.kind) }
 
             suspend fun processBatch(
                 batch: List<SummaryNode>,
@@ -238,7 +205,7 @@ class ReviewSummarizer internal constructor(
             ) {
                 val texts =
                     try {
-                        request(system, branchSystem, batch, current, counted, feedback, onToolCall)
+                        request(system, systems.branch, batch, current, counted, feedback, onToolCall)
                     } catch (e: LlmTruncatedException) {
                         if (batch.size > 1) {
                             LOG.debug("Summary output truncated; retrying in halves", e)
@@ -296,21 +263,25 @@ class ReviewSummarizer internal constructor(
             val node = batch.single()
             evidence.pages(node, options.patchChars)?.let { pages ->
                 return mapOf(
-                    node.id to pageReducer.summarize(system, branchSystem, node.location, evidence.evidenceKind(node), pages, counted),
+                    node.id to
+                        pageReducer.summarize(
+                            system,
+                            branchSystem,
+                            node.location,
+                            evidence.evidenceKind(node),
+                            pages,
+                            builder.input,
+                            counted,
+                        ),
                 )
             }
         }
-        val user =
-            ReviewSummaryCodec.encode(
-                batch.mapIndexed { index, node ->
-                    item(index + 1, node, summaries, feedback[node.id])
-                },
-            )
+        val user = builder.user(batch, summaries, feedback)
         val answer =
             if (batch.any(::cut) && readTool != null) {
                 val reply =
                     ToolChatRunner(counted, listOf(readTool), maxToolRounds = options.maxToolRounds, maxContextChars = maxContextChars)
-                        .run(listOf(LlmMessage.system(system), LlmMessage.user("$user\n\n$JSON_ONLY")), onToolCall)
+                        .run(listOf(LlmMessage.system(system), LlmMessage.user(builder.toolUser(user))), onToolCall)
                         .reply
                 parseJsonObjectLeniently(reply)
                     ?: throw IllegalStateException("The summary answer is not a JSON object: ${reply.take(200)}")
@@ -350,54 +321,7 @@ class ReviewSummarizer internal constructor(
         } else {
             Citations.Children(node.children.map { summaries.summary(it)?.claims.orEmpty() })
         }
-
-    /** What the model sees of one node: a leaf's numbered evidence, or a branch's children with their claims, and why its last answer was [rejected]. */
-    private fun item(
-        position: Int,
-        node: SummaryNode,
-        summaries: ReviewSummaries,
-        rejected: String?,
-    ) = JsonObject().apply {
-        addProperty("id", position)
-        addProperty("kind", node.requestKind)
-        evidence.evidenceKind(node)?.let { addProperty("evidence_kind", it) }
-        if (node.isTopicBranch) {
-            addProperty("topic_path", node.path)
-        } else {
-            addProperty("location", node.location)
-        }
-        if (node.children.isEmpty()) {
-            evidence.describe(node, this, options.patchChars)
-        } else {
-            addProperty("files", node.files.size)
-            evidence.describeBranch(node, this)
-            add(
-                "children",
-                JsonArray().apply {
-                    node.children.forEachIndexed { index, id ->
-                        val child = summaries.tree[id]
-                        add(
-                            JsonObject().apply {
-                                addProperty("child", "C${index + 1}")
-                                addProperty("kind", child.requestKind)
-                                evidence.evidenceKind(child)?.let { addProperty("evidence_kind", it) }
-                                if (child.isTopicBranch) addProperty("topic_path", child.path)
-                                addProperty("label", child.label)
-                                summaries.summary(id)?.let { add("claims", it.claimsJson(index, labeled = true)) }
-                            },
-                        )
-                    }
-                },
-            )
-        }
-        rejected?.let { addProperty("previous_answer_rejected", it) }
-    }
 }
-
-private val SummaryNode.requestKind: String
-    get() = if (isTopicBranch && kind == SummaryKind.DIRECTORY) "topic" else kind.id
-
-private val TOPIC_SUMMARY_GUIDANCE = PromptTemplates.load("review-topic-summary.md")
 
 /** The [summariesReply] hint for a topic summaries run, whose unsummarized topics show in Hierarchy rather than the Summaries card. */
 internal const val TOPIC_SUMMARIES_MISSING = "Topics without summaries show file names in Hierarchy. Click Fill summaries to continue."

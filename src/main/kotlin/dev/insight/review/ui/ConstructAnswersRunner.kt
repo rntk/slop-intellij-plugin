@@ -10,9 +10,11 @@ import dev.insight.agent.ChatBudget
 import dev.insight.agent.ChatTool
 import dev.insight.core.LatestRun
 import dev.insight.llm.CompletionFn
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.BatchChatAnswer
 import dev.insight.review.constructs.BatchChatCase
 import dev.insight.review.constructs.BatchChatCaseOutcome
+import dev.insight.review.constructs.BatchChatKey
 import dev.insight.review.constructs.ConstructBatchChatCache
 import dev.insight.review.constructs.ConstructBatchChatRunner
 import kotlinx.coroutines.CancellationException
@@ -49,6 +51,8 @@ internal class ConstructAnswersRunner(
     private val project: Project?,
     private val scope: () -> CoroutineScope,
     private val completion: suspend () -> CompletionFn?,
+    /** The current prompts; read once per run. */
+    private val prompts: () -> Prompts,
     private val tools: () -> List<ChatTool>,
     private val budget: () -> ChatBudget,
     private val defaultModelLabel: () -> String?,
@@ -63,9 +67,11 @@ internal class ConstructAnswersRunner(
     private val toolNotes = HashMap<String, String>()
     private val failures = LinkedHashMap<String, String>()
 
-    /** The question last asked, to which the answers and failures belong; null until one is asked. */
-    var question: String? = null
-        private set
+    /** What was last asked, to which the answers and failures belong; null until something is. */
+    private var key: BatchChatKey? = null
+
+    /** The question last asked; null until one is. */
+    val question: String? get() = key?.question
 
     /** What the status line adds to the counts; also set by the tab when it cannot ask. */
     var notice: String? = null
@@ -75,8 +81,11 @@ internal class ConstructAnswersRunner(
     /** How many of how many cases of the latest run are done; null when none runs. */
     val progress: Pair<Int, Int>? get() = runs.progress
 
-    /** The answers to [question] by case ID. */
-    val answers: Map<String, BatchChatAnswer> get() = question?.let(cache::answers).orEmpty()
+    /** The answers to [question] by case ID, given with the prompts it was last asked with. */
+    val answers: Map<String, BatchChatAnswer> get() = key?.let(cache::answers).orEmpty()
+
+    /** The follow-up thread for the occurrence under the same key as the displayed answers. */
+    fun threadKey(caseId: String): String? = key?.threadKey(caseId)
 
     /** Questions with answers, most recent first. */
     val questions: List<String> get() = cache.questions()
@@ -109,7 +118,8 @@ internal class ConstructAnswersRunner(
         cases: List<BatchChatCase>?,
     ) {
         abandonRun()
-        question = asked
+        val prompts = prompts()
+        val key = BatchChatKey(asked, prompts).also { this.key = it }
         failures.clear()
         notice = null
         if (cases == null) {
@@ -120,28 +130,36 @@ internal class ConstructAnswersRunner(
             notice = "No construct occurrences in the current filter."
             return
         }
-        val cached = cache.answers(asked)
+        val cached = cache.answers(key)
         val pending = cases.filter { it.id !in cached }
-        if (pending.isNotEmpty()) run(asked, pending)
+        if (pending.isNotEmpty()) run(key, prompts, pending)
     }
 
     /**
-     * Asks [asked], normalized and not blank, about [case] only, unless its answer is cached. Stops a running batch, whose
-     * answers stay cached, so asking about every case resumes the rest.
+     * Asks [asked], normalized and not blank, about [case] only, unless its answer is cached. Returns false if this case
+     * is already queued or running under the same key. Otherwise stops the running batch, whose answers stay cached.
      */
     fun askOne(
         asked: String,
         case: BatchChatCase,
-    ) {
+    ): Boolean {
+        val prompts = prompts()
+        val next = BatchChatKey(asked, prompts)
+        if (next.value == key?.value && (isPending(case.id) || isAsking(case.id))) return false
         val stoppedBatch = isRunning
         abandonRun()
-        if (asked != question) {
-            question = asked
-            failures.clear()
-        }
+        val key = switchTo(next)
         failures.remove(case.id)
         notice = if (stoppedBatch) "Stopped the batch to ask about one occurrence; Get answers resumes the rest." else null
-        if (case.id !in cache.answers(asked)) run(asked, listOf(case))
+        if (case.id !in cache.answers(key)) run(key, prompts, listOf(case))
+        return true
+    }
+
+    /** Makes [next] what was last asked; the failures of another question, or of the same one with other prompts, are forgotten. */
+    private fun switchTo(next: BatchChatKey): BatchChatKey {
+        if (next.value != key?.value) failures.clear()
+        key = next
+        return next
     }
 
     /** Asks the current question about [case] again; false, changing nothing, while a run is in progress or without a question. */
@@ -149,10 +167,12 @@ internal class ConstructAnswersRunner(
         if (isRunning) return false
         val asked = question ?: return false
         abandonRun()
+        val prompts = prompts()
+        val key = switchTo(BatchChatKey(asked, prompts))
         failures.remove(case.id)
-        cache.remove(asked, case.id)
+        cache.remove(key, case.id)
         notice = null
-        run(asked, listOf(case))
+        run(key, prompts, listOf(case))
         return true
     }
 
@@ -174,7 +194,8 @@ internal class ConstructAnswersRunner(
     }
 
     private fun run(
-        asked: String,
+        key: BatchChatKey,
+        prompts: Prompts,
         cases: List<BatchChatCase>,
     ) {
         val chatTools = tools()
@@ -196,11 +217,12 @@ internal class ConstructAnswersRunner(
                 var done = 0
                 ConstructBatchChatRunner(
                     complete = complete,
+                    prompts = prompts,
                     tools = chatTools,
                     budget = budget,
                     defaultModelLabel = defaultLabel,
                 ).run(
-                    question = asked,
+                    question = key.question,
                     cases = cases,
                     onCaseStarted = { caseId ->
                         withContext(ui) {
@@ -229,7 +251,7 @@ internal class ConstructAnswersRunner(
                         when (outcome) {
                             is BatchChatCaseOutcome.Answered -> {
                                 failures.remove(outcome.caseId)
-                                cache.record(asked, outcome.answer)
+                                cache.record(key, outcome.answer)
                             }
                             is BatchChatCaseOutcome.Failed -> failures[outcome.caseId] = outcome.error
                         }

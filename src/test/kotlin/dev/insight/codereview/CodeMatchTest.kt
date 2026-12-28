@@ -7,6 +7,7 @@ import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.model.RadarSymbolKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.RankBatchResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -34,9 +35,12 @@ class CodeMatchTest {
     @Test
     fun `cache key normalizes query and falls back to default query when blank`() {
         val ref = CodeMatchReference("fun foo() = 1", label = "foo")
-        assertEquals(codeMatchCacheKey(ref, "  same   retry "), codeMatchCacheKey(ref, "same retry"))
-        assertEquals(codeMatchCacheKey(ref, ""), codeMatchCacheKey(ref, DEFAULT_MATCH_QUERY))
-        assertNotEquals(codeMatchCacheKey(ref, "retry"), codeMatchCacheKey(ref, "error"))
+        assertEquals(codeMatchCacheKey(ref, "  same   retry ", Prompts.BUNDLED), codeMatchCacheKey(ref, "same retry", Prompts.BUNDLED))
+        assertEquals(
+            codeMatchCacheKey(ref, "", Prompts.BUNDLED),
+            codeMatchCacheKey(ref, CodeMatchPrompts.DEFAULT_QUERY.default, Prompts.BUNDLED),
+        )
+        assertNotEquals(codeMatchCacheKey(ref, "retry", Prompts.BUNDLED), codeMatchCacheKey(ref, "error", Prompts.BUNDLED))
     }
 
     @Test
@@ -54,7 +58,7 @@ class CodeMatchTest {
                 CodeMatchRanker({ request ->
                     synchronized(requests) { requests += request }
                     DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.8) }, DecisionUsage(1, 1))
-                }, batchSize = 2)
+                }, Prompts.BUNDLED, batchSize = 2)
             val blocks =
                 heatFiles(listOf(deepTopicAtom("a", 5..10), deepTopicAtom("b", 20..30)), minGapLines = Int.MAX_VALUE)
                     .single()
@@ -98,9 +102,9 @@ class CodeMatchTest {
             CodeMatchRanker({ request ->
                 requests += request
                 DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.6) }, DecisionUsage(1, 1))
-            }).rank(ref, "   ", blocks) {}
+            }, Prompts.BUNDLED).rank(ref, "   ", blocks) {}
             assertEquals(
-                DEFAULT_MATCH_QUERY,
+                CodeMatchPrompts.DEFAULT_QUERY.default,
                 requests
                     .single()
                     .state.asJsonObject["query"]
@@ -108,7 +112,7 @@ class CodeMatchTest {
             )
 
             val failures = mutableListOf<RankBatchResult>()
-            CodeMatchRanker({ throw IOException("down") }).rank(ref, "q", blocks) { failures += it }
+            CodeMatchRanker({ throw IOException("down") }, Prompts.BUNDLED).rank(ref, "q", blocks) { failures += it }
             assertTrue(failures.single().scores.isEmpty())
             assertEquals(blocks.map { it.id }.toSet(), failures.single().failures.keys)
         }
@@ -141,7 +145,7 @@ class CodeMatchTest {
                     if ("oversized" in names.values) throw DecisionContextLimitException("context window exceeded")
                     val answers = names.mapValues { (_, name) -> DecisionAnswer.Noul(scores.getValue(name)) }
                     DecisionResponse("jev", answers, DecisionUsage(1, 1))
-                }, batchSize = 4, parallelism = 1)
+                }, Prompts.BUNDLED, batchSize = 4, parallelism = 1)
 
             ranker.rank(CodeMatchReference("fun x() = 1"), "q", blocks) { results += it }
 
@@ -174,7 +178,7 @@ class CodeMatchTest {
                     attempts += request.questions.size
                     if (request.questions.size > 2) throw DecisionContextLimitException("context window exceeded")
                     DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.8) }, DecisionUsage(1, 1))
-                }, batchSize = 3, parallelism = 1)
+                }, Prompts.BUNDLED, batchSize = 3, parallelism = 1)
 
             ranker.rank(CodeMatchReference("fun x() = 1"), "q", blocks) { results += it }
 
@@ -197,7 +201,7 @@ class CodeMatchTest {
                 attempts += request.questions.size
                 if (request.questions.size > 1) throw DecisionContextLimitException("context window exceeded")
                 throw cancellation
-            }, batchSize = 2, parallelism = 1)
+            }, Prompts.BUNDLED, batchSize = 2, parallelism = 1)
 
         val thrown =
             assertThrows(CancellationException::class.java) {

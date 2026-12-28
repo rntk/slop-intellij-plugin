@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SourceOutline
 import dev.insight.review.Summary
@@ -45,7 +46,7 @@ class DeepTopicSummariesTest {
             val model = TopicSummaryModel()
 
             val run =
-                summarizeDeepTopics(model::complete, saved, DeepTopicSummaryEvidence("src"), save = { entries ->
+                summarizeDeepTopics(model::complete, saved, DeepTopicSummaryEvidence("src"), Prompts.BUNDLED, save = { entries ->
                     saved.summarize(entries).also { saved = it }
                 })
 
@@ -92,7 +93,7 @@ class DeepTopicSummariesTest {
             val model = TopicSummaryModel()
 
             val run =
-                summarizeDeepTopics(model::complete, saved, DeepTopicSummaryEvidence("src"), save = { entries ->
+                summarizeDeepTopics(model::complete, saved, DeepTopicSummaryEvidence("src"), Prompts.BUNDLED, save = { entries ->
                     saved.summarize(entries).also { saved = it }
                 })
 
@@ -149,7 +150,7 @@ class DeepTopicSummariesTest {
             val model = TopicSummaryModel()
 
             val run =
-                summarizeDeepTopics(model::complete, saved, DeepTopicSummaryEvidence("src"), save = { entries ->
+                summarizeDeepTopics(model::complete, saved, DeepTopicSummaryEvidence("src"), Prompts.BUNDLED, save = { entries ->
                     saved.summarize(entries).also { saved = it }
                 })
 

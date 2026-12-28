@@ -1,6 +1,7 @@
 package dev.insight.diff.walk
 
 import dev.insight.decisions.DecisionQuestion
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,7 +37,7 @@ class WalkTriageTest {
                         else -> null
                     }
                 }
-            val result = WalkTriage(decisions::decide, batchSize = 3).classify(hunks)
+            val result = WalkTriage(decisions::decide, Prompts.BUNDLED, batchSize = 3).classify(hunks)
             assertEquals(3, decisions.requests.size) // 7 hunks in batches of 3
             assertEquals(
                 6,
@@ -49,14 +50,15 @@ class WalkTriageTest {
             assertEquals(HunkKind.API_OR_SIGNATURE_CHANGE, result.triage.getValue("src/B.kt#1").kind)
             assertEquals("src/B.kt#1", seedOrder(hunks, result.triage).first().id)
 
-            val limited = WalkTriage(FakeDecisions { _, _, _ -> null }::decide, batchSize = 2, maxRequests = 1).classify(hunks)
+            val silent = FakeDecisions { _, _, _ -> null }
+            val limited = WalkTriage(silent::decide, Prompts.BUNDLED, batchSize = 2, maxRequests = 1).classify(hunks)
             assertEquals(TriageSource.HEURISTIC, limited.triage.getValue("src/New.kt#1").source)
             assertEquals(hunks.size, limited.triage.size)
             assertEquals(2, limited.warnings.size)
             assertTrue(limited.warnings[0], limited.warnings[0].startsWith("Decisions gave no usable answer for 2 hunks"))
             assertTrue(limited.warnings[1], limited.warnings[1].startsWith("${hunks.size - 2} hunks were triaged by heuristics beyond"))
 
-            val unusable = WalkTriage(FakeDecisions { _, _, _ -> null }::decide, batchSize = 3).classify(hunks)
+            val unusable = WalkTriage(FakeDecisions { _, _, _ -> null }::decide, Prompts.BUNDLED, batchSize = 3).classify(hunks)
             assertEquals(
                 listOf("Decisions gave no usable answer for ${hunks.size} hunks; they were ordered by heuristics."),
                 unusable.warnings,
@@ -65,11 +67,11 @@ class WalkTriageTest {
 
     @Test fun `failing decisions fall back to heuristics with a warning`() =
         runBlockingWithTimeout<Unit> {
-            val result = WalkTriage({ throw IOException("decisions down") }).classify(hunks)
+            val result = WalkTriage({ throw IOException("decisions down") }, Prompts.BUNDLED).classify(hunks)
             assertEquals(hunks.size, result.triage.size)
             assertTrue(result.triage.values.all { it.source == TriageSource.HEURISTIC })
             assertTrue(result.warnings.single().contains("decisions down"))
-            assertTrue(WalkTriage(null).classify(hunks).let { it.warnings.isEmpty() && it.requests == 0 })
+            assertTrue(WalkTriage(null, Prompts.BUNDLED).classify(hunks).let { it.warnings.isEmpty() && it.requests == 0 })
         }
 
     @Test fun `link verification stores confidence and marks weak links`() =
@@ -88,7 +90,7 @@ class WalkTriageTest {
                             .first { it["ref"].asString == id }
                     noul(if (link["reason"].asString == "unrelated") 0.1 else 0.9)
                 }
-            val verified = WalkLinkVerifier(decisions::decide).verify(links, hunks.associateBy { it.id })
+            val verified = WalkLinkVerifier(decisions::decide, Prompts.BUNDLED).verify(links, hunks.associateBy { it.id })
             assertEquals(1, verified.requests)
             val ledger = WalkLedger(hunks)
             ledger.addLinks(links, emit = false)
@@ -97,7 +99,7 @@ class WalkTriageTest {
             assertEquals(listOf(0.9, 0.1), stored.map { it.confidence })
             assertEquals(listOf(false, true), stored.map { it.weak })
 
-            val failed = WalkLinkVerifier({ throw IOException("down") }).verify(links, hunks.associateBy { it.id })
+            val failed = WalkLinkVerifier({ throw IOException("down") }, Prompts.BUNDLED).verify(links, hunks.associateBy { it.id })
             assertTrue(failed.confidence.isEmpty())
             assertTrue(failed.warnings.single().contains("down"))
         }

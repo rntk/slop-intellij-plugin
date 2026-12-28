@@ -11,6 +11,7 @@ import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmRole
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.ReviewSummaryTree
@@ -48,7 +49,7 @@ class ChangeSummaryTest {
                 diffSummarizer({
                     requests++
                     throw rejection
-                }, null)
+                }, null, Prompts.BUNDLED)
                     .run(ReviewSummaries(buildSummaryTree(listOf(file("a.kt")))), "", { error("Must not save") })
                 fail("Local context limit swallowed")
             } catch (e: dev.insight.llm.LlmContextLimitException) {
@@ -295,7 +296,7 @@ class ChangeSummaryTest {
             val request = resummaryRequest(original, app, recursive = true, instructions)
             var saved = original.without(request.nodeIds)
             val run =
-                diffSummarizer(model::complete, null).run(saved, "", save = { entries ->
+                diffSummarizer(model::complete, null, Prompts.BUNDLED).run(saved, "", save = { entries ->
                     saved.summarize(entries, reuseSingleChildren = false).also { saved = it }
                 }, nodeIds = request.nodeIds, instructions = request.instructions, reuseSingleChildren = false)
             assertEquals(2, model.requests.size)
@@ -368,7 +369,7 @@ class ChangeSummaryTest {
     ) = runBlockingWithTimeout {
         var saved = summaries
         val batches = mutableListOf<Set<Int>>()
-        diffSummarizer(model::complete, read, options).run(saved, "", { entries ->
+        diffSummarizer(model::complete, read, Prompts.BUNDLED, options).run(saved, "", { entries ->
             batches += entries.keys
             saved.summarize(entries).also { saved = it }
         }) to batches
@@ -480,7 +481,7 @@ class ChangeSummaryTest {
             val model = Model()
             val progress = mutableListOf<Pair<Int, Int>>()
             val run =
-                diffSummarizer(model::complete, null).run(version, "", {
+                diffSummarizer(model::complete, null, Prompts.BUNDLED).run(version, "", {
                     version.summarize(it, reuseSingleChildren = false).also { next -> version = next }
                 }, onProgress = { count, total -> progress += count to total }, nodeIds = ids, queryContext = "How does parsing work?")
             assertEquals(2, run.requests)
@@ -502,14 +503,14 @@ class ChangeSummaryTest {
                     .messages
                     .first()
                     .content
-                    .startsWith(evidence.leafSystem(tree, "")),
+                    .startsWith(evidence.leafSystem(Prompts.BUNDLED, tree, "")),
             )
             assertTrue(
                 model.requests[1]
                     .messages
                     .first()
                     .content
-                    .startsWith(evidence.branchSystem("")),
+                    .startsWith(evidence.branchSystem(Prompts.BUNDLED, "")),
             )
             assertTrue(
                 model.requests.all {
@@ -536,7 +537,7 @@ class ChangeSummaryTest {
             var version = ReviewSummaries(tree)
             val model = Model()
             val run =
-                diffSummarizer(model::complete, null).run(version, "", {
+                diffSummarizer(model::complete, null, Prompts.BUNDLED).run(version, "", {
                     version.summarize(it, reuseSingleChildren = false).also { next -> version = next }
                 }, nodeIds = setOf(id), queryContext = "parsing")
             assertEquals(1, run.requests)
@@ -551,7 +552,7 @@ class ChangeSummaryTest {
             val original = ReviewSummaries(tree).summarize(mapOf(tree.nodes.last().id to "Original."))
             val ids = setOf(tree.nodes.last().id)
             var version = original.without(ids)
-            diffSummarizer(Model()::complete, null).run(version, "", {
+            diffSummarizer(Model()::complete, null, Prompts.BUNDLED).run(version, "", {
                 version.summarize(it, reuseSingleChildren = false).also { next -> version = next }
             }, nodeIds = ids, queryContext = "parsing")
             assertEquals("Original.", version.text(tree.root.id))
@@ -565,7 +566,7 @@ class ChangeSummaryTest {
             var saved = ReviewSummaries(tree).summarize(mapOf(tree.byLocation("f1.kt").id to "Kept."))
             val progress = mutableListOf<Pair<Int, Int>>()
             val result =
-                diffSummarizer(Model()::complete, null, ReviewSummaryOptions(filesPerRequest = 1)).run(
+                diffSummarizer(Model()::complete, null, Prompts.BUNDLED, ReviewSummaryOptions(filesPerRequest = 1)).run(
                     saved,
                     "",
                     { saved.summarize(it).also { next -> saved = next } },
@@ -585,7 +586,7 @@ class ChangeSummaryTest {
             var saved = ReviewSummaries(tree)
             val progress = mutableListOf<Int>()
             val result =
-                diffSummarizer(model::complete, null, ReviewSummaryOptions(attempts = 1)).run(
+                diffSummarizer(model::complete, null, Prompts.BUNDLED, ReviewSummaryOptions(attempts = 1)).run(
                     saved,
                     "",
                     { saved.summarize(it).also { next -> saved = next } },
@@ -643,7 +644,7 @@ class ChangeSummaryTest {
         var saved = ReviewSummaries(tree)
         try {
             runBlockingWithTimeout {
-                diffSummarizer(model::complete, null).run(saved, "", {
+                diffSummarizer(model::complete, null, Prompts.BUNDLED).run(saved, "", {
                     saved.summarize(it).also { next ->
                         saved = next
                     }
@@ -662,7 +663,7 @@ class ChangeSummaryTest {
         var saved = ReviewSummaries(tree)
         val result =
             runBlockingWithTimeout {
-                diffSummarizer(model::complete, null, ReviewSummaryOptions(patchChars = 100, filesPerRequest = 3))
+                diffSummarizer(model::complete, null, Prompts.BUNDLED, ReviewSummaryOptions(patchChars = 100, filesPerRequest = 3))
                     .run(saved, "", { saved.summarize(it).also { next -> saved = next } })
             }
         assertTrue(result.summaries.complete)
@@ -693,7 +694,11 @@ class ChangeSummaryTest {
             val model = Model()
             var saved = ReviewSummaries(tree)
             runBlockingWithTimeout {
-                diffSummarizer(model::complete, null).run(saved, focus, { saved.summarize(it).also { next -> saved = next } })
+                diffSummarizer(model::complete, null, Prompts.BUNDLED).run(saved, focus, {
+                    saved.summarize(it).also { next ->
+                        saved = next
+                    }
+                })
             }
             return model.requests
                 .first()

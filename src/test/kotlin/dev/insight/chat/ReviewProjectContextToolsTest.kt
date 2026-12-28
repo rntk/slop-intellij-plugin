@@ -24,6 +24,7 @@ import dev.insight.diff.diffReviewPrompt
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmToolCall
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ChatFocus
 import kotlinx.coroutines.withContext
 
@@ -131,7 +132,7 @@ class ReviewProjectContextToolsTest : BasePlatformTestCase() {
                                 toolCalls = listOf(LlmToolCall("call$round", name, JsonParser.parseString(arguments).asJsonObject)),
                             )
                         } ?: Completion("Done")
-                    }, tools, diffReviewPrompt()).reply(listOf(ChatMessage(ChatRole.USER, "Compare"))) {
+                    }, tools, diffReviewPrompt(Prompts.BUNDLED)).reply(listOf(ChatMessage(ChatRole.USER, "Compare"))) {
                         events += it
                         trace.tool(it)
                     }

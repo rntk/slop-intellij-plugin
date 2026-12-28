@@ -27,11 +27,13 @@ import dev.insight.core.ProjectPaths
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.normalizeRankQuestion
 import dev.insight.review.ui.PillButton
 import dev.insight.review.ui.pillToolbarRow
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredDecisions
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
 import dev.insight.ui.moveDownTo
@@ -68,6 +70,8 @@ internal class CodeMatchView(
     private val captureEditor: (Project, Editor?) -> CodeMatchReference? = ::captureActiveEditorReference,
     completion: suspend () -> CompletionFn? = { ChatSettings.getInstance().deferredCompletion() },
     chatTools: () -> List<ChatTool> = { project?.let(::projectContextTools).orEmpty() },
+    /** Read at each match, so that the scoring it starts uses one snapshot. */
+    private val prompts: () -> Prompts = ::configuredPrompts,
 ) : Disposable {
     internal val board =
         HeatBoard(
@@ -367,7 +371,7 @@ internal class CodeMatchView(
         }
         val normalized = normalizeRankQuestion(query)
         if (queryField.text != normalized) queryField.text = normalized
-        board.start(codeMatchAsk(reference, normalized))
+        board.start(codeMatchAsk(reference, normalized, prompts()))
     }
 
     /** Follows the board's state in this view's own controls. */

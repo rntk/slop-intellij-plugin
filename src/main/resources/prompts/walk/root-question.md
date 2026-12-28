@@ -1,0 +1,1 @@
+Is the hunk with ref `{{ref}}` in `hunks` likely a root cause that other changes in the same diff depend on or adapt to, such as a changed signature, a renamed or new declaration, or a changed data shape? Answer no for call sites adapting to another change, tests, formatting and imports.

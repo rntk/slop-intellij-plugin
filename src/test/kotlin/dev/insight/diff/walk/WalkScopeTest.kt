@@ -1,6 +1,7 @@
 package dev.insight.diff.walk
 
 import dev.insight.llm.Completion
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,7 +103,7 @@ class WalkScopeTest {
             val progress = mutableListOf<WalkProgress>()
             val scope = WalkScope("Function a · A.kt", listOf("src/A.kt#1"), path = "src/A.kt", lines = 6..6)
             val result =
-                WalkthroughWorkflow(model::complete, null, options = WalkOptions(maxFollowUps = 0).scoped())
+                WalkthroughWorkflow(model::complete, null, Prompts.BUNDLED, options = WalkOptions(maxFollowUps = 0).scoped())
                     .run(files, "HEAD → Working tree", scope = scope, onUpdate = { updates += it }, onProgress = { progress += it })
 
             assertTrue(result.complete)
@@ -127,8 +128,12 @@ class WalkScopeTest {
     @Test fun `a failing scoped run shows the pick as not linked`() =
         runBlockingWithTimeout<Unit> {
             val result =
-                WalkthroughWorkflow({ throw IOException("model down") }, null, options = WalkOptions(maxConsecutiveFailures = 1))
-                    .run(files, "", scope = WalkScope("Hunk", listOf("src/User.kt#2")))
+                WalkthroughWorkflow(
+                    { throw IOException("model down") },
+                    null,
+                    Prompts.BUNDLED,
+                    options = WalkOptions(maxConsecutiveFailures = 1),
+                ).run(files, "", scope = WalkScope("Hunk", listOf("src/User.kt#2")))
             assertEquals(listOf("src/User.kt#2"), result.hunks.map { it.id })
             assertEquals(HunkStatus.UNLINKED, result.statusOf("src/User.kt#2"))
             assertEquals(listOf(WalkStepKind.UNLINKED), result.steps.map { it.kind })

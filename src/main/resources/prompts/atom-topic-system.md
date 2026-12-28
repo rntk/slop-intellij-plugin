@@ -5,3 +5,5 @@ of at most 60 characters, without colons. Return only JSON: {"topic":"Storage>Us
 Reuse an existing_topics path exactly when it describes the same subject, even across files.
 Use file_topic when it fits the supplied unit. When the unit has a distinct subject, give it its own topic.
 For tests or documentation, name the capability they concern when evident.
+
+{{CODE_AS_DATA}}

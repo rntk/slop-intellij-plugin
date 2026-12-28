@@ -2,35 +2,31 @@ package dev.insight.diff
 
 import com.google.gson.JsonObject
 import dev.insight.agent.ChatTool
-import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
 import dev.insight.model.ReviewFile
-import dev.insight.prompts.PromptTemplates
-import dev.insight.review.BRANCH_CITATION_GUIDANCE
-import dev.insight.review.LEAF_CITATION_GUIDANCE
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SUMMARY_JSON_SHAPE
-import dev.insight.review.SUMMARY_SEGMENT_GUIDANCE
-import dev.insight.review.SUMMARY_WRITING_GUIDANCE
 import dev.insight.review.SummaryEvidence
 import dev.insight.review.SummaryEvidencePage
 import dev.insight.review.SummaryNode
 import dev.insight.review.numberedRows
-import dev.insight.review.summaryFocusLine
 
 /** Supplies VCS patch evidence to the shared summary pipeline. */
 internal fun diffSummarizer(
     complete: CompletionFn,
     readTool: ChatTool?,
+    prompts: Prompts,
     options: ReviewSummaryOptions = ReviewSummaryOptions(),
     evidence: SummaryEvidence = DiffSummaryEvidence(),
     maxContextChars: Int = 64_000,
-): ReviewSummarizer = ReviewSummarizer(complete, readTool, options, evidence, maxContextChars)
+): ReviewSummarizer = ReviewSummarizer(complete, readTool, prompts, options, evidence, maxContextChars)
 
 /** A changed file's patch and provenance. A summary cites the patch's own lines, numbered from 1. */
 internal class DiffSummaryEvidence : SummaryEvidence {
+    override val pipeline get() = DiffSummaryPrompts.SUMMARIES
+
     override fun size(node: SummaryNode): Int = (node.file as? ReviewFile)?.patch?.length ?: 0
 
     override fun rows(node: SummaryNode): IntRange = 1..((node.file as? ReviewFile)?.let { patchRows(it.patch) } ?: 0)
@@ -113,20 +109,15 @@ internal class DiffSummaryEvidence : SummaryEvidence {
 
     /** Fixed instructions stay cacheable across files and focus changes; each node supplies its own context. */
     override fun leafSystem(
+        prompts: Prompts,
         tree: ReviewSummaryTree,
         focus: String,
-    ): String = "$SYSTEM_PREFIX\n" + PromptTemplates.load("diff-summary-leaf.md") + "\n" + LEAF_CITATION_GUIDANCE + summaryFocusLine(focus)
+    ): String = pipeline.leafSystem(prompts, focus = focus)
 
-    override fun branchSystem(focus: String): String =
-        "$SYSTEM_PREFIX\n" + PromptTemplates.load("diff-summary-branch.md") + "\n" + BRANCH_CITATION_GUIDANCE + summaryFocusLine(focus)
-
-    private companion object {
-        val SYSTEM_PREFIX =
-            PromptTemplates.render(
-                "diff-summary-prefix.md",
-                mapOf("CODE_AS_DATA" to CODE_AS_DATA, "SUMMARY_JSON_SHAPE" to SUMMARY_JSON_SHAPE),
-            ) + "\n" + SUMMARY_WRITING_GUIDANCE + "\n" + SUMMARY_SEGMENT_GUIDANCE
-    }
+    override fun branchSystem(
+        prompts: Prompts,
+        focus: String,
+    ): String = pipeline.branchSystem(prompts, focus = focus)
 }
 
 /** Path hints describe the evidence, not proof that a runtime feature changed. */

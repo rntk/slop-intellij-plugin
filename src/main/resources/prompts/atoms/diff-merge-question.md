@@ -1,0 +1,1 @@
+Are the two neighbouring diff hunks in the pair with ref `{{ref}}` in `pairs` part of one logical change that one short summary should cover together? Answer no when they are separate changes that each deserve their own sentence.

@@ -4,6 +4,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmRole
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
@@ -27,7 +28,7 @@ class CanvasSummarizerTest {
 
     @Test
     fun `the prompt names the place and numbers the code`() {
-        val (system, user) = canvasSummaryMessages(input)
+        val (system, user) = canvasSummaryMessages(input, Prompts.BUNDLED)
         assertEquals(LlmRole.SYSTEM, system.role)
         assertTrue(system.content.contains("selected code"))
         assertTrue(user.content.contains("Location: src/App.kt:10-11"))
@@ -35,7 +36,7 @@ class CanvasSummarizerTest {
             user.content.contains("How the developer reached this code (one path to it; it may have other callers):\n1. src/Main.kt"),
         )
         assertTrue(user.content.contains("10: store.save()\n11: log()"))
-        val long = canvasSummaryMessages(input.copy(text = "x\n".repeat(CANVAS_SUMMARY_TEXT_LIMIT)))[1].content
+        val long = canvasSummaryMessages(input.copy(text = "x\n".repeat(CANVAS_SUMMARY_TEXT_LIMIT)), Prompts.BUNDLED)[1].content
         assertTrue(long.contains("[The code continues beyond line"))
     }
 
@@ -48,10 +49,15 @@ class CanvasSummarizerTest {
                 CanvasSummarizer({
                     requests += it
                     Completion("  Saves the store.\n", finishReason = FinishReason.COMPLETE)
-                })
+                }, Prompts.BUNDLED)
                     .summarize(input, progress::add)
             assertEquals("Saves the store.", summary)
             assertEquals(1, requests.size)
+            val messages = requests.single().messages
+            val system = messages.first().content
+            assertTrue(system.contains("how the developer reached the code"))
+            assertFalse(system.contains("read_file"))
+            assertFalse(system.contains("search_text"))
             assertEquals(listOf("Summarizing selection…"), progress)
 
             val card =
@@ -111,7 +117,8 @@ class CanvasSummarizerTest {
         val declared = run.copy(filePath = "src/Main.kt", anchor = CardAnchor(0, 3, 9))
         assertEquals("", canvasReadingPath("src/Main.kt", listOf(declared)))
         assertEquals("", CanvasSummaryInput.of(declared, "src/Main.kt", listOf(declared)).chain)
-        assertFalse(canvasSummaryMessages(CanvasSummaryInput.of(declared, "src/Main.kt", listOf(declared)))[1].content.contains("reached"))
+        val summary = CanvasSummaryInput.of(declared, "src/Main.kt", listOf(declared))
+        assertFalse(canvasSummaryMessages(summary, Prompts.BUNDLED)[1].content.contains("reached"))
     }
 
     @Test
@@ -143,7 +150,7 @@ class CanvasSummarizerTest {
                         assertTrue(request.messages.any { it.content == "fun save() = persist()" })
                         Completion("Persists the store.", finishReason = FinishReason.COMPLETE)
                     }
-                }, tools = listOf(tool)).summarize(input)
+                }, Prompts.BUNDLED, tools = listOf(tool)).summarize(input)
             assertEquals("Persists the store.", summary)
             assertEquals(1, reads)
             assertEquals(2, requests)
@@ -154,7 +161,7 @@ class CanvasSummarizerTest {
         runBlockingWithTimeout {
             suspend fun failure(complete: suspend (CompletionRequest) -> Completion): String =
                 try {
-                    CanvasSummarizer(complete).summarize(input)
+                    CanvasSummarizer(complete, Prompts.BUNDLED).summarize(input)
                     fail("Expected a failure")
                     ""
                 } catch (e: CanvasSummaryException) {
@@ -164,7 +171,7 @@ class CanvasSummarizerTest {
             assertEquals("The summary was cut off; try again.", failure { Completion("Half", finishReason = FinishReason.TRUNCATED) })
             assertEquals("The model returned an empty summary.", failure { Completion(" ") })
             try {
-                CanvasSummarizer({ throw CancellationException("stop") }).summarize(input)
+                CanvasSummarizer({ throw CancellationException("stop") }, Prompts.BUNDLED).summarize(input)
                 fail("Expected cancellation")
             } catch (_: CancellationException) {
             }

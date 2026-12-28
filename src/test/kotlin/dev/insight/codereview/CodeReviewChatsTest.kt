@@ -7,6 +7,7 @@ import dev.insight.agent.ChatRole
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ChatFocus
 import dev.insight.review.WallScope
 import dev.insight.review.wall.WALL_CANVAS_CHAT
@@ -42,6 +43,7 @@ class CodeReviewChatsTest {
             readAddedFile = { path -> added?.takeIf { it.path == path } },
             budget = { ChatBudget.of(it) },
             ui = EmptyCoroutineContext,
+            prompts = { Prompts.BUNDLED },
         )
 
     private fun ChatBackend.ask(): String = runBlockingWithTimeout { reply(listOf(ChatMessage(ChatRole.USER, "What is this?"))) {} }

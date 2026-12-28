@@ -1,15 +1,12 @@
 package dev.insight.codereview
 
-import com.google.gson.JsonObject
-import com.google.gson.JsonPrimitive
 import dev.insight.decisions.DecisionContextLimitException
 import dev.insight.decisions.DecisionFn
-import dev.insight.decisions.DecisionQuestion
 import dev.insight.model.RadarSymbolKind
 import dev.insight.model.reviewFingerprint
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.RankBatchResult
 import dev.insight.review.constructs.normalizeRankQuestion
-import dev.insight.review.numberedCode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -19,8 +16,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-
-internal const val DEFAULT_MATCH_QUERY = "Find code that matches or closely resembles the reference code."
 
 /**
  * A picked symbol or code snippet that [CodeMatchRanker] matches against candidate [HeatBlock]s in the current scope.
@@ -92,12 +87,17 @@ internal fun isReferenceBlock(
     return lines.first <= block.lines.last && block.lines.first <= lines.last
 }
 
-internal fun effectiveMatchQuery(query: String): String = normalizeRankQuestion(query).ifEmpty { DEFAULT_MATCH_QUERY }
+internal fun effectiveMatchQuery(
+    query: String,
+    prompts: Prompts,
+): String = normalizeRankQuestion(query).ifEmpty { prompts.text(CodeMatchPrompts.DEFAULT_QUERY) }
 
+/** Editing a prompt gives another key, so blocks are scored anew. */
 internal fun codeMatchCacheKey(
     reference: CodeMatchReference,
     query: String,
-): String = "${reference.id}\u0000${effectiveMatchQuery(query)}"
+    prompts: Prompts,
+): String = prompts.cacheKey(CodeMatchPrompts.PIPELINE, "${reference.id}\u0000${effectiveMatchQuery(query, prompts)}")
 
 /** Short scope chip text for the controls row, e.g. "Diff review · 3 files". */
 internal fun codeMatchScopeNotice(
@@ -120,6 +120,7 @@ internal fun codeMatchScopeTooltip(explicitNotice: String? = null): String =
  */
 internal class CodeMatchRanker(
     private val decide: DecisionFn,
+    private val prompts: Prompts,
     private val batchSize: Int = 10,
     private val parallelism: Int = 4,
 ) {
@@ -136,8 +137,7 @@ internal class CodeMatchRanker(
     ) {
         require(reference.trimmedCode.isNotEmpty()) { "Reference code must not be blank" }
         if (blocks.isEmpty()) return
-        val effectiveQuery = effectiveMatchQuery(query)
-        val requestState = state(reference, effectiveQuery)
+        val request = CodeMatchRequest(prompts, reference, effectiveMatchQuery(query, prompts))
         val permits = Semaphore(parallelism)
         val report = Mutex()
 
@@ -146,7 +146,7 @@ internal class CodeMatchRanker(
                 try {
                     permits.withPermit {
                         currentCoroutineContext().ensureActive()
-                        evaluate(requestState, batch)
+                        evaluate(request, batch)
                     }
                 } catch (_: DecisionContextLimitException) {
                     val midpoint = batch.size / 2
@@ -169,66 +169,7 @@ internal class CodeMatchRanker(
     }
 
     private suspend fun evaluate(
-        requestState: JsonObject,
+        request: CodeMatchRequest,
         batch: List<HeatBlock>,
-    ): RankBatchResult =
-        evaluateHeatBatch(batch, requestState, decide, retryContextLimit = true) { block ->
-            DecisionQuestion.Noul(instructions(block), CRITERIA)
-        }
-
-    companion object {
-        private val CRITERIA =
-            mapOf(
-                true to
-                    JsonPrimitive(
-                        "The candidate block matches `reference` according to `query`: a reader looking for code matching the " +
-                            "reference and query would want to read this block.",
-                    ),
-                false to
-                    JsonPrimitive(
-                        "The candidate block does not match `reference` according to `query`, or only shares incidental syntax, " +
-                            "imports, or unrelated symbol names.",
-                    ),
-            )
-
-        internal fun state(
-            reference: CodeMatchReference,
-            effectiveQuery: String,
-        ): JsonObject =
-            JsonObject().apply {
-                addProperty(
-                    "about",
-                    "The reader picked a reference symbol or piece of code (`reference`) and an arbitrary query (`query`) " +
-                        "to find matching candidate blocks within the current scope. Each question shows one candidate block " +
-                        "with its file, declaration, and numbered code.",
-                )
-                addProperty("query", effectiveQuery)
-                add(
-                    "reference",
-                    JsonObject().apply {
-                        reference.filePath?.takeIf { it.isNotBlank() }?.let { addProperty("file", it) }
-                        reference.label?.takeIf { it.isNotBlank() }?.let { addProperty("declaration", it) }
-                        reference.kind?.let { addProperty("kind", it.unit) }
-                        addProperty(
-                            "code",
-                            numberedCode(reference.trimmedCode, reference.lines?.first ?: 1, maxChars = HEAT_MAX_CODE_CHARS),
-                        )
-                    },
-                )
-            }
-
-        internal fun instructions(block: HeatBlock): JsonObject =
-            JsonObject().apply {
-                addProperty("question", "Does this candidate block match `reference` according to `query`?")
-                add(
-                    "block",
-                    JsonObject().apply {
-                        addProperty("file", block.filePath)
-                        addProperty("declaration", block.name)
-                        block.kind?.let { addProperty("kind", it.unit) }
-                        addProperty("code", numberedCode(block.code, block.lines.first, maxChars = HEAT_MAX_CODE_CHARS))
-                    },
-                )
-            }
-    }
+    ): RankBatchResult = evaluateHeatBatch(batch, request.state, decide, retryContextLimit = true, questionFor = request::question)
 }

@@ -4,6 +4,7 @@ import dev.insight.llm.LLAMA_CPP_DEFAULT_BASE_URL
 import dev.insight.llm.LlamaCppClient
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.SummarySource
@@ -87,7 +88,7 @@ class SummaryScopeLiveTest {
                 LlamaCppClient(System.getenv("INSIGHT_LLM_URL") ?: LLAMA_CPP_DEFAULT_BASE_URL, requestTimeout = Duration.ofSeconds(180))
             val tree = buildSummaryTree(listOf(scoring, dimming, deleted))
             var saved = ReviewSummaries(tree)
-            diffSummarizer(client::complete, null, ReviewSummaryOptions(concurrency = 1))
+            diffSummarizer(client::complete, null, Prompts.BUNDLED, ReviewSummaryOptions(concurrency = 1))
                 .run(
                     saved,
                     "",

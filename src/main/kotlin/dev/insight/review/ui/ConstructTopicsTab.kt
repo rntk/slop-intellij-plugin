@@ -34,6 +34,7 @@ import dev.insight.review.constructs.constructTopicReason
 import dev.insight.review.constructs.constructTopicReasons
 import dev.insight.review.constructs.constructTopicsFor
 import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -349,7 +350,7 @@ internal class ConstructTopicsTab(
                         status = "No model is configured. Set one up in Insight Chat settings."
                         return
                     }
-                    val generator = constructTopicGenerator(complete, tools())
+                    val generator = constructTopicGenerator(complete, tools(), configuredPrompts())
                     val result =
                         withContext(Dispatchers.Default) {
                             generator.run(

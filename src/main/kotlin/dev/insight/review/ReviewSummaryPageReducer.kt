@@ -28,13 +28,14 @@ internal class ReviewSummaryPageReducer(
         require(attempts >= 1) { "At least one attempt is required." }
     }
 
-    /** Summarizes every page in [pages] with [system] and reduces multi-page claims with [branchSystem]. */
+    /** Summarizes every page in [pages] with [system] and reduces multi-page claims with [branchSystem]; [input] wraps the evidence. */
     suspend fun summarize(
         system: String,
         branchSystem: String,
         location: String,
         evidenceKind: String?,
         pages: List<SummaryEvidencePage>,
+        input: (String) -> String,
         complete: CompletionFn,
     ): Summary {
         require(pages.isNotEmpty()) { "At least one evidence page is required." }
@@ -46,8 +47,8 @@ internal class ReviewSummaryPageReducer(
         ): Summary {
             var problem = "No usable summary returned."
             repeat(attempts) {
-                val input = ReviewSummaryCodec.encode(listOf(item))
-                val answer = completeJson(complete, prompt, input, ReviewSummaryCodec.schema(1), maxTokens = 4864)
+                val user = input(ReviewSummaryCodec.encode(listOf(item)))
+                val answer = completeJson(complete, prompt, user, ReviewSummaryCodec.schema(1), maxTokens = 4864)
                 val decoded = ReviewSummaryCodec.decode(answer, listOf(allowed))
                 decoded.summaries[1]?.let { return it }
                 problem = decoded.problems[1] ?: "Missing summary for id 1."

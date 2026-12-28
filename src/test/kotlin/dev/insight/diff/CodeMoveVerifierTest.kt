@@ -12,6 +12,7 @@ import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +115,7 @@ class CodeMoveVerifierTest {
                 CodeMoveVerifier(
                     answering(DecisionAnswer.Noul(0.1, 0.9), requests = requests),
                     limits,
+                    Prompts.BUNDLED,
                 ).verify(card, match, listOf(block)).verdicts
 
             assertEquals(mapOf(block to MoveVerdict(0.1, 0.9)), verdicts)
@@ -139,7 +141,7 @@ class CodeMoveVerifierTest {
             val blocks = (1..3).map { MovedBlock("CanvasCardView.kt", "CodeMatchView.kt", it..it, it..it, 1) }
             val requests = mutableListOf<DecisionRequest>()
             val check =
-                CodeMoveVerifier(answering(DecisionAnswer.Noul(0.9), null, requests = requests), limits, batchSize = 2)
+                CodeMoveVerifier(answering(DecisionAnswer.Noul(0.9), null, requests = requests), limits, Prompts.BUNDLED, batchSize = 2)
                     .verify(card, match, blocks)
 
             assertEquals(listOf(2, 1), requests.map { it.questions.size })
@@ -162,7 +164,7 @@ class CodeMoveVerifierTest {
             val requests = mutableListOf<DecisionRequest>()
             val answer = DecisionAnswer.Noul(0.9)
             val decide = answering(answer, answer, answer, answer, requests = requests)
-            val check = CodeMoveVerifier(decide, limits).verify(source, match, blocks)
+            val check = CodeMoveVerifier(decide, limits, Prompts.BUNDLED).verify(source, match, blocks)
 
             assertEquals(listOf(2, 1), requests.map { it.questions.size })
             assertEquals(listOf(blocks[0], blocks[1], blocks[3]), check.verdicts.keys.toList())
@@ -173,12 +175,12 @@ class CodeMoveVerifierTest {
             requests.clear()
             assertEquals(
                 "Too large to verify",
-                moveCheckSummary(CodeMoveVerifier(decide, limits).verify(source, match, listOf(blocks[2]))),
+                moveCheckSummary(CodeMoveVerifier(decide, limits, Prompts.BUNDLED).verify(source, match, listOf(blocks[2]))),
             )
             assertTrue(requests.isEmpty())
 
             val google = DecisionLimits.of(DecisionBackend.GEMINI_DECISION_2)
-            assertTrue(CodeMoveVerifier(decide, google).verify(source, match, blocks).oversized.isEmpty())
+            assertTrue(CodeMoveVerifier(decide, google, Prompts.BUNDLED).verify(source, match, blocks).oversized.isEmpty())
             assertEquals(listOf(4), requests.map { it.questions.size })
         }
 
@@ -201,12 +203,13 @@ class CodeMoveVerifierTest {
                         val last = "\"lines\":\"4–4\"" in request.questions.values.joinToString { it.instructions.toString() }
                         if (request.questions.size > 2 || last) throw rejection
                         answering(DecisionAnswer.Noul(0.9), DecisionAnswer.Noul(0.9))(request)
-                    }, limits).verify(card, match, blocks)
+                    }, limits, Prompts.BUNDLED).verify(card, match, blocks)
                 assertEquals(listOf(4, 2, 2, 1, 1), sizes)
                 assertEquals(blocks.take(3), check.verdicts.keys.toList())
                 assertEquals(blocks.drop(3), check.oversized)
             }
-            val invalid = CodeMoveVerifier({ throw DecisionApiException(400, """{"detail":"Unknown model"}""", null) }, limits)
+            val unknownModel = DecisionApiException(400, """{"detail":"Unknown model"}""", null)
+            val invalid = CodeMoveVerifier({ throw unknownModel }, limits, Prompts.BUNDLED)
             assertThrows(DecisionApiException::class.java) { runBlocking { invalid.verify(card, match, blocks) } }
             Unit
         }
@@ -285,7 +288,7 @@ class CodeMoveVerifierTest {
         val target = ReviewFile("target.kt", "/target.kt", null, "modified", targetPatch, "target", after = targetText)
 
         val block = codeMoves(listOf(source, target), minLines = 2).blocks.single()
-        val instructions = CodeMoveVerifier.question(source, target, block).instructions as JsonObject
+        val instructions = CodeMoveRequest(source, target, Prompts.BUNDLED).question(block).instructions as JsonObject
         val removed = instructions.getAsJsonObject("removed")["code"].asString
         val added = instructions.getAsJsonObject("added")["code"].asString
 

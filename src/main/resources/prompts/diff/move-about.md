@@ -1,0 +1,1 @@
+A textual matcher paired lines removed from `from` with lines added to `to` in one code change, and reports them as code moved between the files. It tolerates small edits, so it also pairs unrelated code that looks alike. Each question shows one matched block from both sides, with a few lines of context around it and the matched lines marked with `>`.

@@ -12,6 +12,8 @@ import dev.insight.llm.LlmTool
 import dev.insight.model.ReviewSource
 import dev.insight.model.SourceChunk
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.PromptCustomization
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.ReviewSummaryRun
@@ -63,6 +65,8 @@ class ReviewPipelineGeneralizationTest {
     ) : SummaryEvidence {
         val described = mutableListOf<String>()
 
+        override val pipeline get() = DiffSummaryPrompts.SUMMARIES
+
         override fun size(node: SummaryNode): Int = sizes[node.location] ?: 10
 
         override fun rows(node: SummaryNode): IntRange = 1..1
@@ -77,11 +81,15 @@ class ReviewPipelineGeneralizationTest {
         }
 
         override fun leafSystem(
+            prompts: Prompts,
             tree: ReviewSummaryTree,
             focus: String,
         ) = "LEAF ${tree.root.label} $focus"
 
-        override fun branchSystem(focus: String) = "BRANCH $focus"
+        override fun branchSystem(
+            prompts: Prompts,
+            focus: String,
+        ) = "BRANCH $focus"
     }
 
     /** Answers each node with "<kind> <location>". */
@@ -134,11 +142,16 @@ class ReviewPipelineGeneralizationTest {
             var saved = ReviewSummaries(tree)
             val batches = mutableListOf<Set<Int>>()
             val run =
-                diffSummarizer(model::complete, null, ReviewSummaryOptions(filesPerRequest = 20, concurrency = 1), evidence)
-                    .run(saved, "focus", { entries ->
-                        batches += entries.keys
-                        saved.summarize(entries).also { saved = it }
-                    })
+                diffSummarizer(
+                    model::complete,
+                    null,
+                    Prompts.BUNDLED,
+                    ReviewSummaryOptions(filesPerRequest = 20, concurrency = 1),
+                    evidence,
+                ).run(saved, "focus", { entries ->
+                    batches += entries.keys
+                    saved.summarize(entries).also { saved = it }
+                })
             assertTrue(run.summaries.complete)
             assertNull(run.error)
 
@@ -213,8 +226,13 @@ class ReviewPipelineGeneralizationTest {
                 }
             var saved = ReviewSummaries(tree)
             val evidence = FakeEvidence(mapOf("lib/big.kt:11-20" to 500))
-            diffSummarizer(model::complete, read, ReviewSummaryOptions(patchChars = 100, filesPerRequest = 20, concurrency = 1), evidence)
-                .run(saved, "", { saved.summarize(it).also { next -> saved = next } })
+            diffSummarizer(
+                model::complete,
+                read,
+                Prompts.BUNDLED,
+                ReviewSummaryOptions(patchChars = 100, filesPerRequest = 20, concurrency = 1),
+                evidence,
+            ).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
             val leafRequests = model.requests.take(2)
             assertEquals(listOf(8, 1), leafRequests.map { model.nodes(it).size })
             assertEquals(listOf(false, true), leafRequests.map { it.tools.isNotEmpty() })
@@ -288,7 +306,7 @@ class ReviewPipelineGeneralizationTest {
                         Completion("""{"topic":"Core>Files>${topicRequestPath(request).substringAfter('/').substringBefore('.')}"}""")
                     },
                     null,
-                    system = "CUSTOM",
+                    Prompts(PromptCustomization.EMPTY.withText(DiffTopicPrompts.TOPICS_SYSTEM, "CUSTOM")),
                     evidence = { source, _ -> TopicEvidence(mapOf("path" to source.path, "code" to "x"), cut = false) },
                     concurrency = 4,
                 )
@@ -326,6 +344,7 @@ class ReviewPipelineGeneralizationTest {
                         Completion("""{"topic":"Core>Files"}""")
                     },
                     null,
+                    Prompts.BUNDLED,
                     evidence = { source, _ -> TopicEvidence(mapOf("path" to source.path), false) },
                     concurrency = 4,
                 ).run(ReviewTopics(sources), "", { _, _ -> throw ToolInputException("stale") })
@@ -338,6 +357,7 @@ class ReviewPipelineGeneralizationTest {
                 diffTopicGenerator(
                     { throw LlmApiException(401, "{}", null) },
                     null,
+                    Prompts.BUNDLED,
                     evidence = { source, _ -> TopicEvidence(mapOf("path" to source.path), false) },
                     concurrency = 4,
                 ).run(ReviewTopics(sources), "", { _, _ -> error("Must not save") })

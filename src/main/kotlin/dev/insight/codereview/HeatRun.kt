@@ -4,6 +4,7 @@ import com.intellij.openapi.diagnostic.logger
 import dev.insight.core.LatestRun
 import dev.insight.decisions.DecisionFn
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.ConstructRankingCache
 import dev.insight.review.constructs.RankBatchResult
 import dev.insight.review.constructs.normalizeRankQuestion
@@ -43,19 +44,25 @@ internal class HeatAsk(
     fun covers(block: HeatBlock): Boolean = reference == null || !isReferenceBlock(reference, block)
 }
 
-/** Scores blocks for a free-form [query], or null when it is blank. */
-internal fun heatmapAsk(query: String): HeatAsk? {
+/** Scores blocks for a free-form [query], or null when it is blank. Editing a prompt gives another key, so blocks are scored anew. */
+internal fun heatmapAsk(
+    query: String,
+    prompts: Prompts,
+): HeatAsk? {
     val asked = normalizeRankQuestion(query).ifEmpty { return null }
-    return HeatAsk(asked, asked) { decide, blocks, onBatch -> CodeHeatmapRanker(decide).rank(asked, blocks, onBatch) }
+    return HeatAsk(prompts.cacheKey(CodeHeatmapPrompts.PIPELINE, asked), asked) { decide, blocks, onBatch ->
+        CodeHeatmapRanker(decide, prompts).rank(asked, blocks, onBatch)
+    }
 }
 
 /** Scores blocks for how well they match [reference] according to [query], which may be blank. */
 internal fun codeMatchAsk(
     reference: CodeMatchReference,
     query: String,
+    prompts: Prompts,
 ): HeatAsk =
-    HeatAsk(codeMatchCacheKey(reference, query), effectiveMatchQuery(query), reference) { decide, blocks, onBatch ->
-        CodeMatchRanker(decide).rank(reference, query, blocks, onBatch)
+    HeatAsk(codeMatchCacheKey(reference, query, prompts), effectiveMatchQuery(query, prompts), reference) { decide, blocks, onBatch ->
+        CodeMatchRanker(decide, prompts).rank(reference, query, blocks, onBatch)
     }
 
 /** Runs work that reports the fraction done and a text, showing its progress to the reader. */

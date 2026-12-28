@@ -8,8 +8,11 @@ import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
+import dev.insight.agent.applyTo
 import dev.insight.chat.LlmChatBackend
+import dev.insight.chat.question
 import dev.insight.diff.walk.WalkCanvasView
+import dev.insight.diff.walk.WalkChatPrompts
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.walkCanvasChatPrompt
 import dev.insight.diff.walk.walkCardChatPrompt
@@ -17,6 +20,7 @@ import dev.insight.diff.walk.walkChatTools
 import dev.insight.linkedtext.findReportSourceFileSuspending
 import dev.insight.llm.CompletionFn
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ChatFocus
 import dev.insight.review.current
 import dev.insight.review.ui.readVirtualFileTextSuspending
@@ -41,6 +45,8 @@ internal class DiffChatBackends(
     /** The cards on the Walkthrough's canvas, or null while there is none. */
     private val walkCanvas: () -> WalkCanvasView?,
     private val completion: suspend () -> CompletionFn,
+    /** The prompts in effect, read once per turn. */
+    private val prompts: () -> Prompts,
     /** The review chat's tools over a captured context. */
     private val reviewTools: (DiffReviewContext) -> List<ChatTool>,
     /** The tools reading current project files. */
@@ -53,6 +59,7 @@ internal class DiffChatBackends(
     /** One turn of the review's chat, about its focus or else the whole change. */
     fun review(): ChatBackend =
         backend { messages, onToolCall ->
+            val prompts = prompts()
             val (context, snapshot, turnFocus) =
                 withContext(ui) {
                     Triple(
@@ -72,8 +79,8 @@ internal class DiffChatBackends(
             val budget = budgetOf(ChatProfile.REVIEW)
             LlmChatBackend(
                 completion(),
-                reviewTools(context),
-                diffReviewPrompt() + diffFocusPrompt(files, turnFocus),
+                prompts.tools(DiffChatPrompts.REVIEW).applyTo(reviewTools(context)),
+                diffChatPrompt(files, turnFocus, prompts),
                 budget,
                 context =
                     if (turnFocus == null) {
@@ -81,7 +88,8 @@ internal class DiffChatBackends(
                     } else {
                         { withContext(ui) { focusState(snapshot, turnFocus) } }
                     },
-                contextLabel = if (turnFocus == null) "Current diff snapshot" else "Current focus snapshot",
+                contextLabel = if (turnFocus == null) DIFF_CONTEXT_LABEL else DIFF_FOCUS_LABEL,
+                userPrompt = prompts.question(DiffChatPrompts.REVIEW_QUESTION),
             ).reply(messages, onToolCall)
         }
 
@@ -95,6 +103,7 @@ internal class DiffChatBackends(
     /** Pins the file's diff and summary, or the source of a file that was added to the wall from outside the change. */
     private fun wallFile(path: String): ChatBackend =
         backend { messages, onToolCall ->
+            val prompts = prompts()
             val budget = budgetOf(ChatProfile.FOCUSED)
             // The prompt of a changed file; an added file's is null here, as its source is read off the EDT.
             val (context, changedPrompt, comparison) =
@@ -103,20 +112,27 @@ internal class DiffChatBackends(
                     val file = state.snapshot.files.firstOrNull { it.path == path }
                     Triple(
                         captureContext(),
-                        file?.let { wallChatPrompt(it, state.summaries.fileTexts[path], comparison, budget.pinnedChars) },
+                        file?.let { wallChatPrompt(it, state.summaries.fileTexts[path], comparison, prompts, budget.pinnedChars) },
                         comparison,
                     )
                 }
             val prompt =
                 changedPrompt
-                    ?: addedFileText(path)?.let { wallAddedSourceChatPrompt(path, it, comparison, budget.pinnedChars) }
+                    ?: addedFileText(path)?.let { wallAddedSourceChatPrompt(path, it, comparison, prompts, budget.pinnedChars) }
                     ?: return@backend "$path is no longer part of this change, so there is no diff to discuss."
-            LlmChatBackend(completion(), wallChatTools(context) + projectTools(), prompt, budget).reply(messages, onToolCall)
+            LlmChatBackend(
+                completion(),
+                prompts.tools(DiffChatPrompts.WALL_FILE).applyTo(wallChatTools(context) + projectTools()),
+                prompt,
+                budget,
+                userPrompt = prompts.question(DiffChatPrompts.WALL_FILE_QUESTION),
+            ).reply(messages, onToolCall)
         }
 
     /** Pins the diffs of every file the wall shows when the question is asked. */
     private fun wallCanvas(): ChatBackend =
         backend { messages, onToolCall ->
+            val prompts = prompts()
             val (context, files, comparison) =
                 withContext(ui) {
                     Triple(captureContext(), state.wallFiles, state.snapshot.comparison.summary)
@@ -126,9 +142,10 @@ internal class DiffChatBackends(
             val budget = budgetOf(ChatProfile.FOCUSED)
             LlmChatBackend(
                 complete,
-                wallChatTools(context) + projectTools(),
-                wallCanvasChatPrompt(files, comparison, budget.pinnedChars),
+                prompts.tools(DiffChatPrompts.WALL_CANVAS).applyTo(wallChatTools(context) + projectTools()),
+                wallCanvasChatPrompt(files, comparison, prompts, budget.pinnedChars),
                 budget,
+                userPrompt = prompts.question(DiffChatPrompts.WALL_CANVAS_QUESTION),
             ).reply(messages, onToolCall)
         }
 
@@ -139,6 +156,7 @@ internal class DiffChatBackends(
      */
     fun walk(key: String): ChatBackend =
         backend { messages, onToolCall ->
+            val prompts = prompts()
             val budget = budgetOf(ChatProfile.FOCUSED)
             // Only immutable state is captured on the EDT; the prompt is formatted off it, as a hunk may be huge.
             val (files, walk, comparison, view) =
@@ -149,14 +167,27 @@ internal class DiffChatBackends(
             val prompt =
                 withContext(Dispatchers.Default) {
                     if (view != null) {
-                        walkCanvasChatPrompt(walk, view, comparison, budget.pinnedChars)
+                        walkCanvasChatPrompt(walk, view, comparison, prompts, budget.pinnedChars)
                     } else {
-                        walkCardChatPrompt(walk, key, comparison, budget.pinnedChars)
+                        walkCardChatPrompt(walk, key, comparison, prompts, budget.pinnedChars)
                     }
                 } ?: return@backend "This change is no longer part of the diff, so there is nothing to discuss about it."
             val complete = completion()
-            val tools = walkChatTools(files, walk, projectTools())
-            LlmChatBackend(complete, tools.tools, prompt, budget, registry = tools.registry).reply(messages, onToolCall)
+            val (pipeline, question) =
+                if (view != null) {
+                    WalkChatPrompts.CANVAS to WalkChatPrompts.CANVAS_QUESTION
+                } else {
+                    WalkChatPrompts.CARD to WalkChatPrompts.CARD_QUESTION
+                }
+            val tools = walkChatTools(files, walk, projectTools()).configured(prompts.tools(pipeline))
+            LlmChatBackend(
+                complete,
+                tools.tools,
+                prompt,
+                budget,
+                registry = tools.registry,
+                userPrompt = prompts.question(question),
+            ).reply(messages, onToolCall)
         }
 
     /**

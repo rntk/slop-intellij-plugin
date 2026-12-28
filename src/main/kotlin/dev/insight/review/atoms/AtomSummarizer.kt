@@ -1,5 +1,6 @@
 package dev.insight.review.atoms
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.logger
@@ -17,6 +18,7 @@ import dev.insight.llm.clipLine
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
 import dev.insight.llm.packBatches
+import dev.insight.prompts.Prompts
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
@@ -57,6 +59,7 @@ data class AtomSummaryRun(
  */
 class AtomSummarizer(
     private val complete: CompletionFn,
+    private val prompts: Prompts,
     private val options: AtomSummaryOptions = AtomSummaryOptions(),
 ) {
     /**
@@ -128,8 +131,6 @@ class AtomSummarizer(
         units.filter { it.unit.dialect == ReviewDialect.DIFF }.map { listOf(it) } +
             packBatches(units.filter { it.unit.dialect == ReviewDialect.CODE }, options.unitsPerRequest, options.batchChars) { it.chars }
 
-    private fun unitKey(index: Int): String = "u${index + 1}"
-
     private suspend fun request(
         batch: List<Shown>,
         feedback: MutableMap<String, String>,
@@ -146,8 +147,7 @@ class AtomSummarizer(
         feedback: MutableMap<String, String>,
         requests: AtomicInteger,
     ): Map<String, Summary> {
-        val user = diffPrompt(shown, feedback[shown.unit.id])
-        val completion = completeDiff(user, requests)
+        val completion = completeDiff(summaryMessages(listOf(shown), feedback, prompts), requests)
         if (completion.finishReason == FinishReason.TRUNCATED && completion.content.isBlank()) {
             throw LlmTruncatedException("LLM output was truncated before the diff summary was written")
         }
@@ -162,10 +162,9 @@ class AtomSummarizer(
     }
 
     private suspend fun completeDiff(
-        user: String,
+        messages: List<LlmMessage>,
         requests: AtomicInteger,
     ): Completion {
-        val messages = listOf(LlmMessage.system(ReviewDialect.DIFF.summarySystemPrompt), LlmMessage.user(user))
         var budget = DEFAULT_OUTPUT_TOKENS
         for (attempt in 0 until 2) {
             val completion =
@@ -188,54 +187,20 @@ class AtomSummarizer(
         error("Unreachable")
     }
 
-    private fun diffPrompt(
-        shown: Shown,
-        rejected: String?,
-    ): String =
-        buildString {
-            append("File: ").append(shown.unit.path)
-            var lastLabel: String? = null
-            for ((atom, evidence) in shown.parts) {
-                append("\n\n")
-                if (atom.label.isNotEmpty() && atom.label != lastLabel) {
-                    append("Section: ").append(atom.label).append('\n')
-                    lastLabel = atom.label
-                }
-                append(evidence)
-            }
-            if (shown.cut) append("\n\n[Remaining lines omitted; summarize only the shown diff.]")
-            rejected?.let { append("\n\nPrevious answer rejected: ").append(it) }
-        }
-
     private suspend fun requestCode(
         batch: List<Shown>,
         feedback: MutableMap<String, String>,
         requests: AtomicInteger,
     ): Map<String, Summary> {
-        val system =
-            batch
-                .first()
-                .unit.dialect.summarySystemPrompt
-        val user =
-            JsonObject()
-                .apply {
-                    add(
-                        "units",
-                        JsonObject().apply {
-                            batch.forEachIndexed { index, shown ->
-                                add(unitKey(index), item(shown, feedback[shown.unit.id]))
-                            }
-                        },
-                    )
-                }.toString()
+        val (system, user) = summaryMessages(batch, feedback, prompts)
         val answer =
             completeJson(
                 {
                     requests.incrementAndGet()
                     complete(it)
                 },
-                system,
-                user,
+                system.content,
+                user.content,
                 schema(batch),
                 maxTokens = 1_024 + 256 * batch.size,
                 retryTruncated = batch.size == 1,
@@ -260,29 +225,6 @@ class AtomSummarizer(
         return accepted
     }
 
-    private fun item(
-        shown: Shown,
-        rejected: String?,
-    ) = JsonObject().apply {
-        val unit = shown.unit
-        addProperty("path", unit.path)
-        add(
-            "parts",
-            com.google.gson.JsonArray().apply {
-                shown.parts.forEach { (atom, evidence) ->
-                    add(
-                        JsonObject().apply {
-                            addProperty(atom.dialect.partLabelKey, atom.label)
-                            addProperty("evidence", evidence)
-                        },
-                    )
-                }
-            },
-        )
-        if (shown.cut) addProperty("evidence_cut", "Lines after ${shown.lastRow} are not shown; summarize only the shown lines.")
-        rejected?.let { addProperty("previous_answer_rejected", it) }
-    }
-
     private fun schema(batch: List<Shown>): JsonObject {
         val properties =
             batch.mapIndexed { index, shown ->
@@ -297,6 +239,83 @@ class AtomSummarizer(
             }
         return JsonSchemas.obj(*properties.toTypedArray(), additionalProperties = false)
     }
+}
+
+private fun unitKey(index: Int): String = "u${index + 1}"
+
+/** The messages asking for summaries of [units], all of one dialect; several diff units take a request each. */
+internal fun atomSummaryMessages(
+    units: List<AtomUnit>,
+    prompts: Prompts,
+    options: AtomSummaryOptions = AtomSummaryOptions(),
+): List<LlmMessage> = summaryMessages(units.map { shown(it, options.unitChars) }, emptyMap(), prompts)
+
+/** [feedback] says by unit id why the previous answer was rejected. */
+private fun summaryMessages(
+    batch: List<Shown>,
+    feedback: Map<String, String>,
+    prompts: Prompts,
+): List<LlmMessage> {
+    val dialect = batch.first().unit.dialect
+    val evidence =
+        when (dialect) {
+            ReviewDialect.DIFF -> batch.single().let { diffEvidence(it, feedback[it.unit.id]) }
+            ReviewDialect.CODE -> codeEvidence(batch, feedback)
+        }
+    val pipeline = AtomSummaryPipeline.of(dialect)
+    return listOf(LlmMessage.system(pipeline.system(prompts)), LlmMessage.user(pipeline.input(prompts)(evidence)))
+}
+
+private fun diffEvidence(
+    shown: Shown,
+    rejected: String?,
+): String =
+    buildString {
+        append("File: ").append(shown.unit.path)
+        var lastLabel: String? = null
+        for ((atom, evidence) in shown.parts) {
+            append("\n\n")
+            if (atom.label.isNotEmpty() && atom.label != lastLabel) {
+                append("Section: ").append(atom.label).append('\n')
+                lastLabel = atom.label
+            }
+            append(evidence)
+        }
+        if (shown.cut) append("\n\n[Remaining lines omitted; summarize only the shown diff.]")
+        rejected?.let { append("\n\nPrevious answer rejected: ").append(it) }
+    }
+
+private fun codeEvidence(
+    batch: List<Shown>,
+    feedback: Map<String, String>,
+): String {
+    val units =
+        JsonObject().apply {
+            batch.forEachIndexed { index, shown -> add(unitKey(index), codeItem(shown, feedback[shown.unit.id])) }
+        }
+    return JsonObject().apply { add("units", units) }.toString()
+}
+
+private fun codeItem(
+    shown: Shown,
+    rejected: String?,
+) = JsonObject().apply {
+    addProperty("path", shown.unit.path)
+    add(
+        "parts",
+        JsonArray().apply {
+            shown.parts.forEach { (atom, evidence) ->
+                add(
+                    JsonObject().apply {
+                        addProperty(atom.dialect.partLabelKey, atom.label)
+                        addProperty("evidence", evidence)
+                    },
+                )
+            }
+        },
+    )
+    if (shown.cut) addProperty("evidence_cut", "Lines after ${shown.lastRow} are not shown; summarize only the shown lines.")
+    rejected?.let { addProperty("previous_answer_rejected", it) }
 }
 
 /**

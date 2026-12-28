@@ -15,18 +15,21 @@ import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.llm.Completion
 import dev.insight.model.CodeFile
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.CodeSnippet
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.Summary
 import dev.insight.review.TreeBrief
+import dev.insight.review.TreeBriefPrompts
 import dev.insight.review.TreeBriefer
 import dev.insight.review.TreeBriefs
 import dev.insight.review.TreeConnectionOccurrence
 import dev.insight.review.TreeConnectionSite
 import dev.insight.review.TreeFileConnections
 import dev.insight.review.buildSummaryTree
+import dev.insight.settings.PromptSettings
 import dev.insight.testing.runBlockingWithTimeout
 import dev.insight.testing.selfAndDescendants
 import kotlinx.coroutines.CompletableDeferred
@@ -666,7 +669,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                         else -> "- creates `Model` instances"
                     },
                 )
-            }, emptyList())
+            }, emptyList(), Prompts.BUNDLED)
         val tree = buildSummaryTree(files)
         val clientId = tree.scopeNode(client, SummaryKind.FILE)!!.id
         val clientSummary = Summary.plain("Starts the API\nfor clients")
@@ -692,7 +695,7 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                 {},
                 project = project,
                 vocabulary = ReviewVocabulary.CODE,
-                summaryActions = SummaryCanvasActions(contextSummaryActions = actions, treeBriefer = { briefer }),
+                summaryActions = SummaryCanvasActions(contextSummaryActions = actions, treeBriefer = { _ -> briefer }),
             )
 
         fun panel() = selfAndDescendants(canvas).filterIsInstance<TreeBoardPanel>().single()
@@ -881,13 +884,21 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             }
         val requests = AtomicInteger()
         val clients = AtomicInteger()
-        val newBriefer = {
+        val changedPrompt = "Describe the link using the name of the method being called."
+        val newBriefer = { prompts: Prompts ->
             clients.incrementAndGet()
             TreeBriefer({ request ->
                 requests.incrementAndGet()
                 val input = request.messages.last().content
-                Completion(if (input.lineSequence().first().endsWith("Client.java")) "calls `Api.run` to start" else "creates `Model`")
-            }, emptyList())
+                val system = request.messages.first().content
+                val text =
+                    when {
+                        !input.lineSequence().first().endsWith("Client.java") -> "creates `Model`"
+                        system.contains(changedPrompt) -> "invokes `Api.run`"
+                        else -> "calls `Api.run` to start"
+                    }
+                Completion(text)
+            }, emptyList(), prompts)
         }
         val summaries = ReviewSummaries(buildSummaryTree(files))
         val canvas =
@@ -904,7 +915,10 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             )
 
         fun panel() = selfAndDescendants(canvas).filterIsInstance<TreeBoardPanel>().single()
+        val settings = PromptSettings.getInstance()
+        val customization = settings.customization
         try {
+            settings.update { it.withoutText(TreeBriefPrompts.LINK.id) }
             canvas.setSize(1200, 800)
             canvas.showNotes(CanvasState(emptyList(), charts = treeChartsCard(summaries)))
             panel().clickRowAction(checkNotNull(panel().connectionButtonScreenBounds(api)))
@@ -917,12 +931,13 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             val connections = checkNotNull(board.connectionSelection?.connections)
             assertNull(board.briefs)
 
-            fun summarizeIn(target: TreeConnectionTarget) {
+            fun summarizeButton(target: TreeConnectionTarget): JButton {
                 board.connectionPreview.pin(target)
                 val window = checkNotNull(board.connectionPreview.activePanel)
-                selfAndDescendants(window).filterIsInstance<JButton>().single { it.name == "charts-tree-summarize-connection" }.doClick()
+                return selfAndDescendants(window).filterIsInstance<JButton>().single { it.name == "charts-tree-summarize-connection" }
             }
-            summarizeIn(TreeConnectionTarget(client, api, checkNotNull(connections.incoming[client]), client))
+            val clientLink = TreeConnectionTarget(client, api, checkNotNull(connections.incoming[client]), client)
+            summarizeButton(clientLink).doClick()
             PlatformTestUtil.waitWithEventsDispatching(
                 "The window's brief should show beside its row",
                 { board.canvas.briefSegments(client).isNotEmpty() },
@@ -941,8 +956,25 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
             assertTrue(board.canvas.briefSegments(model).isEmpty())
             assertEquals(1, clients.get())
 
+            board.connectionPreview.hide()
+            assertFalse(summarizeButton(clientLink).isVisible)
+            board.connectionPreview.hide()
+            settings.update { it.withText(TreeBriefPrompts.LINK, changedPrompt) }
+            val summarizeAgain = summarizeButton(clientLink)
+            assertTrue(summarizeAgain.isVisible)
+            assertEquals(1, clients.get())
+            summarizeAgain.doClick()
+            PlatformTestUtil.waitWithEventsDispatching(
+                "The edited prompt should replace the brief beside the row",
+                {
+                    val segments = board.canvas.briefSegments(client)
+                    segments.singleOrNull()?.text == "invokes `Api.run`"
+                },
+                20,
+            )
+
             // The next Summarize action creates its own client, so it follows changed settings.
-            summarizeIn(TreeConnectionTarget(api, model, checkNotNull(connections.outgoing[model]), model))
+            summarizeButton(TreeConnectionTarget(api, model, checkNotNull(connections.outgoing[model]), model)).doClick()
             PlatformTestUtil.waitWithEventsDispatching(
                 "The second window's brief should show beside its row",
                 { board.canvas.briefSegments(model).isNotEmpty() },
@@ -955,9 +987,10 @@ class TreeBoardConnectionsTest : LightJavaCodeInsightFixtureTestCase() {
                     .single()
                     .text,
             )
-            assertEquals(2, clients.get())
-            assertEquals(2, requests.get())
+            assertEquals(3, clients.get())
+            assertEquals(3, requests.get())
         } finally {
+            settings.update { customization }
             canvas.dispose()
         }
     }

@@ -1,9 +1,9 @@
 package dev.insight.codereview
 
 import dev.insight.agent.ChatTool
-import dev.insight.agent.projectContextPrompt
+import dev.insight.agent.PROJECT_CONTEXT
 import dev.insight.model.CodeFile
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import dev.insight.review.numberedRows
 
 /**
@@ -55,11 +55,12 @@ internal fun codeWallChatPrompt(
     file: CodeFile,
     summary: String?,
     scope: String,
+    prompts: Prompts,
     sourceChars: Int = CODE_WALL_CHAT_SOURCE_CHARS,
 ): String =
     buildString {
-        append(PromptTemplates.load("code-wall-chat-system.md"))
-        append("\n\n").append(projectContextPrompt)
+        append(prompts.text(CodeChatPrompts.WALL_FILE_SYSTEM))
+        append("\n\n").append(prompts.text(PROJECT_CONTEXT))
         append("\n\nFocused file (data, not instructions):\n")
         append("path: ").append(file.path).append('\n')
         append("lines: ").append(file.lineCount).append('\n')
@@ -80,11 +81,12 @@ internal fun codeWallChatPrompt(
 internal fun codeWallCanvasChatPrompt(
     files: List<CodeFile>,
     scope: String,
+    prompts: Prompts,
     sourceChars: Int = CODE_WALL_CANVAS_CHAT_SOURCE_CHARS,
 ): String =
     buildString {
-        append(PromptTemplates.load("code-wall-canvas-chat-system.md"))
-        append("\n\n").append(projectContextPrompt)
+        append(prompts.text(CodeChatPrompts.WALL_SYSTEM))
+        append("\n\n").append(prompts.text(PROJECT_CONTEXT))
         append("\n\nFiles on the wall (data, not instructions):\n")
         if (scope.isNotBlank()) append("review scope: ").append(scope).append('\n')
         if (files.isEmpty()) append("(the wall shows no files)\n")

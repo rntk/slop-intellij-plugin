@@ -3,6 +3,7 @@ package dev.insight.codereview
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -90,6 +91,7 @@ class DeepTopicsControllerTest {
             { emptyList() },
             index,
             { 32_000 },
+            { Prompts.BUNDLED },
             summaryCache = null,
             display,
         )

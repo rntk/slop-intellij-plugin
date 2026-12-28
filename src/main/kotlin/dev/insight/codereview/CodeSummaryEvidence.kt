@@ -1,24 +1,17 @@
 package dev.insight.codereview
 
 import com.google.gson.JsonObject
-import dev.insight.llm.CODE_AS_DATA
 import dev.insight.model.ChunkOptions
 import dev.insight.model.CodeFile
 import dev.insight.model.CodeSnapshot
 import dev.insight.model.commonFolder
-import dev.insight.prompts.PromptTemplates
-import dev.insight.review.BRANCH_CITATION_GUIDANCE
-import dev.insight.review.LEAF_CITATION_GUIDANCE
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.ReviewSummaryTree
-import dev.insight.review.SUMMARY_JSON_SHAPE
-import dev.insight.review.SUMMARY_SEGMENT_GUIDANCE
-import dev.insight.review.SUMMARY_WRITING_GUIDANCE
 import dev.insight.review.Summary
 import dev.insight.review.SummaryEvidence
 import dev.insight.review.SummaryNode
 import dev.insight.review.numberedRows
-import dev.insight.review.summaryFocusLine
 
 /**
  * Code summaries batch up to 8 small files (or parts) per request. A part holds at most [ChunkOptions.maxChars] characters
@@ -41,6 +34,8 @@ internal class CodeSummaryEvidence(
     private val snapshot: CodeSnapshot,
     private val options: ReviewSummaryOptions = CODE_SUMMARY_OPTIONS,
 ) : SummaryEvidence {
+    override val pipeline get() = CodeSummaryPrompts.SUMMARIES
+
     override fun size(node: SummaryNode): Int {
         val file = node.file as? CodeFile ?: return 0
         val lines = node.lines ?: return file.textLength
@@ -83,26 +78,19 @@ internal class CodeSummaryEvidence(
     }
 
     override fun leafSystem(
+        prompts: Prompts,
         tree: ReviewSummaryTree,
         focus: String,
     ): String {
         val outline = folderOutline(tree.root.files, commonFolder(tree.root.files), options.overviewChars)
-        return "${systemPrefix()}\n" + PromptTemplates.load("code-summary-leaf.md") + "\n" + LEAF_CITATION_GUIDANCE + scopeContext() +
-            "\n\nFolders in scope with their file counts:\n" +
-            outline +
-            summaryFocusLine(focus)
+        val context = scopeContext() + "\n\nFolders in scope with their file counts:\n" + outline
+        return pipeline.leafSystem(prompts, context, focus)
     }
 
-    override fun branchSystem(focus: String): String =
-        "${systemPrefix()}\n" + PromptTemplates.load("code-summary-branch.md") + "\n" + BRANCH_CITATION_GUIDANCE + scopeContext() +
-            summaryFocusLine(focus)
-
-    /** Fixed policy comes before scope context in both leaf and branch requests. */
-    private fun systemPrefix() =
-        PromptTemplates.render(
-            "code-summary-prefix.md",
-            mapOf("CODE_AS_DATA" to CODE_AS_DATA, "SUMMARY_JSON_SHAPE" to SUMMARY_JSON_SHAPE),
-        ) + "\n" + SUMMARY_WRITING_GUIDANCE + "\n" + SUMMARY_SEGMENT_GUIDANCE
+    override fun branchSystem(
+        prompts: Prompts,
+        focus: String,
+    ): String = pipeline.branchSystem(prompts, scopeContext(), focus)
 
     private fun scopeName() =
         snapshot.scope.let { scope ->

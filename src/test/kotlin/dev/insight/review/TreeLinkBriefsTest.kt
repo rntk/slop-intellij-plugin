@@ -4,6 +4,7 @@ import dev.insight.graph.RelationKind
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmProtocolException
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -51,7 +52,7 @@ class TreeLinkBriefsTest {
                 TreeBriefer({
                     request = it
                     Completion("calls `Api.run`\nto start the service")
-                }, emptyList())
+                }, emptyList(), Prompts.BUNDLED)
 
             assertEquals("calls `Api.run` to start the service", briefer.link("src/Client.kt", "src/Api.kt", site))
             val user = request!!.messages.last().content
@@ -63,7 +64,7 @@ class TreeLinkBriefsTest {
     @Test fun `blank link replies fail`() =
         runBlockingWithTimeout {
             try {
-                TreeBriefer({ Completion(" - \n") }, emptyList()).link("Client.kt", "Api.kt", TreeConnectionSite(1, 1))
+                TreeBriefer({ Completion(" - \n") }, emptyList(), Prompts.BUNDLED).link("Client.kt", "Api.kt", TreeConnectionSite(1, 1))
                 fail("Expected a protocol error")
             } catch (expected: LlmProtocolException) {
                 assertTrue(expected.message!!.contains("empty"))
@@ -265,7 +266,7 @@ class TreeLinkBriefsTest {
                 TreeBriefer({
                     request = it
                     Completion("- runs `Service.execute`\nfor the job")
-                }, emptyList())
+                }, emptyList(), Prompts.BUNDLED)
 
             assertEquals("runs `Service.execute` for the job", briefer.occurrence("src/A.kt", "src/Service.kt", site, 1))
             val user = request!!.messages.last().content
@@ -332,6 +333,25 @@ class TreeLinkBriefsTest {
             assertFalse(done.running)
             assertFalse(done.complete)
         }
+
+    @Test fun `stored briefs only show text for the current prompt versions`() {
+        val site =
+            TreeConnectionSite(1, 1).apply {
+                brief = "original link"
+                occurrenceBriefs[0] = "first occurrence"
+                occurrenceBriefs[1] = "second occurrence"
+            }
+
+        assertEquals(
+            TreeConnectionBriefs(null, listOf(TreeBrief.Ready("first occurrence"), TreeBrief.Ready("second occurrence"))),
+            TreeConnectionBriefs.stored(site, 2, BriefVersion(link = "edited", occurrence = "")),
+        )
+        assertEquals(
+            TreeConnectionBriefs(TreeBrief.Ready("original link"), listOf(null, null)),
+            TreeConnectionBriefs.stored(site, 2, BriefVersion(link = "", occurrence = "edited")),
+        )
+        assertTrue(TreeConnectionBriefs.stored(site, 2).complete)
+    }
 
     @Test fun `a single occurrence link needs only the link brief`() =
         runBlockingWithTimeout {

@@ -57,6 +57,7 @@ import dev.insight.diff.walk.walkScopeHunks
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.CONFIRM_REQUESTS
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.CapturedReviewContext
@@ -75,7 +76,6 @@ import dev.insight.review.TreeBriefer
 import dev.insight.review.WallScope
 import dev.insight.review.WordScope
 import dev.insight.review.atoms.ReviewAtom
-import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.incompleteSummariesReport
@@ -109,6 +109,7 @@ import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredContextChars
 import dev.insight.settings.configuredContextCharsForOutput
 import dev.insight.settings.configuredDecisions
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.runOnEdtWithWriteIntent
 import kotlinx.coroutines.CancellationException
@@ -171,6 +172,7 @@ internal class DiffReviewWorkspace(
             selectedPaths = selectedPaths,
             walkCanvas = { diffCards.walkthroughCanvasView() },
             completion = { resolveCompletion(complete) },
+            prompts = ::configuredPrompts,
             reviewTools = ::chatTools,
             projectTools = { projectContextTools(project) },
             addedFileText = { path -> addedWallFileText(project, path) },
@@ -247,11 +249,13 @@ internal class DiffReviewWorkspace(
     private fun createSummarizer(
         complete: CompletionFn,
         context: DiffReviewContext,
+        prompts: Prompts,
     ) = diffSummarizer(
         complete,
         diffReviewTools(context).single {
             it.definition.name == "read_diff_files"
         },
+        prompts,
         maxContextChars = configuredContextChars(),
     )
 
@@ -263,7 +267,7 @@ internal class DiffReviewWorkspace(
             val rawComplete = resolveCompletion(complete)
             val complete =
                 tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, rawComplete)
-            createSummarizer(complete, context)
+            createSummarizer(complete, context, configuredPrompts())
         }
     private val fullFileSnapshots = java.util.IdentityHashMap<ReviewFile, VirtualFile>()
     override val canvas: NoteCanvas =
@@ -291,7 +295,9 @@ internal class DiffReviewWorkspace(
                 ),
             summaryActions =
                 SummaryCanvasActions(
-                    treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion()) },
+                    treeBriefer = { prompts ->
+                        TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion(), prompts)
+                    },
                     chartSearch =
                         ChartSearchActions(scope) {
                             val tools = diffReviewTools(captureContext()).filter { it.definition.name in DIFF_CHART_SEARCH_TOOLS }
@@ -299,7 +305,8 @@ internal class DiffReviewWorkspace(
                                 ChartPathSearch(
                                     this@DiffReviewWorkspace.complete ?: ChatSettings.getInstance().deferredCompletion(),
                                     tools,
-                                    "changed files of the diff under review",
+                                    DiffPagePrompts.CHART_SEARCH,
+                                    configuredPrompts(),
                                 )
                             }
                             search
@@ -555,12 +562,13 @@ internal class DiffReviewWorkspace(
                 files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) },
                 resolveCompletion(complete),
             )
+        val prompts = configuredPrompts()
         val readDiffs = { diffReviewTools(context).single { it.definition.name == "read_diff_files" } }
         return when (pipeline) {
             ReviewPipeline.TOPICS -> {
                 val run =
                     withCountProgress("Classifying changed files…", "files classified") { onProgress ->
-                        diffTopicGenerator(complete, readDiffs(), contextCharsForOutput = configuredContextCharsForOutput(48_000))
+                        diffTopicGenerator(complete, readDiffs(), prompts, contextCharsForOutput = configuredContextCharsForOutput(48_000))
                             .run(context.startTopics(), "", context::assignTopic, {}, onProgress)
                     }
                 incompleteTopicsReport(run)
@@ -568,8 +576,12 @@ internal class DiffReviewWorkspace(
             ReviewPipeline.GROUPING -> {
                 val run =
                     withCountProgress("Grouping changed files…", "files grouped") { onProgress ->
-                        diffGroupingGenerator(complete, readDiffs(), contextCharsForOutput = configuredContextCharsForOutput(48_000))
-                            .run(context.startGrouping(), "", context::assignGrouping, {}, onProgress)
+                        diffGroupingGenerator(
+                            complete,
+                            readDiffs(),
+                            prompts,
+                            contextCharsForOutput = configuredContextCharsForOutput(48_000),
+                        ).run(context.startGrouping(), "", context::assignGrouping, {}, onProgress)
                     }
                 incompleteTopicsReport(run, grouping = true)
             }
@@ -577,7 +589,7 @@ internal class DiffReviewWorkspace(
                 // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
                 val run =
                     withCountProgress("Summarizing the change…", "summaries") { onProgress ->
-                        createSummarizer(complete, context)
+                        createSummarizer(complete, context, prompts)
                             .run(
                                 when (pipeline) {
                                     ReviewPipeline.TOPIC_SUMMARIES -> context.startTopicSummaries()
@@ -802,7 +814,7 @@ internal class DiffReviewWorkspace(
 
     override fun createAtomsMode(): AtomsMode<ReviewFile> =
         object : AtomsMode<ReviewFile> {
-            override val dialect = ReviewDialect.DIFF
+            override val chat = DiffPagePrompts.ATOMS_CHAT
             override val groupingChoice = true
             override val stopOnRevisionChange = true
 
@@ -970,7 +982,13 @@ internal class DiffReviewWorkspace(
         val traced = tracedFileCompletion(files.map { TraceFile(it.path, patch = it.patch, before = it.before, after = it.after) }, raw)
         val options =
             if (complete == null) WalkOptions(contextChars = configuredContextChars(WalkOptions().contextChars)) else WalkOptions()
-        return WalkthroughWorkflow(traced, decide, projectContextTools(project), if (scoped) options.scoped() else options)
+        return WalkthroughWorkflow(
+            traced,
+            decide,
+            configuredPrompts(),
+            projectContextTools(project),
+            if (scoped) options.scoped() else options,
+        )
     }
 
     /**

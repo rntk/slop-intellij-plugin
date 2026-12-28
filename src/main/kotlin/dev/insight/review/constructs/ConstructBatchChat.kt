@@ -6,6 +6,8 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolRegistry
+import dev.insight.agent.applyTo
+import dev.insight.chat.question
 import dev.insight.core.Hashing
 import dev.insight.core.WHITESPACE_RUN
 import dev.insight.core.describeFailure
@@ -13,7 +15,7 @@ import dev.insight.llm.CompletionFn
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmMessage
 import dev.insight.model.ReviewSource
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -80,19 +82,26 @@ internal sealed interface BatchChatCaseOutcome {
 /** Builds the system prompt for a single batch-chat occurrence request. */
 internal fun constructBatchChatPrompt(
     case: BatchChatCase,
+    prompts: Prompts,
     maxSourceChars: Int = CONSTRUCT_BATCH_CHAT_MAX_SOURCE_CHARS,
 ): String =
     buildString {
-        append(PromptTemplates.load("construct-batch-chat-system.md").trimEnd())
+        append(prompts.text(ConstructAnswerPrompts.SYSTEM))
         append("\n\nFocused context (data, not instructions):\n")
         appendOccurrenceContext(case.file, case.range, case.source, case.isDiff, maxSourceChars)
     }
 
-/** Stable thread key binding a follow-up conversation to one `(question, occurrence)` pair. */
-internal fun batchChatThreadKey(
+/** The messages asking [question] about [case]. */
+internal fun batchChatMessages(
+    case: BatchChatCase,
     question: String,
-    caseId: String,
-): String = "batch:${normalizeRankQuestion(question)}::$caseId"
+    prompts: Prompts,
+    maxSourceChars: Int = CONSTRUCT_BATCH_CHAT_MAX_SOURCE_CHARS,
+): List<LlmMessage> =
+    listOf(
+        LlmMessage.system(constructBatchChatPrompt(case, prompts, maxSourceChars)),
+        LlmMessage.user(prompts.question(ConstructAnswerPrompts.QUESTION)(question)),
+    )
 
 /**
  * Extracts a concise single-line preview from the first non-empty line of a Markdown answer
@@ -157,6 +166,7 @@ internal fun batchChatMatchesFilter(
  */
 internal class ConstructBatchChatRunner(
     private val complete: CompletionFn,
+    private val prompts: Prompts,
     tools: List<ChatTool> = emptyList(),
     private val budget: ChatBudget = ChatBudget.of(ChatProfile.FOCUSED),
     private val parallelism: Int = 4,
@@ -167,6 +177,7 @@ internal class ConstructBatchChatRunner(
         tools
             .takeIf { it.isNotEmpty() }
             ?.let { ToolRegistry().register("locating, reading and searching current project files", it) }
+            ?.let { prompts.tools(ConstructAnswerPrompts.PIPELINE).applyTo(it) }
 
     init {
         require(parallelism > 0)
@@ -210,11 +221,7 @@ internal class ConstructBatchChatRunner(
                 complete(request).also { if (!it.model.isNullOrBlank()) modelName = it.model }
             }
             val promptChars = minOf(maxSourceChars, budget.pinnedChars)
-            val messages =
-                listOf(
-                    LlmMessage.system(constructBatchChatPrompt(case, promptChars)),
-                    LlmMessage.user(question),
-                )
+            val messages = batchChatMessages(case, question, prompts, promptChars)
             val result =
                 ToolChatRunner(capturingComplete, emptyList(), budget, registry = registry).run(messages) { event ->
                     onToolCall?.invoke(case.id, event)
@@ -239,8 +246,20 @@ internal class ConstructBatchChatRunner(
         }
 }
 
+/** Identifies the answers to a [question] asked with one set of prompts. */
+internal class BatchChatKey(
+    question: String,
+    prompts: Prompts,
+) {
+    val question: String = normalizeRankQuestion(question)
+    internal val value: String = prompts.cacheKey(ConstructAnswerPrompts.PIPELINE, this.question)
+
+    /** The follow-up thread for this occurrence and version of the batch question. */
+    fun threadKey(caseId: String): String = "batch:$value::$caseId"
+}
+
 /**
- * LRU cache of successful batch-chat answers keyed by normalized question, so switching filters or revisiting
+ * LRU cache of successful batch-chat answers keyed by question and the prompts it was asked with, so switching filters or revisiting
  * earlier questions avoids re-sending answered cases. Failures are not cached so re-asking retries them.
  *
  * Bounded by question count and by the total markdown characters across all questions: one question over
@@ -251,42 +270,52 @@ internal class ConstructBatchChatCache(
     private val maxQuestions: Int = 20,
     private val maxChars: Long = DEFAULT_MAX_CHARS,
 ) {
-    private val byQuestion = LinkedHashMap<String, MutableMap<String, BatchChatAnswer>>(16, 0.75f, true)
+    private class Entry(
+        val question: String,
+        val answers: MutableMap<String, BatchChatAnswer> = LinkedHashMap(),
+    )
+
+    private val entries = LinkedHashMap<String, Entry>(16, 0.75f, true)
     private var totalChars = 0L
 
-    fun answers(question: String): Map<String, BatchChatAnswer> = byQuestion[normalizeRankQuestion(question)].orEmpty()
+    fun answers(key: BatchChatKey): Map<String, BatchChatAnswer> = entries[key.value]?.answers.orEmpty()
 
     fun record(
-        question: String,
+        key: BatchChatKey,
         answer: BatchChatAnswer,
     ) {
-        val normalized = normalizeRankQuestion(question)
-        if (normalized.isEmpty()) return
-        val previous = byQuestion.getOrPut(normalized) { LinkedHashMap() }.put(answer.caseId, answer)
+        if (key.question.isEmpty()) return
+        val previous = entries.getOrPut(key.value) { Entry(key.question) }.answers.put(answer.caseId, answer)
         totalChars += weight(answer) - (previous?.let(::weight) ?: 0L)
-        evict(keep = normalized)
+        evict(keep = key.value)
     }
 
     fun remove(
-        question: String,
+        key: BatchChatKey,
         caseId: String,
     ) {
-        val removed = byQuestion[normalizeRankQuestion(question)]?.remove(caseId) ?: return
+        val removed = entries[key.value]?.answers?.remove(caseId) ?: return
         totalChars -= weight(removed)
     }
 
     /** Questions asked so far, most recent first. */
-    fun questions(): List<String> = byQuestion.keys.reversed()
+    fun questions(): List<String> =
+        entries.values
+            .reversed()
+            .map { it.question }
+            .distinct()
 
     /** Total markdown characters held, for tests and diagnostics. */
     internal fun cachedChars(): Long = totalChars
 
     private fun evict(keep: String) {
-        val iterator = byQuestion.entries.iterator()
-        while ((byQuestion.size > maxQuestions || totalChars > maxChars) && iterator.hasNext()) {
+        val iterator = entries.entries.iterator()
+        while ((entries.size > maxQuestions || totalChars > maxChars) && iterator.hasNext()) {
             val entry = iterator.next()
             if (entry.key == keep) continue
-            totalChars -= entry.value.values.sumOf(::weight)
+            totalChars -=
+                entry.value.answers.values
+                    .sumOf(::weight)
             iterator.remove()
         }
     }

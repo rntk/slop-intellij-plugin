@@ -8,14 +8,14 @@ import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolRegistry
-import dev.insight.llm.CODE_AS_DATA
+import dev.insight.agent.applyTo
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
 import dev.insight.model.RadarSymbolKind
 import dev.insight.model.RadarSymbols
 import dev.insight.model.ReviewSource
 import dev.insight.model.reviewFingerprint
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import dev.insight.review.OUTLINE_CONTAINER_KINDS
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.ReviewSummaries
@@ -504,10 +504,6 @@ private fun numberedHead(lines: List<String>): Pair<String, Boolean> {
     return head.toString() to cut
 }
 
-internal val DEEP_TOPIC_SYSTEM: String by lazy {
-    PromptTemplates.render("deep-topic-system.md", mapOf("CODE_AS_DATA" to CODE_AS_DATA))
-}
-
 /** Topic under which the optional project lookup tools are registered; the model loads them with search_tools. */
 internal const val DEEP_TOPIC_TOOLS_TOPIC = "reading, listing, and searching other project files"
 
@@ -518,18 +514,21 @@ internal const val DEEP_TOPIC_TOOLS_TOPIC = "reading, listing, and searching oth
 internal fun deepTopicGenerator(
     complete: CompletionFn,
     tools: List<ChatTool>,
-    system: String = DEEP_TOPIC_SYSTEM,
-): ReviewTopicGenerator =
-    ReviewTopicGenerator(
+    prompts: Prompts,
+): ReviewTopicGenerator {
+    val texts = CodeTopicPrompts.DEEP.prompts(prompts)
+    val offerTools = texts.tools.applyTo(tools).isNotEmpty()
+    return ReviewTopicGenerator(
         complete = complete,
         readTool = null,
         attempts = DEEP_TOPIC_ATTEMPTS,
-        system = system,
-        evidence = { source, _ -> deepTopicEvidence(source, offerTools = tools.isNotEmpty()) },
+        prompts = texts,
+        evidence = { source, _ -> deepTopicEvidence(source, offerTools) },
         concurrency = DEEP_TOPIC_CONCURRENCY,
         registry = tools.takeIf { it.isNotEmpty() }?.let { ToolRegistry().register(DEEP_TOPIC_TOOLS_TOPIC, it) },
         maxToolRounds = DEEP_TOPIC_TOOL_ROUNDS,
     )
+}
 
 /** The reason an answer gives beside its topic, trimmed, or null. */
 internal fun deepTopicReason(answer: JsonObject): String? =

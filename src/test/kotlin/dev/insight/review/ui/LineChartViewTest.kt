@@ -13,6 +13,7 @@ import com.intellij.util.ui.JBUI
 import dev.insight.callgraph.ProgressiveSchematic
 import dev.insight.canvas.SymbolSummaryCache
 import dev.insight.canvas.summarySource
+import dev.insight.codereview.CodePagePrompts
 import dev.insight.codereview.codeStructure
 import dev.insight.context.ContextSummaryActions
 import dev.insight.core.ProjectPaths
@@ -21,6 +22,7 @@ import dev.insight.llm.CompletionRequest
 import dev.insight.model.CodeFile
 import dev.insight.model.ReviewSource
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.ChartSearchResult
@@ -615,7 +617,14 @@ class LineChartViewTest : BasePlatformTestCase() {
                     SummaryCanvasActions(
                         chartSearch =
                             ChartSearchActions(scope) {
-                                { ChartPathSearch({ Completion("""{"paths": ["src/ui/a.kt"]}""") }, emptyList(), "files in scope") }
+                                {
+                                    ChartPathSearch(
+                                        { Completion("""{"paths": ["src/ui/a.kt"]}""") },
+                                        emptyList(),
+                                        CodePagePrompts.CHART_SEARCH,
+                                        Prompts.BUNDLED,
+                                    )
+                                }
                             },
                     ),
             ).apply { setSize(1600, 900) }
@@ -659,7 +668,7 @@ class LineChartViewTest : BasePlatformTestCase() {
                     SummaryCanvasActions(
                         chartSearch =
                             ChartSearchActions(scope) {
-                                { ChartPathSearch({ response.await() }, emptyList(), "files in scope") }
+                                { ChartPathSearch({ response.await() }, emptyList(), CodePagePrompts.CHART_SEARCH, Prompts.BUNDLED) }
                             },
                     ),
             ).apply { isPageVisible = { visible } }

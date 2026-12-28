@@ -2,6 +2,7 @@ package dev.insight.review.atoms
 
 import dev.insight.diff.walk.FakeDecisions
 import dev.insight.diff.walk.noul
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -11,6 +12,11 @@ import java.io.IOException
 
 class AtomMergerTest {
     private val atoms = listOf(testAtom("a", 1), testAtom("b", 10), testAtom("c", 20), testAtom("d", 30), testAtom("e", 1, path = "B.kt"))
+
+    private fun mergeQuestion(
+        dialect: ReviewDialect,
+        ref: String,
+    ) = AtomMergePipeline.of(dialect).question(Prompts.BUNDLED, ref)
 
     private fun ids(result: AtomMergeResult) = result.units.map { unit -> unit.atoms.joinToString("+") { it.label } }
 
@@ -24,7 +30,7 @@ class AtomMergerTest {
     @Test fun `merges only approved pairs, never across files`() =
         runBlockingWithTimeout {
             val fake = approving("a" to "b", "b" to "c")
-            val result = AtomMerger(fake::decide).merge(atoms)
+            val result = AtomMerger(fake::decide, Prompts.BUNDLED).merge(atoms)
             assertEquals(listOf("a+b+c", "d", "e"), ids(result))
             assertEquals(1, fake.requests.size)
             assertEquals(
@@ -45,9 +51,9 @@ class AtomMergerTest {
     @Test fun `size cap stops a chain and pairs over the cap are not asked`() =
         runBlockingWithTimeout {
             val fake = approving("a" to "b", "b" to "c", "c" to "d")
-            val result = AtomMerger(fake::decide, AtomMergeOptions(maxLines = 10)).merge(atoms)
+            val result = AtomMerger(fake::decide, Prompts.BUNDLED, AtomMergeOptions(maxLines = 10)).merge(atoms)
             assertEquals(listOf("a+b", "c+d", "e"), ids(result))
-            val capped = AtomMerger(fake::decide, AtomMergeOptions(maxLines = 9)).merge(atoms)
+            val capped = AtomMerger(fake::decide, Prompts.BUNDLED, AtomMergeOptions(maxLines = 9)).merge(atoms)
             assertEquals(listOf("a", "b", "c", "d", "e"), ids(capped))
             assertEquals(0, capped.requests)
         }
@@ -55,7 +61,7 @@ class AtomMergerTest {
     @Test fun `requests are chunked by pair count`() =
         runBlockingWithTimeout {
             val fake = approving()
-            val result = AtomMerger(fake::decide, AtomMergeOptions(pairsPerRequest = 2)).merge(atoms)
+            val result = AtomMerger(fake::decide, Prompts.BUNDLED, AtomMergeOptions(pairsPerRequest = 2)).merge(atoms)
             assertEquals(2, fake.requests.size)
             assertEquals(2, result.requests)
         }
@@ -74,7 +80,7 @@ class AtomMergerTest {
                     kotlinx.coroutines.yield()
                     inFlight--
                     fake.decide(request)
-                }, options).merge(many) { done, _ -> progress += done }
+                }, Prompts.BUNDLED, options).merge(many) { done, _ -> progress += done }
 
             val result = run(AtomMergeOptions(pairsPerRequest = 2, concurrency = 3))
             assertEquals(3, peak)
@@ -91,14 +97,14 @@ class AtomMergerTest {
     @Test fun `tiny and trivial atoms join a neighbour without asking`() =
         runBlockingWithTimeout {
             val list = listOf(testAtom("imports", 1, 3, trivial = true), testAtom("a", 5), testAtom("get", 11, 1), testAtom("tail", 13, 3))
-            val result = AtomMerger(null).merge(list)
+            val result = AtomMerger(null, Prompts.BUNDLED).merge(list)
             assertEquals(listOf("imports+a", "get+tail"), ids(result))
         }
 
     @Test fun `without decisions or on failure atoms stay separate`() =
         runBlockingWithTimeout {
-            assertEquals(listOf("a", "b", "c", "d", "e"), ids(AtomMerger(null).merge(atoms)))
-            val failing = AtomMerger({ throw IOException("down") }).merge(atoms)
+            assertEquals(listOf("a", "b", "c", "d", "e"), ids(AtomMerger(null, Prompts.BUNDLED).merge(atoms)))
+            val failing = AtomMerger({ throw IOException("down") }, Prompts.BUNDLED).merge(atoms)
             assertEquals(listOf("a", "b", "c", "d", "e"), ids(failing))
             assertEquals(1, failing.warnings.size)
             assertTrue(failing.warnings.single().contains("down"))
@@ -113,7 +119,7 @@ class AtomMergerTest {
                     sizes += request.questions.size
                     if (request.questions.size > 1) throw dev.insight.llm.LlmContextLimitException("too big")
                     fake.decide(request)
-                }).merge(atoms)
+                }, Prompts.BUNDLED).merge(atoms)
             assertEquals(listOf(3, 2, 1, 1, 1), sizes)
             assertEquals(listOf("a+b", "c", "d", "e"), ids(result))
         }
@@ -151,13 +157,13 @@ class AtomMergerTest {
                     testAtom("fn2", 10, path = "B.kt"),
                 )
             val fake = approving()
-            AtomMerger(fake::decide).merge(hunks)
+            AtomMerger(fake::decide, Prompts.BUNDLED).merge(hunks)
             val questions = fake.requests.single().questions
             assertEquals(2, questions.size)
-            assertEquals(ReviewDialect.DIFF.mergeQuestion("merge_1"), questions.getValue("merge_1").instructions.asString)
-            assertEquals(ReviewDialect.CODE.mergeQuestion("merge_2"), questions.getValue("merge_2").instructions.asString)
-            assertNotEquals(ReviewDialect.DIFF.mergeQuestion("merge_1"), ReviewDialect.CODE.mergeQuestion("merge_1"))
-            assertTrue(ReviewDialect.DIFF.mergeQuestion("merge_1").contains("`merge_1`"))
-            assertTrue(ReviewDialect.CODE.mergeQuestion("merge_2").contains("`merge_2`"))
+            assertEquals(mergeQuestion(ReviewDialect.DIFF, "merge_1"), questions.getValue("merge_1").instructions.asString)
+            assertEquals(mergeQuestion(ReviewDialect.CODE, "merge_2"), questions.getValue("merge_2").instructions.asString)
+            assertNotEquals(mergeQuestion(ReviewDialect.DIFF, "merge_1"), mergeQuestion(ReviewDialect.CODE, "merge_1"))
+            assertTrue(mergeQuestion(ReviewDialect.DIFF, "merge_1").contains("`merge_1`"))
+            assertTrue(mergeQuestion(ReviewDialect.CODE, "merge_2").contains("`merge_2`"))
         }
 }

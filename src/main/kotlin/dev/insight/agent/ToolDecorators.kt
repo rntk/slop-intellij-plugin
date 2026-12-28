@@ -1,6 +1,7 @@
 package dev.insight.agent
 
 import com.google.gson.JsonObject
+import dev.insight.llm.LlmTool
 
 /**
  * How many successful calls a group of tools may make in one turn, such as tools that change what the user sees.
@@ -55,4 +56,12 @@ class ClippedTool(
         if (result.length <= maxChars) return result
         return result.take(maxChars) + "\n[Cut at $maxChars characters; $instead.]"
     }
+}
+
+/** Offers the wrapped tool to the model with another [description], such as one edited in the settings. */
+class DescribedTool(
+    private val tool: ChatTool,
+    description: String,
+) : ChatTool by tool {
+    override val definition: LlmTool = tool.definition.copy(description = description)
 }

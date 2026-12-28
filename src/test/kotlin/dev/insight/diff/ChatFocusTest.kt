@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopics
 import dev.insight.review.SummaryLevel
@@ -85,7 +86,7 @@ class ChatFocusTest {
 
     @Test fun `the prompt pins summaries and evidence, and lists what does not fit`() {
         val focus = chatFocus(listOf("src/app"), paths, summaries)!!
-        val prompt = chatFocusPrompt(focus, "change", "read_diff_files", maxChars = 30) { path, _ -> "patch of $path" }
+        val prompt = chatFocusPrompt(focus, "change", "read_diff_files", Prompts.BUNDLED, maxChars = 30) { path, _ -> "patch of $path" }
         assertTrue(prompt, "on src/app/ (2 files)" in prompt)
         assertTrue(prompt, "3. src/app/ (focus): Summary of directory:src/app." in prompt)
         assertTrue(prompt, "--- src/app/Cache.kt ---\npatch of src/app/Cache.kt" in prompt)
@@ -97,7 +98,7 @@ class ChatFocusTest {
         val focus = chatFocus(listOf(""), paths, summaries)!!
         val built = mutableListOf<String>()
         val prompt =
-            chatFocusPrompt(focus, "code", "read_code", maxChars = 5) { path, _ ->
+            chatFocusPrompt(focus, "code", "read_code", Prompts.BUNDLED, maxChars = 5) { path, _ ->
                 built += path
                 "source of $path"
             }
@@ -129,7 +130,7 @@ class ChatFocusTest {
         val current = focus.current(livePaths, live, ReviewSummaries(tree))
         val built = mutableListOf<String>()
         val prompt =
-            chatFocusPrompt(current, "change", "read_diff_files", maxChars = 1) { path, _ ->
+            chatFocusPrompt(current, "change", "read_diff_files", Prompts.BUNDLED, maxChars = 1) { path, _ ->
                 built += path
                 "patch of $path"
             }
@@ -146,7 +147,7 @@ class ChatFocusTest {
         val live = ReviewSummaries(buildSummaryTree(listOf(file("docs/README.md"))))
         val current = focus.current(setOf("docs/README.md"), live, ReviewSummaries(tree))
         val prompt =
-            chatFocusPrompt(current, "code", "read_code") { _, _ ->
+            chatFocusPrompt(current, "code", "read_code", Prompts.BUNDLED) { _, _ ->
                 fail("Removed files must not be rendered")
                 null
             }
@@ -159,7 +160,7 @@ class ChatFocusTest {
     @Test fun `missing evidence is unavailable and does not prevent rendering later files`() {
         val focus = chatFocus(listOf("src/app"), paths, summaries)!!
         val prompt =
-            chatFocusPrompt(focus, "code", "read_code") { path, _ ->
+            chatFocusPrompt(focus, "code", "read_code", Prompts.BUNDLED) { path, _ ->
                 if (path == "src/app/Cache.kt") null else "source of $path"
             }
         assertTrue(prompt, "source of src/app/Store.kt" in prompt)

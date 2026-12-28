@@ -12,6 +12,7 @@ import dev.insight.diff.walk.WalkthroughWorkflow
 import dev.insight.diff.walk.walkHunks
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -69,7 +70,7 @@ class WalkthroughRunnerTest {
             walkScope,
             current = { current },
             completion,
-            workflow = { WalkthroughWorkflow(it, null) },
+            workflow = { WalkthroughWorkflow(it, null, Prompts.BUNDLED) },
             save = { saved.add(it) },
         )
 

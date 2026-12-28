@@ -13,6 +13,7 @@ import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.isTooLarge
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.numberedCode
 import java.io.IOException
 
@@ -47,6 +48,7 @@ internal sealed interface MoveCheck {
 internal class CodeMoveVerifier(
     private val decide: DecisionFn,
     private val limits: DecisionLimits,
+    private val prompts: Prompts,
     private val batchSize: Int = 10,
 ) {
     suspend fun verify(
@@ -57,10 +59,9 @@ internal class CodeMoveVerifier(
         require(batchSize in 1..1000)
         val verdicts = LinkedHashMap<MovedBlock, MoveVerdict>()
         val oversized = mutableListOf<MovedBlock>()
-        val state = state(source, target)
+        val requests = CodeMoveRequest(source, target, prompts)
 
-        fun request(batch: List<Pair<MovedBlock, DecisionQuestion>>) =
-            DecisionRequest(state, batch.withIndex().associate { (index, asked) -> "block_${index + 1}" to asked.second })
+        fun request(batch: List<Pair<MovedBlock, DecisionQuestion>>) = requests.of(batch.map { it.second })
 
         /** Asks about [batch], in halves when it turns out to be too large after all: token counts are only estimated here. */
         suspend fun ask(batch: List<Pair<MovedBlock, DecisionQuestion>>) {
@@ -73,7 +74,7 @@ internal class CodeMoveVerifier(
                 }
             if (response != null) {
                 batch.forEachIndexed { index, (block, _) ->
-                    (response.answers["block_${index + 1}"] as? DecisionAnswer.Noul)?.let {
+                    (response.answers[CodeMoveRequest.questionId(index)] as? DecisionAnswer.Noul)?.let {
                         verdicts[block] = MoveVerdict(it.noul.coerceIn(0.0, 1.0), it.confidence)
                     }
                 }
@@ -88,7 +89,7 @@ internal class CodeMoveVerifier(
 
         var batch = emptyList<Pair<MovedBlock, DecisionQuestion>>()
         for (block in blocks) {
-            val asked = block to question(source, target, block)
+            val asked = block to requests.question(block)
             if (estimatedTokens(request(listOf(asked))) > minOf(limits.questionTokens, limits.requestTokens)) {
                 oversized += block
                 continue
@@ -103,58 +104,52 @@ internal class CodeMoveVerifier(
         return MoveCheck.Done(verdicts, blocks.size, oversized)
     }
 
-    internal companion object {
+    private companion object {
         // Numbered code full of punctuation takes more tokens than prose, so this is below the usual four bytes a token.
         private const val BYTES_PER_TOKEN = 2
-        private const val CONTEXT = 3
-
-        private val CRITERIA =
-            mapOf(
-                true to
-                    JsonPrimitive(
-                        "The added code is the removed code relocated: the same logic and purpose, possibly reindented, with " +
-                            "renamed identifiers or small edits.",
-                    ),
-                false to
-                    JsonPrimitive(
-                        "The two are different code that only share boilerplate, common calls or builder syntax: the removed " +
-                            "code was deleted or rewritten in place, and the added code was written for another purpose.",
-                    ),
-            )
 
         /** A cautious estimate from the larger Google encoding, whichever backend is asked. */
         private fun estimatedTokens(request: DecisionRequest): Int =
             DecisionJson.encode(request, DecisionBackend.GEMINI_DECISION_2.googleModel).toByteArray().size / BYTES_PER_TOKEN
+    }
+}
 
-        fun state(
-            source: ReviewFile,
-            target: ReviewFile,
-        ): JsonObject =
+/** The state and questions that ask whether blocks moved from [source] to [target], with the texts of [prompts]. */
+internal class CodeMoveRequest(
+    private val source: ReviewFile,
+    private val target: ReviewFile,
+    private val prompts: Prompts,
+) {
+    private val state =
+        JsonObject().apply {
+            addProperty("about", prompts.text(CodeMovePrompts.STATE))
+            addProperty("from", source.path)
+            addProperty("to", target.path)
+        }
+
+    private val criteria =
+        mapOf(
+            true to JsonPrimitive(prompts.text(CodeMovePrompts.MATCH)),
+            false to JsonPrimitive(prompts.text(CodeMovePrompts.OTHER)),
+        )
+
+    fun of(questions: List<DecisionQuestion>) =
+        DecisionRequest(state, questions.withIndex().associate { (index, question) -> questionId(index) to question })
+
+    fun question(block: MovedBlock): DecisionQuestion.Noul =
+        DecisionQuestion.Noul(
             JsonObject().apply {
-                addProperty(
-                    "about",
-                    "A textual matcher paired lines removed from `from` with lines added to `to` in one code change, and " +
-                        "reports them as code moved between the files. It tolerates small edits, so it also pairs unrelated code " +
-                        "that looks alike. Each question shows one matched block from both sides, with a few lines of " +
-                        "context around it and the matched lines marked with `>`.",
-                )
-                addProperty("from", source.path)
-                addProperty("to", target.path)
-            }
+                addProperty("question", prompts.text(CodeMovePrompts.QUESTION))
+                add("removed", side(source.path, source.before, block.fromLines, block.fromMatches))
+                add("added", side(target.path, target.after, block.toLines, block.toMatches))
+            },
+            criteria,
+        )
 
-        fun question(
-            source: ReviewFile,
-            target: ReviewFile,
-            block: MovedBlock,
-        ): DecisionQuestion.Noul =
-            DecisionQuestion.Noul(
-                JsonObject().apply {
-                    addProperty("question", "Is the added code the removed code, moved from `from` to `to`?")
-                    add("removed", side(source.path, source.before, block.fromLines, block.fromMatches))
-                    add("added", side(target.path, target.after, block.toLines, block.toMatches))
-                },
-                CRITERIA,
-            )
+    companion object {
+        private const val CONTEXT = 3
+
+        fun questionId(index: Int) = "block_${index + 1}"
 
         private fun side(
             path: String,

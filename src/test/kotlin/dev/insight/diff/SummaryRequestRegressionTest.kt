@@ -7,6 +7,7 @@ import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmApiException
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
 import dev.insight.review.Summary
@@ -53,7 +54,7 @@ class SummaryRequestRegressionTest {
             }
             var saved = ReviewSummaries(tree)
             val result =
-                diffSummarizer(complete, null, ReviewSummaryOptions(patchChars = 24, foldersPerRequest = 2))
+                diffSummarizer(complete, null, Prompts.BUNDLED, ReviewSummaryOptions(patchChars = 24, foldersPerRequest = 2))
                     .run(saved, "", { saved.summarize(it).also { next -> saved = next } })
             assertTrue(result.error, result.summaries.complete)
             assertEquals((1..12).toList(), seen)
@@ -100,7 +101,7 @@ class SummaryRequestRegressionTest {
                         assertTrue(node["previous_answer_rejected"].asString.contains("only unchanged context"))
                         Completion("""{"summaries":[{"id":1,"segments":[{"text":"Documents level selection.","from":["2-3"]}]}]}""")
                     }
-                }, null).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
+                }, null, Prompts.BUNDLED).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
             assertTrue(result.error, result.summaries.complete)
             assertEquals(2, requests.size)
             assertEquals("Documents level selection.", result.summaries.text(tree.root.id))
@@ -178,7 +179,7 @@ class SummaryRequestRegressionTest {
                             },
                         )
                     }
-                }, null).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
+                }, null, Prompts.BUNDLED).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
             assertTrue(result.error, result.summaries.complete)
             assertEquals(listOf(4, 2, 2, 1), sizes)
             assertTrue(budgets.toString(), budgets.all { it == 10_000 })
@@ -199,7 +200,7 @@ class SummaryRequestRegressionTest {
                             """{"id":${value.asJsonObject["id"]},"segments":[{"text":"Adds retries.","from":["1"]}]}"""
                         },
                     )
-                }, null).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
+                }, null, Prompts.BUNDLED).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
             assertTrue(result.summaries.complete)
             assertEquals(1, requests)
             assertEquals("Adds retries.", result.summaries.text(tree.root.id))
@@ -222,7 +223,7 @@ class SummaryRequestRegressionTest {
                 saved = saved.summarize(batch.associate { it.id to Summary.plain("Adds retries.") }, reuseSingleChildren = false)
             }
             val result =
-                diffSummarizer({ error("Expected no model requests") }, null).run(saved, "", {
+                diffSummarizer({ error("Expected no model requests") }, null, Prompts.BUNDLED).run(saved, "", {
                     saved.summarize(it, reuseSingleChildren = false).also { next -> saved = next }
                 })
             assertTrue(result.summaries.complete)
@@ -251,7 +252,7 @@ class SummaryRequestRegressionTest {
                         2 -> Completion("""{"summaries":[{"id":1,"segments":[{"text":"Updates a.","from":["C1.S1"]}]}]}""")
                         else -> throw LlmApiException(401, "{}", null)
                     }
-                }, null).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
+                }, null, Prompts.BUNDLED).run(saved, "", { saved.summarize(it).also { next -> saved = next } })
                 fail("Expected the server error")
             } catch (_: LlmApiException) {
             }

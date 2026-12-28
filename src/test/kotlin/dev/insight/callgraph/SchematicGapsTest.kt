@@ -6,6 +6,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmToolCall
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,7 +41,7 @@ class SchematicGapsTest {
         runBlockingWithTimeout {
             val requests = mutableListOf<CompletionRequest>()
             val workflow =
-                SchematicGapWorkflow { request ->
+                SchematicGapWorkflow(prompts = Prompts.BUNDLED) { request ->
                     requests += request
                     if (requests.size == 1) {
                         Completion(
@@ -88,7 +89,7 @@ class SchematicGapsTest {
         runBlockingWithTimeout {
             var calls = 0
             val workflow =
-                SchematicGapWorkflow {
+                SchematicGapWorkflow(prompts = Prompts.BUNDLED) {
                     calls++
                     Completion("Summary", finishReason = FinishReason.COMPLETE)
                 }
@@ -129,7 +130,8 @@ class SchematicGapsTest {
     @Test
     fun `cut off summaries are not accepted`() =
         runBlockingWithTimeout {
-            val workflow = SchematicGapWorkflow { Completion("Incomplete", finishReason = FinishReason.TRUNCATED) }
+            val workflow =
+                SchematicGapWorkflow(prompts = Prompts.BUNDLED) { Completion("Incomplete", finishReason = FinishReason.TRUNCATED) }
             try {
                 workflow.summarize(source, GapUnit(1, 1))
                 fail("A truncated summary must stay retryable")

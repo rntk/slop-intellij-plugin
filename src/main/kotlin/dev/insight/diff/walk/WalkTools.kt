@@ -17,15 +17,15 @@ import dev.insight.agent.pathsArg
 import dev.insight.agent.stringArg
 import dev.insight.diff.diffSourceResult
 import dev.insight.diff.wallLines
-import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTool
 import dev.insight.llm.clipLine
 import dev.insight.model.ReviewFile
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import dev.insight.review.WallLine
+import dev.insight.review.reviewText
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.PatternSyntaxException
 
@@ -740,8 +740,9 @@ private fun plural(count: Int) = if (count == 1) "" else "s"
 class AskSubagentTool(
     private val complete: CompletionFn,
     private val walkTools: WalkTools,
-    private val readTools: List<ChatTool> = walkTools.readOnly(),
-    private val projectTools: List<ChatTool> = emptyList(),
+    private val prompts: Prompts,
+    readTools: List<ChatTool> = walkTools.readOnly(),
+    projectTools: List<ChatTool> = emptyList(),
     private val maxRounds: Int = 12,
     private val contextChars: Int = 48_000,
     private val answerChars: Int = 3_000,
@@ -749,6 +750,12 @@ class AskSubagentTool(
     private val knownHunk: (String) -> Boolean,
     private val onToolCall: suspend (ToolCallEvent) -> Unit = {},
 ) : ChatTool {
+    private val offered =
+        WalkOfferedTools(
+            readTools,
+            ToolRegistry().apply { if (projectTools.isNotEmpty()) register(PROJECT_TOPIC, projectTools) },
+        ).configured(prompts.tools(WalkResearchPrompts.PIPELINE))
+
     init {
         val forbidden = WalkToolNames.RECORDING + WalkToolNames.ASK_SUBAGENT
         val names = (readTools + projectTools).map { it.definition.name }
@@ -756,35 +763,7 @@ class AskSubagentTool(
         require(maxRounds >= 1 && answerChars > 0 && contextChars > 0)
     }
 
-    override val definition =
-        LlmTool(
-            WalkToolNames.ASK_SUBAGENT,
-            "Delegate a focused research question to a helper with read-only tools (hunks, diff search, snapshot source and " +
-                "project files), so many reads stay out of your context. Ask something concrete, such as \"which hunks call " +
-                "fetchUser and do any still pass the old argument?\". It cannot record steps; check its answer before recording. " +
-                "Returns a short answer and the hunk ids it cites. A turn allows only a few calls.",
-            JsonSchemas.obj(
-                "task" to
-                    JsonSchemas.string(
-                        minLength = 1,
-                        description = "The question to research, with the names and paths it involves.",
-                    ),
-                "hunk_ids" to
-                    JsonSchemas.array(
-                        JsonSchemas.string(minLength = 1),
-                        maxItems = MAX_HUNKS,
-                        description = "Hunks to start from; their rows are given to the helper.",
-                    ),
-                "paths" to
-                    JsonSchemas.array(
-                        JsonSchemas.string(minLength = 1),
-                        maxItems = MAX_PATHS,
-                        description = "Files the question involves.",
-                    ),
-                required = listOf("task"),
-                additionalProperties = false,
-            ),
-        )
+    override val definition get() = DEFINITION
 
     override suspend fun call(arguments: JsonObject): String {
         val task = arguments.stringArg("task")
@@ -792,30 +771,20 @@ class AskSubagentTool(
         val unknown = ids.filterNot(knownHunk)
         if (unknown.isNotEmpty()) throw ToolInputException("Unknown hunk id${plural(unknown.size)}: ${unknown.joinToString()}")
         val paths = if (arguments.has("paths")) pathsArg(arguments["paths"], MAX_PATHS) else emptyList()
-        val user =
-            buildString {
-                append("Research task:\n").append(task.trim()).append('\n')
-                if (paths.isNotEmpty()) append("\nFiles involved: ").append(paths.joinToString()).append('\n')
-                if (ids.isNotEmpty()) {
-                    append(
-                        "\nHunks to start from:\n",
-                    ).append(walkTools.renderHunks(ids, 0, contextChars / 4)).append('\n')
-                }
-            }
-        val registry = projectTools.takeIf { it.isNotEmpty() }?.let { ToolRegistry().register(PROJECT_TOPIC, it) }
+        val rows = ids.takeIf { it.isNotEmpty() }?.let { walkTools.renderHunks(it, 0, contextChars / 4) }
         val runner =
             ToolChatRunner(
                 complete,
-                readTools,
+                offered.tools,
                 maxToolRounds = maxRounds,
                 maxToolResultChars = toolResultChars,
                 maxContextChars = contextChars,
                 maxHistoryChars = 0,
                 evictionTarget = 0.85,
-                registry = registry,
+                registry = offered.registry,
             )
         val result =
-            runner.run(listOf(LlmMessage.system(SUBAGENT_SYSTEM), LlmMessage.user(user))) { event ->
+            runner.run(walkResearchMessages(prompts, task, paths, rows)) { event ->
                 onToolCall(event.copy(name = "${WalkToolNames.ASK_SUBAGENT}/${event.name}", loaded = emptyList()))
             }
         val answer = result.reply.trim()
@@ -840,8 +809,54 @@ class AskSubagentTool(
         /** The topic project tools are registered under, for main runs and subagents alike. */
         const val PROJECT_TOPIC = "searching, listing and reading current project files outside the diff"
         private val HUNK_REF = Regex("[^\\s`'\"(),;\\[\\]<>]+#\\d+")
-        internal val SUBAGENT_SYSTEM: String by lazy {
-            PromptTemplates.render("diff-walkthrough-subagent.md", mapOf("CODE_AS_DATA" to CODE_AS_DATA))
-        }
+
+        /** The same for every run, so that a prompt pipeline can declare it. */
+        internal val DEFINITION =
+            LlmTool(
+                WalkToolNames.ASK_SUBAGENT,
+                "Delegate a focused research question to a helper with read-only tools (hunks, diff search, snapshot source and " +
+                    "project files), so many reads stay out of your context. Ask something concrete, such as \"which hunks call " +
+                    "fetchUser and do any still pass the old argument?\". It cannot record steps; check its answer before recording. " +
+                    "Returns a short answer and the hunk ids it cites. A turn allows only a few calls.",
+                JsonSchemas.obj(
+                    "task" to
+                        JsonSchemas.string(
+                            minLength = 1,
+                            description = "The question to research, with the names and paths it involves.",
+                        ),
+                    "hunk_ids" to
+                        JsonSchemas.array(
+                            JsonSchemas.string(minLength = 1),
+                            maxItems = MAX_HUNKS,
+                            description = "Hunks to start from; their rows are given to the helper.",
+                        ),
+                    "paths" to
+                        JsonSchemas.array(
+                            JsonSchemas.string(minLength = 1),
+                            maxItems = MAX_PATHS,
+                            description = "Files the question involves.",
+                        ),
+                    required = listOf("task"),
+                    additionalProperties = false,
+                ),
+            )
     }
+}
+
+/** The messages a research [task] starts with: the [paths] it involves and the [rows] of the hunks to start from, if any. */
+internal fun walkResearchMessages(
+    prompts: Prompts,
+    task: String,
+    paths: List<String>,
+    rows: String?,
+): List<LlmMessage> {
+    val evidence =
+        buildString {
+            if (paths.isNotEmpty()) append("\nFiles involved: ").append(paths.joinToString()).append('\n')
+            if (rows != null) append("\nHunks to start from:\n").append(rows).append('\n')
+        }
+    return listOf(
+        LlmMessage.system(prompts.reviewText(WalkResearchPrompts.SYSTEM)),
+        LlmMessage.user(prompts.render(WalkResearchPrompts.TASK, mapOf("task" to task.trim(), "evidence" to evidence))),
+    )
 }

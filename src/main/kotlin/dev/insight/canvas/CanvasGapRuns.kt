@@ -9,6 +9,7 @@ import dev.insight.callgraph.GapSource
 import dev.insight.callgraph.GapUnit
 import dev.insight.callgraph.SchematicGapWorkflow
 import dev.insight.core.withCountProgress
+import dev.insight.settings.configuredPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -126,7 +127,7 @@ internal class CanvasGapRuns(
 /** Summarizes gaps with the model of [services], off the UI thread. */
 internal suspend fun canvasGapSummarizer(services: CanvasSessionServices): GapSummarizer {
     val complete = withContext(Dispatchers.IO) { services.complete() }
-    val workflow = SchematicGapWorkflow(services.maxContextChars(), complete)
+    val workflow = SchematicGapWorkflow(services.maxContextChars(), configuredPrompts(), complete)
     return { input, unit -> withContext(Dispatchers.Default) { workflow.summarize(input, unit) } }
 }
 

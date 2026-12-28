@@ -1,7 +1,6 @@
 package dev.insight.codereview
 
 import com.google.gson.JsonObject
-import com.google.gson.JsonPrimitive
 import com.intellij.openapi.diagnostic.ControlFlowException
 import dev.insight.core.describeFailure
 import dev.insight.decisions.DecisionAnswer
@@ -12,9 +11,9 @@ import dev.insight.decisions.DecisionRequest
 import dev.insight.model.CodeFile
 import dev.insight.model.RadarSymbolKind
 import dev.insight.model.reviewFingerprint
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.RankBatchResult
 import dev.insight.review.constructs.normalizeRankQuestion
-import dev.insight.review.numberedCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -260,6 +259,7 @@ internal fun heatHits(
  */
 internal class CodeHeatmapRanker(
     private val decide: DecisionFn,
+    private val prompts: Prompts,
     private val batchSize: Int = 10,
     private val parallelism: Int = 4,
 ) {
@@ -276,6 +276,7 @@ internal class CodeHeatmapRanker(
         val asked = normalizeRankQuestion(query)
         require(asked.isNotEmpty()) { "Query must not be blank" }
         if (blocks.isEmpty()) return
+        val request = HeatmapRequest(prompts, asked)
         val permits = Semaphore(parallelism)
         val report = Mutex()
         coroutineScope {
@@ -283,66 +284,16 @@ internal class CodeHeatmapRanker(
                 .chunked(batchSize)
                 .map { batch ->
                     async {
-                        val result = permits.withPermit { evaluate(asked, batch) }
+                        val result = permits.withPermit { evaluateHeatBatch(batch, request.state, decide, questionFor = request::question) }
                         report.withLock { onBatch(result) }
                     }
                 }.awaitAll()
         }
     }
-
-    private suspend fun evaluate(
-        query: String,
-        batch: List<HeatBlock>,
-    ): RankBatchResult =
-        evaluateHeatBatch(batch, STATE, decide) { block ->
-            DecisionQuestion.Noul(instructions(query, block), CRITERIA)
-        }
-
-    companion object {
-        private val STATE =
-            JsonObject().apply {
-                addProperty(
-                    "about",
-                    "Blocks of source code from a project a reader is exploring. Each question shows one block: its file, the " +
-                        "declaration it belongs to, and its code with line numbers. The reader typed `query` to find the parts " +
-                        "of the code it is about; it may be a yes/no question or a description of what they look for.",
-                )
-            }
-
-        private val CRITERIA =
-            mapOf(
-                true to
-                    JsonPrimitive(
-                        "The block's own code does what the query describes, or answers yes to it: a reader following the query " +
-                            "would want to read this block.",
-                    ),
-                false to
-                    JsonPrimitive(
-                        "The block does something else; it may only name the subject in passing, such as an import, a type in a " +
-                            "signature, or a word in a log message or comment.",
-                    ),
-            )
-
-        internal fun instructions(
-            query: String,
-            block: HeatBlock,
-        ) = JsonObject().apply {
-            addProperty("query", query)
-            addProperty("question", "Is this block one of the places in the code that `query` is about?")
-            add(
-                "block",
-                JsonObject().apply {
-                    addProperty("file", block.filePath)
-                    addProperty("declaration", block.name)
-                    block.kind?.let { addProperty("kind", it.unit) }
-                    addProperty("code", numbered(block))
-                },
-            )
-        }
-
-        private fun numbered(block: HeatBlock): String = numberedCode(block.code, block.lines.first, maxChars = HEAT_MAX_CODE_CHARS)
-    }
 }
+
+/** The id of the question about the block at [index] of a request. */
+internal fun heatQuestionId(index: Int): String = "block_${index + 1}"
 
 /** Reads each block independently of the other blocks in the request. */
 internal suspend fun evaluateHeatBatch(
@@ -356,7 +307,7 @@ internal suspend fun evaluateHeatBatch(
     val questions = LinkedHashMap<String, DecisionQuestion>()
     val blockIds = LinkedHashMap<String, String>()
     batch.forEachIndexed { index, block ->
-        val key = "block_${index + 1}"
+        val key = heatQuestionId(index)
         try {
             questions[key] = questionFor(block)
             blockIds[key] = block.id

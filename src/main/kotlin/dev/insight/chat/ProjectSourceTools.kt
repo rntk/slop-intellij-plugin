@@ -5,13 +5,16 @@ import com.intellij.openapi.project.Project
 import dev.insight.agent.ChatTool
 import dev.insight.agent.FileTraceContext
 import dev.insight.agent.ProjectSandbox
+import dev.insight.agent.ProjectToolDefinitions
 import dev.insight.agent.SourcePoint
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.TraceFile
 import dev.insight.agent.openFileTool
 import dev.insight.agent.projectContextTools
+import dev.insight.agent.sourcePointDefinition
 import dev.insight.agent.sourcePointTool
+import dev.insight.llm.LlmTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
@@ -35,6 +38,10 @@ internal fun projectTools(
             },
         )
 }
+
+/** The definitions of [projectTools], in its order. */
+internal val projectToolDefinitions: List<LlmTool>
+    get() = ProjectToolDefinitions.CONTEXT + listOf(ProjectToolDefinitions.OPEN_FILE, sourcePointDefinition())
 
 /** Shared by project chat and review chats when a location is outside the captured snapshot. */
 internal suspend fun showProjectSource(

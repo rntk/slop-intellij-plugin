@@ -2,6 +2,7 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import dev.insight.review.BriefVersion
 import dev.insight.review.SharedCalls
 import dev.insight.review.TreeBrief
 import dev.insight.review.TreeBriefs
@@ -22,6 +23,9 @@ internal typealias TreeLinks = suspend () -> Map<String, TreeFileConnections>
 
 /** Writes one-line link and occurrence briefs for review paths; one writer serves a single Summarize action. */
 internal interface TreeLinkWriter {
+    /** The prompts it writes with; stored briefs of another version are written again. */
+    val version: BriefVersion get() = BriefVersion.DEFAULT
+
     suspend fun link(
         from: String,
         to: String,
@@ -78,7 +82,9 @@ internal class TreeLinkCoordinator(
     private var connectionJob: Job? = null
     private var focusJob: Job? = null
     private var briefJob: Job? = null
-    private val linkBriefCalls = SharedCalls<TreeConnectionSite, String>(scope)
+
+    /** Calls in progress by the version of their prompts, so that an action with edited prompts does not join an older call. */
+    private val linkBriefCalls = HashMap<BriefVersion, SharedCalls<TreeConnectionSite, String>>()
 
     /** Shows the links of [path], or hides them when they are shown. */
     fun toggleConnections(
@@ -201,26 +207,36 @@ internal class TreeLinkCoordinator(
         from: String,
         to: String,
         site: TreeConnectionSite,
-    ): String =
-        site.brief ?: linkBriefCalls.await(site) {
-            site.brief ?: writer().link(from, to, site).also { site.brief = it }
+    ): String {
+        val version = writer().version
+        site.useBriefs(version)
+        return site.brief ?: linkBriefCalls.getOrPut(version) { SharedCalls(scope) }.await(site) {
+            site.brief ?: writer().link(from, to, site).also { if (site.keepsBriefs(version)) site.brief = it }
         }
+    }
 
     /**
      * The link window's briefs: the Tree's link brief, reused or written the same way, and one per occurrence. Each
      * Summarize action creates its own writer, so changed model settings apply to the next action.
      */
-    fun connectionBriefing(): TreeConnectionBriefing? {
+    fun connectionBriefing(currentVersion: () -> BriefVersion = { BriefVersion.DEFAULT }): TreeConnectionBriefing? {
         val create = newWriter ?: return null
-        return TreeConnectionBriefing {
+        return TreeConnectionBriefing(currentVersion) {
             val writer by lazy(create)
             TreeConnectionBriefing.Request(
+                prepare = { site -> site.useBriefs(writer.version) },
                 link = { from, to, site ->
                     val known = site.brief
-                    linkBrief({ writer }, from, to, site).also { if (known == null) linkBriefWritten(from, to, it) }
+                    linkBrief({ writer }, from, to, site).also {
+                        if (known == null && site.keepsBriefs(writer.version) && writer.version.link == currentVersion().link) {
+                            linkBriefWritten(from, to, it)
+                        }
+                    }
                 },
                 occurrence = { from, to, site, index ->
-                    site.occurrenceBriefs[index] ?: writer.occurrence(from, to, site, index).also { site.occurrenceBriefs[index] = it }
+                    site.occurrenceBriefs[index] ?: writer.occurrence(from, to, site, index).also {
+                        if (site.keepsBriefs(writer.version)) site.occurrenceBriefs[index] = it
+                    }
                 },
             )
         }
@@ -241,17 +257,18 @@ internal class TreeLinkCoordinator(
                 ?: connectionSelection?.takeIf { connections != null }?.let { TreeBriefs(it.path, file = null) }
                 ?: return
 
-        fun shows(
+        val ready = TreeBrief.Ready(text)
+
+        fun needsUpdate(
             briefs: Map<String, TreeBrief>,
             links: Map<String, TreeConnectionSite>?,
             other: String,
-        ) = briefs[other] !is TreeBrief.Ready && (other in briefs || !current.requested && links?.containsKey(other) == true)
-        val ready = TreeBrief.Ready(text)
+        ) = briefs[other] != ready && (other in briefs || !current.requested && links?.containsKey(other) == true)
         val next =
             when {
-                current.path == to && shows(current.incoming, connections?.incoming, from) ->
+                current.path == to && needsUpdate(current.incoming, connections?.incoming, from) ->
                     current.copy(incoming = current.incoming + (from to ready))
-                current.path == from && shows(current.outgoing, connections?.outgoing, to) ->
+                current.path == from && needsUpdate(current.outgoing, connections?.outgoing, to) ->
                     current.copy(outgoing = current.outgoing + (to to ready))
                 else -> return
             }

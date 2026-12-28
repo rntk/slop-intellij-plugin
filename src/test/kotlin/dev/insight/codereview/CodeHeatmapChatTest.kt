@@ -11,6 +11,7 @@ import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
 import dev.insight.model.RadarSymbolKind
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,7 +54,7 @@ class CodeHeatmapChatTest {
                 scopeFileCount = 3,
                 fileScores = mapOf(focusBlock.id to 0.88, siblingBlock.id to 0.12),
             )
-        val prompt = heatChatPrompt(target)
+        val prompt = heatChatPrompt(target, Prompts.BUNDLED)
         for (fact in listOf("Where are retries handled?", "88%", "at or above", "50%", "src/demo/Service.kt", "retryRequest")) {
             assertTrue(fact, fact in prompt)
         }
@@ -83,6 +84,7 @@ class CodeHeatmapChatTest {
                     failure = null,
                     threshold = 0.50,
                 ),
+                Prompts.BUNDLED,
             )
         assertTrue(lowPrompt, lowPrompt.lines().any { "8%" in it && "below" in it && "50%" in it })
 
@@ -96,6 +98,7 @@ class CodeHeatmapChatTest {
                     failure = null,
                     threshold = 0.50,
                 ),
+                Prompts.BUNDLED,
             )
         assertTrue(unscoredPrompt.contains("relevance_score: not scored"))
 
@@ -109,6 +112,7 @@ class CodeHeatmapChatTest {
                     failure = "timeout",
                     threshold = 0.50,
                 ),
+                Prompts.BUNDLED,
             )
         assertTrue(failedPrompt, failedPrompt.lines().any { "failed" in it && "timeout" in it })
     }
@@ -120,6 +124,7 @@ class CodeHeatmapChatTest {
         val fullPrompt =
             heatChatPrompt(
                 HeatChatTarget(shortBlock, shortFile, "retry", 0.9, null, 0.5),
+                Prompts.BUNDLED,
             )
         assertFalse(fullPrompt.contains("call read_file"))
         assertTrue(fullPrompt.contains(">  1 | fun a() {"))
@@ -127,6 +132,7 @@ class CodeHeatmapChatTest {
         val truncatedPrompt =
             heatChatPrompt(
                 HeatChatTarget(focusBlock, heatFile, "retry", 0.9, null, 0.5),
+                Prompts.BUNDLED,
                 maxSourceChars = 350,
             )
         assertTrue(truncatedPrompt.contains("call read_file"))
@@ -168,6 +174,7 @@ class CodeHeatmapChatTest {
             val backend =
                 codeHeatmapChatBackend(
                     target = target,
+                    prompts = Prompts.BUNDLED,
                     complete = { request ->
                         seenSystemPrompts += request.messages.first { it.role == LlmRole.SYSTEM }.content
                         turn++

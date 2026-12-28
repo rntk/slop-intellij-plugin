@@ -2,10 +2,12 @@ package dev.insight.agent
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.insight.agent.ChatTool
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
+import dev.insight.prompts.PromptToolPolicy
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -32,6 +34,9 @@ class SubagentToolTest {
                         }
                     },
                     listOf(readFile),
+                    "Research it.",
+                    PromptToolPolicy.DEFAULT,
+                    { it },
                     answerChars = 40,
                     onToolCall = { events += it },
                 )
@@ -43,7 +48,7 @@ class SubagentToolTest {
             assertEquals(listOf("delegate_task/read_file"), events.map { it.name })
             val first = requests.first()
             assertEquals(listOf(LlmRole.SYSTEM, LlmRole.USER), first.messages.map { it.role })
-            assertEquals(SubagentTool.SUBAGENT_PROMPT, first.messages.first().content)
+            assertEquals("Research it.", first.messages.first().content)
             assertEquals("Where is save called?\n\nStart from: src/Store.kt", first.messages.last().content)
             assertEquals(listOf("read_file"), first.tools.map { it.name })
         }
@@ -51,11 +56,17 @@ class SubagentToolTest {
     @Test
     fun `refuses itself, tool search and blank tasks`() {
         val complete: dev.insight.llm.CompletionFn = { Completion("x") }
-        val nested = SubagentTool(complete, listOf(readFile))
-        assertThrows(IllegalArgumentException::class.java) { SubagentTool(complete, listOf(readFile, nested)) }
+        val nested = helper(complete, listOf(readFile))
+        assertThrows(IllegalArgumentException::class.java) { helper(complete, listOf(readFile, nested)) }
         assertThrows(IllegalArgumentException::class.java) {
-            SubagentTool(complete, emptyList(), ToolRegistry().register("files", readFile, nested))
+            helper(complete, emptyList(), ToolRegistry().register("files", readFile, nested))
         }
         assertThrows(ToolInputException::class.java) { runBlockingWithTimeout { nested.call(args("""{"task":" "}""")) } }
     }
+
+    private fun helper(
+        complete: dev.insight.llm.CompletionFn,
+        tools: List<ChatTool>,
+        registry: ToolRegistry? = null,
+    ) = SubagentTool(complete, tools, "Research it.", PromptToolPolicy.DEFAULT, { it }, registry)
 }

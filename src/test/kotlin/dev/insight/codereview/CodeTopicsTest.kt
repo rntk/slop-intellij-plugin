@@ -3,6 +3,7 @@ package dev.insight.codereview
 import com.google.gson.JsonParser
 import dev.insight.llm.Completion
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
@@ -70,6 +71,7 @@ class CodeTopicsTest {
             var current = ReviewTopics(snapshot.files)
             var inFlight = 0
             var peak = 0
+            val system = CodeTopicPrompts.TOPICS.prompts(Prompts.BUNDLED).system
             val systems = mutableSetOf<String>()
             val generator =
                 ReviewTopicGenerator(
@@ -87,7 +89,7 @@ class CodeTopicsTest {
                         Completion("""{"topic":"Core>${input["path"].asString.substringAfterLast('/').substringBefore('.')}"}""")
                     },
                     null,
-                    system = CODE_TOPIC_SYSTEM,
+                    prompts = CodeTopicPrompts.TOPICS.prompts(Prompts.BUNDLED),
                     evidence = codeTopicEvidence(snapshot) { ReviewSummaries(codeSummaryTree(snapshot.files)) },
                     concurrency = CODE_TOPIC_CONCURRENCY,
                 )
@@ -96,7 +98,7 @@ class CodeTopicsTest {
             assertEquals(24, run.requests)
             assertEquals(files.map { it.path }.toSet(), run.topics.labels.keys)
             assertTrue(peak in 2..CODE_TOPIC_CONCURRENCY)
-            assertEquals(setOf(CODE_TOPIC_SYSTEM), systems)
-            assertTrue(CODE_TOPIC_SYSTEM.contains("excerpt_cut_at_line"))
+            assertEquals(setOf(system), systems)
+            assertTrue(system.contains("excerpt_cut_at_line"))
         }
 }

@@ -8,9 +8,11 @@ import com.intellij.platform.util.progress.reportRawProgress
 import dev.insight.core.LatestRun
 import dev.insight.decisions.DecisionFn
 import dev.insight.model.ReviewSource
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.ConstructRange
 import dev.insight.review.constructs.ConstructRanker
 import dev.insight.review.constructs.ConstructRankingCache
+import dev.insight.review.constructs.ConstructRankingPrompts
 import dev.insight.review.constructs.ConstructReport
 import dev.insight.review.constructs.ConstructSide
 import dev.insight.review.constructs.FileConstructs
@@ -46,6 +48,8 @@ internal class ConstructRankingController(
     private val project: Project?,
     private val scope: () -> CoroutineScope,
     private val decisions: suspend () -> DecisionFn?,
+    /** The current prompts; read once per ranking or single score. */
+    private val prompts: () -> Prompts,
     /** The occurrences in the current filters, without the rank filter; null before the scan is ready. */
     private val input: () -> ConstructRankingInput?,
     /** The question, its scores or the occurrences being scored changed, so the list must be filtered again. */
@@ -59,6 +63,9 @@ internal class ConstructRankingController(
     /** The question whose cached scores filter the occurrences; null until one is asked. */
     var question: String? = null
         private set
+
+    /** Identifies the scores of [question] in [cache], as asked with the prompts of the time. */
+    private var scoresKey: String? = null
     private val failures = LinkedHashMap<String, String>()
     private var notice: String? = null
 
@@ -103,7 +110,7 @@ internal class ConstructRankingController(
 
     /** Scores of [input]'s cases for the asked question, by file path and range; unranked cases are absent. */
     fun scores(input: ConstructRankingInput): Map<Pair<String, ConstructRange>, Double> {
-        val cached = question?.let(cache::scores).orEmpty()
+        val cached = scoresKey?.let(cache::scores).orEmpty()
         if (cached.isEmpty()) return emptyMap()
         val sources = input.files.associateBy { it.path }
         val texts = HashMap<Pair<String, ConstructSide>, String?>()
@@ -122,15 +129,19 @@ internal class ConstructRankingController(
 
     /** Stops filtering by the question; cached scores are kept for when it is ranked again. */
     fun clear() {
-        replaceQuestion(null)
+        replaceQuestion(null, null)
         changed()
     }
 
     /** Cancels the work for the previous question, so that it no longer updates the state, and forgets its failures. */
-    private fun replaceQuestion(next: String?) {
+    private fun replaceQuestion(
+        next: String?,
+        nextKey: String?,
+    ) {
         ranking.abandon()
         stopRefresh()
         question = next
+        scoresKey = nextKey
         failures.clear()
         stopScoring()
         notice = null
@@ -147,14 +158,16 @@ internal class ConstructRankingController(
             statusChanged()
             return
         }
-        replaceQuestion(normalized)
+        val prompts = prompts()
+        val key = prompts.cacheKey(ConstructRankingPrompts.PIPELINE, normalized)
+        replaceQuestion(normalized, key)
         val ranked = input()
         if (ranked == null) {
             notice = "Wait for the scan to finish, then rank."
             changed()
             return
         }
-        val cached = cache.scores(normalized)
+        val cached = cache.scores(key)
         val run = ranking.begin(0 to 0)
         changed()
         run.launch(scope()) {
@@ -174,10 +187,10 @@ internal class ConstructRankingController(
                     statusChanged()
                 }
                 var done = 0
-                ConstructRanker(decide).rank(normalized, pending) { result ->
+                ConstructRanker(decide, prompts).rank(normalized, pending) { result ->
                     currentCoroutineContext().ensureActive()
                     if (!run.isCurrent) return@rank
-                    cache.record(normalized, result.scores)
+                    cache.record(key, result.scores)
                     failures.putAll(result.failures)
                     done += result.scores.size + result.failures.size
                     progress?.fraction(done.toDouble() / pending.size)
@@ -235,12 +248,15 @@ internal class ConstructRankingController(
     ) {
         val normalized = normalizeRankQuestion(question)
         if (normalized.isEmpty()) return
+        val prompts = prompts()
+        val cacheKey = prompts.cacheKey(ConstructRankingPrompts.PIPELINE, normalized)
         val key = file.path to range
-        if (normalized != this.question) replaceQuestion(normalized)
+        // A running batch goes on with the prompts it started with.
+        if (normalized != this.question || (cacheKey != scoresKey && !ranking.isRunning)) replaceQuestion(normalized, cacheKey)
         scoringFailures.remove(key)
         val case = buildRankCase(file, range, sourceText)
         val batchWillRank = ranking.isRunning
-        if (case.id in cache.scores(normalized) || batchWillRank || key in scoringJobs) {
+        if (case.id in cache.scores(cacheKey) || batchWillRank || key in scoringJobs) {
             changed()
             return
         }
@@ -252,10 +268,10 @@ internal class ConstructRankingController(
                         scoringFailures[key] = NOT_CONFIGURED
                         return@launch
                     }
-                    ConstructRanker(decide).rank(normalized, listOf(case)) { result ->
+                    ConstructRanker(decide, prompts).rank(normalized, listOf(case)) { result ->
                         // A request whose question was replaced or cleared is cancelled; drop a result that arrives late.
                         currentCoroutineContext().ensureActive()
-                        cache.record(normalized, result.scores)
+                        cache.record(cacheKey, result.scores)
                         result.failures[case.id]?.let { scoringFailures[key] = it }
                     }
                 } finally {

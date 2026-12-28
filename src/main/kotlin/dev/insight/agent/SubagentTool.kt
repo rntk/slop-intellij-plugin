@@ -5,19 +5,23 @@ import dev.insight.llm.CompletionFn
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTool
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.PromptToolPolicy
 
 /**
  * Hands a self-contained task to a fresh [ToolChatRunner] with [tools] (and more loadable from [registry]), so the many
  * reads it takes stay out of the caller's context, and returns the helper's answer cut to [answerChars]. Its tool calls
  * reach [onToolCall] named `<name>/<tool>`. Give it only tools that change nothing, never itself; create one per turn
  * and cap its calls with [LimitedTool]. The helper sees only [systemPrompt] and the task, no conversation.
+ * The caller's prompt pipeline supplies the texts and the [toolPolicy], which applies to [tools] and [registry].
  */
 class SubagentTool(
     private val complete: CompletionFn,
-    private val tools: List<ChatTool>,
-    private val registry: ToolRegistry? = null,
-    private val systemPrompt: String = SUBAGENT_PROMPT,
+    tools: List<ChatTool>,
+    private val systemPrompt: String,
+    toolPolicy: PromptToolPolicy,
+    /** Wraps the task and its starting paths into the user message. */
+    private val userPrompt: (String) -> String,
+    registry: ToolRegistry? = null,
     name: String = DELEGATE_TASK,
     description: String = DESCRIPTION,
     private val maxRounds: Int = 12,
@@ -26,6 +30,9 @@ class SubagentTool(
     private val answerChars: Int = 3_000,
     private val onToolCall: suspend (ToolCallEvent) -> Unit = {},
 ) : ChatTool {
+    private val tools = toolPolicy.applyTo(tools)
+    private val registry = registry?.let(toolPolicy::applyTo)
+
     init {
         val names = (tools + registry?.tools.orEmpty()).map { it.definition.name }
         require(name !in names && SEARCH_TOOLS !in names) { "A subagent must not get '$name' or '$SEARCH_TOOLS'" }
@@ -56,7 +63,6 @@ class SubagentTool(
     override suspend fun call(arguments: JsonObject): String {
         val task = arguments.stringArg("task").trim()
         val paths = if (arguments.has("paths") && !arguments["paths"].isJsonNull) pathsArg(arguments["paths"], MAX_PATHS) else emptyList()
-        val user = if (paths.isEmpty()) task else "$task\n\nStart from: ${paths.joinToString()}"
         val runner =
             ToolChatRunner(
                 complete,
@@ -69,7 +75,7 @@ class SubagentTool(
                 registry = registry,
             )
         val result =
-            runner.run(listOf(LlmMessage.system(systemPrompt), LlmMessage.user(user))) { event ->
+            runner.run(messages(systemPrompt, userPrompt, task, paths)) { event ->
                 // The subagent loads from its own registry, not the conversation's.
                 onToolCall(event.copy(name = "${definition.name}/${event.name}", loaded = emptyList()))
             }
@@ -88,7 +94,15 @@ class SubagentTool(
                 "such as every place a setting is read; read one or two files yourself instead. The helper sees only " +
                 "the task, so name the symbols and paths involved."
 
-        /** The helper's system prompt: research the task with the given tools and answer briefly. */
-        val SUBAGENT_PROMPT: String by lazy { PromptTemplates.load("delegate-task-subagent.md") }
+        /** The messages a task starts with. Prompt previews use it too. */
+        fun messages(
+            systemPrompt: String,
+            userPrompt: (String) -> String,
+            task: String,
+            paths: List<String>,
+        ): List<LlmMessage> {
+            val user = if (paths.isEmpty()) task else "$task\n\nStart from: ${paths.joinToString()}"
+            return listOf(LlmMessage.system(systemPrompt), LlmMessage.user(userPrompt(user)))
+        }
     }
 }

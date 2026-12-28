@@ -7,17 +7,27 @@ import dev.insight.agent.ChatMessage
 import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
+import dev.insight.agent.applyTo
 import dev.insight.chat.LlmChatBackend
+import dev.insight.chat.question
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
 import dev.insight.model.CodeSnapshot
+import dev.insight.prompts.Prompts
 import dev.insight.review.ChatFocus
 import dev.insight.review.current
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.settings.configuredChatBudget
+import dev.insight.settings.configuredPrompts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
+
+/** Labels the overview sent with a question of the review's chat. */
+internal const val CODE_SCOPE_LABEL = "Current code scope"
+
+/** Labels it instead when the chat is narrowed to a focus. */
+internal const val CODE_FOCUS_LABEL = "Current focus"
 
 /** The chats of one code review: its own, and those of its Code wall. Each turn captures [state] on [ui] when it starts. */
 internal class CodeReviewChats(
@@ -35,6 +45,8 @@ internal class CodeReviewChats(
     private val readAddedFile: suspend (path: String) -> CodeFile?,
     private val budget: (ChatProfile) -> ChatBudget = ::configuredChatBudget,
     private val ui: CoroutineContext = Dispatchers.EDT,
+    /** The current prompts; read once per turn. */
+    private val prompts: () -> Prompts = ::configuredPrompts,
 ) {
     /** One turn of the review's chat, over the whole scope or its focus. */
     val review: ChatBackend =
@@ -52,11 +64,12 @@ internal class CodeReviewChats(
                         )
                     }
                 if (context.snapshot.files.isEmpty()) return "There are no files in scope."
+                val turnPrompts = prompts()
                 // Reviews accumulate evidence for many rounds; evict in chunks so the request prefix stays cacheable.
                 return LlmChatBackend(
                     completion(),
-                    reviewTools(context),
-                    codeReviewPrompt(scopeName) + codeFocusPrompt(context.snapshot, turnFocus),
+                    turnPrompts.tools(CodeChatPrompts.REVIEW).applyTo(reviewTools(context)),
+                    codeReviewPrompt(scopeName, turnPrompts) + codeFocusPrompt(context.snapshot, turnFocus, turnPrompts),
                     budget(ChatProfile.REVIEW),
                     context =
                         if (turnFocus == null) {
@@ -64,7 +77,8 @@ internal class CodeReviewChats(
                         } else {
                             { withContext(ui) { focusOverview(context.snapshot, turnFocus) } }
                         },
-                    contextLabel = if (turnFocus == null) "Current code scope" else "Current focus",
+                    contextLabel = if (turnFocus == null) CODE_SCOPE_LABEL else CODE_FOCUS_LABEL,
+                    userPrompt = turnPrompts.question(CodeChatPrompts.REVIEW_QUESTION),
                 ).reply(messages, onToolCall)
             }
         }
@@ -95,11 +109,13 @@ internal class CodeReviewChats(
                         ?: return "$path is no longer in this review's scope, so there is no source to discuss."
                 val complete = completion()
                 val budget = budget(ChatProfile.FOCUSED)
+                val turnPrompts = prompts()
                 return LlmChatBackend(
                     complete,
-                    wallTools(context),
-                    codeWallChatPrompt(file, summary, scopeName, budget.pinnedChars),
+                    turnPrompts.tools(CodeChatPrompts.WALL_FILE).applyTo(wallTools(context)),
+                    codeWallChatPrompt(file, summary, scopeName, turnPrompts, budget.pinnedChars),
                     budget,
+                    userPrompt = turnPrompts.question(CodeChatPrompts.WALL_FILE_QUESTION),
                 ).reply(messages, onToolCall)
             }
         }
@@ -121,11 +137,13 @@ internal class CodeReviewChats(
                 if (files.isEmpty()) return "The wall shows no files, so there is no source to discuss."
                 val complete = completion()
                 val budget = budget(ChatProfile.FOCUSED)
+                val turnPrompts = prompts()
                 return LlmChatBackend(
                     complete,
-                    wallTools(context),
-                    codeWallCanvasChatPrompt(files, scopeName, budget.pinnedChars),
+                    turnPrompts.tools(CodeChatPrompts.WALL).applyTo(wallTools(context)),
+                    codeWallCanvasChatPrompt(files, scopeName, turnPrompts, budget.pinnedChars),
                     budget,
+                    userPrompt = turnPrompts.question(CodeChatPrompts.WALL_QUESTION),
                 ).reply(messages, onToolCall)
             }
         }

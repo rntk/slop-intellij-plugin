@@ -3,6 +3,7 @@ package dev.insight.review.atoms
 import com.google.gson.JsonParser
 import dev.insight.llm.Completion
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewDiskCache
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
@@ -47,7 +48,7 @@ class AtomTopicsTest {
             assertEquals(emptyMap<String, String>(), AtomTopicCache(ReviewDiskCache(directory), "code").load())
             var calls = 0
             val workflow =
-                AtomTopicWorkflow { request ->
+                AtomTopicWorkflow({ request ->
                     calls++
                     val input = JsonParser.parseString(request.messages.last().content).asJsonObject
                     assertEquals(file.path, input["path"].asString)
@@ -55,7 +56,7 @@ class AtomTopicsTest {
                     assertEquals(listOf(topic), input.getAsJsonArray("existing_topics").map { it.asString })
                     assertEquals(listOf("write", "flush"), input.getAsJsonArray("atoms").map { it.asJsonObject["label"].asString })
                     Completion("""{"topic":"storage > cache"}""")
-                }
+                }, Prompts.BUNDLED)
             val error =
                 workflow.run(
                     listOf(file),

@@ -18,6 +18,8 @@ import com.intellij.psi.search.GlobalSearchScopesCore
 import dev.insight.core.openInTextEditor
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmTool
+import dev.insight.prompts.PromptPart
+import dev.insight.prompts.PromptRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -35,25 +37,89 @@ internal fun projectFileTools(project: Project): List<ChatTool> = projectFileToo
 
 private fun projectFileTools(files: ProjectSandbox): List<ChatTool> = listOf(ListFilesTool(files), ReadFileTool(files))
 
+/** The definitions of the project tools, for declaring them without a project. */
+internal object ProjectToolDefinitions {
+    val LIST_FILES =
+        LlmTool(
+            "list_files",
+            "List project source and resource files under the project directory (build output, excluded folders, and credentials are skipped). Returns project-relative paths.",
+            JsonSchemas.obj(
+                "directory" to
+                    JsonSchemas.string(description = "Project-relative directory to list recursively. Omit for the whole project."),
+                "glob" to JsonSchemas.string(description = "File-name pattern such as *.kt or *Test.java."),
+                "max_results" to JsonSchemas.integer(description = "Maximum paths to return (default 200, at most 500)."),
+                required = emptyList(),
+                additionalProperties = false,
+            ),
+        )
+
+    val READ_FILE =
+        LlmTool(
+            "read_file",
+            "Read lines of a project text file. Each line is prefixed with its 1-based line number. Includes unsaved editor changes.",
+            JsonSchemas.obj(
+                "path" to JsonSchemas.string(description = "Project-relative file path, as returned by list_files or search_text."),
+                "start_line" to JsonSchemas.integer(description = "First line to read, 1-based (default 1)."),
+                "end_line" to
+                    JsonSchemas.integer(
+                        description = "Last line to read, inclusive (default start_line + 79). At most $MAX_READ_LINES lines per call.",
+                    ),
+                required = listOf("path"),
+                additionalProperties = false,
+            ),
+        )
+
+    val SEARCH_TEXT =
+        LlmTool(
+            "search_text",
+            "Case-insensitive search across project text files, like grep -i. Returns path:line: text for each matching line.",
+            JsonSchemas.obj(
+                "query" to JsonSchemas.string(description = "Text to find; a Java regular expression when regex is true."),
+                "regex" to JsonSchemas.boolean(description = "Treat query as a regular expression (default false)."),
+                "directory" to JsonSchemas.string(description = "Project-relative directory to search. Omit for the whole project."),
+                "glob" to JsonSchemas.string(description = "File-name pattern such as *.kt."),
+                "max_results" to JsonSchemas.integer(description = "Maximum matching lines (default 50, at most 200)."),
+                required = listOf("query"),
+                additionalProperties = false,
+            ),
+        )
+
+    val OPEN_FILE =
+        LlmTool(
+            "open_file",
+            "Open a project file in the user's editor at a line, to show the user the code you are talking about. " +
+                "Call it once you have found the relevant location, usually the most important one for your answer.",
+            JsonSchemas.obj(
+                "path" to JsonSchemas.string(description = "Project-relative file path, as returned by list_files or search_text."),
+                "line" to JsonSchemas.integer(description = "1-based line to place the caret on (default 1)."),
+                "end_line" to JsonSchemas.integer(description = "Last line to highlight, inclusive. Omit to only place the caret."),
+                "column" to JsonSchemas.integer(description = "1-based column on line (default 1)."),
+                required = listOf("path"),
+                additionalProperties = false,
+            ),
+        )
+
+    /** Those of [projectContextTools], in its order. */
+    val CONTEXT = listOf(LIST_FILES, READ_FILE, SEARCH_TEXT)
+}
+
+private const val MAX_READ_LINES = 400
+
 internal fun openFileTool(files: ProjectSandbox): ChatTool = OpenFileTool(files)
 
-internal val projectContextPrompt =
-    """
-    The review scope is a starting focus, not a boundary. read_file reads eligible project content files; list_files and
-    search_text locate them. Paths are relative to the project directory, not the review scope; files outside it,
-    credentials, and VCS or IDE metadata are unavailable. These tools return current project
-    content, including unsaved edits, which may differ from the snapshot; point_to_code shows snapshot source for included
-    files and current content for other project files. Keep current project context apart from snapshot evidence, and
-    verify claims about the review with snapshot tools.
-    """.trimIndent()
+/** What the reads of [projectContextTools] cover, for the review chats that offer them beside their snapshot tools. */
+internal val PROJECT_CONTEXT =
+    PromptPart(
+        "review.project-context",
+        "Reading the current project",
+        PromptRole.SYSTEM,
+        "project-context.md",
+        description = "Shared by the review chats that can read files outside the review.",
+    )
 
 private abstract class ProjectTool(
-    name: String,
-    description: String,
-    parameters: JsonObject,
+    final override val definition: LlmTool,
 ) : ChatTool {
-    final override val definition = LlmTool(name, description, parameters)
-
     protected fun JsonObject.string(name: String): String? {
         val value = get(name)?.takeUnless { it.isJsonNull } ?: return null
         if (!value.isJsonPrimitive || !value.asJsonPrimitive.isString) throw ToolInputException("$name must be a string")
@@ -80,17 +146,7 @@ private abstract class ProjectTool(
 
 private class ListFilesTool(
     private val files: ProjectSandbox,
-) : ProjectTool(
-        "list_files",
-        "List project source and resource files under the project directory (build output, excluded folders, and credentials are skipped). Returns project-relative paths.",
-        JsonSchemas.obj(
-            "directory" to JsonSchemas.string(description = "Project-relative directory to list recursively. Omit for the whole project."),
-            "glob" to JsonSchemas.string(description = "File-name pattern such as *.kt or *Test.java."),
-            "max_results" to JsonSchemas.integer(description = "Maximum paths to return (default 200, at most 500)."),
-            required = emptyList(),
-            additionalProperties = false,
-        ),
-    ) {
+) : ProjectTool(ProjectToolDefinitions.LIST_FILES) {
     override suspend fun call(arguments: JsonObject): String {
         val limit = (arguments.lenientInt("max_results") ?: 200).coerceIn(1, 500)
         val matcher = arguments.glob()
@@ -108,20 +164,7 @@ private class ListFilesTool(
 
 private class ReadFileTool(
     private val files: ProjectSandbox,
-) : ProjectTool(
-        "read_file",
-        "Read lines of a project text file. Each line is prefixed with its 1-based line number. Includes unsaved editor changes.",
-        JsonSchemas.obj(
-            "path" to JsonSchemas.string(description = "Project-relative file path, as returned by list_files or search_text."),
-            "start_line" to JsonSchemas.integer(description = "First line to read, 1-based (default 1)."),
-            "end_line" to
-                JsonSchemas.integer(
-                    description = "Last line to read, inclusive (default start_line + 79). At most $MAX_LINES lines per call.",
-                ),
-            required = listOf("path"),
-            additionalProperties = false,
-        ),
-    ) {
+) : ProjectTool(ProjectToolDefinitions.READ_FILE) {
     override suspend fun call(arguments: JsonObject): String {
         val path = arguments.string("path") ?: throw ToolInputException("path is required")
         val trace = currentCoroutineContext()[FileTraceContext]?.trace
@@ -137,33 +180,17 @@ private class ReadFileTool(
         val text = files.text(file) ?: throw ToolInputException("'$path' is binary or too large to read.")
         val lines = text.lines()
         if (start > lines.size) throw ToolInputException("'$path' has only ${lines.size} lines.")
-        val last = minOf(end, lines.size, start + MAX_LINES - 1)
+        val last = minOf(end, lines.size, start + MAX_READ_LINES - 1)
         val width = last.toString().length
         trace?.register(listOf(TraceFile(displayPath, project = text)))
         return "$displayPath (lines $start-$last of ${lines.size})\n" +
             (start..last).joinToString("\n") { "${it.toString().padStart(width)}| ${lines[it - 1]}" }
     }
-
-    private companion object {
-        const val MAX_LINES = 400
-    }
 }
 
 private class SearchTextTool(
     private val files: ProjectSandbox,
-) : ProjectTool(
-        "search_text",
-        "Case-insensitive search across project text files, like grep -i. Returns path:line: text for each matching line.",
-        JsonSchemas.obj(
-            "query" to JsonSchemas.string(description = "Text to find; a Java regular expression when regex is true."),
-            "regex" to JsonSchemas.boolean(description = "Treat query as a regular expression (default false)."),
-            "directory" to JsonSchemas.string(description = "Project-relative directory to search. Omit for the whole project."),
-            "glob" to JsonSchemas.string(description = "File-name pattern such as *.kt."),
-            "max_results" to JsonSchemas.integer(description = "Maximum matching lines (default 50, at most 200)."),
-            required = listOf("query"),
-            additionalProperties = false,
-        ),
-    ) {
+) : ProjectTool(ProjectToolDefinitions.SEARCH_TEXT) {
     override suspend fun call(arguments: JsonObject): String {
         val query = arguments.string("query") ?: throw ToolInputException("query is required")
         val context = currentCoroutineContext()
@@ -277,19 +304,7 @@ internal class CancellableSearchInput(
  */
 private class OpenFileTool(
     private val files: ProjectSandbox,
-) : ProjectTool(
-        "open_file",
-        "Open a project file in the user's editor at a line, to show the user the code you are talking about. " +
-            "Call it once you have found the relevant location, usually the most important one for your answer.",
-        JsonSchemas.obj(
-            "path" to JsonSchemas.string(description = "Project-relative file path, as returned by list_files or search_text."),
-            "line" to JsonSchemas.integer(description = "1-based line to place the caret on (default 1)."),
-            "end_line" to JsonSchemas.integer(description = "Last line to highlight, inclusive. Omit to only place the caret."),
-            "column" to JsonSchemas.integer(description = "1-based column on line (default 1)."),
-            required = listOf("path"),
-            additionalProperties = false,
-        ),
-    ) {
+) : ProjectTool(ProjectToolDefinitions.OPEN_FILE) {
     override suspend fun call(arguments: JsonObject): String {
         val path = arguments.string("path") ?: throw ToolInputException("path is required")
         val line = arguments.lenientInt("line") ?: 1

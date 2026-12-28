@@ -2,6 +2,8 @@ package dev.insight.codereview
 
 import dev.insight.decisions.DecisionFn
 import dev.insight.model.CodeFile
+import dev.insight.prompts.PromptCustomization
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +54,7 @@ class HeatRunTest {
             assertEquals(HEATMAP_LABELS.nothingAsked, run.notice)
             assertNull(run.export(50))
 
-            run.score(heatmapAsk("Where are  retries?")!!)
+            run.score(heatmapAsk("Where are  retries?", Prompts.BUNDLED)!!)
             assertEquals(listOf("B.txt", "A.txt"), run.orderedFiles(byScore = true).map { it.filePath })
             assertEquals(listOf("A.txt", "B.txt"), run.orderedFiles(byScore = false).map { it.filePath })
             val hit = run.nextHit(1, 50)!!
@@ -61,7 +63,7 @@ class HeatRunTest {
             assertEquals("Scope · 1 of 2 blocks ≥ 50% · hit 1", run.status(50))
             assertEquals("Where are retries?", run.export(50)!!.second.query)
 
-            run.score(heatmapAsk("Where are retries?")!!)
+            run.score(heatmapAsk("Where are retries?", Prompts.BUNDLED)!!)
             assertEquals(2, requested)
             assertEquals(hit.key, run.currentHit)
             assertTrue(run.reset())
@@ -69,17 +71,32 @@ class HeatRunTest {
             assertNull(run.currentHit)
         }
 
+    @Test fun `an edited prompt scores the same query anew`() =
+        runBlockingWithTimeout {
+            var requested = 0
+            val run = heatRun { retryDecisions { requested += it } }
+            run.load(fileA, fileB)
+            val edited = Prompts(PromptCustomization.EMPTY.withText(CodeHeatmapPrompts.QUESTION, "Does it match `query`?"))
+            assertEquals("retries", heatmapAsk("retries", Prompts.BUNDLED)!!.key)
+            run.score(heatmapAsk("retries", Prompts.BUNDLED)!!)
+            run.score(heatmapAsk("retries", edited)!!)
+            assertEquals(4, requested)
+            assertEquals("retries", run.export(50)!!.second.query)
+            run.score(heatmapAsk("retries", Prompts.BUNDLED)!!)
+            assertEquals("The first answers are still cached", 4, requested)
+        }
+
     @Test fun `failed requests are reported per block and asked again`() =
         runBlockingWithTimeout {
             var fail = true
             val run = heatRun { if (fail) ({ error("timeout") }) else retryDecisions() }
             run.load(fileA, fileB)
-            run.score(heatmapAsk("retries")!!)
+            run.score(heatmapAsk("retries", Prompts.BUNDLED)!!)
             assertEquals(2, run.failures.size)
             assertTrue(run.status(50), "2 failed" in run.status(50) && "ask again to retry" in run.status(50))
 
             fail = false
-            run.score(heatmapAsk("retries")!!)
+            run.score(heatmapAsk("retries", Prompts.BUNDLED)!!)
             assertTrue(run.failures.isEmpty())
             assertEquals(2, run.scores().size)
         }
@@ -100,7 +117,7 @@ class HeatRunTest {
                     }
                 }
             run.load(fileA)
-            run.start(heatmapAsk("retries")!!, onScores = {}, onChanged = {})
+            run.start(heatmapAsk("retries", Prompts.BUNDLED)!!, onScores = {}, onChanged = {})
             started.await()
             assertTrue(run.stopScoring())
             stopped.await()
@@ -110,7 +127,7 @@ class HeatRunTest {
 
             started = CompletableDeferred()
             stopped = CompletableDeferred()
-            run.start(heatmapAsk("retries")!!, onScores = {}, onChanged = {})
+            run.start(heatmapAsk("retries", Prompts.BUNDLED)!!, onScores = {}, onChanged = {})
             started.await()
             assertNotNull(run.begin(listOf(fileB), "Scope", null, null, null))
             stopped.await()
@@ -174,12 +191,12 @@ class HeatRunTest {
             val run = heatRun(CODE_MATCH_LABELS) { retryDecisions { requested += it } }
             run.load(fileA, fileB)
             val reference = CodeMatchReference.fromBlock(run.blocks.first { it.filePath == "A.txt" })
-            run.score(codeMatchAsk(reference, ""))
+            run.score(codeMatchAsk(reference, "", Prompts.BUNDLED))
             assertEquals(1, requested)
             val block = run.blocks.first { it.filePath == "B.txt" }
             val target = run.chatTarget(block, 50)!!
             assertEquals(reference, target.reference)
-            assertEquals(DEFAULT_MATCH_QUERY, target.query)
+            assertEquals(CodeMatchPrompts.DEFAULT_QUERY.default, target.query)
             assertEquals(0.9, target.score!!, 0.0)
         }
 }

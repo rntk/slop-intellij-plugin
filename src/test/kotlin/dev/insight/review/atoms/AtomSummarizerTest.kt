@@ -6,6 +6,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmContextLimitException
+import dev.insight.prompts.Prompts
 import dev.insight.review.Summary
 import dev.insight.review.SummarySource.Rows
 import dev.insight.testing.runBlockingWithTimeout
@@ -30,7 +31,7 @@ class AtomSummarizerTest {
                         "u1":[{"text":"Validates input.","from":2,"to":3},{"text":"Invented","from":99,"to":99}],
                         "u2":[{"text":"Shares a cache","from":12,"to":22}]}""",
                     )
-                }).summarize(listOf(single, merged)) { saved += it }
+                }, Prompts.BUNDLED).summarize(listOf(single, merged)) { saved += it }
 
             assertEquals(emptyList<String>(), run.failed)
             assertEquals(1, run.requests)
@@ -68,7 +69,7 @@ class AtomSummarizerTest {
                     } else {
                         citeFirstRow(request)
                     }
-                }).summarize(listOf(single, merged)) {}
+                }, Prompts.BUNDLED).summarize(listOf(single, merged)) {}
 
             assertEquals(2, requests.size)
             val retried = requestedUnits(requests[1]).getValue("u1")
@@ -91,7 +92,7 @@ class AtomSummarizerTest {
                     AtomSummarizer({
                         calls++
                         Completion(reply)
-                    }, AtomSummaryOptions(attempts = 2)).summarize(listOf(single)) {}
+                    }, Prompts.BUNDLED, AtomSummaryOptions(attempts = 2)).summarize(listOf(single)) {}
                 assertEquals(reply, 2, calls)
                 assertEquals(reply, listOf(single.id), run.failed)
                 assertTrue("$reply: ${run.error}", run.error.orEmpty().contains(reason))
@@ -136,7 +137,7 @@ class AtomSummarizerTest {
             val units = (0 until 3).map { AtomUnit.of(listOf(testAtom("u$it", it * 10 + 1))) }
             val saved = mutableListOf<Set<String>>()
             val progress = mutableListOf<Int>()
-            AtomSummarizer(::citeFirstRow, AtomSummaryOptions(unitsPerRequest = 1, concurrency = 1))
+            AtomSummarizer(::citeFirstRow, Prompts.BUNDLED, AtomSummaryOptions(unitsPerRequest = 1, concurrency = 1))
                 .summarize(units, { done, _ -> progress += done }) { saved += it.keys }
             assertEquals(units.map { setOf(it.id) }, saved)
             assertEquals(listOf(0, 1, 2, 3), progress)
@@ -151,7 +152,7 @@ class AtomSummarizerTest {
                 val count = requestedUnits(request).size
                 sizes += count
                 if (count > 1) Completion("""{"u1":[""", finishReason = FinishReason.TRUNCATED) else citeFirstRow(request)
-            }, AtomSummaryOptions(concurrency = 1)).summarize(units) { saved += it.keys }
+            }, Prompts.BUNDLED, AtomSummaryOptions(concurrency = 1)).summarize(units) { saved += it.keys }
             assertEquals(listOf(4, 2, 1, 1, 2, 1, 1), sizes)
             assertEquals(4, saved.size)
         }
@@ -159,7 +160,7 @@ class AtomSummarizerTest {
     @Test fun `context limit ends the run`() {
         assertThrows(LlmContextLimitException::class.java) {
             runBlockingWithTimeout {
-                AtomSummarizer({ throw LlmContextLimitException("full") }).summarize(listOf(single)) {}
+                AtomSummarizer({ throw LlmContextLimitException("full") }, Prompts.BUNDLED).summarize(listOf(single)) {}
             }
         }
     }
@@ -172,18 +173,26 @@ class AtomSummarizerTest {
             val run =
                 AtomSummarizer({ request ->
                     requests += request
-                    if (request.messages.first().content == ReviewDialect.DIFF.summarySystemPrompt) {
+                    if (request.messages.first().content == AtomSummaryPipeline.of(ReviewDialect.DIFF).system(Prompts.BUNDLED)) {
                         Completion("Adds a line.")
                     } else {
                         citeFirstRow(request)
                     }
-                }, AtomSummaryOptions(concurrency = 1)).summarize(listOf(codeUnit, diffUnit)) {}
+                }, Prompts.BUNDLED, AtomSummaryOptions(concurrency = 1)).summarize(listOf(codeUnit, diffUnit)) {}
 
             assertEquals(emptyList<String>(), run.failed)
             assertEquals(2, requests.size)
 
-            val diffRequest = requests.first { it.messages.first().content == ReviewDialect.DIFF.summarySystemPrompt }
-            val codeRequest = requests.first { it.messages.first().content == ReviewDialect.CODE.summarySystemPrompt }
+            val diffRequest =
+                requests.first {
+                    it.messages.first().content ==
+                        AtomSummaryPipeline.of(ReviewDialect.DIFF).system(Prompts.BUNDLED)
+                }
+            val codeRequest =
+                requests.first {
+                    it.messages.first().content ==
+                        AtomSummaryPipeline.of(ReviewDialect.CODE).system(Prompts.BUNDLED)
+                }
 
             val diffUser = diffRequest.messages.last().content
             assertTrue(diffUser.contains("Section: foo"))
@@ -202,7 +211,7 @@ class AtomSummarizerTest {
             AtomSummarizer({ request ->
                 requests += request
                 Completion("Adds new line")
-            }).summarize(listOf(diffUnit)) { saved += it }
+            }, Prompts.BUNDLED).summarize(listOf(diffUnit)) { saved += it }
 
             val request = requests.single()
             assertNull(request.responseFormat)
@@ -263,7 +272,7 @@ class AtomSummarizerTest {
                 AtomSummarizer({ request ->
                     requests += request
                     if (requests.size == 1) Completion("   ") else Completion("Replaces a with b.")
-                }).summarize(listOf(diffUnit)) {}
+                }, Prompts.BUNDLED).summarize(listOf(diffUnit)) {}
 
             assertEquals(emptyList<String>(), run.failed)
             assertEquals(2, requests.size)
@@ -435,7 +444,7 @@ class AtomSummarizerTest {
                     } else {
                         citeFirstRow(request)
                     }
-                }).summarize(listOf(single, merged)) {}
+                }, Prompts.BUNDLED).summarize(listOf(single, merged)) {}
             assertEquals(emptyList<String>(), run.failed)
             assertEquals(2, seen.size)
             val retried = seen[1].getValue("u1")
@@ -452,7 +461,7 @@ class AtomSummarizerTest {
             AtomSummarizer({ request ->
                 requests += request
                 citeFirstRow(request)
-            }).summarize(listOf(single, second)) {}
+            }, Prompts.BUNDLED).summarize(listOf(single, second)) {}
 
             val schema =
                 requests

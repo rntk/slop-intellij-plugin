@@ -5,6 +5,7 @@ import com.google.gson.JsonParser
 import dev.insight.agent.SourceSide
 import dev.insight.agent.ToolInputException
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,7 +99,7 @@ class DiffsWallChatToolsTest {
 
     @Test
     fun promptPinsTheFileItsSummaryAndANumberedDiff() {
-        val prompt = wallChatPrompt(a, "Renames old to new.", "Working tree vs HEAD")
+        val prompt = wallChatPrompt(a, "Renames old to new.", "Working tree vs HEAD", Prompts.BUNDLED)
         assertTrue(prompt.contains("path: src/a.kt"))
         assertTrue(prompt.contains("comparison: Working tree vs HEAD"))
         assertTrue(prompt.contains("Renames old to new."))
@@ -108,13 +109,17 @@ class DiffsWallChatToolsTest {
         val summaryAt = prompt.indexOf("Generated summary of this file (model interpretation, not proof):\nRenames old to new.")
         assertTrue(summaryAt > prompt.indexOf("+fun new() = loadUser(2)"))
         assertTrue(prompt.endsWith("Renames old to new."))
-        assertEquals(wallChatPrompt(a, null, "Working tree vs HEAD"), prompt.substring(0, prompt.indexOf("\n\nGenerated summary")))
+        assertEquals(
+            wallChatPrompt(a, null, "Working tree vs HEAD", Prompts.BUNDLED),
+            prompt.substring(0, prompt.indexOf("\n\nGenerated summary")),
+        )
 
-        val cut = wallChatPrompt(a, null, "", patchChars = 30)
+        val cut = wallChatPrompt(a, null, "", Prompts.BUNDLED, patchChars = 30)
         assertFalse(cut.contains("+fun new()"))
         assertTrue(cut.contains("call read_diff_files with path src/a.kt and offset"))
         assertFalse(cut.contains("Generated summary"))
-        assertTrue(wallChatPrompt(a, "Renames.", "", patchChars = 30).indexOf("Generated summary") > cut.indexOf("The diff continues"))
+        val summarized = wallChatPrompt(a, "Renames.", "", Prompts.BUNDLED, patchChars = 30)
+        assertTrue(summarized.indexOf("Generated summary") > cut.indexOf("The diff continues"))
     }
 
     @Test
@@ -168,7 +173,7 @@ class DiffsWallChatToolsTest {
 
     @Test
     fun theWallsOwnChatPinsEveryDiffWithinItsBudget() {
-        val prompt = wallCanvasChatPrompt(listOf(a, b), "Working tree vs HEAD")
+        val prompt = wallCanvasChatPrompt(listOf(a, b), "Working tree vs HEAD", Prompts.BUNDLED)
         assertTrue(prompt.contains("- src/a.kt (modified)"))
         assertTrue(prompt.contains("- src/b.kt (added)"))
         assertTrue(prompt.contains("comparison: Working tree vs HEAD"))
@@ -179,7 +184,7 @@ class DiffsWallChatToolsTest {
         assertFalse(prompt.contains("Not pinned"))
 
         // The diff that runs past the budget is cut at a line and says where to read on; later ones are listed.
-        val cut = wallCanvasChatPrompt(listOf(a, b), "", patchChars = 30)
+        val cut = wallCanvasChatPrompt(listOf(a, b), "", Prompts.BUNDLED, patchChars = 30)
         assertTrue(cut.contains("call read_diff_files with path src/a.kt and offset"))
         assertFalse(cut.contains("Diff of src/b.kt"))
         assertTrue(cut.contains("read these diffs with read_diff_files when a question needs them: src/b.kt."))

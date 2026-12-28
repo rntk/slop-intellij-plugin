@@ -1,0 +1,1 @@
+Are the two neighbouring pieces of code in the pair with ref `{{ref}}` in `pairs` so tightly connected that one short summary should cover both, such as a helper used only by its neighbour or overloads of one operation? Answer no when they do separate things that each deserve their own sentence.

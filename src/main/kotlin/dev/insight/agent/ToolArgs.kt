@@ -17,6 +17,12 @@ internal fun objectTool(
         override suspend fun call(arguments: JsonObject): String = call.invoke(arguments)
     }
 
+/** A tool with a [definition] that is declared apart from it, such as for a prompt pipeline. */
+internal fun objectTool(
+    definition: LlmTool,
+    call: suspend (JsonObject) -> String,
+): ChatTool = objectTool(definition.name, definition.description, definition.parameters, call)
+
 // Strict decoding of tool arguments. A prefix names the array item a value belongs to, such as "Note 2: ".
 
 /** A nonnegative integer, or [default] when missing. */

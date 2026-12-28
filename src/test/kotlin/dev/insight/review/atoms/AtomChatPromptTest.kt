@@ -2,6 +2,7 @@ package dev.insight.review.atoms
 
 import dev.insight.model.CodeFile
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.Summary
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
@@ -27,7 +28,7 @@ class AtomChatPromptTest {
     private fun prompt(
         focus: AtomChatFocus,
         chars: Int = ATOM_CHAT_PINNED_CHARS,
-    ) = atomChatPrompt(focus, ReviewDialect.DIFF, mapOf(file.path to file), "main..topic", chars)
+    ) = atomChatPrompt(focus, ReviewDialect.DIFF, mapOf(file.path to file), "main..topic", Prompts.BUNDLED, chars)
 
     @Test
     fun `a sentence chat pins the sentence, the rows it cites and its atom`() {
@@ -65,6 +66,7 @@ class AtomChatPromptTest {
                 ReviewDialect.CODE,
                 mapOf(source.path to source),
                 "src",
+                Prompts.BUNDLED,
                 pinnedChars = 7,
             )
 
@@ -76,7 +78,7 @@ class AtomChatPromptTest {
     fun `a review chat lists its files and pins code until the budget runs out`() {
         val other = ReviewFile("src/Writer.kt", "/repo/src/Writer.kt", null, "modified", "@@ -5 +5 @@\n-old\n+new\n", "b1")
         val focus = AtomChatFocus.Review(null, listOf(file.path, other.path), mapOf(file.path to units.map { AtomEntry(it, summary) }))
-        val text = atomChatPrompt(focus, ReviewDialect.DIFF, mapOf(file.path to file, other.path to other), "", 200)
+        val text = atomChatPrompt(focus, ReviewDialect.DIFF, mapOf(file.path to file, other.path to other), "", Prompts.BUNDLED, 200)
         assertTrue(text.contains("Files (2):\n- src/Parser.kt\n- src/Writer.kt"))
         assertTrue(text.contains("Atoms of src/Parser.kt"))
         assertTrue(text.contains("not pinned for size"))
@@ -92,6 +94,7 @@ class AtomChatPromptTest {
                 ReviewDialect.CODE,
                 mapOf(source.path to source),
                 "src",
+                Prompts.BUNDLED,
             )
         assertTrue(text.contains("review scope: src"))
         assertTrue(text.contains("2|    fun a() = 1"))

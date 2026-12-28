@@ -65,8 +65,22 @@ internal data class TreeConnectionSite(
      */
     var brief: String? = null
 
+    /** The version of the prompts [brief] and [occurrenceBriefs] were written with; see [useBriefs]. */
+    var briefVersion = BriefVersion.DEFAULT
+        private set
+
     /** Completed one-line briefs of single [occurrences] by index, shown beside their snippets. Accessed on the EDT. */
     val occurrenceBriefs: MutableMap<Int, String> = HashMap()
+
+    /** Drops the briefs that were written with other prompts than those of [version], so that they are written again. */
+    fun useBriefs(version: BriefVersion) {
+        if (version.link != briefVersion.link) brief = null
+        if (version.occurrence != briefVersion.occurrence) occurrenceBriefs.clear()
+        briefVersion = version
+    }
+
+    /** Whether briefs written with [version] still belong here; edited prompts may have replaced them meanwhile. */
+    fun keepsBriefs(version: BriefVersion): Boolean = version == briefVersion
 
     /** Reads snippets for the indexed source version; null when [occurrences] already hold theirs. */
     var snippets: (suspend (List<TreeConnectionOccurrence>) -> List<TreeConnectionOccurrence>)? = null

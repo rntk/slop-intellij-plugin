@@ -46,7 +46,6 @@ import dev.insight.review.constructs.ConstructChatTarget
 import dev.insight.review.constructs.ConstructRange
 import dev.insight.review.constructs.ConstructReport
 import dev.insight.review.constructs.batchChatMatchesFilter
-import dev.insight.review.constructs.batchChatThreadKey
 import dev.insight.review.constructs.buildBatchChatCase
 import dev.insight.review.constructs.constructChatBackend
 import dev.insight.review.constructs.constructChatText
@@ -58,6 +57,7 @@ import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.uiCoroutineScope
@@ -128,6 +128,7 @@ internal class ConstructAnswersTab(
             project,
             scope = { scope.value },
             completion = completion,
+            prompts = ::configuredPrompts,
             tools = chatTools,
             budget = batchBudget,
             defaultModelLabel = batchDefaultModelLabel,
@@ -160,7 +161,7 @@ internal class ConstructAnswersTab(
     private val fullFileSourceIds = HashSet<String>()
     private var allCollapsed = false
 
-    // Interactive follow-up chat threads keyed by `batchChatThreadKey(question, caseId)`.
+    // Follow-up chat threads keyed by the batch answer's cache key and the case ID.
     private val threadCases = LinkedHashMap<String, BatchChatCase>()
     private var shownChatCaseId: String? = null
     private var chatSub: Disposable? = null
@@ -550,8 +551,8 @@ internal class ConstructAnswersTab(
      */
     internal fun ask(question: String) {
         val normalized = normalizedOrNotice(question) ?: return
-        if (normalized != runner.question && chatDock.shownKey != null) hideChat()
         runner.ask(normalized, currentCases.takeIf { filteredReport != null })
+        hideChatIfThreadChanged()
         rebuildCards()
         updateStatus()
     }
@@ -576,6 +577,7 @@ internal class ConstructAnswersTab(
     internal fun retryCase(caseId: String) {
         val case = casesById[caseId] ?: return
         if (!runner.retry(case)) return
+        hideChatIfThreadChanged()
         rebuildCards()
         updateStatus()
     }
@@ -603,7 +605,7 @@ internal class ConstructAnswersTab(
 
     /**
      * Answers [question] for one case, reusing a cached answer. A running batch stops first unless it is already
-     * answering this case; its answers stay cached, so Get answers resumes the rest.
+     * answering this case with the same prompts; its answers stay cached, so Get answers resumes the rest.
      */
     private fun askCase(
         question: String,
@@ -611,15 +613,11 @@ internal class ConstructAnswersTab(
     ) {
         val normalized = normalizedOrNotice(question) ?: return
         val case = casesById[caseId] ?: return
-        val sameQuestion = normalized == runner.question
-        if (sameQuestion && runner.isRunning && (runner.isPending(caseId) || runner.isAsking(caseId))) {
-            revealCase(caseId)
-            return
+        if (runner.askOne(normalized, case)) {
+            hideChatIfThreadChanged()
+            rebuildCards()
+            updateStatus()
         }
-        if (!sameQuestion && chatDock.shownKey != null) hideChat()
-        runner.askOne(normalized, case)
-        rebuildCards()
-        updateStatus()
         revealCase(caseId)
     }
 
@@ -641,7 +639,7 @@ internal class ConstructAnswersTab(
         val chats = wallChats.value ?: return
         val case = casesById[caseId] ?: return
         val question = runner.question ?: return
-        val threadKey = batchChatThreadKey(question, case.id)
+        val threadKey = runner.threadKey(case.id) ?: return
         threadCases[threadKey] = case
 
         val answer = runner.answers[case.id]
@@ -684,10 +682,14 @@ internal class ConstructAnswersTab(
         previousCaseId?.let { cardViews[it]?.repaint() }
     }
 
+    private fun hideChatIfThreadChanged() {
+        val shown = shownChatCaseId ?: return
+        if (chatDock.shownKey != runner.threadKey(shown)) hideChat()
+    }
+
     private fun onThreadChanged(threadKey: String) {
         val case = threadCases[threadKey] ?: return
-        val question = runner.question ?: return
-        if (threadKey != batchChatThreadKey(question, case.id) || case.id !in casesById) return
+        if (threadKey != runner.threadKey(case.id) || case.id !in casesById) return
         if (stateFilterCombo.selectedItem == StateFilter.WITH_CHAT) {
             refreshFilteredCase(case.id, ConstructAnswerCard::refreshBadge)
         } else {
@@ -699,8 +701,8 @@ internal class ConstructAnswersTab(
     private fun followUpCount(caseId: String): Int {
         if (!wallChats.isInitialized()) return 0
         val chats = wallChats.value ?: return 0
-        val question = runner.question ?: return 0
-        return chats.followUpCount(batchChatThreadKey(question, caseId))
+        val threadKey = runner.threadKey(caseId) ?: return 0
+        return chats.followUpCount(threadKey)
     }
 
     private fun followUpBackend(threadKey: String): ChatBackend =
@@ -719,7 +721,7 @@ internal class ConstructAnswersTab(
                     completion()
                         ?: return "No LLM model is configured. Set one up in Insight Chat settings."
                 val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                return constructChatBackend(target, complete, chatTools(), budget).reply(messages, onToolCall)
+                return constructChatBackend(target, complete, chatTools(), configuredPrompts(), budget).reply(messages, onToolCall)
             }
         }
 

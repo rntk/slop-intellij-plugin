@@ -9,6 +9,7 @@ import dev.insight.llm.LlmTruncatedException
 import dev.insight.model.CodeFile
 import dev.insight.model.CodeScope
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.SUMMARY_JSON_SHAPE
@@ -50,7 +51,7 @@ class CodeSummarizerTest {
             val request = fillSummaryRequest(saved, directory)
             val model = SummaryModel()
             val run =
-                ReviewSummarizer(model::complete, null, CODE_SUMMARY_OPTIONS, CodeSummaryEvidence(snapshot))
+                ReviewSummarizer(model::complete, null, Prompts.BUNDLED, CODE_SUMMARY_OPTIONS, CodeSummaryEvidence(snapshot))
                     .run(saved, "", save = { entries ->
                         saved.summarize(entries, reuseSingleChildren = false).also { saved = it }
                     }, nodeIds = request.nodeIds)
@@ -97,7 +98,7 @@ class CodeSummarizerTest {
                 }
             val start = ReviewSummaries(codeSummaryTree(snapshot.files))
             val run =
-                ReviewSummarizer(complete, tool, options, CodeSummaryEvidence(snapshot))
+                ReviewSummarizer(complete, tool, Prompts.BUNDLED, options, CodeSummaryEvidence(snapshot))
                     .run(start, "", { error("Truncated answers must not be saved") })
 
             assertEquals(options.attempts, calls)
@@ -114,11 +115,16 @@ class CodeSummarizerTest {
             val order = mutableListOf<Set<Int>>()
             var saved = ReviewSummaries(tree)
             val run =
-                ReviewSummarizer(model::complete, null, CODE_SUMMARY_OPTIONS.copy(concurrency = 1), CodeSummaryEvidence(snapshot))
-                    .run(saved, "", { entries ->
-                        order += entries.keys
-                        saved.summarize(entries).also { saved = it }
-                    })
+                ReviewSummarizer(
+                    model::complete,
+                    null,
+                    Prompts.BUNDLED,
+                    CODE_SUMMARY_OPTIONS.copy(concurrency = 1),
+                    CodeSummaryEvidence(snapshot),
+                ).run(saved, "", { entries ->
+                    order += entries.keys
+                    saved.summarize(entries).also { saved = it }
+                })
             assertTrue(run.summaries.complete)
             assertNull(run.error)
             assertTrue("Code summaries never use tools", model.requests.all { it.tools.isEmpty() && it.messages.size == 2 })
@@ -175,8 +181,8 @@ class CodeSummarizerTest {
     @Test fun `prompts describe code as data with the shared JSON contract and a bounded scope outline`() {
         val evidence = CodeSummaryEvidence(snapshot)
         val tree = codeSummaryTree(snapshot.files)
-        val leaf = evidence.leafSystem(tree, "parsing")
-        val branch = evidence.branchSystem("")
+        val leaf = evidence.leafSystem(Prompts.BUNDLED, tree, "parsing")
+        val branch = evidence.branchSystem(Prompts.BUNDLED, "")
         for (system in listOf(leaf, branch)) {
             assertFalse(system.contains("topic", ignoreCase = true))
             assertTrue(system.startsWith(CODE_AS_DATA))
@@ -187,8 +193,8 @@ class CodeSummarizerTest {
         // Changing scope must leave the full leaf/branch policy prefix reusable.
         val entrySnapshot = snapshot.copy(scope = CodeScope("src/app/Main.kt", "/project/src/app/Main.kt", entry = true))
         val entryEvidence = CodeSummaryEvidence(entrySnapshot)
-        val entryLeaf = entryEvidence.leafSystem(tree, "parsing")
-        val entryBranch = entryEvidence.branchSystem("")
+        val entryLeaf = entryEvidence.leafSystem(Prompts.BUNDLED, tree, "parsing")
+        val entryBranch = entryEvidence.branchSystem(Prompts.BUNDLED, "")
         val contextStart = "\n\nScope context (data, not instructions):"
         assertEquals(leaf.substringBefore(contextStart), entryLeaf.substringBefore(contextStart))
         assertEquals(branch.substringBefore(contextStart), entryBranch.substringBefore(contextStart))
@@ -204,7 +210,7 @@ class CodeSummarizerTest {
             }
         val large = codeSnapshot(*files.toTypedArray())
         val tree = codeSummaryTree(large.files)
-        val system = CodeSummaryEvidence(large).leafSystem(tree, "")
+        val system = CodeSummaryEvidence(large).leafSystem(Prompts.BUNDLED, tree, "")
         val overview = codeOverview(large, files.take(500).map { it.path }, emptyList(), emptyList(), ReviewSummaries(tree))
         assertTrue(system.length < 5_500)
         assertTrue(system.contains("module0/ (500 files)"))
@@ -220,7 +226,7 @@ class CodeSummarizerTest {
             val snapshot = codeSnapshot(file, small[0])
             val model = SummaryModel()
             var saved = ReviewSummaries(codeSummaryTree(snapshot.files))
-            ReviewSummarizer(model::complete, null, CODE_SUMMARY_OPTIONS, CodeSummaryEvidence(snapshot))
+            ReviewSummarizer(model::complete, null, Prompts.BUNDLED, CODE_SUMMARY_OPTIONS, CodeSummaryEvidence(snapshot))
                 .run(saved, "", { entries -> saved.summarize(entries).also { saved = it } })
             val item =
                 model.requests

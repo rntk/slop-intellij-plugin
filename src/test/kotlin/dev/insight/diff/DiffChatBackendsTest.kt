@@ -8,6 +8,7 @@ import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ChatFocus
 import dev.insight.review.ReviewNote
 import dev.insight.review.WallScope
@@ -41,6 +42,7 @@ class DiffChatBackendsTest {
                     Completion("Reply.")
                 }
             },
+            prompts = { Prompts.BUNDLED },
             reviewTools = { emptyList() },
             projectTools = { emptyList() },
             addedFileText = { addedFiles[it] },

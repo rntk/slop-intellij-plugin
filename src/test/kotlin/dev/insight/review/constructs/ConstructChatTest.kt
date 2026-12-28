@@ -12,6 +12,7 @@ import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
 import dev.insight.model.CodeFile
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,7 +41,11 @@ class ConstructChatTest {
     private val source = CodeFile(file.path, file.absolutePath, longText)
 
     @Test fun `occurrence prompt includes metadata, file head, marked snippet, other occurrences, and read_file hint`() {
-        val prompt = constructChatPrompt(ConstructChatTarget(ConstructChatScope.Occurrence(file, firstRange), source, isDiff = false))
+        val prompt =
+            constructChatPrompt(
+                ConstructChatTarget(ConstructChatScope.Occurrence(file, firstRange), source, isDiff = false),
+                Prompts.BUNDLED,
+            )
         assertTrue(prompt.contains("scope: construct occurrence"))
         assertTrue(prompt.contains("path: src/demo/Service.kt"))
         assertTrue(prompt.contains("review_mode: code review"))
@@ -81,7 +86,10 @@ class ConstructChatTest {
                 after = "fun old() {\n    a()\n}\n",
             )
         val prompt =
-            constructChatPrompt(ConstructChatTarget(ConstructChatScope.Occurrence(diffFile, beforeRange), reviewFile, isDiff = true))
+            constructChatPrompt(
+                ConstructChatTarget(ConstructChatScope.Occurrence(diffFile, beforeRange), reviewFile, isDiff = true),
+                Prompts.BUNDLED,
+            )
         assertTrue(prompt.contains("review_mode: diff"))
         assertTrue(prompt.contains("side: BEFORE (removed/old version)"))
         assertTrue(prompt.contains("touches_diff: true"))
@@ -90,24 +98,32 @@ class ConstructChatTest {
     }
 
     @Test fun `file prompt pins full file when within budget and truncates with continuation hint when larger`() {
-        val fullPrompt = constructChatPrompt(ConstructChatTarget(ConstructChatScope.File(file), source, isDiff = false))
+        val fullPrompt = constructChatPrompt(ConstructChatTarget(ConstructChatScope.File(file), source, isDiff = false), Prompts.BUNDLED)
         assertTrue(fullPrompt.contains("scope: file"))
         assertTrue(fullPrompt.contains("construct_occurrences (2):"))
         assertTrue(fullPrompt.contains("Source (lines 1-120 of 120):"))
         assertFalse(fullPrompt.contains("Source continues at line"))
 
         val truncatedPrompt =
-            constructChatPrompt(ConstructChatTarget(ConstructChatScope.File(file), source, isDiff = false), maxSourceChars = 350)
+            constructChatPrompt(
+                ConstructChatTarget(ConstructChatScope.File(file), source, isDiff = false),
+                Prompts.BUNDLED,
+                maxSourceChars = 350,
+            )
         assertTrue(truncatedPrompt.contains("Source continues at line"))
         assertTrue(truncatedPrompt.contains("call read_file with path \"src/demo/Service.kt\" and start_line"))
     }
 
     @Test fun `prompt falls back to read_file hint when source text is unavailable`() {
         val occPrompt =
-            constructChatPrompt(ConstructChatTarget(ConstructChatScope.Occurrence(file, firstRange), source = null, isDiff = false))
+            constructChatPrompt(
+                ConstructChatTarget(ConstructChatScope.Occurrence(file, firstRange), source = null, isDiff = false),
+                Prompts.BUNDLED,
+            )
         assertTrue(occPrompt.contains("Source text unavailable in snapshot; use read_file with path \"src/demo/Service.kt\""))
 
-        val filePrompt = constructChatPrompt(ConstructChatTarget(ConstructChatScope.File(file), source = null, isDiff = false))
+        val filePrompt =
+            constructChatPrompt(ConstructChatTarget(ConstructChatScope.File(file), source = null, isDiff = false), Prompts.BUNDLED)
         assertTrue(filePrompt.contains("Source text unavailable in snapshot; use read_file with path \"src/demo/Service.kt\""))
     }
 
@@ -166,6 +182,7 @@ class ConstructChatTest {
                         }
                     },
                     tools = listOf(listTool, readTool),
+                    prompts = Prompts.BUNDLED,
                 )
 
             backend.reply(listOf(ChatMessage(ChatRole.USER, "What throws IOException here?"))) { toolEvents += it }

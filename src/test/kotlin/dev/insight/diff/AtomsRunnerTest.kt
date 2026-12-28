@@ -5,6 +5,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.llm.Completion
 import dev.insight.model.ReviewFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.SummarySegment
 import dev.insight.review.SummarySource
@@ -50,6 +51,7 @@ class AtomsRunnerTest : BasePlatformTestCase() {
                         extractCalls++
                         listOf(atom1, atom2)
                     },
+                    prompts = { Prompts.BUNDLED },
                     completion = {
                         { request ->
                             summarizedDiffs += request.messages.last().content
@@ -94,6 +96,7 @@ class AtomsRunnerTest : BasePlatformTestCase() {
                     stored = stored,
                     current = { true },
                     extract = { listOf(atom) },
+                    prompts = { Prompts.BUNDLED },
                     completion = { { throw RuntimeException("offline") } },
                     decisions = { null },
                     fresh = true,

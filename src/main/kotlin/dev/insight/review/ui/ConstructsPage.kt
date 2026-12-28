@@ -83,6 +83,7 @@ import dev.insight.settings.ChatSettings
 import dev.insight.settings.PreferenceKeys
 import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredDecisions
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.firstFocus
 import dev.insight.ui.installContextKeys
 import dev.insight.ui.notifyWorkbench
@@ -510,6 +511,7 @@ internal class ConstructsPage(
             project,
             scope = { rankingScope.value },
             decisions = decisions,
+            prompts = ::configuredPrompts,
             input = ::rankingInput,
             changed = ::rebuildTreeAndSelection,
             statusChanged = ::updateRankingStatus,
@@ -1542,7 +1544,7 @@ internal class ConstructsPage(
                     completion()
                         ?: return "No LLM model is configured. Set one up in Insight Chat settings."
                 val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                return constructChatBackend(target, complete, chatTools(), budget).reply(messages, onToolCall)
+                return constructChatBackend(target, complete, chatTools(), configuredPrompts(), budget).reply(messages, onToolCall)
             }
         }
 

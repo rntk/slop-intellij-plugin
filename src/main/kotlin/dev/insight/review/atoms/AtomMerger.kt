@@ -10,6 +10,7 @@ import dev.insight.decisions.DecisionRequest
 import dev.insight.llm.LlmContextLimitException
 import dev.insight.llm.forEachConcurrently
 import dev.insight.llm.packBatches
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +55,7 @@ data class AtomMergeResult(
  */
 class AtomMerger(
     private val decide: DecisionFn?,
+    private val prompts: Prompts,
     private val options: AtomMergeOptions = AtomMergeOptions(),
 ) {
     suspend fun merge(
@@ -98,21 +100,10 @@ class AtomMerger(
                 }
             if (!allowed) return
             try {
-                val questions =
-                    batch.indices.associate { index ->
-                        ref(index) to
-                            DecisionQuestion.Noul(
-                                batch[index]
-                                    .left
-                                    .first()
-                                    .dialect
-                                    .mergeQuestion(ref(index)),
-                            )
-                    }
-                val response = decide.invoke(DecisionRequest(state(batch), questions))
+                val response = decide.invoke(atomMergeRequest(batch, prompts, options))
                 val accepted =
                     batch.filterIndexed { index, _ ->
-                        val noul = (response.answers[ref(index)] as? DecisionAnswer.Noul)?.noul
+                        val noul = (response.answers[mergeRef(index)] as? DecisionAnswer.Noul)?.noul
                         noul != null && noul >= options.threshold
                     }
                 lock.withLock { approved += accepted }
@@ -146,48 +137,65 @@ class AtomMerger(
                 "$skipped atom pairs stayed separate beyond the decisions request limit.".takeIf { skipped > 0 },
             )
     }
+}
 
-    private fun ref(index: Int) = "merge_${index + 1}"
+private fun mergeRef(index: Int) = "merge_${index + 1}"
 
-    private fun state(candidates: List<MergeCandidate>) =
-        JsonObject().apply {
-            add(
-                "pairs",
-                JsonArray().apply {
-                    candidates.forEachIndexed { index, candidate ->
-                        val first = candidate.left
-                        val second = candidate.right
-                        add(
-                            JsonObject().apply {
-                                addProperty("ref", ref(index))
-                                addProperty("path", first.first().path)
-                                addProperty("kind", first.first().kind.wire)
-                                add("first", side(first))
-                                add("second", side(second))
-                            },
-                        )
-                    }
-                },
-            )
+/** The request asking about each of [candidates], in the words for its kind of review. */
+internal fun atomMergeRequest(
+    candidates: List<MergeCandidate>,
+    prompts: Prompts,
+    options: AtomMergeOptions = AtomMergeOptions(),
+): DecisionRequest {
+    val questions =
+        candidates.withIndex().associate { (index, candidate) ->
+            val merging = AtomMergePipeline.of(candidate.left.first().dialect)
+            mergeRef(index) to DecisionQuestion.Noul(merging.question(prompts, mergeRef(index)))
         }
+    return DecisionRequest(mergeState(candidates, options), questions)
+}
 
-    private fun side(atoms: List<ReviewAtom>) =
-        JsonObject().apply {
-            addProperty("label", atoms.joinToString(" + ") { it.label })
-            addProperty("rows", "${atoms.first().rows.first}-${atoms.last().rows.last}")
-            addProperty("text", clip(atoms.joinToString("\n") { it.text }, options.pairChars))
-        }
+private fun mergeState(
+    candidates: List<MergeCandidate>,
+    options: AtomMergeOptions,
+) = JsonObject().apply {
+    add(
+        "pairs",
+        JsonArray().apply {
+            candidates.forEachIndexed { index, candidate ->
+                val first = candidate.left
+                val second = candidate.right
+                add(
+                    JsonObject().apply {
+                        addProperty("ref", mergeRef(index))
+                        addProperty("path", first.first().path)
+                        addProperty("kind", first.first().kind.wire)
+                        add("first", mergeSide(first, options))
+                        add("second", mergeSide(second, options))
+                    },
+                )
+            }
+        },
+    )
+}
 
-    private companion object {
-        fun clip(
-            text: String,
-            chars: Int,
-        ): String {
-            if (text.length <= chars) return text
-            val cut = text.lastIndexOf('\n', chars).takeIf { it > 0 } ?: chars
-            return text.substring(0, cut) + "\n[cut: ${text.length - cut} more characters]"
-        }
-    }
+private fun mergeSide(
+    atoms: List<ReviewAtom>,
+    options: AtomMergeOptions,
+) = JsonObject().apply {
+    addProperty("label", atoms.joinToString(" + ") { it.label })
+    addProperty("rows", "${atoms.first().rows.first}-${atoms.last().rows.last}")
+    addProperty("text", clipLines(atoms.joinToString("\n") { it.text }, options.pairChars))
+}
+
+/** The first [chars] characters of [text], cut at a line, saying how much is missing. */
+private fun clipLines(
+    text: String,
+    chars: Int,
+): String {
+    if (text.length <= chars) return text
+    val cut = text.lastIndexOf('\n', chars).takeIf { it > 0 } ?: chars
+    return text.substring(0, cut) + "\n[cut: ${text.length - cut} more characters]"
 }
 
 /**
@@ -205,7 +213,7 @@ fun estimateAtomMergeRequests(
 }
 
 /** Two neighbouring groups of one file that a decision may join: [left] directly precedes [right]. */
-private class MergeCandidate(
+internal class MergeCandidate(
     val left: List<ReviewAtom>,
     val right: List<ReviewAtom>,
 )

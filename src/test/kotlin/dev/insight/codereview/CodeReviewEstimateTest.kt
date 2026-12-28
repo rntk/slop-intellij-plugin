@@ -4,6 +4,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeSnapshot
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewSummaryOptions
@@ -36,7 +37,7 @@ class CodeReviewEstimateTest {
         val estimate = estimateSummaryRequests(start, options, evidence, restartComplete = restartComplete)
         var saved = start
         val run =
-            ReviewSummarizer(complete, null, options, evidence)
+            ReviewSummarizer(complete, null, Prompts.BUNDLED, options, evidence)
                 .run(saved, "", { saved.summarize(it).also { s -> saved = s } })
         Assert.assertEquals(case, run.requests, estimate)
         return run

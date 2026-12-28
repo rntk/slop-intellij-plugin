@@ -1,0 +1,1 @@
+Summarize this code for a developer. {{instruction}} Be very brief, usually 1-3 sentences, without a title, headings or lists; inline code names are fine. {{context}}Base the summary on the source; mention uncertainty rather than inventing behavior. {{CODE_AS_DATA}}

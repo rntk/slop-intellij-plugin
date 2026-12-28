@@ -33,13 +33,13 @@ import dev.insight.agent.ChatProfile
 import dev.insight.agent.projectContextTools
 import dev.insight.callgraph.CallGraphService
 import dev.insight.callgraph.ProgressiveSchematic
-import dev.insight.chat.LlmChatBackend
 import dev.insight.core.ProjectPaths
 import dev.insight.core.openInEditor
 import dev.insight.llm.CompletionFn
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredContextChars
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.CANVAS_SESSION_NOTIFICATION_GROUP
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.notifyWorkbench
@@ -85,21 +85,19 @@ internal class CanvasSessionServices(
                         { projectContextTools(project) },
                         actions,
                         view,
+                        configuredPrompts(),
                         configuredChatBudget(ChatProfile.ASSISTANT),
                         subagent = subagentModel?.let { ChatSettings.getInstance().deferredCompletion(it) } ?: orchestrator,
                     )
                 },
             ) { actions, cardId ->
-                val canvas = canvasToolRegistry(actions, cardId)
-                LlmChatBackend(
+                canvasCardChatBackend(
                     ChatSettings.getInstance().deferredCompletion(),
-                    projectContextTools(project) + canvas.select(*CANVAS_CHAT_TOOLS.toTypedArray()),
-                    canvasChatPrompt,
+                    actions,
+                    cardId,
+                    projectContextTools(project),
+                    configuredPrompts(),
                     configuredChatBudget(ChatProfile.FOCUSED),
-                    context = { canvasChainContext(actions.session, cardId, actions.source(CANVAS_ROOT)) },
-                    images = { canvasContextImages(actions.session, cardId) },
-                    contextLabel = if (cardId == CANVAS_ROOT) "Canvas file" else "Canvas chain",
-                    registry = canvas,
                 )
             }
     }

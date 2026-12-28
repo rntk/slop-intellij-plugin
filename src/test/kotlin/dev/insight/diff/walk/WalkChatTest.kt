@@ -1,5 +1,6 @@
 package dev.insight.diff.walk
 
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +18,7 @@ class WalkChatTest {
     ): String = runBlockingWithTimeout { walkChatTools(files, walk).all.single { it.definition.name == name }.call(json(args)) }
 
     @Test fun `a card's chat pins its hunk, steps, links and the linked hunks' rows`() {
-        val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "main..feature")!!
+        val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "main..feature", Prompts.BUNDLED)!!
         assertTrue(prompt.contains("read_links"))
         assertTrue(prompt.contains("comparison: main..feature"))
         assertTrue(prompt.contains("Root of step S1 \"Rename loadUser to fetchUser\""))
@@ -28,27 +29,27 @@ class WalkChatTest {
         assertTrue("Linked hunks' rows are pinned", prompt.contains("users.fetchUser(2)"))
         assertTrue(prompt.contains("assertEquals(u, users.fetchUser(1))"))
         assertFalse("Unlinked hunks stay out", prompt.contains("val ttl = 60"))
-        assertNull(walkCardChatPrompt(walk, "src/Gone.kt#1", ""))
+        assertNull(walkCardChatPrompt(walk, "src/Gone.kt#1", "", Prompts.BUNDLED))
     }
 
     @Test fun `the state line and warnings come after the pinned rows`() {
-        val card = walkCardChatPrompt(walk, WalkedFixture.DECL, "")!!
+        val card = walkCardChatPrompt(walk, WalkedFixture.DECL, "", Prompts.BUNDLED)!!
         assertTrue(card.indexOf("Walkthrough state: Built.") > card.indexOf("users.fetchUser(2)"))
-        val canvas = walkCanvasChatPrompt(walk, WalkCanvasView(listOf(WalkedFixture.DECL), emptyList()), "")
+        val canvas = walkCanvasChatPrompt(walk, WalkCanvasView(listOf(WalkedFixture.DECL), emptyList()), "", Prompts.BUNDLED)
         assertTrue(canvas.indexOf("Walkthrough state: Built.") > canvas.indexOf("Cards on the canvas"))
-        val warned = walkCanvasChatPrompt(hub(3), WalkCanvasView(emptyList(), emptyList()), "")
+        val warned = walkCanvasChatPrompt(hub(3), WalkCanvasView(emptyList(), emptyList()), "", Prompts.BUNDLED)
         assertTrue(warned.indexOf("warning: warning 0") > warned.indexOf("Walkthrough state:"))
     }
 
     @Test fun `linked hunks past the budget are listed for read_hunks`() {
-        val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "", pinnedChars = 500)!!
+        val prompt = walkCardChatPrompt(walk, WalkedFixture.DECL, "", Prompts.BUNDLED, pinnedChars = 500)!!
         assertTrue(prompt.contains("not pinned for size"))
         assertTrue(prompt.contains(WalkedFixture.TEST))
     }
 
     @Test fun `the canvas chat pins the steps, the cards on the canvas and the links between them`() {
         val view = WalkCanvasView(listOf(WalkedFixture.DECL, WalkedFixture.A), listOf("S1"), focused = WalkedFixture.A)
-        val prompt = walkCanvasChatPrompt(walk, view, "")
+        val prompt = walkCanvasChatPrompt(walk, view, "", Prompts.BUNDLED)
         assertTrue(prompt.contains("- S2 \"Cache TTL\""))
         assertTrue(prompt.contains("Note of S1"))
         assertTrue(prompt.contains("Cards on the canvas (2)"))
@@ -59,7 +60,7 @@ class WalkChatTest {
         assertTrue(prompt.contains("users.fetchUser(1)"))
         assertFalse(prompt.contains("users.fetchUser(2)"))
 
-        val empty = walkCanvasChatPrompt(Walkthrough.pending(walk.hunks), WalkCanvasView(emptyList(), emptyList()), "")
+        val empty = walkCanvasChatPrompt(Walkthrough.pending(walk.hunks), WalkCanvasView(emptyList(), emptyList()), "", Prompts.BUNDLED)
         assertTrue(empty.contains("Not built yet"))
         assertTrue(empty.contains("the canvas shows no hunk cards"))
     }
@@ -142,14 +143,14 @@ class WalkChatTest {
 
     @Test fun `pinned metadata and omission notices stay within the budget`() {
         val walk = hub(2_000)
-        val card = walkCardChatPrompt(walk, walk.hunks[0].id, "c".repeat(5_000), pinnedChars = 8_000)!!
+        val card = walkCardChatPrompt(walk, walk.hunks[0].id, "c".repeat(5_000), Prompts.BUNDLED, pinnedChars = 8_000)!!
         val policy = card.substringBefore("\n\nWalkthrough (data")
         assertTrue("card prompt is ${card.length - policy.length} past the policy", card.length - policy.length < 8_000 + 1_500)
         assertTrue(card.contains("more links: call read_links with ids [src/Hub.kt#1] and offset"))
         assertTrue(card.contains("more rows: call read_hunks"))
 
         val view = WalkCanvasView(walk.hunks.map { it.id }, listOf("S1"))
-        val canvas = walkCanvasChatPrompt(walk, view, "", pinnedChars = 8_000)
+        val canvas = walkCanvasChatPrompt(walk, view, "", Prompts.BUNDLED, pinnedChars = 8_000)
         assertTrue("canvas prompt is ${canvas.length - policy.length} past the policy", canvas.length - policy.length < 8_000 + 2_500)
         assertTrue(canvas.contains("more cards not listed for size"))
     }
@@ -182,7 +183,7 @@ class WalkChatTest {
         val default = java.util.Locale.getDefault()
         try {
             java.util.Locale.setDefault(java.util.Locale.GERMANY)
-            assertTrue(walkCardChatPrompt(walk, WalkedFixture.DECL, "")!!.contains("confidence 0.30"))
+            assertTrue(walkCardChatPrompt(walk, WalkedFixture.DECL, "", Prompts.BUNDLED)!!.contains("confidence 0.30"))
         } finally {
             java.util.Locale.setDefault(default)
         }
@@ -202,9 +203,9 @@ class WalkChatTest {
                         }
                     },
             )
-        val card = walkCardChatPrompt(noted, WalkedFixture.A, "")!!
+        val card = walkCardChatPrompt(noted, WalkedFixture.A, "", Prompts.BUNDLED)!!
         assertTrue(card, card.contains("This hunk's part in the step: Calls fetchUser with the id."))
-        val canvas = walkCanvasChatPrompt(noted, WalkCanvasView(listOf(WalkedFixture.A), emptyList(), focused = null), "")
+        val canvas = walkCanvasChatPrompt(noted, WalkCanvasView(listOf(WalkedFixture.A), emptyList(), focused = null), "", Prompts.BUNDLED)
         assertTrue(canvas, canvas.contains("note in S1: Calls fetchUser with the id."))
         val tools = walkChatTools(files, noted).all.single { it.definition.name == WalkChatToolNames.READ_STEPS }
         val detail = runBlockingWithTimeout { tools.call(json("""{"step_id":"S1"}""")) }

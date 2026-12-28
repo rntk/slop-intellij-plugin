@@ -2,7 +2,9 @@ package dev.insight.canvas
 
 import com.intellij.openapi.progress.ProcessCanceledException
 import dev.insight.agent.ChatTool
+import dev.insight.agent.ProjectToolDefinitions
 import dev.insight.agent.ToolChatRunner
+import dev.insight.agent.applyTo
 import dev.insight.agent.describeChatFailure
 import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.Completion
@@ -10,6 +12,7 @@ import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmMessage
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -126,36 +129,43 @@ class CanvasSummaryException(
 /** Characters of a card's text sent for its summary; the rest is left out with a notice. */
 const val CANVAS_SUMMARY_TEXT_LIMIT = 16_000
 
-/** The system and user messages asking for [input]'s summary. */
-fun canvasSummaryMessages(input: CanvasSummaryInput): List<LlmMessage> = canvasSummaryMessages(input, sourceOnly = false)
-
+/**
+ * The messages asking for [input]'s summary, with advice for [toolNames] the request actually offers.
+ * [sourceOnly] leaves out the card context for declaration summaries.
+ */
 internal fun canvasSummaryMessages(
     input: CanvasSummaryInput,
-    sourceOnly: Boolean,
+    prompts: Prompts,
+    toolNames: Set<String> = emptySet(),
+    sourceOnly: Boolean = false,
 ): List<LlmMessage> {
     val (text, truncated) = boundCardText(input.text, CANVAS_SUMMARY_TEXT_LIMIT)
     val numbered = text.split('\n').withIndex().joinToString("\n") { (index, line) -> "${input.firstLine + index + 1}: $line" }
-    val what =
+    val instruction =
         when (input.kind) {
-            CardKind.ATTACHMENT -> "Explain the attached document and its relevance to the code."
-            CardKind.SELECTION ->
-                "Explain what the selected code does in the context of its file: its purpose, what it reads and changes, " +
-                    "and how it fits the surrounding code."
+            CardKind.ATTACHMENT -> prompts.render(CanvasSummaryPrompts.ATTACHMENT)
+            CardKind.SELECTION -> prompts.render(CanvasSummaryPrompts.SELECTION)
             CardKind.SYMBOL, CardKind.ROOT ->
-                "Explain what this ${input.symbolKind?.lowercase() ?: "symbol"} does: its purpose, inputs, effects and result."
+                prompts.render(CanvasSummaryPrompts.SYMBOL, mapOf("kind" to (input.symbolKind?.lowercase() ?: "symbol")))
         }
+    val readFile = ProjectToolDefinitions.READ_FILE.name
     val context =
         if (sourceOnly) {
             ""
         } else {
-            "When the message shows how the developer reached the code, " +
-                "describe the code in general, then add what it does for that caller if that clarifies its role. " +
-                "Use read_file and search_text when more context is needed. "
+            val contextTools = listOf(readFile, ProjectToolDefinitions.SEARCH_TEXT.name).filter { it in toolNames }
+            val toolAdvice = if (contextTools.isEmpty()) "" else " Use ${contextTools.joinToString(" and ")} when more context is needed."
+            prompts.render(CanvasSummaryPrompts.CONTEXT, mapOf("toolAdvice" to toolAdvice))
         }
     val system =
-        "Summarize this code for a developer. $what Be very brief, usually 1-3 sentences, without a title, " +
-            "headings or lists; inline code names are fine. ${context}Base the summary on the source; mention uncertainty " +
-            "rather than inventing behavior. $CODE_AS_DATA"
+        prompts.render(
+            CanvasSummaryPrompts.SYSTEM,
+            mapOf(
+                "instruction" to instruction,
+                "context" to if (context.isBlank()) "" else "$context ",
+                "CODE_AS_DATA" to CODE_AS_DATA,
+            ),
+        )
     val user =
         buildString {
             append("Kind: ${if (input.kind == CardKind.SELECTION) "selection" else input.symbolKind?.lowercase() ?: "symbol"}\n")
@@ -170,16 +180,20 @@ internal fun canvasSummaryMessages(
             }
             append("\nCode:\n$numbered\n")
             if (truncated) {
-                val next = if (sourceOnly) "." else "; use read_file to read more."
+                val next = if (!sourceOnly && readFile in toolNames) "; use $readFile to read more." else "."
                 append("[The code continues beyond line ${input.firstLine + text.count { it == '\n' } + 1}$next]\n")
             }
         }
-    return listOf(LlmMessage.system(system), LlmMessage.user(user))
+    return listOf(
+        LlmMessage.system(system),
+        LlmMessage.user(prompts.render(CanvasSummaryPrompts.INPUT, mapOf("input" to user))),
+    )
 }
 
 /** Writes card summaries with an injected completion port; no IDE or UI dependencies. */
 class CanvasSummarizer(
     private val complete: CompletionFn,
+    private val prompts: Prompts,
     private val maxTokens: Int? = 4_800,
     private val tools: List<ChatTool> = emptyList(),
     private val maxContextChars: Int = 64_000,
@@ -207,14 +221,15 @@ class CanvasSummarizer(
         onProgress("Summarizing ${input.name ?: "selection"}…")
         val completion =
             try {
-                val messages = canvasSummaryMessages(input, sourceOnly)
-                if (tools.isEmpty()) {
+                val offered = if (sourceOnly) emptyList() else prompts.tools(CanvasSummaryPrompts.CARD_PIPELINE).applyTo(tools)
+                val messages = canvasSummaryMessages(input, prompts, offered.mapTo(HashSet()) { it.definition.name }, sourceOnly)
+                if (offered.isEmpty()) {
                     complete(CompletionRequest(messages, temperature = 0.2, maxTokens = maxTokens))
                 } else {
                     val result =
                         ToolChatRunner(
                             { complete(it.copy(temperature = 0.2, maxTokens = maxTokens)) },
-                            tools,
+                            offered,
                             maxToolRounds = 8,
                             maxContextChars = maxContextChars,
                         ).run(messages) { onProgress("Reading context: ${it.name}…") }

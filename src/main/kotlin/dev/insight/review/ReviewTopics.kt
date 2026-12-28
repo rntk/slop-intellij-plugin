@@ -7,12 +7,12 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolInputException
 import dev.insight.agent.ToolRegistry
+import dev.insight.agent.applyTo
 import dev.insight.core.WHITESPACE_RUN
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmApiException
 import dev.insight.llm.LlmContextLimitException
-import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmTruncatedException
 import dev.insight.llm.completeJson
 import dev.insight.llm.forEachConcurrently
@@ -226,10 +226,10 @@ internal data class TopicEvidence(
  */
 class ReviewTopicGenerator internal constructor(
     private val complete: CompletionFn,
-    private val readTool: ChatTool?,
+    readTool: ChatTool?,
     patchChars: Int = 12_000,
     private val attempts: Int = 5,
-    private val system: String,
+    private val prompts: TopicPrompts,
     private val evidence: (ReviewSource, ReviewTopics) -> TopicEvidence,
     private val concurrency: Int = 1,
     maxContextChars: Int = 48_000,
@@ -239,10 +239,11 @@ class ReviewTopicGenerator internal constructor(
     extraTools: List<ChatTool> = emptyList(),
     private val maxToolRounds: Int = 100,
     /** Tools the model may load with search_tools when the evidence is cut, instead of receiving their schemas up front. */
-    private val registry: ToolRegistry? = null,
+    registry: ToolRegistry? = null,
 ) {
-    private val tools = listOfNotNull(readTool) + extraTools
-    private val offersTools = tools.isNotEmpty() || registry?.tools?.isNotEmpty() == true
+    private val tools = prompts.tools.applyTo(listOfNotNull(readTool) + extraTools)
+    private val registry = registry?.let { prompts.tools.applyTo(it) }
+    private val offersTools = tools.isNotEmpty() || this.registry?.tools?.isNotEmpty() == true
 
     init {
         require(patchChars > 0 && attempts > 0 && concurrency > 0 && maxToolRounds >= 0)
@@ -301,13 +302,7 @@ class ReviewTopicGenerator internal constructor(
             val topic =
                 try {
                     val shown = evidence(file, seen)
-                    val user =
-                        reviewJson.toJson(
-                            mapOf(
-                                "focus" to focus.take(300),
-                                "existing_topics" to topicVocabulary(seen),
-                            ) + shown.fields,
-                        )
+                    val messages = topicMessages(prompts, shown, seen, focus)
                     val budgeted: CompletionFn = { request ->
                         counted(request.copy(maxTokens = outputBudget))
                     }
@@ -321,7 +316,7 @@ class ReviewTopicGenerator internal constructor(
                                     maxContextChars = contextCharsForOutput(outputBudget),
                                     evictionTarget = 0.75,
                                     registry = registry,
-                                ).run(listOf(LlmMessage.system(system), LlmMessage.user(user)), onToolCall)
+                                ).run(messages, onToolCall)
                             parseJsonObjectLeniently(reply.reply) ?: throw
                                 if (reply.finishReason ==
                                     dev.insight.llm.FinishReason.TRUNCATED
@@ -331,7 +326,15 @@ class ReviewTopicGenerator internal constructor(
                                     IOException("Topic answer is not JSON")
                                 }
                         } else {
-                            completeJson(budgeted, system, user, SCHEMA, maxTokens = outputBudget, attempts = 1, retryTruncated = false)
+                            completeJson(
+                                budgeted,
+                                messages.first().content,
+                                messages.last().content,
+                                SCHEMA,
+                                maxTokens = outputBudget,
+                                attempts = 1,
+                                retryTruncated = false,
+                            )
                         }
                     (decode(answer) ?: throw IllegalStateException("Topic answer needs a valid 2–5 level path")) to answer
                 } catch (e: CancellationException) {

@@ -9,6 +9,7 @@ import dev.insight.agent.objectsArg
 import dev.insight.agent.pathsArg
 import dev.insight.agent.stringArg
 import dev.insight.llm.JsonSchemas
+import dev.insight.llm.LlmTool
 
 /** The schema of 1 to [max] file paths, described by [description]. */
 internal fun pathListSchema(
@@ -27,18 +28,17 @@ internal fun JsonObject.sourceLinesArg(maxLines: Int): IntRange {
 }
 
 /**
- * The tool that adds notes to a review canvas. [name], [findTool] and [subject] ("diffs" | "code") are the review's;
+ * The definition of [addNotesTool]. [name], [findTool] and [subject] ("diffs" | "code") are the review's;
  * [pathList] is its schema of file paths and [symbolScope] what a symbol must resolve within.
  */
-internal fun addNotesTool(
+internal fun addNotesDefinition(
     name: String,
     findTool: String,
     subject: String,
     pathList: (Int) -> JsonObject,
     symbolScope: String,
-    add: suspend (List<ReviewNote>) -> String,
-): ChatTool =
-    objectTool(
+): LlmTool =
+    LlmTool(
         name,
         "Show 1–$MAX_REVIEW_NOTES_PER_CALL notes on the canvas next to the chat, to explain or illustrate an answer. " +
             "Each note is attached to one file or a group of related files. Optionally attach a symbol (function, " +
@@ -74,7 +74,14 @@ internal fun addNotesTool(
                 ),
             additionalProperties = false,
         ),
-    ) { args ->
+    )
+
+/** The tool that adds notes to a review canvas, with a [definition] made by [addNotesDefinition]. */
+internal fun addNotesTool(
+    definition: LlmTool,
+    add: suspend (List<ReviewNote>) -> String,
+): ChatTool =
+    objectTool(definition) { args ->
         add(
             objectsArg(args["notes"], "notes", "note", MAX_REVIEW_NOTES_PER_CALL) { note, prefix ->
                 val text = note.stringArg("text", prefix)
@@ -85,6 +92,16 @@ internal fun addNotesTool(
             },
         )
     }
+
+/** [addNotesTool] with its [addNotesDefinition]. */
+internal fun addNotesTool(
+    name: String,
+    findTool: String,
+    subject: String,
+    pathList: (Int) -> JsonObject,
+    symbolScope: String,
+    add: suspend (List<ReviewNote>) -> String,
+): ChatTool = addNotesTool(addNotesDefinition(name, findTool, subject, pathList, symbolScope), add)
 
 internal const val MAX_REVIEW_NOTES_PER_CALL = 20
 internal const val MAX_NOTE_PATHS = 30

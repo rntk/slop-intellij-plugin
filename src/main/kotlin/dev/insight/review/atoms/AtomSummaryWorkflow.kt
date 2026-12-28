@@ -2,6 +2,7 @@ package dev.insight.review.atoms
 
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
+import dev.insight.prompts.Prompts
 
 /** Every threshold of the atom summaries flow. */
 data class AtomOptions(
@@ -34,10 +35,11 @@ data class AtomSummaryResult(
 class AtomSummaryWorkflow(
     complete: CompletionFn,
     decide: DecisionFn?,
+    prompts: Prompts,
     private val options: AtomOptions = AtomOptions(),
 ) {
-    private val merger = AtomMerger(decide, options.merge)
-    private val summarizer = AtomSummarizer(complete, options.summary)
+    private val merger = AtomMerger(decide, prompts, options.merge)
+    private val summarizer = AtomSummarizer(complete, prompts, options.summary)
 
     /**
      * [planned] holds previously merged units from files outside [atoms]. [save] receives the whole store once the merge

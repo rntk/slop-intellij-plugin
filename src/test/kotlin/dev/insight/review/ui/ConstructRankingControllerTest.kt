@@ -5,8 +5,11 @@ import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
+import dev.insight.prompts.PromptCustomization
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.ConstructKind
 import dev.insight.review.constructs.ConstructRange
+import dev.insight.review.constructs.ConstructRankingPrompts
 import dev.insight.review.constructs.ConstructReport
 import dev.insight.review.constructs.FileConstructs
 import dev.insight.testing.runBlockingWithTimeout
@@ -33,6 +36,7 @@ class ConstructRankingControllerTest {
     private val secondKey = file.path to second
 
     private var input: ConstructRankingInput? = scanned
+    private var prompts = Prompts.BUNDLED
     private var changes = 0
 
     /** Sites asked about, one entry per request. */
@@ -59,7 +63,7 @@ class ConstructRankingControllerTest {
     ) = runBlockingWithTimeout {
         val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
         val controller =
-            ConstructRankingController(null, { scope }, { decide }, { input }, changed = { changes++ }, statusChanged = {})
+            ConstructRankingController(null, { scope }, { decide }, { prompts }, { input }, changed = { changes++ }, statusChanged = {})
         try {
             test(controller)
         } finally {
@@ -86,6 +90,28 @@ class ConstructRankingControllerTest {
             controller.rank("Is it guarded?")
             waitUntil { !controller.isRunning }
             assertEquals(listOf(2), requests)
+        }
+
+    @Test fun `edited prompts score again, and the default ones find their scores`() =
+        withController(yes) { controller ->
+            controller.rank("Is it guarded?")
+            waitUntil { !controller.isRunning }
+            prompts = Prompts(PromptCustomization.EMPTY.withText(ConstructRankingPrompts.STATE, "Construct sites."))
+            // What is shown stays until something is asked again.
+            assertEquals(2, controller.scores(scanned).size)
+            controller.rankOccurrence("Is it guarded?", constructs, first, file.text)
+            assertEquals(emptyMap<Any, Any>(), controller.scores(scanned))
+            waitUntil { !controller.isScoring(firstKey) }
+            assertEquals(setOf(firstKey), controller.scores(scanned).keys)
+            controller.rank("Is it guarded?")
+            waitUntil { !controller.isRunning }
+            assertEquals(listOf(2, 1, 1), requests)
+
+            prompts = Prompts.BUNDLED
+            controller.rank("Is it guarded?")
+            waitUntil { !controller.isRunning }
+            assertEquals(2, controller.scores(scanned).size)
+            assertEquals(listOf(2, 1, 1), requests)
         }
 
     @Test fun `a blank question keeps the current one and a missing scan is reported`() =

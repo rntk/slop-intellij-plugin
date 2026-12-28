@@ -4,6 +4,7 @@ import dev.insight.agent.SourceSide
 import dev.insight.model.CodeFile
 import dev.insight.model.CodeScope
 import dev.insight.model.CodeSnapshot
+import dev.insight.prompts.Prompts
 import dev.insight.review.ChatFocus
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.ReviewTopics
@@ -13,10 +14,11 @@ import dev.insight.review.chatFocusPrompt
 internal fun codeFocusPrompt(
     snapshot: CodeSnapshot,
     focus: ChatFocus?,
+    prompts: Prompts,
 ): String {
     focus ?: return ""
     return "\n\n" +
-        chatFocusPrompt(focus, "code", READ_CODE_TOOL) { path, lines ->
+        chatFocusPrompt(focus, "code", READ_CODE_TOOL, prompts) { path, lines ->
             snapshot.byPath[path]?.let { file -> numberedLines(file, lines ?: 1..file.lineCount) }
         }
 }

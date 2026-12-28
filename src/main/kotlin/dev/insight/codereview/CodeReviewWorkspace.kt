@@ -55,7 +55,6 @@ import dev.insight.review.TreeBriefer
 import dev.insight.review.WallScope
 import dev.insight.review.WordScope
 import dev.insight.review.atoms.ReviewAtom
-import dev.insight.review.atoms.ReviewDialect
 import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.ui.AtomsFileGeneration
@@ -89,6 +88,7 @@ import dev.insight.review.wall.MAX_ADDED_FILE_BYTES
 import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
+import dev.insight.settings.configuredPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -267,7 +267,7 @@ internal class CodeReviewWorkspace(
                     { snapshot.files.map { TraceFile(it.path, source = it.text) } },
                     rawComplete,
                 )
-            codeSummarizer(complete, CodeSummaryEvidence(snapshot))
+            codeSummarizer(complete, CodeSummaryEvidence(snapshot), configuredPrompts())
         }
 
     override val canvas: NoteCanvas =
@@ -301,7 +301,9 @@ internal class CodeReviewWorkspace(
                         SymbolSummaryActions(scope, project.service<SymbolSummaryCache>()) {
                             complete ?: ChatSettings.getInstance().deferredCompletion()
                         },
-                    treeBriefer = { TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion()) },
+                    treeBriefer = { prompts ->
+                        TreeBriefer.forProject(project, complete ?: ChatSettings.getInstance().deferredCompletion(), prompts)
+                    },
                     chartSearch =
                         ChartSearchActions(scope) {
                             val tools = codeReviewTools(captureContext()).filter { it.definition.name in CODE_CHART_SEARCH_TOOLS }
@@ -309,7 +311,8 @@ internal class CodeReviewWorkspace(
                                 ChartPathSearch(
                                     complete ?: ChatSettings.getInstance().deferredCompletion(),
                                     tools,
-                                    "files in the review's scope",
+                                    CodePagePrompts.CHART_SEARCH,
+                                    configuredPrompts(),
                                 )
                             }
                             search
@@ -600,7 +603,7 @@ internal class CodeReviewWorkspace(
 
     override fun createAtomsMode(): AtomsMode<CodeFile> =
         object : AtomsMode<CodeFile> {
-            override val dialect = ReviewDialect.CODE
+            override val chat = CodePagePrompts.ATOMS_CHAT
 
             override suspend fun extract(files: List<CodeFile>): List<ReviewAtom> = codeAtoms(project, files)
 

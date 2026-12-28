@@ -3,28 +3,16 @@ package dev.insight.diff
 import dev.insight.agent.ChatTool
 import dev.insight.agent.intArg
 import dev.insight.agent.objectTool
-import dev.insight.llm.JsonSchemas
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummarizer
-import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.reviewSummariesJson
 
 /** Reads the summary tree in chat. Code writes it on /summaries (see [ReviewSummarizer]); the model never pages or tracks it. */
 fun changeSummaryTools(context: DiffReviewContext): List<ChatTool> =
     listOf(
-        objectTool(
-            "get_change_summaries",
-            "Page through the summary tree of the change, written on /summaries: the root, " +
-                "folders, groups that split folders with more than ${ReviewSummaryTree.MAX_CHILDREN} entries, and files, " +
-                "each with its summary where one exists. If next_offset is present, call again with it.",
-            JsonSchemas.obj(
-                "offset" to JsonSchemas.integer(minimum = 0, description = "First node of the page; use next_offset."),
-                required = emptyList(),
-                additionalProperties = false,
-            ),
-        ) {
+        objectTool(DiffToolDefinitions.GET_SUMMARIES) {
             context.summaries(it.intArg("offset", 0))
         },
     )

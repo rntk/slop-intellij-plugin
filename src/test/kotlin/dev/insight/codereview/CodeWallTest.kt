@@ -1,6 +1,7 @@
 package dev.insight.codereview
 
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.WallLine
@@ -39,7 +40,7 @@ class CodeWallTest {
 
     @Test fun `a file chat pins the file and its summary, cutting a long one at a line`() {
         val small = file("src/Small.kt", 3)
-        val prompt = codeWallChatPrompt(small, "Holds small things.", "the project root")
+        val prompt = codeWallChatPrompt(small, "Holds small things.", "the project root", Prompts.BUNDLED)
         assertTrue(prompt.contains("search_code"))
         assertTrue(prompt.contains("path: src/Small.kt"))
         assertTrue(prompt.contains("review scope: the project root"))
@@ -51,7 +52,7 @@ class CodeWallTest {
         // Each line is 11 characters with its break, so 35 characters hold three whole lines.
         val long = file("src/Long.kt", 10)
         assertEquals(3, codeWallPinnedLines(long, 35))
-        val clipped = codeWallChatPrompt(long, null, "", sourceChars = 35)
+        val clipped = codeWallChatPrompt(long, null, "", Prompts.BUNDLED, sourceChars = 35)
         assertTrue(clipped.contains("3|l3xxxxxxxx"))
         assertFalse(clipped.contains("4|l4"))
         assertFalse(clipped.contains("Generated summary"))
@@ -63,14 +64,14 @@ class CodeWallTest {
     @Test fun `the wall chat pins files while the budget lasts and lists the rest`() {
         val files = listOf(file("a.kt", 2), file("b.kt", 4), file("c.kt", 1), file("d.kt", 1))
         // a.kt takes 22 characters, so 22 more cut b.kt after two lines; c.kt and d.kt are only listed.
-        val prompt = codeWallCanvasChatPrompt(files, "src", sourceChars = 44)
+        val prompt = codeWallCanvasChatPrompt(files, "src", Prompts.BUNDLED, sourceChars = 44)
         assertTrue(prompt.contains("- a.kt (2 lines)\n- b.kt (4 lines)\n- c.kt (1 line)\n- d.kt (1 line)"))
         assertTrue(prompt.contains("Source of a.kt, with line numbers before \"|\":\n1|l1xxxxxxxx\n2|l2xxxxxxxx\n"))
         assertTrue(prompt.contains("2|l2xxxxxxxx\n[The source continues at line 3 of 4: call read_code with path b.kt and start_line 3"))
         assertFalse(prompt.contains("Source of c.kt"))
         assertTrue(prompt.endsWith("[Not pinned for size; read these files with read_code when a question needs them: c.kt, d.kt.]"))
 
-        val whole = codeWallCanvasChatPrompt(files, "src")
+        val whole = codeWallCanvasChatPrompt(files, "src", Prompts.BUNDLED)
         files.forEach { assertTrue(whole.contains("Source of ${it.path}")) }
         assertFalse(whole.contains("Not pinned"))
     }

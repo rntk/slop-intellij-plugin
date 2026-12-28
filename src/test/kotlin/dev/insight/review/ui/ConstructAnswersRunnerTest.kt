@@ -5,6 +5,9 @@ import dev.insight.agent.ChatProfile
 import dev.insight.codereview.codeFile
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
+import dev.insight.prompts.PromptCustomization
+import dev.insight.prompts.Prompts
+import dev.insight.review.constructs.ConstructAnswerPrompts
 import dev.insight.review.constructs.ConstructKind
 import dev.insight.review.constructs.ConstructRange
 import dev.insight.review.constructs.FileConstructs
@@ -57,6 +60,8 @@ class ConstructAnswersRunnerTest {
             }
         }
 
+    private var prompts = Prompts.BUNDLED
+
     /** Questions sent to the LLM, one entry per request. */
     private val asked = mutableListOf<String>()
 
@@ -78,6 +83,7 @@ class ConstructAnswersRunnerTest {
                 null,
                 { scope },
                 { complete },
+                { prompts },
                 { emptyList() },
                 { ChatBudget.of(ChatProfile.FOCUSED) },
                 { null },
@@ -96,6 +102,38 @@ class ConstructAnswersRunnerTest {
         while (!condition()) yield()
     }
 
+    @Test fun `edited prompts ask again, and the default ones find their answers`() =
+        withRunner(answering { "Answer to $it" }) { runner ->
+            runner.ask("Safe?", cases)
+            waitUntil { !runner.isRunning }
+            prompts = Prompts(PromptCustomization.EMPTY.withText(ConstructAnswerPrompts.QUESTION, "Briefly: {{question}}"))
+            assertEquals(2, runner.answers.size)
+            runner.askOne("Safe?", first)
+            waitUntil { !runner.isRunning }
+            assertEquals(mapOf(first.id to "Answer to Briefly: Safe?"), runner.answers.mapValues { it.value.markdown })
+            assertEquals(listOf("Safe?"), runner.questions)
+
+            prompts = Prompts.BUNDLED
+            runner.ask("Safe?", cases)
+            assertFalse(runner.isRunning)
+            assertEquals(setOf("Answer to Safe?"), runner.answers.values.mapTo(HashSet()) { it.markdown })
+            assertEquals(listOf("Safe?", "Safe?", "Briefly: Safe?"), asked)
+        }
+
+    @Test fun `asking about a running case again replaces its request when prompts change`() =
+        withRunner(answering { if (it == "Safe?") awaitCancellation() else "Answer to $it" }) { runner ->
+            runner.ask("Safe?", listOf(first))
+            assertFalse(runner.askOne("Safe?", first))
+            waitUntil { asked.isNotEmpty() }
+            assertFalse(runner.askOne("Safe?", first))
+
+            prompts = Prompts(PromptCustomization.EMPTY.withText(ConstructAnswerPrompts.QUESTION, "Briefly: {{question}}"))
+            assertTrue(runner.askOne("Safe?", first))
+            waitUntil { !runner.isRunning }
+            assertEquals(listOf("Safe?", "Briefly: Safe?"), asked)
+            assertEquals("Answer to Briefly: Safe?", runner.answers[first.id]?.markdown)
+        }
+
     @Test fun `injected budget and fallback model are used for each run`() =
         runBlockingWithTimeout {
             val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
@@ -111,6 +149,7 @@ class ConstructAnswersRunnerTest {
                     null,
                     { scope },
                     { complete },
+                    { Prompts.BUNDLED },
                     { emptyList() },
                     { budget },
                     { label },
@@ -120,14 +159,14 @@ class ConstructAnswersRunnerTest {
             try {
                 runner.ask("First?", listOf(first))
                 waitUntil { !runner.isRunning }
-                assertEquals(constructBatchChatPrompt(first, 3), prompts.single())
+                assertEquals(constructBatchChatPrompt(first, Prompts.BUNDLED, 3), prompts.single())
                 assertEquals("Injected model", runner.answers[first.id]?.model)
 
                 budget = budget.copy(pinnedChars = 8)
                 label = "Another model"
                 runner.ask("Second?", listOf(first))
                 waitUntil { !runner.isRunning }
-                assertEquals(constructBatchChatPrompt(first, 8), prompts.last())
+                assertEquals(constructBatchChatPrompt(first, Prompts.BUNDLED, 8), prompts.last())
                 assertEquals("Another model", runner.answers[first.id]?.model)
             } finally {
                 runner.dispose()
@@ -212,6 +251,7 @@ class ConstructAnswersRunnerTest {
                     null,
                     { scope },
                     { answering { awaitCancellation() } },
+                    { Prompts.BUNDLED },
                     { emptyList() },
                     { ChatBudget.of(ChatProfile.FOCUSED) },
                     { null },
@@ -247,8 +287,8 @@ class ConstructAnswersRunnerTest {
     @Test fun `asking about one case stops the batch and says how to resume`() {
         val stopped = CompletableDeferred<Unit>()
         withRunner(answering { if (stopped.isCompleted) "Fine" else awaitCancellation() }) { runner ->
-            runner.ask("Why?", cases)
-            waitUntil { asked.size == 2 }
+            runner.ask("Why?", listOf(first))
+            waitUntil { asked.isNotEmpty() }
             stopped.complete(Unit)
             runner.askOne("Why?", second)
             assertEquals("Stopped the batch to ask about one occurrence; Get answers resumes the rest.", runner.notice)

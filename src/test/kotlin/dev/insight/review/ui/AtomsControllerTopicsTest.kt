@@ -13,6 +13,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
 import dev.insight.review.CanvasTabKey
+import dev.insight.review.atoms.AtomChatPipeline
 import dev.insight.review.atoms.AtomKind
 import dev.insight.review.atoms.AtomSummaries
 import dev.insight.review.atoms.AtomUnit
@@ -36,7 +37,7 @@ class AtomsControllerTopicsTest : BasePlatformTestCase() {
 
     private val mode =
         object : AtomsMode<CodeFile> {
-            override val dialect = ReviewDialect.CODE
+            override val chat = AtomChatPipeline(ReviewDialect.CODE, emptyList())
 
             override suspend fun extract(files: List<CodeFile>): List<ReviewAtom> = emptyList()
 

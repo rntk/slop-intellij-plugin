@@ -5,6 +5,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.core.LatestRun
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewCacheSession
 import dev.insight.review.ReviewDiskCache
 import dev.insight.review.ReviewSummaries
@@ -86,6 +87,8 @@ internal class DeepTopicsController(
     private val index: DeepTopicsIndexCore?,
     /** Input characters a topic summary request may use. */
     private val summaryContextChars: () -> Int,
+    /** The current prompts; read once per run. */
+    private val prompts: () -> Prompts,
     /** Saved topic summaries by the content of each topic, reused across scopes and sessions; null keeps them in memory. */
     private val summaryCache: ReviewCacheSession?,
     private val display: DeepTopicsDisplay,
@@ -493,6 +496,7 @@ internal class DeepTopicsController(
             return
         }
         val evidence = DeepTopicSummaryEvidence(scopeLabel)
+        val prompts = prompts()
         val run = summarizing.begin()
         status = "Summarizing topics…"
         card = null
@@ -510,6 +514,7 @@ internal class DeepTopicsController(
                         complete,
                         start,
                         evidence,
+                        prompts,
                         save = { entries ->
                             withContext(ui) {
                                 val known = state.topicSummaries
@@ -562,7 +567,7 @@ internal class DeepTopicsController(
         val run = classification.begin()
         status = classifyingStartStatus(units.size - start.labels.size)
         card = null
-        launchClassification(run, classified, start)
+        launchClassification(run, classified, start, prompts())
         display.render()
     }
 
@@ -570,6 +575,7 @@ internal class DeepTopicsController(
         run: LatestRun.Run,
         classified: DeepTopicUnits,
         start: ReviewTopics,
+        prompts: Prompts,
     ) {
         val core = activeIndex
         val generation = core?.generation
@@ -587,7 +593,7 @@ internal class DeepTopicsController(
             ended = { editors?.refreshEditors(savedPaths.toSet()) },
         ) { complete, report ->
             var running = start
-            val generator = deepTopicGenerator(complete, tools())
+            val generator = deepTopicGenerator(complete, tools(), prompts)
             val result =
                 withContext(Dispatchers.Default) {
                     var answerReason: String? = null

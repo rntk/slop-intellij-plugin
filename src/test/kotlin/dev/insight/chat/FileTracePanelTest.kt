@@ -15,6 +15,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmToolCall
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -217,7 +218,7 @@ class FileTracePanelTest : BasePlatformTestCase() {
                             )
                         else -> Completion("Done")
                     }
-                }, projectContextTools(project), projectChatSystemPrompt())
+                }, projectContextTools(project), projectChatSystemPrompt(Prompts.BUNDLED))
             })
         val panel = ChatPanel(project, session, showFileTrace = true)
         try {

@@ -7,6 +7,7 @@ import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
 import dev.insight.model.RadarSymbolKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.constructs.RankBatchResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -99,7 +100,7 @@ class CodeHeatmapTest {
                 CodeHeatmapRanker({ request ->
                     synchronized(requests) { requests += request }
                     DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.7) }, DecisionUsage(1, 1))
-                }, batchSize = 2)
+                }, Prompts.BUNDLED, batchSize = 2)
             val blocks = heatFiles(listOf(deepTopicAtom("a", 5..10), deepTopicAtom("b", 20..30))).single().blocks
             val results = mutableListOf<RankBatchResult>()
             ranker.rank("  where are   retries? ", blocks) { results += it }
@@ -129,7 +130,7 @@ class CodeHeatmapTest {
         runBlocking {
             val blocks = heatFiles(listOf(deepTopicAtom("a", 5..10))).single().blocks
             val results = mutableListOf<RankBatchResult>()
-            CodeHeatmapRanker({ throw IOException("down") }).rank("q", blocks) { results += it }
+            CodeHeatmapRanker({ throw IOException("down") }, Prompts.BUNDLED).rank("q", blocks) { results += it }
             assertTrue(results.single().scores.isEmpty())
             assertEquals(blocks.map { it.id }.toSet(), results.single().failures.keys)
         }
@@ -191,8 +192,8 @@ class CodeHeatmapTest {
             )
         runBlocking {
             val results = mutableListOf<RankBatchResult>()
-            CodeHeatmapRanker(decide).rank("q", blocks) { results += it }
-            CodeMatchRanker(decide).rank(CodeMatchReference("val count = 2"), "q", blocks) { results += it }
+            CodeHeatmapRanker(decide, Prompts.BUNDLED).rank("q", blocks) { results += it }
+            CodeMatchRanker(decide, Prompts.BUNDLED).rank(CodeMatchReference("val count = 2"), "q", blocks) { results += it }
             assertEquals(listOf(expected, expected), results)
         }
     }

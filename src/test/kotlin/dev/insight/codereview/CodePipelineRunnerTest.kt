@@ -2,6 +2,7 @@ package dev.insight.codereview
 
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewPipeline
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
@@ -53,6 +54,7 @@ class CodePipelineRunnerTest {
             summaryContextChars = { 64_000 },
             topicContextChars = { { 48_000 } },
             ui = EmptyCoroutineContext,
+            prompts = { Prompts.BUNDLED },
         )
 
     private val topic: CompletionFn = { Completion("""{"topic":"Storage > Loading"}""") }

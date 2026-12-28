@@ -10,9 +10,11 @@ import dev.insight.agent.projectContextTools
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ui.PillButton
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredDecisions
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.firstFocus
 import dev.insight.ui.moveDownTo
 import java.awt.BorderLayout
@@ -40,6 +42,8 @@ internal class CodeHeatmapView(
     },
     completion: suspend () -> CompletionFn? = { ChatSettings.getInstance().deferredCompletion() },
     chatTools: () -> List<ChatTool> = { project?.let(::projectContextTools).orEmpty() },
+    /** Read at each ask, so that the scoring it starts uses one snapshot. */
+    private val prompts: () -> Prompts = ::configuredPrompts,
 ) : Disposable {
     internal val board =
         HeatBoard(project, HEATMAP_LABELS, decisions, completion, chatTools, openAt, onStatus = ::updateAskButton)
@@ -100,7 +104,7 @@ internal class CodeHeatmapView(
             board.say("Still loading files in scope…")
             return
         }
-        val ask = heatmapAsk(query)
+        val ask = heatmapAsk(query, prompts())
         if (ask == null) {
             board.say("Type what you are looking for first.")
             return

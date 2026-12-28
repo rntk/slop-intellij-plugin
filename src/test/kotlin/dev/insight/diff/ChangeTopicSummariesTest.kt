@@ -5,6 +5,7 @@ import com.google.gson.JsonParser
 import dev.insight.llm.Completion
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ContextSummaryRequest
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryOptions
@@ -108,7 +109,7 @@ class ChangeTopicSummariesTest {
                         }
                     }
                     reply(nodes) { "Generated summary" }
-                }, null)
+                }, null, Prompts.BUNDLED)
             val run = summarizer.run(state.startTopicSummaries(state.revision), "", { state.summarizeTopics(state.revision, it) })
             assertTrue(run.summaries.complete)
             assertTrue(fileRequests > 0)
@@ -148,7 +149,7 @@ class ChangeTopicSummariesTest {
                     systems += request.messages.first().content
                     val nodes = JsonParser.parseString(request.messages.last().content).asJsonObject.getAsJsonArray("nodes")
                     reply(nodes) { "Generated ${systems.size}" }
-                }, null)
+                }, null, Prompts.BUNDLED)
 
             suspend fun run(
                 start: ReviewSummaries,
@@ -246,7 +247,7 @@ class ChangeTopicSummariesTest {
                         }
                     }
                     reply(nodes) { "Generated summary" }
-                }, null, ReviewSummaryOptions(concurrency = 1))
+                }, null, Prompts.BUNDLED, ReviewSummaryOptions(concurrency = 1))
             // Exercise every branch's request metadata even when the fake returns identical summaries for all files.
             val run =
                 summarizer.run(
@@ -351,7 +352,7 @@ class ChangeTopicSummariesTest {
                 diffSummarizer({ request ->
                     val nodes = JsonParser.parseString(request.messages.last().content).asJsonObject.getAsJsonArray("nodes")
                     reply(nodes) { "Grouped summary" }
-                }, null)
+                }, null, Prompts.BUNDLED)
             val run = summarizer.run(state.startGroupingSummaries(state.revision), "", { state.summarizeGrouping(state.revision, it) })
             assertTrue(run.summaries.complete)
             val topGroup =
@@ -393,7 +394,7 @@ class ChangeTopicSummariesTest {
                 diffSummarizer({ request ->
                     val nodes = JsonParser.parseString(request.messages.last().content).asJsonObject.getAsJsonArray("nodes")
                     reply(nodes) { "Custom prose ${++counter} for $it." }
-                }, null, ReviewSummaryOptions(foldersPerRequest = 1, concurrency = 1))
+                }, null, Prompts.BUNDLED, ReviewSummaryOptions(foldersPerRequest = 1, concurrency = 1))
 
             suspend fun verifyHierarchy(
                 parentIdentity: String,

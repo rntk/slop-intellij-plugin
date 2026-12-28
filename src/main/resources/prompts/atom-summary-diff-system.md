@@ -5,3 +5,5 @@ Do not restate the file path or section name; the reader already sees them. No c
 no speculation about intent. A phrase suffices for a trivial change.
 
 Return only the plain-text summary with no JSON, markdown, bullet points, or line numbers.
+
+{{CODE_AS_DATA}}

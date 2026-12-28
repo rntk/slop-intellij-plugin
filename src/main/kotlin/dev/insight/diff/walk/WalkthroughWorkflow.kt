@@ -9,13 +9,13 @@ import dev.insight.agent.ToolChatRunner
 import dev.insight.agent.ToolRegistry
 import dev.insight.decisions.DecisionFn
 import dev.insight.diff.ReviewSnapshot
-import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionFn
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.LlmMessage
 import dev.insight.model.ReviewFile
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
+import dev.insight.review.reviewText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -122,6 +122,7 @@ class WalkBudgetExhausted(
 class WalkthroughWorkflow(
     private val complete: CompletionFn,
     private val decide: DecisionFn?,
+    private val prompts: Prompts,
     private val projectTools: List<ChatTool> = emptyList(),
     private val options: WalkOptions = WalkOptions(),
 ) {
@@ -177,7 +178,7 @@ class WalkthroughWorkflow(
                 onUpdate(pending)
                 onProgress(WalkProgress(WalkPhase.TRIAGE, 0, pending.hunks.size, 0, message = "Classifying ${pending.hunks.size} hunks…"))
                 val decisions = decide.takeIf { options.triage && picked == null }
-                WalkTriage(decisions, options.triageBatchSize, maxRequests = options.maxTriageRequests).classify(hunks)
+                WalkTriage(decisions, prompts, options.triageBatchSize, maxRequests = options.maxTriageRequests).classify(hunks)
             } catch (e: CancellationException) {
                 withContext(NonCancellable) {
                     onUpdate(pending.ensureEveryHunkShown().copy(warnings = listOf(cancelled)))
@@ -194,12 +195,11 @@ class WalkthroughWorkflow(
         fun left() = if (picked == null) ledger.pendingCount else view(ledger.snapshot()).coverage().pending
         val budget = RequestBudget(complete, options.maxRequests)
         val tools = WalkTools(files, ledger, order.map { it.id }, options.toolResultChars)
-        val registry = ToolRegistry().register("reading the before or after source of changed files", tools.readSnapshotSource)
-        if (projectTools.isNotEmpty()) registry.register(AskSubagentTool.PROJECT_TOPIC, projectTools)
         val ask =
             AskSubagentTool(
                 budget::complete,
                 tools,
+                prompts,
                 projectTools = projectTools,
                 maxRounds = options.subagentToolRounds,
                 contextChars = options.subagentContextChars,
@@ -208,7 +208,7 @@ class WalkthroughWorkflow(
                 knownHunk = { ledger.hunk(it) != null },
                 onToolCall = onToolCall,
             )
-        val baseTools = tools.readOnly().filter { it !== tools.readSnapshotSource } + tools.recording()
+        val policy = prompts.tools(WalkthroughPrompts.PIPELINE)
 
         var turn = 0
         var failed = 0
@@ -254,40 +254,34 @@ class WalkthroughWorkflow(
                 turn++
                 attempted += seed
                 progress(WalkPhase.WALKING, seed, "Turn $turn: ${seed.first()}${if (seed.size > 1) " and ${seed.size - 1} more" else ""}")
-                val turnTools =
-                    baseTools +
-                        listOfNotNull(
-                            options.subagentCallsPerTurn.takeIf { it > 0 }?.let {
-                                LimitedTool(
-                                    ask,
-                                    CallAllowance(
-                                        it,
-                                        "No ask_subagent calls left in this turn; use the read tools or record what you know.",
-                                    ),
-                                )
-                            },
+                val limitedAsk =
+                    options.subagentCallsPerTurn.takeIf { it > 0 }?.let {
+                        LimitedTool(
+                            ask,
+                            CallAllowance(it, "No ask_subagent calls left in this turn; use the read tools or record what you know."),
                         )
+                    }
+                val offered = walkRunTools(tools, limitedAsk, projectTools).configured(policy)
                 val runner =
                     ToolChatRunner(
                         budget::complete,
-                        turnTools,
+                        offered.tools,
                         maxToolRounds = options.maxToolRoundsPerTurn,
                         maxToolResultChars = options.toolResultChars,
                         maxContextChars = options.contextChars,
                         maxHistoryChars = 0,
                         evictionTarget = 0.85,
-                        followUp = { followUp(seed, ledger) },
+                        followUp = {
+                            seed
+                                .filter { ledger.status(it) == HunkStatus.PENDING }
+                                .takeIf { it.isNotEmpty() }
+                                ?.let { walkReminder(prompts, it) }
+                        },
                         maxFollowUps = options.maxFollowUps,
-                        registry = registry,
+                        registry = offered.registry,
                     )
                 try {
-                    val message =
-                        if (picked == null) {
-                            turnMessage(seed, tools, comparison, focus)
-                        } else {
-                            scopedTurnMessage(seed, picked, ledger, tools, comparison, focus)
-                        }
-                    runner.run(listOf(LlmMessage.system(SYSTEM), LlmMessage.user(message)), onToolCall)
+                    runner.run(walkTurnMessages(prompts, seed, picked, ledger, tools, comparison, focus, options), onToolCall)
                     failedInRow = 0
                 } catch (e: CancellationException) {
                     throw e
@@ -314,7 +308,7 @@ class WalkthroughWorkflow(
             if (options.verifyLinks && decide != null && links.isNotEmpty()) {
                 progress(WalkPhase.VERIFYING, emptyList(), "Checking ${links.size} links…")
                 val verified =
-                    WalkLinkVerifier(decide, options.verifyBatchSize, maxRequests = options.maxVerifyRequests)
+                    WalkLinkVerifier(decide, prompts, options.verifyBatchSize, maxRequests = options.maxVerifyRequests)
                         .verify(links, hunks.associateBy { it.id })
                 verified.warnings.forEach(ledger::warn)
                 ledger.setConfidence(verified.confidence)
@@ -382,82 +376,6 @@ class WalkthroughWorkflow(
             }
         return listOf(first.id) + siblings.take(options.seedBatchSize - 1).map { it.id }
     }
-
-    private fun scopedTurnMessage(
-        seed: List<String>,
-        scope: WalkScope,
-        ledger: WalkLedger,
-        tools: WalkTools,
-        comparison: String,
-        focus: String?,
-    ): String =
-        buildString {
-            if (comparison.isNotBlank()) append("Comparison: ").append(comparison).append('\n')
-            focus?.takeIf { it.isNotBlank() }?.let { append("Reviewer focus (user preference): ").append(it.trim()).append('\n') }
-            append("\nScoped walkthrough. The reviewer picked ").append(scope.label).append(": hunk")
-            append(if (scope.hunks.size == 1) " " else "s ").append(scope.hunks.joinToString())
-            scope.linesText?.let { append(", lines ").append(it) }
-            append(".\nOnly changes connected to the pick matter: what caused it and what it leads to, up to ${scope.hops} links away. ")
-            append("Leave unrelated pending hunks alone; they are out of scope on purpose.\n")
-            append("\nWalkthrough status:\n")
-            val status = tools.status(0, options.summaryChars / 2, pending = false)
-            append(
-                if (status.length <= options.summaryChars) {
-                    status
-                } else {
-                    status.take(options.summaryChars).substringBeforeLast('\n') +
-                        "\n[Status cut; call walk_status for more.]"
-                },
-            )
-            append("\n\nSeed hunk${if (seed.size == 1) "" else "s"} for this turn: ").append(seed.joinToString()).append('\n')
-            append(tools.renderHunks(seed, 0, options.seedPatchChars)).append('\n')
-            if (seed.none { ledger.status(it) == HunkStatus.PENDING }) {
-                append("\nThese hunks are already in steps. Find what else they connect to across the diff (their own causes, effects, ")
-                append("tests or docs) and record only new links with extend_step or add_links. If there is nothing new, answer at once.")
-            } else {
-                append("\nFind what caused ").append(if (seed.size == 1) "this change" else "these changes")
-                append(" and what it leads to across the diff, record it, and answer with one short sentence.")
-            }
-        }
-
-    private fun followUp(
-        seed: List<String>,
-        ledger: WalkLedger,
-    ): String? {
-        val left = seed.filter { ledger.status(it) == HunkStatus.PENDING }
-        if (left.isEmpty()) return null
-        return "Still pending: ${left.joinToString()}. Before answering, handle each: record_step (it may be the root or " +
-            "a hunk of the chain), extend_step to add it to an existing step, or mark_standalone if it is self-contained."
-    }
-
-    private fun turnMessage(
-        seed: List<String>,
-        tools: WalkTools,
-        comparison: String,
-        focus: String?,
-    ): String =
-        buildString {
-            if (comparison.isNotBlank()) append("Comparison: ").append(comparison).append('\n')
-            focus?.takeIf { it.isNotBlank() }?.let { append("Reviewer focus (user preference): ").append(it.trim()).append('\n') }
-            append("\nWalkthrough status:\n")
-            val status = tools.status(0, options.summaryChars / 2)
-            append(
-                if (status.length <= options.summaryChars) {
-                    status
-                } else {
-                    status.take(options.summaryChars).substringBeforeLast('\n') +
-                        "\n[Status cut; call walk_status for more.]"
-                },
-            )
-            append("\n\nSeed hunk${if (seed.size == 1) "" else "s"} for this turn: ").append(seed.joinToString()).append('\n')
-            append(tools.renderHunks(seed, 0, options.seedPatchChars)).append('\n')
-            append("\nFind what caused ").append(if (seed.size == 1) "this change" else "these changes")
-            append(" and what it leads to across the diff, record it, and answer with one short sentence.")
-        }
-
-    private companion object {
-        val SYSTEM: String by lazy { PromptTemplates.render("diff-walkthrough-system.md", mapOf("CODE_AS_DATA" to CODE_AS_DATA)) }
-    }
 }
 
 /** Counts completion requests and throws [WalkBudgetExhausted] once [limit] were made. Confined like the ledger. */
@@ -474,3 +392,84 @@ private class RequestBudget(
         return inner(request)
     }
 }
+
+/**
+ * The tools of a run's turn: the read tools, those that record and [ask] for every request; the snapshot source and
+ * [projectTools] by topic.
+ */
+internal fun walkRunTools(
+    tools: WalkTools,
+    ask: ChatTool?,
+    projectTools: List<ChatTool>,
+): WalkOfferedTools {
+    val registry = ToolRegistry().register("reading the before or after source of changed files", tools.readSnapshotSource)
+    if (projectTools.isNotEmpty()) registry.register(AskSubagentTool.PROJECT_TOPIC, projectTools)
+    return WalkOfferedTools(
+        tools.readOnly().filter { it !== tools.readSnapshotSource } + tools.recording() + listOfNotNull(ask),
+        registry,
+    )
+}
+
+/**
+ * The messages a turn about [seed] starts with: the walkthrough's status and the seed's rows. In a run limited to [scope] the
+ * pick is named instead of the pending hunks, and seeds already in steps are asked about for further links only.
+ */
+internal fun walkTurnMessages(
+    prompts: Prompts,
+    seed: List<String>,
+    scope: WalkScope?,
+    ledger: WalkLedger,
+    tools: WalkTools,
+    comparison: String,
+    focus: String?,
+    options: WalkOptions,
+): List<LlmMessage> {
+    val context =
+        buildString {
+            if (comparison.isNotBlank()) append("Comparison: ").append(comparison).append('\n')
+            focus?.takeIf { it.isNotBlank() }?.let { append("Reviewer focus (user preference): ").append(it.trim()).append('\n') }
+        }
+    val status = tools.status(0, options.summaryChars / 2, pending = scope == null)
+    val shownStatus =
+        if (status.length <= options.summaryChars) {
+            status
+        } else {
+            status.take(options.summaryChars).substringBeforeLast('\n') + "\n[Status cut; call walk_status for more.]"
+        }
+    val task =
+        if (scope != null && seed.none { ledger.status(it) == HunkStatus.PENDING }) {
+            prompts.text(WalkthroughPrompts.TASK_LINKED)
+        } else {
+            val changes = if (seed.size == 1) "this change" else "these changes"
+            prompts.render(WalkthroughPrompts.TASK_NEW, mapOf("changes" to changes))
+        }
+    val turn =
+        prompts.render(
+            WalkthroughPrompts.TURN,
+            mapOf(
+                "context" to context,
+                "scope" to scope?.let { "\n${walkScopeText(prompts, it)}\n" }.orEmpty(),
+                "status" to shownStatus,
+                "seed" to
+                    "Seed hunk${if (seed.size == 1) "" else "s"} for this turn: ${seed.joinToString()}\n" +
+                    tools.renderHunks(seed, 0, options.seedPatchChars),
+                "task" to task,
+            ),
+        )
+    return listOf(LlmMessage.system(prompts.reviewText(WalkthroughPrompts.SYSTEM)), LlmMessage.user(turn))
+}
+
+private fun walkScopeText(
+    prompts: Prompts,
+    scope: WalkScope,
+): String {
+    val hunks = "hunk${if (scope.hunks.size == 1) "" else "s"} ${scope.hunks.joinToString()}"
+    val pick = "${scope.label}: $hunks" + scope.linesText?.let { ", lines $it" }.orEmpty()
+    return prompts.render(WalkthroughPrompts.SCOPE, mapOf("pick" to pick, "hops" to scope.hops.toString()))
+}
+
+/** The user message sent when the model answers while [pending] seed hunks are left. */
+internal fun walkReminder(
+    prompts: Prompts,
+    pending: List<String>,
+): String = prompts.render(WalkthroughPrompts.REMINDER, mapOf("hunks" to pending.joinToString()))

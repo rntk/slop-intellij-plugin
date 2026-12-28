@@ -8,6 +8,7 @@ import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 
 private val LOG = logger<WalkTriage>()
@@ -15,25 +16,16 @@ private val LOG = logger<WalkTriage>()
 /** What kind of change a hunk is; [priority] orders seeds, so roots and logic are analyzed before mechanical edits. */
 enum class HunkKind(
     val wire: String,
-    val description: String,
     internal val priority: Double,
 ) {
-    API_OR_SIGNATURE_CHANGE(
-        "api_or_signature_change",
-        "changes a declaration other code depends on: a signature, name, type, interface, public constant or data shape",
-        1.0,
-    ),
-    LOGIC("logic", "changes behavior inside existing code: conditions, calculations, control flow, calls made", 0.8),
-    NEW_CODE("new_code", "adds new functions, classes or files", 0.7),
-    REMOVAL("removal", "removes code without replacing it", 0.5),
-    DOCS_OR_CONFIG("docs_or_config", "documentation, comments, build scripts, configuration or resources", 0.3),
-    TESTS("tests", "tests, test fixtures or test data", 0.25),
-    RENAME_OR_MECHANICAL(
-        "rename_or_mechanical",
-        "a mechanical edit repeated elsewhere: adapting a call site or reference to a rename or signature change, a moved import",
-        0.1,
-    ),
-    FORMATTING_OR_IMPORTS("formatting_or_imports", "only formatting, whitespace or import lines", 0.05),
+    API_OR_SIGNATURE_CHANGE("api_or_signature_change", 1.0),
+    LOGIC("logic", 0.8),
+    NEW_CODE("new_code", 0.7),
+    REMOVAL("removal", 0.5),
+    DOCS_OR_CONFIG("docs_or_config", 0.3),
+    TESTS("tests", 0.25),
+    RENAME_OR_MECHANICAL("rename_or_mechanical", 0.1),
+    FORMATTING_OR_IMPORTS("formatting_or_imports", 0.05),
     ;
 
     companion object {
@@ -68,6 +60,7 @@ data class TriageResult(
  */
 class WalkTriage(
     private val decide: DecisionFn?,
+    private val prompts: Prompts,
     private val batchSize: Int = 8,
     private val patchChars: Int = 1_200,
     private val maxRequests: Int = 60,
@@ -91,7 +84,7 @@ class WalkTriage(
                 }
                 requests++
                 try {
-                    val response = decide.invoke(DecisionRequest(state(batch), questions(batch.size)))
+                    val response = decide.invoke(walkTriageRequest(batch, prompts, patchChars))
                     batch.forEachIndexed { index, hunk ->
                         val kind = (response.answers["${ref(index)}.kind"] as? DecisionAnswer.Choice)?.choice?.let(HunkKind::fromWire)
                         val root = (response.answers["${ref(index)}.root"] as? DecisionAnswer.Noul)?.noul
@@ -124,10 +117,15 @@ class WalkTriage(
             }
         return TriageResult(hunks.associate { it.id to result.getValue(it.id) }, requests, warnings)
     }
+}
 
-    private fun ref(index: Int) = "h${index + 1}"
-
-    private fun state(batch: List<WalkHunk>) =
+/** Asks for the kind of each hunk of [batch] and whether it is a root, with the texts of [prompts]. */
+internal fun walkTriageRequest(
+    batch: List<WalkHunk>,
+    prompts: Prompts,
+    patchChars: Int,
+): DecisionRequest {
+    val state =
         JsonObject().apply {
             add(
                 "hunks",
@@ -148,24 +146,19 @@ class WalkTriage(
                 },
             )
         }
-
-    private fun questions(size: Int): Map<String, DecisionQuestion> =
-        buildMap {
-            val kinds = HunkKind.entries.associate { it.wire to JsonPrimitive(it.description) as com.google.gson.JsonElement? }
-            repeat(size) { index ->
+    val kinds = HunkKind.entries.associate { it.wire to JsonPrimitive(prompts.text(WalkTriagePrompts.KINDS.getValue(it))) }
+    val questions =
+        buildMap<String, DecisionQuestion> {
+            for (index in batch.indices) {
                 val ref = ref(index)
-                put("$ref.kind", DecisionQuestion.Choice("Which kind of change is the hunk with ref `$ref` in `hunks`?", kinds))
-                put(
-                    "$ref.root",
-                    DecisionQuestion.Noul(
-                        "Is the hunk with ref `$ref` in `hunks` likely a root cause that other changes in the same diff depend on or " +
-                            "adapt to, such as a changed signature, a renamed or new declaration, or a changed data shape? " +
-                            "Answer no for call sites adapting to another change, tests, formatting and imports.",
-                    ),
-                )
+                put("$ref.kind", DecisionQuestion.Choice(prompts.render(WalkTriagePrompts.KIND, mapOf("ref" to ref)), kinds))
+                put("$ref.root", DecisionQuestion.Noul(prompts.render(WalkTriagePrompts.ROOT, mapOf("ref" to ref))))
             }
         }
+    return DecisionRequest(state, questions)
 }
+
+private fun ref(index: Int) = "h${index + 1}"
 
 /** [hunk]'s patch cut at a row boundary to about [chars] characters, with a note when cut. */
 internal fun trimmedPatch(
@@ -259,6 +252,7 @@ data class LinkVerification(
  */
 class WalkLinkVerifier(
     private val decide: DecisionFn,
+    private val prompts: Prompts,
     private val batchSize: Int = 6,
     private val patchChars: Int = 1_000,
     private val maxRequests: Int = 40,
@@ -280,47 +274,7 @@ class WalkLinkVerifier(
             if (requests >= maxRequests) break
             requests++
             try {
-                val refs = LinkedHashMap<String, String>()
-                batch.forEach { link -> listOf(link.from, link.to).forEach { refs.getOrPut(it) { "h${refs.size + 1}" } } }
-                val state =
-                    JsonObject().apply {
-                        add(
-                            "hunks",
-                            JsonArray().apply {
-                                refs.forEach { (id, ref) ->
-                                    val hunk = hunks.getValue(id)
-                                    add(
-                                        JsonObject().apply {
-                                            addProperty("ref", ref)
-                                            addProperty("path", hunk.path)
-                                            addProperty("patch", trimmedPatch(hunk, patchChars))
-                                        },
-                                    )
-                                }
-                            },
-                        )
-                        add(
-                            "links",
-                            JsonArray().apply {
-                                batch.forEachIndexed { index, link ->
-                                    add(
-                                        JsonObject().apply {
-                                            addProperty("ref", "l${index + 1}")
-                                            addProperty("from", refs.getValue(link.from))
-                                            addProperty("to", refs.getValue(link.to))
-                                            addProperty("relation", link.relation.wire)
-                                            addProperty("reason", link.reason)
-                                        },
-                                    )
-                                }
-                            },
-                        )
-                    }
-                val questions =
-                    batch.indices.associate { index ->
-                        "l${index + 1}" to DecisionQuestion.Noul(question(batch[index].relation, "l${index + 1}"))
-                    }
-                val response = decide(DecisionRequest(state, questions))
+                val response = decide(walkLinksRequest(batch, hunks, prompts, patchChars))
                 batch.forEachIndexed { index, link ->
                     (response.answers["l${index + 1}"] as? DecisionAnswer.Noul)?.noul?.let { confidence[link.key] = it.coerceIn(0.0, 1.0) }
                 }
@@ -339,21 +293,56 @@ class WalkLinkVerifier(
             }
         return LinkVerification(confidence, requests, warnings)
     }
+}
 
-    private fun question(
-        relation: WalkRelation,
-        ref: String,
-    ): String {
-        val claim =
-            when (relation) {
-                WalkRelation.CAUSES ->
-                    "the `to` hunk is a direct consequence of the `from` hunk: it changed because of it or is required by it"
-                WalkRelation.SAME_EDIT -> "the `from` and `to` hunks apply the same mechanical edit, such as adapting to the same rename"
-                WalkRelation.TESTS -> "the `to` hunk tests the code changed by the `from` hunk"
-                WalkRelation.DOCUMENTS -> "the `to` hunk documents or configures what the `from` hunk changed"
-                WalkRelation.RELATED -> "the `from` and `to` hunks belong to the same logical change"
-            }
-        return "For the link with ref `$ref` in `links` (hunks by ref in `hunks`): is it true that $claim? " +
-            "Judge from the patches; the reason is the claim to check, not evidence."
-    }
+/** Asks whether each of [links] between [hunks] holds, with the texts of [prompts]. */
+internal fun walkLinksRequest(
+    links: List<WalkLink>,
+    hunks: Map<String, WalkHunk>,
+    prompts: Prompts,
+    patchChars: Int,
+): DecisionRequest {
+    val refs = LinkedHashMap<String, String>()
+    links.forEach { link -> listOf(link.from, link.to).forEach { refs.getOrPut(it) { "h${refs.size + 1}" } } }
+    val state =
+        JsonObject().apply {
+            add(
+                "hunks",
+                JsonArray().apply {
+                    refs.forEach { (id, ref) ->
+                        val hunk = hunks.getValue(id)
+                        add(
+                            JsonObject().apply {
+                                addProperty("ref", ref)
+                                addProperty("path", hunk.path)
+                                addProperty("patch", trimmedPatch(hunk, patchChars))
+                            },
+                        )
+                    }
+                },
+            )
+            add(
+                "links",
+                JsonArray().apply {
+                    links.forEachIndexed { index, link ->
+                        add(
+                            JsonObject().apply {
+                                addProperty("ref", "l${index + 1}")
+                                addProperty("from", refs.getValue(link.from))
+                                addProperty("to", refs.getValue(link.to))
+                                addProperty("relation", link.relation.wire)
+                                addProperty("reason", link.reason)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    val questions =
+        links.withIndex().associate { (index, link) ->
+            val ref = "l${index + 1}"
+            val claim = prompts.text(WalkLinkPrompts.CLAIMS.getValue(link.relation))
+            ref to DecisionQuestion.Noul(prompts.render(WalkLinkPrompts.QUESTION, mapOf("ref" to ref, "claim" to claim)))
+        }
+    return DecisionRequest(state, questions)
 }

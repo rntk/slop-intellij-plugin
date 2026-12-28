@@ -14,7 +14,6 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.TraceFile
 import dev.insight.agent.tracedFileCompletion
-import dev.insight.chat.LlmChatBackend
 import dev.insight.core.withFractionProgress
 import dev.insight.llm.CompletionFn
 import dev.insight.model.ReviewSource
@@ -23,12 +22,14 @@ import dev.insight.review.AtomScope
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewState
 import dev.insight.review.atoms.AtomChatFocus
+import dev.insight.review.atoms.AtomChatPipeline
 import dev.insight.review.atoms.AtomTopicWorkflow
 import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.ReviewDialect
-import dev.insight.review.atoms.atomChatPrompt
+import dev.insight.review.atoms.atomChatBackend
 import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredDecisions
+import dev.insight.settings.configuredPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -40,13 +41,15 @@ import javax.swing.Timer
 
 /** Mode-specific behavior supplied by a review to its [AtomsController]. */
 internal interface AtomsMode<S : ReviewSource> {
-    val dialect: ReviewDialect
+    /** The chat about parts of the page, declared for the dialect and the tools of this review. */
+    val chat: AtomChatPipeline
+    val dialect: ReviewDialect get() = chat.dialect
     val groupingChoice: Boolean get() = false
     val stopOnRevisionChange: Boolean get() = false
 
     suspend fun extract(files: List<S>): List<ReviewAtom>
 
-    /** Called on the EDT so the workspace can capture its current context snapshot. */
+    /** The tools [chat] declares. Called on the EDT so the workspace can capture its current context snapshot. */
     fun chatTools(): List<ChatTool>
 
     /** Called on the EDT. */
@@ -226,6 +229,7 @@ internal class AtomsController<S : ReviewSource>(
             cache = state.atomCache,
             current = { !isDisposed() && (!mode.stopOnRevisionChange || state.revision == revision) },
             extract = mode::extract,
+            prompts = ::configuredPrompts,
             completion = { tracedFileCompletion({ mode.traceFiles(files) }, resolveCompletion(completionOverride)) },
             decisions = { if (completionOverride == null) configuredDecisions() else null },
             fresh = fresh,
@@ -278,11 +282,12 @@ internal class AtomsController<S : ReviewSource>(
                             if (!mode.confirmLargeRun(missing, scopeLabel, InsightBundle.message("atoms.topics.kind"))) {
                                 return@withFractionProgress
                             }
+                            val prompts = configuredPrompts()
                             val complete = tracedFileCompletion({ mode.traceFiles(files) }, resolveCompletion(completionOverride))
                             val saved = topicLabels
                             val error =
                                 withContext(Dispatchers.Default) {
-                                    AtomTopicWorkflow(complete).run(
+                                    AtomTopicWorkflow(complete, prompts).run(
                                         files,
                                         atoms,
                                         saved,
@@ -344,18 +349,13 @@ internal class AtomsController<S : ReviewSource>(
                         Triple(mode.chatTools(), state.snapshotFiles, mode.scopeName())
                     }
                 val wanted = focus.paths.toSet()
-                val prompt =
-                    withContext(Dispatchers.Default) {
-                        atomChatPrompt(
-                            focus,
-                            mode.dialect,
-                            files.filter { it.path in wanted }.associateBy { it.path },
-                            scopeName,
-                            budget.pinnedChars,
-                        )
-                    }
+                val sources = files.filter { it.path in wanted }.associateBy { it.path }
                 val complete = resolveCompletion(completionOverride)
-                return LlmChatBackend(complete, tools, prompt, budget).reply(messages, onToolCall)
+                val backend =
+                    withContext(Dispatchers.Default) {
+                        atomChatBackend(focus, mode.chat, sources, scopeName, complete, tools, configuredPrompts(), budget)
+                    }
+                return backend.reply(messages, onToolCall)
             }
         }
 

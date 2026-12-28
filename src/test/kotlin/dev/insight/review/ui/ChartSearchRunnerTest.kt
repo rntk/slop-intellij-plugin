@@ -1,7 +1,9 @@
 package dev.insight.review.ui
 
+import dev.insight.codereview.CodePagePrompts
 import dev.insight.llm.Completion
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ChartPathSearch
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
@@ -25,7 +27,9 @@ class ChartSearchRunnerTest {
     private val refreshed = mutableListOf<ChartType>()
 
     private fun test(
-        search: () -> () -> ChartPathSearch = { { ChartPathSearch({ reply.await() }, emptyList(), "files") } },
+        search: () -> () -> ChartPathSearch = {
+            { ChartPathSearch({ reply.await() }, emptyList(), CodePagePrompts.CHART_SEARCH, Prompts.BUNDLED) }
+        },
         block: suspend (ChartSearchRunner, CoroutineScope) -> Unit,
     ) = runBlockingWithTimeout {
         val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))

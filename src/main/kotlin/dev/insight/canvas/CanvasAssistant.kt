@@ -11,16 +11,15 @@ import dev.insight.agent.LimitedTool
 import dev.insight.agent.SubagentTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolRegistry
+import dev.insight.agent.applyTo
 import dev.insight.chat.ChatModelTarget
 import dev.insight.chat.LlmChatBackend
 import dev.insight.chat.chatModelChoices
 import dev.insight.chat.configuredModelId
+import dev.insight.chat.question
 import dev.insight.llm.CompletionFn
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import dev.insight.settings.ChatSettings
-
-/** System prompt of the board assistant; the board arrives as context with every message. */
-val canvasAssistantPrompt: String by lazy { PromptTemplates.load("canvas-assistant.md") }
 
 /**
  * Limits of the board assistant, an orchestrator that keeps a compact context. Per reply: cards opened ([maxOpened]),
@@ -57,6 +56,9 @@ internal fun canvasAssistantBudget(
         toolRounds = minOf(budget.toolRounds, limits.toolRounds),
     )
 
+/** What the context sent with the assistant's questions is called. */
+internal const val CANVAS_BOARD_LABEL = "Board"
+
 /** The assistant's tools for one reply: [initial] are offered from the start, [registry] holds the rest by topic. */
 data class CanvasAssistantTools(
     val initial: List<ChatTool>,
@@ -83,15 +85,45 @@ internal const val CANVAS_DELEGATE_DESCRIPTION =
  * root card. Initial: [CANVAS_ASSISTANT_TOOLS], ask_card_chat and, with [subagent], delegate_task, whose helper gets
  * [projectTools] and reports its calls to [onToolCall]. The other canvas tools are registered by topic, with
  * focus_card in place of show_card, and [projectTools] under [CANVAS_PROJECT_TOPIC], each result cut to
- * [CanvasAssistantLimits.projectReadChars]. Create once per reply: allowances count per reply.
+ * [CanvasAssistantLimits.projectReadChars]. [prompts] turns tools off or rewords them, for the assistant and for the
+ * helper. Create once per reply: allowances count per reply.
  */
-fun canvasAssistantTools(
+internal fun canvasAssistantTools(
     actions: CanvasActions,
     viewState: () -> CanvasViewState,
     projectTools: List<ChatTool>,
+    prompts: Prompts,
     subagent: CompletionFn? = null,
     onToolCall: suspend (ToolCallEvent) -> Unit = {},
     limits: CanvasAssistantLimits = CanvasAssistantLimits(),
+): CanvasAssistantTools {
+    val policy = prompts.tools(CanvasAssistantPrompts.PIPELINE)
+    val delegate =
+        subagent?.takeIf { policy.isEnabled(SubagentTool.DELEGATE_TASK) }?.let {
+            SubagentTool(
+                it,
+                projectTools,
+                systemPrompt = prompts.text(CanvasDelegatePrompts.SYSTEM),
+                toolPolicy = prompts.tools(CanvasDelegatePrompts.PIPELINE),
+                userPrompt = canvasDelegateTask(prompts),
+                description = CANVAS_DELEGATE_DESCRIPTION,
+                maxRounds = limits.subagentRounds,
+                contextChars = limits.subagentContextChars,
+                answerChars = limits.subagentAnswerChars,
+                onToolCall = onToolCall,
+            )
+        }
+    val tools = assembleAssistantTools(actions, viewState, projectTools, delegate, limits)
+    return CanvasAssistantTools(policy.applyTo(tools.initial), policy.applyTo(tools.registry))
+}
+
+/** [canvasAssistantTools] before any customization; [delegate] is the delegate_task tool, if offered. */
+internal fun assembleAssistantTools(
+    actions: CanvasActions,
+    viewState: () -> CanvasViewState,
+    projectTools: List<ChatTool>,
+    delegate: ChatTool?,
+    limits: CanvasAssistantLimits,
 ): CanvasAssistantTools {
     val canvas =
         CanvasToolContext(
@@ -101,7 +133,7 @@ fun canvasAssistantTools(
         )
     val registry = canvasToolRegistry(canvas, canvasOpenAllowance(limits.maxOpened), show = FocusCardTool(canvas))
     if (projectTools.isNotEmpty()) {
-        val instead = if (subagent != null) "hand broader reads to delegate_task" else "narrow the read"
+        val instead = if (delegate != null) "hand broader reads to delegate_task" else "narrow the read"
         registry.register(CANVAS_PROJECT_TOPIC, projectTools.map { ClippedTool(it, limits.projectReadChars, instead) })
     }
     val ask =
@@ -109,36 +141,29 @@ fun canvasAssistantTools(
             AskCardChatTool(canvas),
             CallAllowance(limits.cardAsks, "This reply has asked card chats ${limits.cardAsks} times, the most one reply may."),
         )
-    val delegate =
-        subagent?.let {
+    val limited =
+        delegate?.let {
             LimitedTool(
-                SubagentTool(
-                    it,
-                    projectTools,
-                    description = CANVAS_DELEGATE_DESCRIPTION,
-                    maxRounds = limits.subagentRounds,
-                    contextChars = limits.subagentContextChars,
-                    answerChars = limits.subagentAnswerChars,
-                    onToolCall = onToolCall,
-                ),
+                it,
                 CallAllowance(limits.delegations, "This reply has delegated ${limits.delegations} tasks, the most one reply may."),
             )
         }
-    val initial = CANVAS_ASSISTANT_TOOLS.mapNotNull { registry[it] } + listOfNotNull(ask, delegate)
+    val initial = CANVAS_ASSISTANT_TOOLS.mapNotNull { registry[it] } + listOfNotNull(ask, limited)
     return CanvasAssistantTools(initial, registry)
 }
 
 /**
  * The board assistant's chat backend, an orchestrator: each reply builds fresh [canvasAssistantTools] and runs one
- * [LlmChatBackend] turn with [canvasAssistantPrompt] within [budget] capped by [limits] ([canvasAssistantBudget]),
+ * [LlmChatBackend] turn with the texts and tools of [prompts] within [budget] capped by [limits] ([canvasAssistantBudget]),
  * sending [canvasBoardContext] of [viewState] with the question. [viewState] and [projectTools] are read off the EDT.
- * [subagent] answers delegated tasks, possibly with another model than [complete]; null leaves delegate_task out.
+ * Create one per turn, with that turn's [prompts]. [subagent] answers delegated tasks, possibly with another model than [complete]; null leaves delegate_task out.
  */
 class CanvasAssistantBackend(
     private val complete: CompletionFn,
     private val projectTools: () -> List<ChatTool>,
     private val actions: CanvasActions,
     private val viewState: () -> CanvasViewState,
+    private val prompts: Prompts,
     budget: ChatBudget = ChatBudget.of(ChatProfile.ASSISTANT),
     private val subagent: CompletionFn? = complete,
     private val limits: CanvasAssistantLimits = CanvasAssistantLimits(),
@@ -149,15 +174,16 @@ class CanvasAssistantBackend(
         messages: List<ChatMessage>,
         onToolCall: suspend (ToolCallEvent) -> Unit,
     ): String {
-        val tools = canvasAssistantTools(actions, viewState, projectTools(), subagent, onToolCall, limits)
+        val tools = canvasAssistantTools(actions, viewState, projectTools(), prompts, subagent, onToolCall, limits)
         return LlmChatBackend(
             complete,
             tools.initial,
-            canvasAssistantPrompt,
+            prompts.text(CanvasAssistantPrompts.SYSTEM),
             budget,
             context = { canvasBoardContext(actions.session, viewState(), budget.snapshotChars) },
-            contextLabel = "Board",
+            contextLabel = CANVAS_BOARD_LABEL,
             registry = tools.registry,
+            userPrompt = prompts.question(CanvasAssistantPrompts.QUESTION),
         ).reply(messages, onToolCall)
     }
 }

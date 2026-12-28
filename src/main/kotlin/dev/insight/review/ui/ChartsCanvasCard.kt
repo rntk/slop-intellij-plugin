@@ -19,6 +19,7 @@ import dev.insight.canvas.summarySource
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
 import dev.insight.model.ReviewSource
+import dev.insight.prompts.Prompts
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartSearchResult
 import dev.insight.review.LineChartMetric
@@ -132,7 +133,7 @@ internal class ChartsCanvasCard(
     /** Finds files for a query typed above the hierarchy; null hides the search. */
     private val search: ChartSearchActions? = null,
     /** Creates the model client behind Tree one-line briefs; called off the EDT. Null hides the control. */
-    private val treeBriefer: (() -> TreeBriefer)? = null,
+    private val treeBriefer: ((Prompts) -> TreeBriefer)? = null,
     private val reviewed: ReviewedFiles? = null,
     private val markViewed: ((List<String>, Boolean) -> Unit)? = null,
 ) : Disposable {

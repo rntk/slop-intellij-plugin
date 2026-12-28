@@ -16,6 +16,7 @@ import dev.insight.llm.CompletionFn
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
 import dev.insight.settings.configuredChatBudget
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.keepFocusWithin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -173,7 +174,7 @@ internal class HeatChatPane(
                     } ?: return "The selected block is no longer available."
                 val complete = completion() ?: return "No LLM model is configured. Set one up in Insight Chat settings."
                 val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                return codeHeatmapChatBackend(target, complete, tools(), budget).reply(messages, onToolCall)
+                return codeHeatmapChatBackend(target, complete, tools(), configuredPrompts(), budget).reply(messages, onToolCall)
             }
         }
 

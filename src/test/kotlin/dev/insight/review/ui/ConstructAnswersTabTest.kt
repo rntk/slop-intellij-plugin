@@ -18,15 +18,18 @@ import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmToolCall
 import dev.insight.review.constructs.ConstructAnalyzer
+import dev.insight.review.constructs.ConstructAnswerPrompts
 import dev.insight.review.constructs.ConstructKind
 import dev.insight.review.constructs.ConstructResult
 import dev.insight.review.constructs.buildBatchChatCase
+import dev.insight.settings.PromptSettings
 import dev.insight.testing.descendants
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JButton
 import javax.swing.JComboBox
 
@@ -566,6 +569,81 @@ class ConstructAnswersTabTest : BasePlatformTestCase() {
             assertEquals(0, tab.cardCount())
             assertEquals(0, tab.cardFollowUpCount(caseId))
         } finally {
+            Disposer.dispose(tab)
+        }
+    }
+
+    fun `test follow-up threads follow the prompt version of the displayed answer`() {
+        val source = codeFile("Guard.kt", "fun guard(value: String?) { requireNotNull(value) }")
+        val report = runBlockingWithTimeout { ConstructAnalyzer(project).analyze(listOf(source)) }
+        val file = report.files.single()
+        val caseId = buildBatchChatCase(file, file.ranges.single(), source, isDiff = false).id
+        val question = "Why is the guard needed?"
+        val editedRequest = AtomicReference<CompletionRequest>()
+        val tab =
+            ConstructAnswersTab(
+                project = project,
+                onOpenInEditor = { _, _ -> },
+                revealSite = { _, _ -> },
+                completion = {
+                    { request ->
+                        when (request.messages.last().content) {
+                            "Edited: $question" -> Completion("Updated batch answer.")
+                            "Explain the updated answer?" -> {
+                                editedRequest.set(request)
+                                Completion("Updated explanation.")
+                            }
+                            else -> Completion("Original answer.")
+                        }
+                    }
+                },
+                chatTools = { emptyList() },
+            )
+        val settings = PromptSettings.getInstance()
+        val original = settings.customization
+        val part = ConstructAnswerPrompts.QUESTION
+        val baseline = original.withoutText(part.id)
+        try {
+            settings.update { baseline }
+            tab.update(report, listOf(source), isDiff = false)
+            tab.ask(question)
+            PlatformTestUtil.waitWithEventsDispatching("Batch answer should finish", { !tab.isRunning() }, 20)
+            assertEquals("Original answer.", tab.cardAnswerText(caseId))
+
+            tab.openThread(caseId)
+            val originalPanel = checkNotNull(tab.activeChatPanel())
+            originalPanel.send("Explain the original answer?")
+            assertEquals(1, tab.cardFollowUpCount(caseId))
+            tab.stateFilterCombo.selectedItem = ConstructAnswersTab.StateFilter.WITH_CHAT
+            assertEquals(1, tab.cardCount())
+
+            settings.update { it.withText(part, "Edited: {{question}}") }
+            tab.openThread(caseId)
+            assertSame(originalPanel, tab.activeChatPanel())
+            assertEquals(1, tab.cardFollowUpCount(caseId))
+
+            tab.ask(question)
+            assertNull(tab.activeChatPanel())
+            assertEquals(0, tab.cardFollowUpCount(caseId))
+            PlatformTestUtil.waitWithEventsDispatching("Updated batch answer should finish", { !tab.isRunning() }, 20)
+            assertEquals(0, tab.cardCount())
+            tab.stateFilterCombo.selectedItem = ConstructAnswersTab.StateFilter.ALL
+            assertEquals("Updated batch answer.", tab.cardAnswerText(caseId))
+
+            tab.openThread(caseId)
+            checkNotNull(tab.activeChatPanel()).send("Explain the updated answer?")
+            PlatformTestUtil.waitWithEventsDispatching("Follow-up request should start", { editedRequest.get() != null }, 20)
+            val seed = editedRequest.get().messages.single { it.role == LlmRole.ASSISTANT }
+            assertEquals("Updated batch answer.", seed.content)
+
+            settings.update { baseline }
+            tab.ask(question)
+            assertFalse(tab.isRunning())
+            assertNull(tab.activeChatPanel())
+            assertEquals("Original answer.", tab.cardAnswerText(caseId))
+            assertEquals(1, tab.cardFollowUpCount(caseId))
+        } finally {
+            settings.update { original }
             Disposer.dispose(tab)
         }
     }

@@ -1,0 +1,1 @@
+Still pending: {{hunks}}. Before answering, handle each: record_step (it may be the root or a hunk of the chain), extend_step to add it to an existing step, or mark_standalone if it is self-contained.

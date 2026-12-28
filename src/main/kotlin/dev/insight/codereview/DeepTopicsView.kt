@@ -37,6 +37,7 @@ import dev.insight.review.ui.TopicsCardLabels
 import dev.insight.review.ui.addDeepTopicContextItem
 import dev.insight.settings.ChatSettings
 import dev.insight.settings.configuredContextChars
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.firstFocus
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.uiCoroutineScope
@@ -139,6 +140,7 @@ internal class DeepTopicsView(
             tools,
             index,
             summaryContextChars,
+            ::configuredPrompts,
             summaryCache,
             object : DeepTopicsDisplay {
                 override fun unitsReplaced(units: List<DeepTopicSource>) {

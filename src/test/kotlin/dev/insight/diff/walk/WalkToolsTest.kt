@@ -4,6 +4,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.ToolInputException
 import dev.insight.llm.Completion
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,6 +145,7 @@ class WalkToolsTest {
                 AskSubagentTool(
                     model::complete,
                     tools,
+                    Prompts.BUNDLED,
                     projectTools = listOf(project),
                     maxRounds = 3,
                     answerChars = 120,
@@ -176,10 +178,10 @@ class WalkToolsTest {
             ) { runBlockingWithTimeout { ask.call(json("""{"task":"t","hunk_ids":["nope#1"]}""")) } }
             // A subagent never receives recording tools or itself, so it cannot recurse.
             assertThrows(IllegalArgumentException::class.java) {
-                AskSubagentTool(model::complete, tools, readTools = tools.readOnly() + ask, knownHunk = { true })
+                AskSubagentTool(model::complete, tools, Prompts.BUNDLED, readTools = tools.readOnly() + ask, knownHunk = { true })
             }
             assertThrows(IllegalArgumentException::class.java) {
-                AskSubagentTool(model::complete, tools, readTools = tools.recording(), knownHunk = { true })
+                AskSubagentTool(model::complete, tools, Prompts.BUNDLED, readTools = tools.recording(), knownHunk = { true })
             }
         }
 

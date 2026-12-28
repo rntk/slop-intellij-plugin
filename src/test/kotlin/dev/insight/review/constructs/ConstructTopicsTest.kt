@@ -7,6 +7,7 @@ import dev.insight.llm.Completion
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewTopics
 import dev.insight.review.topicOutline
 import dev.insight.testing.runBlockingWithTimeout
@@ -104,7 +105,7 @@ class ConstructTopicsTest {
                     } else {
                         Completion("""{"topic":"Log and continue > I/O > Settings","reason":"Logs and goes on."}""")
                     }
-                }, listOf(reader)).run(
+                }, listOf(reader), Prompts.BUNDLED).run(
                     topics,
                     "",
                     { path, label -> topics.assign(path, label).also { topics = it } },

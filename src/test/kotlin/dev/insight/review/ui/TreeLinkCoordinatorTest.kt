@@ -1,5 +1,6 @@
 package dev.insight.review.ui
 
+import dev.insight.review.BriefVersion
 import dev.insight.review.TreeBrief
 import dev.insight.review.TreeBriefs
 import dev.insight.review.TreeConnectionSite
@@ -47,6 +48,8 @@ class TreeLinkCoordinatorTest {
 
     private class FakeWriter(
         val gate: CompletableDeferred<Unit>? = null,
+        override val version: BriefVersion = BriefVersion.DEFAULT,
+        val text: String? = null,
     ) : TreeLinkWriter {
         val links = mutableListOf<Pair<String, String>>()
 
@@ -57,7 +60,7 @@ class TreeLinkCoordinatorTest {
         ): String {
             links += from to to
             gate?.await()
-            return "$from uses $to"
+            return text ?: "$from uses $to"
         }
 
         override suspend fun occurrence(
@@ -199,6 +202,57 @@ class TreeLinkCoordinatorTest {
             )
             assertEquals("occurrence 1", request.occurrence("src/App.kt", "src/Store.kt", storeSite, 1))
             assertEquals("occurrence 1", storeSite.occurrenceBriefs[1])
+        }
+
+    @Test fun `edited prompts write the stored briefs again`() =
+        test { scope ->
+            var writer = FakeWriter()
+            val coordinator = TreeLinkCoordinator(scope, FakeDisplay(), { writer })
+
+            suspend fun brief() {
+                val window = coordinator.connectionBriefing()!!.begin()
+                window.prepare(storeSite)
+                assertEquals("src/App.kt uses src/Store.kt", window.link("src/App.kt", "src/Store.kt", storeSite))
+                window.occurrence("src/App.kt", "src/Store.kt", storeSite, 1)
+            }
+            brief()
+            brief()
+            assertEquals(1, writer.links.size)
+            writer = FakeWriter(version = BriefVersion(link = "edited", occurrence = ""))
+            val window = coordinator.connectionBriefing()!!.begin()
+            window.prepare(storeSite)
+            assertNull(storeSite.brief)
+            assertEquals("The occurrence prompt did not change", "occurrence 1", storeSite.occurrenceBriefs[1])
+            brief()
+            brief()
+            assertEquals(1, writer.links.size)
+        }
+
+    @Test fun `a late brief from edited prompts cannot replace the current row brief`() =
+        test { scope ->
+            val gate = CompletableDeferred<Unit>()
+            var writer = FakeWriter(gate, text = "Old description")
+            val display = FakeDisplay()
+            val coordinator = TreeLinkCoordinator(scope, display, { writer })
+            coordinator.toggleConnections(links, "src/Store.kt")
+            settle()
+            val briefing = checkNotNull(coordinator.connectionBriefing { writer.version })
+
+            suspend fun brief() {
+                val window = briefing.begin()
+                window.prepare(storeSite)
+                window.link("src/App.kt", "src/Store.kt", storeSite)
+            }
+
+            val old = scope.async { brief() }
+            settle()
+            writer = FakeWriter(version = BriefVersion(link = "edited", occurrence = ""), text = "Current description")
+            brief()
+            gate.complete(Unit)
+            old.await()
+
+            assertEquals("Current description", storeSite.brief)
+            assertEquals(TreeBrief.Ready("Current description"), display.briefs?.incoming?.get("src/App.kt"))
         }
 
     @Test fun `without a writer there are no briefs`() =

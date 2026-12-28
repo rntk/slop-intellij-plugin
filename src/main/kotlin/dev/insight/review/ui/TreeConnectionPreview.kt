@@ -25,6 +25,7 @@ import dev.insight.core.withFractionProgress
 import dev.insight.graph.RelationKind
 import dev.insight.linkedtext.LinkedTextLinks
 import dev.insight.linkedtext.LinkedTextPane
+import dev.insight.review.BriefVersion
 import dev.insight.review.CodeSnippet
 import dev.insight.review.PreviewPlacement
 import dev.insight.review.PreviewSide
@@ -72,14 +73,17 @@ import javax.swing.Timer
  * client is created per action and follows the current settings.
  */
 internal class TreeConnectionBriefing(
+    val currentVersion: () -> BriefVersion = { BriefVersion.DEFAULT },
     val begin: () -> Request,
 ) {
     constructor(
         link: suspend (from: String, to: String, site: TreeConnectionSite) -> String,
         occurrence: suspend (from: String, to: String, site: TreeConnectionSite, index: Int) -> String,
-    ) : this({ Request(link, occurrence) })
+    ) : this(begin = { Request({}, link, occurrence) })
 
     class Request(
+        /** Called with the site before asking about it, to drop briefs written with prompts that were edited since. */
+        val prepare: (site: TreeConnectionSite) -> Unit,
         val link: suspend (from: String, to: String, site: TreeConnectionSite) -> String,
         val occurrence: suspend (from: String, to: String, site: TreeConnectionSite, index: Int) -> String,
     )
@@ -121,7 +125,6 @@ internal class TreeConnectionPreviewPanel(
     private val scope = project?.service<LinkedTextLinks>()?.coroutineScope
     private var request: Job? = null
     private var snippetRequest: Job? = null
-    private var briefs = TreeConnectionBriefs.stored(site, site.occurrences.size)
 
     private val linkBrief =
         TreeConnectionBriefLine("charts-tree-connection-link-brief", project, scope, BRIEF_WRAP_WIDTH) { onContentChanged() }
@@ -181,11 +184,13 @@ internal class TreeConnectionPreviewPanel(
     /** Shows the briefs stored on the site now, such as a link brief the Tree just wrote. */
     fun refreshBriefs() {
         if (request?.isActive == true) return
-        showBriefs(TreeConnectionBriefs.stored(site, site.occurrences.size))
+        showBriefs(storedBriefs())
     }
 
+    private fun storedBriefs() =
+        TreeConnectionBriefs.stored(site, site.occurrences.size, briefing?.currentVersion?.invoke() ?: site.briefVersion)
+
     private fun showBriefs(next: TreeConnectionBriefs) {
-        briefs = next
         linkBrief.show(next.link)
         occurrenceBriefs.forEachIndexed { index, line -> line.show(next.occurrences.getOrNull(index)) }
         summarizeButton.isVisible = briefing != null && scope != null && !next.complete
@@ -200,6 +205,7 @@ internal class TreeConnectionPreviewPanel(
         val launcher = scope ?: return
         if (request?.isActive == true || project?.isDisposed != false) return
         val write = briefing.begin()
+        write.prepare(site)
         if (!isPinned) onTogglePin()
         val owner = project
         // Closing the window cancels the request; finished briefs stay on the site for the next window and the Tree.
@@ -225,7 +231,7 @@ internal class TreeConnectionPreviewPanel(
                     }
                 } catch (e: CancellationException) {
                     // Cancelled from the IDE progress rather than by closing the window: keep finished briefs and allow another try.
-                    if (isActive) showBriefs(TreeConnectionBriefs.stored(site, site.occurrences.size))
+                    if (isActive) showBriefs(storedBriefs())
                     throw e
                 }
             }
@@ -348,7 +354,7 @@ internal class TreeConnectionPreviewPanel(
         add(grip, BorderLayout.WEST)
         add(scrollPane, BorderLayout.CENTER)
         updatePinned()
-        showBriefs(briefs)
+        refreshBriefs()
         if (site.snippets == null || scope == null) {
             showOccurrences(entries)
         } else {

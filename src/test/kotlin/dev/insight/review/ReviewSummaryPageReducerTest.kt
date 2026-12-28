@@ -36,6 +36,7 @@ class ReviewSummaryPageReducerTest {
                     location = "src/Foo.kt",
                     evidenceKind = "code",
                     pages = listOf(sourcePage),
+                    input = { it },
                 ) { request ->
                     requests += request
                     val node =
@@ -81,6 +82,7 @@ class ReviewSummaryPageReducerTest {
                     location = "src/Big.kt",
                     evidenceKind = "test",
                     pages = pages,
+                    input = { it },
                 ) { request ->
                     requests += request
                     val systemPrompt = request.messages.first().content
@@ -140,6 +142,7 @@ class ReviewSummaryPageReducerTest {
                     location = "src/Retry.kt",
                     evidenceKind = null,
                     pages = listOf(page(4)),
+                    input = { it },
                 ) { request ->
                     calls++
                     val node =
@@ -175,6 +178,7 @@ class ReviewSummaryPageReducerTest {
                         location = "src/Fail.kt",
                         evidenceKind = null,
                         pages = listOf(page(1)),
+                        input = { it },
                     ) {
                         Completion("""{"summaries":[{"id":1,"segments":[{"text":"Uncited.","from":["99"]}]}]}""")
                     }

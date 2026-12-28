@@ -2,12 +2,11 @@ package dev.insight.review.constructs
 
 import com.google.gson.JsonObject
 import dev.insight.agent.ChatTool
-import dev.insight.llm.CODE_AS_DATA
 import dev.insight.llm.CompletionFn
 import dev.insight.model.PatchSource
 import dev.insight.model.ReviewSource
 import dev.insight.model.SummaryKind
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
@@ -139,26 +138,17 @@ internal const val CONSTRUCT_TOPIC_CONCURRENCY = 4
 internal const val CONSTRUCT_TOPIC_TOOL_ROUNDS = 8
 internal const val CONSTRUCT_TOPIC_ATTEMPTS = 3
 
-internal val CONSTRUCT_TOPIC_SYSTEM: String by lazy {
-    PromptTemplates.render(
-        "construct-topic-system.md",
-        mapOf(
-            "CODE_AS_DATA" to CODE_AS_DATA,
-        ),
-    )
-}
-
 /** The shared topic pipeline with site evidence and [tools] for reading the project, such as list_files and read_file. */
 internal fun constructTopicGenerator(
     complete: CompletionFn,
     tools: List<ChatTool>,
-    system: String = CONSTRUCT_TOPIC_SYSTEM,
+    prompts: Prompts,
 ): ReviewTopicGenerator =
     ReviewTopicGenerator(
         complete,
         readTool = null,
         attempts = CONSTRUCT_TOPIC_ATTEMPTS,
-        system = system,
+        prompts = ConstructTopicPrompts.TOPICS.prompts(prompts),
         evidence = { source, _ -> constructTopicEvidence(source) },
         concurrency = CONSTRUCT_TOPIC_CONCURRENCY,
         extraTools = tools,

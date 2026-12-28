@@ -6,6 +6,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.core.withTextProgress
+import dev.insight.settings.configuredPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -176,6 +177,7 @@ internal suspend fun summarizeCanvasCard(
                     val complete = withContext(Dispatchers.IO) { services.complete() }
                     CanvasSummarizer(
                         complete,
+                        configuredPrompts(),
                         tools = services.summaryTools(),
                         maxContextChars = services.maxContextChars(),
                     ).summarize(request.input, report)

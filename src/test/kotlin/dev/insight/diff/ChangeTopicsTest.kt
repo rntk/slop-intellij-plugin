@@ -12,6 +12,7 @@ import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmTruncatedException
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewTopicGenerator
 import dev.insight.review.ReviewTopics
@@ -20,6 +21,7 @@ import dev.insight.review.buildSummaryTree
 import dev.insight.review.groupingReply
 import dev.insight.review.normalizeTopic
 import dev.insight.review.reviewJson
+import dev.insight.review.reviewText
 import dev.insight.review.summarize
 import dev.insight.review.topicOutline
 import dev.insight.review.ui.ChangeTopicsViewState
@@ -63,7 +65,7 @@ class ChangeTopicsTest {
                         } else {
                             Completion("""{"topic":"UI>DiffReview>Topics"}""")
                         }
-                    }, null).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
+                    }, null, Prompts.BUNDLED).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
                 assertEquals(listOf(10_000, 20_000, 10_000), budgets)
                 assertEquals(3, run.requests)
                 assertTrue(run.topics.complete)
@@ -101,7 +103,7 @@ class ChangeTopicsTest {
                 diffTopicGenerator({
                     requests++
                     throw LlmApiException(400, "context_length_exceeded", null)
-                }, null)
+                }, null, Prompts.BUNDLED)
                     .run(ReviewTopics(listOf(file("a"))), "", { _, _ -> error("Must not save") })
                 fail("Context overflow swallowed")
             } catch (_: LlmApiException) {
@@ -144,7 +146,7 @@ class ChangeTopicsTest {
                             Completion("""{"topic":"UI>DiffReview>Topics"}""")
                         }
                     }
-                }, reader, contextCharsForOutput = { output ->
+                }, reader, Prompts.BUNDLED, contextCharsForOutput = { output ->
                     budgets += output
                     dev.insight.llm.contextInputChars(32_768, output)
                 }).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
@@ -162,7 +164,7 @@ class ChangeTopicsTest {
                     requests++
                     if (request.maxTokens!! >= 32_768) throw rejection
                     throw LlmTruncatedException("Needs more output")
-                }, null).run(ReviewTopics(listOf(file("a"))), "", { _, _ -> error("Must not save") })
+                }, null, Prompts.BUNDLED).run(ReviewTopics(listOf(file("a"))), "", { _, _ -> error("Must not save") })
                 fail("Local context limit swallowed")
             } catch (e: dev.insight.llm.LlmContextLimitException) {
                 assertSame(rejection, e)
@@ -201,7 +203,7 @@ class ChangeTopicsTest {
                         assertTrue(request.messages.any { it.toolCallId == "read8" })
                         Completion("""{"topic":"UI>DiffReview>Topics"}""")
                     }
-                }, reader).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
+                }, reader, Prompts.BUNDLED).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
             assertEquals(9, run.requests)
             assertTrue(run.topics.complete)
         }
@@ -238,7 +240,7 @@ class ChangeTopicsTest {
                         }
                         Completion("""{"topic":"Storage>User>Wallet"}""")
                     }
-                }, null)
+                }, null, Prompts.BUNDLED)
             val run =
                 generator.run(
                     topics,
@@ -267,7 +269,7 @@ class ChangeTopicsTest {
                 diffTopicGenerator({
                     count++
                     Completion(if (count <= 5) """{"topic":3}""" else """{"topic":"Security>User>Auth"}""")
-                }, null).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
+                }, null, Prompts.BUNDLED).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
             assertEquals(setOf("b"), run.topics.labels.keys)
             assertFalse(run.topics.complete)
             assertNotNull(run.error)
@@ -302,7 +304,7 @@ class ChangeTopicsTest {
                 diffTopicGenerator({
                     requests++
                     Completion("""{"topic":"Storage>User>Wallet"}""")
-                }, null)
+                }, null, Prompts.BUNDLED)
             try {
                 generator.run(ReviewTopics(listOf(file("a"), file("b"))), "", { _, _ -> throw ToolInputException("stale") })
                 fail("Stale save swallowed")
@@ -310,7 +312,7 @@ class ChangeTopicsTest {
             }
             assertEquals(1, requests)
             try {
-                diffTopicGenerator({ throw CancellationException("stopped") }, null)
+                diffTopicGenerator({ throw CancellationException("stopped") }, null, Prompts.BUNDLED)
                     .run(ReviewTopics(listOf(file("a"))), "", { _, _ -> error("Must not save") })
                 fail("Cancellation swallowed")
             } catch (_: CancellationException) {
@@ -461,8 +463,9 @@ class ChangeTopicsTest {
                     val path = input["path"].asString
                     val subsystem = if (path.startsWith("storage")) "Storage>File" else "Network>Http"
                     Completion("""{"topic":"Errors handling>$subsystem"}""")
-                }, null).run(state.startGrouping(), "error handling", { path, label -> state.assignGrouping(revision, path, label) })
-            assertTrue(seenSystems.all { it == DIFF_GROUPING_SYSTEM })
+                }, null, Prompts.BUNDLED)
+                    .run(state.startGrouping(), "error handling", { path, label -> state.assignGrouping(revision, path, label) })
+            assertTrue(seenSystems.all { it == Prompts.BUNDLED.reviewText(DiffTopicPrompts.GROUPING_SYSTEM) })
             assertEquals(listOf(emptyList(), listOf("Errors handling > Network > Http")), seenVocabularies)
             assertTrue(run.topics.complete)
             assertEquals("2 groups on the canvas · 2 of 2 files · 2 requests.", groupingReply(run))
@@ -516,7 +519,8 @@ class ChangeTopicsTest {
                     } else {
                         Completion("""{"topic":"Storage>User>Wallet"}""")
                     }
-                }, reader, patchChars = 10).run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
+                }, reader, Prompts.BUNDLED, patchChars = 10)
+                    .run(topics, "", { path, label -> topics.assign(path, label).also { topics = it } })
             assertEquals(1, reads)
             assertEquals(2, run.requests)
             assertTrue(run.topics.complete)

@@ -1,11 +1,9 @@
 package dev.insight.codereview
 
-import dev.insight.llm.CODE_AS_DATA
 import dev.insight.model.CodeFile
 import dev.insight.model.CodeSnapshot
 import dev.insight.model.ReviewSource
 import dev.insight.model.SummaryKind
-import dev.insight.prompts.PromptTemplates
 import dev.insight.review.ReviewSummaries
 import dev.insight.review.ReviewSummaryTree
 import dev.insight.review.ReviewTopics
@@ -108,6 +106,3 @@ private fun excerpt(
     val shown = text.substring(0, end)
     return Excerpt(shown, shown.count { it == '\n' } + 2)
 }
-
-/** [dev.insight.review.ReviewTopicGenerator.SYSTEM] for source files instead of diffs. */
-internal val CODE_TOPIC_SYSTEM = PromptTemplates.render("code-topic-system.md", mapOf("CODE_AS_DATA" to CODE_AS_DATA))

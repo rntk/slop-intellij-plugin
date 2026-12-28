@@ -5,6 +5,7 @@ import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
 import dev.insight.decisions.DecisionResponse
 import dev.insight.decisions.DecisionUsage
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,7 +47,7 @@ class ConstructRankingTest {
                 ConstructRanker({ request ->
                     synchronized(requests) { requests += request }
                     DecisionResponse("jev", request.questions.keys.associateWith { DecisionAnswer.Noul(0.8) }, DecisionUsage(1, 1))
-                }, batchSize = 2)
+                }, Prompts.BUNDLED, batchSize = 2)
             val results = mutableListOf<RankBatchResult>()
             ranker.rank("  Is the  exception ignored? ", cases()) { results += it }
 
@@ -65,7 +66,7 @@ class ConstructRankingTest {
 
     @Test fun `failed requests are failures, not low scores`() =
         runBlocking {
-            val ranker = ConstructRanker({ throw IOException("down") }, batchSize = 10)
+            val ranker = ConstructRanker({ throw IOException("down") }, Prompts.BUNDLED, batchSize = 10)
             val results = mutableListOf<RankBatchResult>()
             ranker.rank("Q?", cases()) { results += it }
             assertTrue(results.single().scores.isEmpty())

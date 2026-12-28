@@ -1,0 +1,1 @@
+Blocks of source code from a project a reader is exploring. Each question shows one block: its file, the declaration it belongs to, and its code with line numbers. The reader typed `query` to find the parts of the code it is about; it may be a yes/no question or a description of what they look for.

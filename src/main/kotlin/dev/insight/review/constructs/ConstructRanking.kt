@@ -6,6 +6,7 @@ import dev.insight.decisions.DecisionAnswer
 import dev.insight.decisions.DecisionFn
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.decisions.DecisionRequest
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -79,6 +80,7 @@ data class RankBatchResult(
  */
 class ConstructRanker(
     private val decide: DecisionFn,
+    private val prompts: Prompts,
     private val batchSize: Int = 10,
     private val parallelism: Int = 4,
 ) {
@@ -95,6 +97,7 @@ class ConstructRanker(
         val asked = normalizeRankQuestion(question)
         require(asked.isNotEmpty()) { "Question must not be blank" }
         if (cases.isEmpty()) return
+        val request = ConstructRankingRequest(prompts, asked)
         val permits = Semaphore(parallelism)
         val report = Mutex()
         coroutineScope {
@@ -102,7 +105,7 @@ class ConstructRanker(
                 .chunked(batchSize)
                 .map { batch ->
                     async {
-                        val result = permits.withPermit { evaluate(asked, batch) }
+                        val result = permits.withPermit { evaluate(request, batch) }
                         report.withLock { onBatch(result) }
                     }
                 }.awaitAll()
@@ -110,20 +113,17 @@ class ConstructRanker(
     }
 
     private suspend fun evaluate(
-        question: String,
+        request: ConstructRankingRequest,
         batch: List<RankCase>,
     ): RankBatchResult =
         try {
             val questions =
-                batch.withIndex().associate { (index, case) ->
-                    "site_${index + 1}" to
-                        DecisionQuestion.Noul(instructions(question, case))
-                }
-            val response = decide(DecisionRequest(STATE, questions))
+                batch.withIndex().associate { (index, case) -> rankQuestionId(index) to request.question(case) }
+            val response = decide(DecisionRequest(request.state, questions))
             val scores = LinkedHashMap<String, Double>()
             val failures = LinkedHashMap<String, String>()
             batch.forEachIndexed { index, case ->
-                when (val answer = response.answers["site_${index + 1}"]) {
+                when (val answer = response.answers[rankQuestionId(index)]) {
                     is DecisionAnswer.Noul -> scores[case.id] = answer.noul.coerceIn(0.0, 1.0)
                     else -> failures[case.id] = "No answer for this site"
                 }
@@ -135,41 +135,41 @@ class ConstructRanker(
             val message = e.message ?: e.javaClass.simpleName
             RankBatchResult(emptyMap(), batch.associate { it.id to message })
         }
+}
 
-    companion object {
-        /** Shared context; each question carries its own site. */
-        private val STATE =
+/** The id of the question about the case at [index] of a request. */
+internal fun rankQuestionId(index: Int): String = "site_${index + 1}"
+
+/** The state and questions that rank cases against the reader's [question] with the texts of [prompts]. */
+internal class ConstructRankingRequest(
+    prompts: Prompts,
+    question: String,
+) {
+    /** Shared context; each question carries its own site. */
+    val state = JsonObject().apply { addProperty("about", prompts.text(ConstructRankingPrompts.STATE)) }
+
+    private val asked = prompts.render(ConstructRankingPrompts.QUESTION, mapOf("question" to question))
+
+    fun question(case: RankCase): DecisionQuestion.Noul =
+        DecisionQuestion.Noul(
             JsonObject().apply {
-                addProperty(
-                    "about",
-                    "Code construct sites (error handling, control flow, resources, concurrency, comments) that static analysis " +
-                        "found in the source files of a code review. Each question shows one site: its file, the " +
-                        "construct kind and label (e.g. `Try / Catch: catch`, `Loop: for`, `Comment: line comment`), and its code " +
-                        "with line numbers. Judge the question against that construct and its context. Lines marked with `>` are " +
-                        "the site itself; the other lines are surrounding context.",
+                addProperty("question", asked)
+                add(
+                    "site",
+                    JsonObject().apply {
+                        addProperty("file", case.path)
+                        addProperty("construct", "${case.range.kind.label}: ${case.range.label}")
+                        addProperty("code", case.code)
+                    },
                 )
-            }
-
-        internal fun instructions(
-            question: String,
-            case: RankCase,
-        ) = JsonObject().apply {
-            addProperty("question", question)
-            add(
-                "site",
-                JsonObject().apply {
-                    addProperty("file", case.path)
-                    addProperty("construct", "${case.range.kind.label}: ${case.range.label}")
-                    addProperty("code", case.code)
-                },
-            )
-        }
-    }
+            },
+        )
 }
 
 /**
  * Successful answers per question, so the threshold can change, and earlier questions can be revisited, without new
- * requests. Failures are not cached; asking again retries them. Keeps the [maxQuestions] most recently used questions.
+ * requests. A question is identified by its text, or by [Prompts.cacheKey] of it when prompts can be customized. Failures are
+ * not cached; asking again retries them. Keeps the [maxQuestions] most recently used questions.
  */
 class ConstructRankingCache(
     private val maxQuestions: Int = 20,

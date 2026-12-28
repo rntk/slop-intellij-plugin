@@ -2,11 +2,13 @@ package dev.insight.review
 
 import com.google.gson.JsonParser
 import dev.insight.agent.objectTool
+import dev.insight.codereview.CodePagePrompts
 import dev.insight.llm.Completion
 import dev.insight.llm.CompletionRequest
 import dev.insight.llm.JsonSchemas
 import dev.insight.llm.LlmToolCall
 import dev.insight.model.CodeFile
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,7 +45,7 @@ class ChartPathSearchTest {
                 ChartPathSearch({ request ->
                     requests += request
                     replies[requests.size - 1]
-                }, listOf(list), "files in scope")
+                }, listOf(list), CodePagePrompts.CHART_SEARCH, Prompts.BUNDLED)
             val paths = search.find("charts UI")
             assertEquals(listOf("src/main/review/ui", "README.md"), paths)
             assertEquals(1, listed.size)
@@ -62,7 +64,7 @@ class ChartPathSearchTest {
                     .messages
                     .first()
                     .content!!
-                    .contains("files in scope"),
+                    .contains("files in the review's scope"),
             )
             assertEquals(setOf("src/main/review/ui/Charts.kt", "README.md"), matchChartPaths(paths, files))
         }

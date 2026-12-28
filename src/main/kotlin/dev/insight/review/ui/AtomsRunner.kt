@@ -9,6 +9,7 @@ import dev.insight.core.withFractionProgress
 import dev.insight.decisions.DecisionFn
 import dev.insight.llm.CompletionFn
 import dev.insight.model.ReviewSource
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewAtoms
 import dev.insight.review.atoms.AtomPhase
 import dev.insight.review.atoms.AtomRunPlan
@@ -49,7 +50,8 @@ internal class AtomsRunner(
         private set
 
     /**
-     * Starts a run unless one is active. [extract] finds the atoms (it may read PSI in its own read actions); [completion]
+     * Starts a run unless one is active. [extract] finds the atoms (it may read PSI in its own read actions); [prompts]
+     * is read once per run; [completion]
      * and [decisions] supply the model, and are called inside the run, never on a blocked EDT; [completion] throws an
      * [IllegalStateException] or [IllegalArgumentException] without a configured model. [confirm] may cancel a large run.
      * [save] receives every incremental store on the EDT.
@@ -60,6 +62,7 @@ internal class AtomsRunner(
         cache: AtomSummaryCache? = null,
         current: () -> Boolean,
         extract: suspend (List<F>) -> List<ReviewAtom>,
+        prompts: () -> Prompts,
         completion: suspend () -> CompletionFn,
         decisions: suspend () -> DecisionFn?,
         fresh: Boolean = false,
@@ -133,7 +136,7 @@ internal class AtomsRunner(
                                 if (live()) message = InsightBundle.message("atoms.runner.cancelled")
                                 return@withFractionProgress
                             }
-                            val workflow = AtomSummaryWorkflow(complete, decide)
+                            val workflow = AtomSummaryWorkflow(complete, decide, prompts())
                             val result =
                                 withContext(Dispatchers.Default) {
                                     workflow.run(atoms, plan.previous, onProgress, saveBatch, plan.plannedUnits)

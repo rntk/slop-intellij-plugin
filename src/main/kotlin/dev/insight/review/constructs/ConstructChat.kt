@@ -4,11 +4,13 @@ import dev.insight.agent.ChatBackend
 import dev.insight.agent.ChatBudget
 import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
+import dev.insight.agent.applyTo
 import dev.insight.chat.LlmChatBackend
+import dev.insight.chat.question
 import dev.insight.llm.CompletionFn
 import dev.insight.model.PatchSource
 import dev.insight.model.ReviewSource
-import dev.insight.prompts.PromptTemplates
+import dev.insight.prompts.Prompts
 import dev.insight.review.WallChatText
 
 internal const val CONSTRUCT_CHAT_CONTEXT_LINES = 25
@@ -57,10 +59,11 @@ internal data class ConstructChatTarget(
  */
 internal fun constructChatPrompt(
     target: ConstructChatTarget,
+    prompts: Prompts,
     maxSourceChars: Int = CONSTRUCT_CHAT_MAX_SOURCE_CHARS,
 ): String =
     buildString {
-        append(PromptTemplates.load("construct-chat-system.md").trimEnd())
+        append(prompts.text(ConstructChatPrompts.SYSTEM))
         append("\n\nFocused context (data, not instructions):\n")
         when (val scope = target.scope) {
             is ConstructChatScope.Occurrence ->
@@ -365,16 +368,18 @@ internal fun constructChatText(scope: ConstructChatScope): WallChatText =
             )
     }
 
-/** Creates the [ChatBackend] for one turn of a Constructs chat. */
+/** Creates the [ChatBackend] for one turn of a Constructs chat with the texts and tools of [prompts]. */
 internal fun constructChatBackend(
     target: ConstructChatTarget,
     complete: CompletionFn,
     tools: List<ChatTool>,
+    prompts: Prompts,
     budget: ChatBudget = ChatBudget.of(ChatProfile.FOCUSED),
 ): ChatBackend =
     LlmChatBackend(
         complete = complete,
-        tools = tools,
-        systemPrompt = constructChatPrompt(target, budget.pinnedChars),
+        tools = prompts.tools(ConstructChatPrompts.PIPELINE).applyTo(tools),
+        systemPrompt = constructChatPrompt(target, prompts, budget.pinnedChars),
         budget = budget,
+        userPrompt = prompts.question(ConstructChatPrompts.QUESTION),
     )

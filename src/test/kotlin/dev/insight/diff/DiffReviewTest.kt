@@ -10,6 +10,7 @@ import dev.insight.llm.LlmMessage
 import dev.insight.llm.LlmToolCall
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewNote
 import dev.insight.review.ReviewSourceRange
 import dev.insight.review.buildSummaryTree
@@ -532,7 +533,7 @@ class DiffReviewTest {
                 )
             val result =
                 ToolChatRunner({ completions.removeFirst() }, diffReviewTools(context))
-                    .run(listOf(LlmMessage.system(diffReviewPrompt()), LlmMessage.user("Explain the change")))
+                    .run(listOf(LlmMessage.system(diffReviewPrompt(Prompts.BUNDLED)), LlmMessage.user("Explain the change")))
             assertEquals(3, result.requestCount)
             assertEquals(listOf(listOf("a.kt", "b.kt")), context.reads)
             assertEquals(listOf("Replaces the old value.", "Switches the literal."), context.state.notes.map { it.text })
@@ -587,7 +588,7 @@ class DiffReviewTest {
     }
 
     @Test fun `prompt and schemas name only the current tools`() {
-        val prompt = diffReviewPrompt()
+        val prompt = diffReviewPrompt(Prompts.BUNDLED)
         val names = diffReviewTools(Context()).map { it.definition.name }
         for (name in Regex(
             "[a-z]+(?:_[a-z]+)+",

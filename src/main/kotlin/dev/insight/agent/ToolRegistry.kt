@@ -24,10 +24,10 @@ class ToolRegistry {
 
     val tools: List<ChatTool> get() = entries.values.map { it.tool }
 
-    /** Copies this registry with transformed tools under their original topics. */
-    internal fun mapTools(transform: (ChatTool) -> ChatTool): ToolRegistry =
+    /** Copies this registry with transformed tools under their original topics, leaving out those mapped to null. */
+    internal fun mapTools(transform: (ChatTool) -> ChatTool?): ToolRegistry =
         ToolRegistry().also { copy ->
-            entries.values.forEach { copy.register(it.topic, transform(it.tool)) }
+            entries.values.forEach { entry -> transform(entry.tool)?.let { copy.register(entry.topic, it) } }
         }
 
     /** Adds [tools] under [topic], a phrase such as "opening cards on the canvas". */

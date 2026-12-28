@@ -606,7 +606,7 @@ class CanvasToolsTest {
         canvas: FakeCanvas,
         focused: () -> String?,
         subagent: dev.insight.llm.CompletionFn? = null,
-    ) = canvasAssistantTools(canvas, { CanvasViewState(focused()) }, listOf(readFile), subagent)
+    ) = canvasAssistantTools(canvas, { CanvasViewState(focused()) }, listOf(readFile), dev.insight.prompts.Prompts.BUNDLED, subagent)
 
     @Test
     fun `the assistant starts with its own tools, and loads project reads and the other canvas tools by topic`() {

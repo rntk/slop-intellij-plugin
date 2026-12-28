@@ -8,6 +8,8 @@ import dev.insight.core.withFractionProgress
 import dev.insight.linkedtext.SummaryTextLinkContext
 import dev.insight.linkedtext.summaryTextNavigator
 import dev.insight.model.SummaryKind
+import dev.insight.prompts.Prompts
+import dev.insight.review.BriefVersion
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewVocabulary
 import dev.insight.review.ReviewedFiles
@@ -18,6 +20,7 @@ import dev.insight.review.TreeFileConnectionIndex
 import dev.insight.review.TreeRailMode
 import dev.insight.review.buildTreeRailModel
 import dev.insight.review.oneLineBrief
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.uiCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +47,7 @@ internal class TreeChartBuilder(
     private val open: (String) -> Unit,
     private val openAt: (String, Int) -> Unit,
     /** Creates the model client behind one-line briefs; called off the EDT. Null hides the control. */
-    private val treeBriefer: (() -> TreeBriefer)?,
+    private val treeBriefer: ((Prompts) -> TreeBriefer)?,
     private val reviewed: ReviewedFiles?,
     private val markViewed: ((List<String>, Boolean) -> Unit)?,
     private val refresh: () -> Unit,
@@ -292,7 +295,7 @@ internal class TreeChartBuilder(
                     summaryFileMenuItems = summaryFileItems,
                 ),
                 project = project,
-                connectionBriefing = links.connectionBriefing(),
+                connectionBriefing = links.connectionBriefing { BriefVersion.of(configuredPrompts()) },
                 contextHost = host,
             ).apply {
                 preferredSize = Dimension(width, chartsScaled(BOARD_HEIGHT))
@@ -325,11 +328,16 @@ internal class TreeChartBuilder(
             }
         }
 
-    /** Writes briefs with a model client created on first use, off the EDT, from project-relative paths. */
-    private fun linkWriter(newBriefer: () -> TreeBriefer): () -> TreeLinkWriter =
+    /**
+     * Writes briefs with a model client created on first use, off the EDT,
+     * from project-relative paths. Each action uses the prompts in effect when it starts.
+     */
+    private fun linkWriter(newBriefer: (Prompts) -> TreeBriefer): () -> TreeLinkWriter =
         {
+            val prompts = configuredPrompts()
             object : TreeLinkWriter {
-                val briefer by lazy(newBriefer)
+                override val version = BriefVersion.of(prompts)
+                val briefer by lazy { newBriefer(prompts) }
 
                 override suspend fun link(
                     from: String,

@@ -4,6 +4,7 @@ import dev.insight.agent.ToolCallEvent
 import dev.insight.decisions.DecisionQuestion
 import dev.insight.llm.Completion
 import dev.insight.llm.LlmRole
+import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -55,7 +56,7 @@ class WalkthroughWorkflowTest {
             val progress = mutableListOf<WalkProgress>()
             val calls = mutableListOf<ToolCallEvent>()
             val result =
-                WalkthroughWorkflow(renameModel()::complete, null, options = WalkOptions(maxFollowUps = 1))
+                WalkthroughWorkflow(renameModel()::complete, null, Prompts.BUNDLED, options = WalkOptions(maxFollowUps = 1))
                     .run(
                         files,
                         "HEAD → Working tree",
@@ -89,7 +90,7 @@ class WalkthroughWorkflowTest {
     @Test fun `each turn starts fresh from its seed with the focus, and pending hunks are nudged`() =
         runBlockingWithTimeout<Unit> {
             val model = renameModel()
-            WalkthroughWorkflow(model::complete, null, options = WalkOptions(maxFollowUps = 1))
+            WalkthroughWorkflow(model::complete, null, Prompts.BUNDLED, options = WalkOptions(maxFollowUps = 1))
                 .run(files, "HEAD → Working tree", focus = "API changes")
 
             // The first seed is the declaration, batched with the small hunk of its file; covered sites are never seeds.
@@ -146,7 +147,9 @@ class WalkthroughWorkflowTest {
                     }
                 }
             val model = RoutedModel(main = listOf(renameStep, Completion("Done.")))
-            val result = WalkthroughWorkflow(model::complete, decisions::decide, options = WalkOptions(maxFollowUps = 0)).run(files, "")
+            val result =
+                WalkthroughWorkflow(model::complete, decisions::decide, Prompts.BUNDLED, options = WalkOptions(maxFollowUps = 0))
+                    .run(files, "")
             assertTrue(model.turnMessages.first().contains("Seed hunk for this turn: src/B.kt#1"))
             assertEquals(TriageSource.DECISIONS, result.triage!!.getValue("src/B.kt#1").source)
             assertEquals(listOf(0.9, 0.9, 0.2), result.links.map { it.confidence })
@@ -161,6 +164,7 @@ class WalkthroughWorkflowTest {
                 WalkthroughWorkflow(
                     { throw IOException("model down") },
                     { throw IOException("decisions down") },
+                    Prompts.BUNDLED,
                     options = WalkOptions(maxConsecutiveFailures = 2),
                 ).run(files, "", onUpdate = { updates += it })
             assertTrue(result.complete)
@@ -179,7 +183,7 @@ class WalkthroughWorkflowTest {
     @Test fun `request budget stops the run and leftovers stay visible`() =
         runBlockingWithTimeout<Unit> {
             val model = RoutedModel(fallback = { toolCall("walk_status", "{}") })
-            val result = WalkthroughWorkflow(model::complete, null, options = WalkOptions(maxRequests = 3)).run(files, "")
+            val result = WalkthroughWorkflow(model::complete, null, Prompts.BUNDLED, options = WalkOptions(maxRequests = 3)).run(files, "")
             assertEquals(3, model.mainRequests.size)
             assertTrue(result.warnings.any { it.contains("budget of 3 requests") })
             assertEveryHunkShown(result)
@@ -203,7 +207,7 @@ class WalkthroughWorkflowTest {
                         ),
                 )
             val calls = mutableListOf<ToolCallEvent>()
-            WalkthroughWorkflow(model::complete, null, options = WalkOptions(subagentCallsPerTurn = 1, maxSeedTurns = 1))
+            WalkthroughWorkflow(model::complete, null, Prompts.BUNDLED, options = WalkOptions(subagentCallsPerTurn = 1, maxSeedTurns = 1))
                 .run(files, "", onToolCall = { calls += it })
             assertEquals(listOf("ask_subagent/search_diff", "ask_subagent", "ask_subagent", "record_step"), calls.map { it.name })
             assertTrue(calls[1].result.endsWith("Cited hunks: src/A.kt#1, src/B.kt#1"))
@@ -225,7 +229,7 @@ class WalkthroughWorkflowTest {
                     awaitCancellation()
                 }
             val updates = mutableListOf<Walkthrough>()
-            val job = launch { WalkthroughWorkflow(model::complete, null).run(files, "", onUpdate = { updates += it }) }
+            val job = launch { WalkthroughWorkflow(model::complete, null, Prompts.BUNDLED).run(files, "", onUpdate = { updates += it }) }
             second.await()
             job.cancelAndJoin()
             val last = updates.last()
@@ -242,7 +246,7 @@ class WalkthroughWorkflowTest {
                 WalkthroughWorkflow(complete = { error("No seed turn should start") }, decide = {
                     triageStarted.complete(Unit)
                     awaitCancellation()
-                })
+                }, prompts = Prompts.BUNDLED)
             val updates = mutableListOf<Walkthrough>()
             val job = launch { workflow.run(files, "", onUpdate = { updates += it }) }
             triageStarted.await()

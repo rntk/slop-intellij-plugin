@@ -28,6 +28,7 @@ import dev.insight.review.ui.PillComboBox
 import dev.insight.review.ui.pillToolbarRow
 import dev.insight.settings.configuredDecisionLimits
 import dev.insight.settings.configuredDecisions
+import dev.insight.settings.configuredPrompts
 import dev.insight.ui.FirstSizeSplitter
 import dev.insight.ui.installContextKeys
 import dev.insight.ui.labelListCellRenderer
@@ -664,7 +665,9 @@ internal class MetricsCanvasCards(
                             MoveCheck.Failed("The Decisions API is not configured. Set it up in Insight Chat settings.")
                         } else {
                             withContext(Dispatchers.Default) {
-                                moveSlots.withPermit { CodeMoveVerifier(decide, actions.decisionLimits()).verify(source, target, blocks) }
+                                moveSlots.withPermit {
+                                    CodeMoveVerifier(decide, actions.decisionLimits(), configuredPrompts()).verify(source, target, blocks)
+                                }
                             }
                         }
                     withContext(Dispatchers.EDT) { finish(check) }

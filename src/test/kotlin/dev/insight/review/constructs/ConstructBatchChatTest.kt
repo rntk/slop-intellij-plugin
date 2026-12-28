@@ -11,6 +11,7 @@ import dev.insight.llm.FinishReason
 import dev.insight.llm.LlmRole
 import dev.insight.llm.LlmTool
 import dev.insight.llm.LlmToolCall
+import dev.insight.prompts.Prompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -66,6 +67,7 @@ class ConstructBatchChatTest {
                         val label = if ("src/B.kt" in sys) "B-answer" else "A-answer"
                         Completion(content = label, model = "test-model")
                     },
+                    prompts = Prompts.BUNDLED,
                     parallelism = 2,
                 )
 
@@ -100,6 +102,7 @@ class ConstructBatchChatTest {
                         if ("path: src/B.kt" in sys) throw IOException("timeout")
                         Completion(content = "Looks fine.", finishReason = FinishReason.TRUNCATED)
                     },
+                    prompts = Prompts.BUNDLED,
                     defaultModelLabel = "FallbackModel",
                 )
 
@@ -166,6 +169,7 @@ class ConstructBatchChatTest {
                             else -> Completion(content = "Helper throws at src/Helper.kt:1.", model = "ToolModel")
                         }
                     },
+                    prompts = Prompts.BUNDLED,
                     tools = listOf(readTool),
                 )
 
@@ -201,6 +205,7 @@ class ConstructBatchChatTest {
                         finishRequests.await()
                         Completion(content = "Done.")
                     },
+                    prompts = Prompts.BUNDLED,
                     parallelism = 1,
                 )
 
@@ -235,7 +240,7 @@ class ConstructBatchChatTest {
             )
 
         for (variant in variants) {
-            assertNotEquals(constructBatchChatPrompt(initial), constructBatchChatPrompt(variant))
+            assertNotEquals(constructBatchChatPrompt(initial, Prompts.BUNDLED), constructBatchChatPrompt(variant, Prompts.BUNDLED))
             assertNotEquals(initial.id, variant.id)
         }
     }
@@ -243,7 +248,7 @@ class ConstructBatchChatTest {
     @Test
     fun `cancellation propagates instead of being converted to Failed`() =
         runBlocking {
-            val runner = ConstructBatchChatRunner(complete = { throw CancellationException("cancelled") })
+            val runner = ConstructBatchChatRunner(complete = { throw CancellationException("cancelled") }, prompts = Prompts.BUNDLED)
             try {
                 runner.run("Check?", cases().take(1)) {}
                 fail("Expected CancellationException")
@@ -252,18 +257,20 @@ class ConstructBatchChatTest {
             }
         }
 
+    private fun key(question: String) = BatchChatKey(question, Prompts.BUNDLED)
+
     @Test
     fun `cache normalizes questions supports removal and evicts oldest`() {
         val cache = ConstructBatchChatCache(maxQuestions = 2)
-        cache.record("  First   question? ", BatchChatAnswer("c1", "Ans 1"))
-        cache.record("First question?", BatchChatAnswer("c2", "Ans 2"))
-        assertEquals(setOf("c1", "c2"), cache.answers("First question?").keys)
+        cache.record(key("  First   question? "), BatchChatAnswer("c1", "Ans 1"))
+        cache.record(key("First question?"), BatchChatAnswer("c2", "Ans 2"))
+        assertEquals(setOf("c1", "c2"), cache.answers(key("First question?")).keys)
 
-        cache.remove("First question?", "c1")
-        assertEquals(setOf("c2"), cache.answers("First question?").keys)
+        cache.remove(key("First question?"), "c1")
+        assertEquals(setOf("c2"), cache.answers(key("First question?")).keys)
 
-        cache.record("Second?", BatchChatAnswer("c1", "Ans 3"))
-        cache.record("Third?", BatchChatAnswer("c1", "Ans 4"))
+        cache.record(key("Second?"), BatchChatAnswer("c1", "Ans 3"))
+        cache.record(key("Third?"), BatchChatAnswer("c1", "Ans 4"))
         assertFalse("First question?" in cache.questions())
         assertEquals(listOf("Third?", "Second?"), cache.questions())
     }
@@ -271,26 +278,26 @@ class ConstructBatchChatTest {
     @Test
     fun `cache evicts least recently used questions over the char budget but keeps the current one`() {
         val cache = ConstructBatchChatCache(maxQuestions = 20, maxChars = 10)
-        cache.record("Old?", BatchChatAnswer("c1", "1234"))
-        cache.record("Mid?", BatchChatAnswer("c1", "1234"))
+        cache.record(key("Old?"), BatchChatAnswer("c1", "1234"))
+        cache.record(key("Mid?"), BatchChatAnswer("c1", "1234"))
         assertEquals(8L, cache.cachedChars())
 
         // Touching "Old?" makes "Mid?" the least recently used question.
-        cache.answers("Old?")
-        cache.record("New?", BatchChatAnswer("c1", "1234"))
+        cache.answers(key("Old?"))
+        cache.record(key("New?"), BatchChatAnswer("c1", "1234"))
         assertEquals(listOf("New?", "Old?"), cache.questions())
         assertEquals(8L, cache.cachedChars())
 
         // Replacing an answer re-weights it instead of double counting.
-        cache.record("New?", BatchChatAnswer("c1", "12"))
+        cache.record(key("New?"), BatchChatAnswer("c1", "12"))
         assertEquals(6L, cache.cachedChars())
 
         // A single oversized question evicts everything else but is itself kept.
-        cache.record("Big?", BatchChatAnswer("c1", "x".repeat(50)))
+        cache.record(key("Big?"), BatchChatAnswer("c1", "x".repeat(50)))
         assertEquals(listOf("Big?"), cache.questions())
         assertEquals(50L, cache.cachedChars())
 
-        cache.remove("Big?", "c1")
+        cache.remove(key("Big?"), "c1")
         assertEquals(0L, cache.cachedChars())
     }
 

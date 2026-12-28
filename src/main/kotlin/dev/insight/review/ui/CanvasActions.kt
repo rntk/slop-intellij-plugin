@@ -5,6 +5,7 @@ import dev.insight.context.ContextSummaryActions
 import dev.insight.llm.CompletionFn
 import dev.insight.model.PatchSource
 import dev.insight.model.ReviewSource
+import dev.insight.prompts.Prompts
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ChartPathSearch
 import dev.insight.review.ContextSummaryLauncher
@@ -61,8 +62,8 @@ internal data class SummaryCanvasActions(
     val symbolSummaries: SymbolSummaryActions? = null,
     /** Finds files for a Charts query; null hides the search. */
     val chartSearch: ChartSearchActions? = null,
-    /** Creates the model client for one-line Tree briefs; called off the EDT. Null hides the control. */
-    val treeBriefer: (() -> TreeBriefer)? = null,
+    /** Creates the model client for one-line Tree briefs with the given prompts; called off the EDT. Null hides the control. */
+    val treeBriefer: ((Prompts) -> TreeBriefer)? = null,
 )
 
 /** Topic classification and summary updates supplied by the review hosting the canvas. */

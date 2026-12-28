@@ -5,6 +5,7 @@ import dev.insight.agent.TraceFile
 import dev.insight.agent.tracedFileCompletion
 import dev.insight.core.withCountProgress
 import dev.insight.llm.CompletionFn
+import dev.insight.prompts.Prompts
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewSummarizer
 import dev.insight.review.ReviewTopicGenerator
@@ -15,6 +16,7 @@ import dev.insight.review.incompleteTopicsReport
 import dev.insight.review.seedTopicSummaries
 import dev.insight.settings.configuredContextChars
 import dev.insight.settings.configuredContextCharsForOutput
+import dev.insight.settings.configuredPrompts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -49,6 +51,8 @@ internal class CodePipelineRunner(
     /** Input characters a topic request may use for its output tokens; read once per run. */
     private val topicContextChars: () -> (Int) -> Int = { configuredContextCharsForOutput(48_000) },
     private val ui: CoroutineContext = Dispatchers.EDT,
+    /** The current prompts; read once per run. */
+    private val prompts: () -> Prompts = ::configuredPrompts,
 ) {
     /** Returns the run's report when it left work undone, or null when it completed, had nothing to do or was declined. */
     suspend fun run(pipeline: ReviewPipeline): String? {
@@ -72,13 +76,14 @@ internal class CodePipelineRunner(
     ): String? {
         val requests = withContext(ui) { estimateTopicRequests(state.topics) }
         if (!host.confirm(requests, "topics")) return null
+        val prompts = prompts()
         val run =
             running {
                 withCountProgress("Classifying files in scope…", "files classified") { onProgress ->
                     ReviewTopicGenerator(
                         complete,
                         codeReviewTools(context).single { it.definition.name == READ_CODE_TOOL },
-                        system = CODE_TOPIC_SYSTEM,
+                        prompts = CodeTopicPrompts.TOPICS.prompts(prompts),
                         evidence = codeTopicEvidence(context.snapshot) { state.summaries },
                         concurrency = CODE_TOPIC_CONCURRENCY,
                         contextCharsForOutput = topicContextChars(),
@@ -108,11 +113,12 @@ internal class CodePipelineRunner(
                 )
             }
         if (!host.confirm(requests, if (topicSummaries) "topic summaries" else "summaries")) return null
+        val prompts = prompts()
         // Code walks the tree and batches the requests; the model only writes text, without a chat history or tool loop.
         val run =
             running {
                 withCountProgress("Summarizing the code…", "summaries") { onProgress ->
-                    codeSummarizer(complete, evidence, summaryContextChars())
+                    codeSummarizer(complete, evidence, prompts, summaryContextChars())
                         .run(
                             if (topicSummaries) context.startTopicSummaries() else context.startSummaries(),
                             "",
@@ -139,5 +145,6 @@ internal class CodePipelineRunner(
 internal fun codeSummarizer(
     complete: CompletionFn,
     evidence: CodeSummaryEvidence,
+    prompts: Prompts,
     maxContextChars: Int = configuredContextChars(),
-) = ReviewSummarizer(complete, null, CODE_SUMMARY_OPTIONS, evidence, maxContextChars = maxContextChars)
+) = ReviewSummarizer(complete, null, prompts, CODE_SUMMARY_OPTIONS, evidence, maxContextChars = maxContextChars)

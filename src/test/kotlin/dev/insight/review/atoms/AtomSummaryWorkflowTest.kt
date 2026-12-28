@@ -2,6 +2,7 @@ package dev.insight.review.atoms
 
 import dev.insight.diff.walk.FakeDecisions
 import dev.insight.diff.walk.noul
+import dev.insight.prompts.Prompts
 import dev.insight.review.Summary
 import dev.insight.review.SummarySource.Rows
 import dev.insight.testing.runBlockingWithTimeout
@@ -47,6 +48,7 @@ class AtomSummaryWorkflowTest {
                         citeFirstRow(request)
                     },
                     decide = fakeDecisions::decide,
+                    prompts = Prompts.BUNDLED,
                     options = options,
                 ).run(
                     atoms = listOf(reusedUnit.atoms.single(), mergeLeft, mergeRight, separate),
@@ -116,6 +118,7 @@ class AtomSummaryWorkflowTest {
                 AtomSummaryWorkflow(
                     complete = { error("No completion expected when all units are reused") },
                     decide = null,
+                    prompts = Prompts.BUNDLED,
                 ).run(listOf(a, b), previous = previous, save = { saves += it })
 
             assertEquals(0, result.decisionRequests)
@@ -145,6 +148,7 @@ class AtomSummaryWorkflowTest {
                         if (calls == 1) citeFirstRow(request) else throw IOException("network down")
                     },
                     decide = null,
+                    prompts = Prompts.BUNDLED,
                     options = options,
                 ).summarize(
                     units = units,
@@ -178,7 +182,7 @@ class AtomSummaryWorkflowTest {
     @Test fun `run reuses unchanged summaries and writes the rest`() =
         runBlockingWithTimeout {
             val atoms = listOf(testAtom("a", 1), testAtom("b", 10))
-            val first = AtomSummaryWorkflow(::citeFirstRow, null).run(atoms)
+            val first = AtomSummaryWorkflow(::citeFirstRow, null, Prompts.BUNDLED).run(atoms)
             assertTrue(first.document.summaries.complete)
 
             val shifted = listOf(testAtom("a", 3), testAtom("b2", 12))
@@ -188,7 +192,7 @@ class AtomSummaryWorkflowTest {
                 AtomSummaryWorkflow({
                     calls++
                     citeFirstRow(it)
-                }, null).run(shifted, first.document.summaries, save = { saves += it.count })
+                }, null, Prompts.BUNDLED).run(shifted, first.document.summaries, save = { saves += it.count })
             assertEquals(1, calls)
             assertEquals(listOf(1, 2), saves)
             val document = second.document
