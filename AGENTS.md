@@ -59,6 +59,7 @@ When delegating tasks to subagents, optimize for speed and cost. High-reasoning 
 - `src/main/resources/META-INF/`: `plugin.xml` and optional per-language descriptors (`dev.insight.workbench-call-graph-*.xml`, `dev.insight.workbench-diff-git.xml`).
 - `src/test/kotlin/dev/insight/`: JUnit 4 and IntelliJ Platform tests mirroring the main package structure.
 - `flows/`: design notes for the larger features.
+- `docs-capture/`: scripts that run the plugin in a real IDE on a virtual display and capture documentation screenshots and screencasts; see its [README](docs-capture/README.md).
 - `build.gradle.kts`: target platform (built against IU 2025.2.4, `sinceBuild` 252, open-ended compatibility range).
 
 ## LLM workflow design
