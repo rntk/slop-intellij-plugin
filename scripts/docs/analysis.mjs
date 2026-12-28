@@ -33,6 +33,7 @@ export default {
       'Walk through the directories, and use the icons on a file or folder to open a preview.',
     ],
     note: 'Declaration counts come from the IDE language support. **Send** in the search box needs a model.',
+    images: [['code-chart-lines.webp', 'Source lines by folder and file. The tabs above switch to size and declaration counts.']],
     related: ['charts-circles', 'charts-radar'],
   },
   'charts-changed-lines': {
@@ -47,6 +48,7 @@ export default {
       'Walk through the directories, and use the icons on a file or folder to open a preview.',
     ],
     note: '**Send** in the search box uses your configured model to find relevant changed files.',
+    images: [['diff-chart-lines.webp', 'Added lines by folder and file. The icons on each row open a preview on the right.']],
     related: ['charts-circles', 'charts-radar'],
   },
   'charts-circles': {
@@ -64,6 +66,10 @@ export default {
       'Click a folder to go into it and click a file to open it.',
       'Click the background or press Backspace to go up.',
     ],
+    imagesByMode: {
+      diff: [['diff-chart-circles.webp', 'Folders sized by the lines they add.']],
+      code: [['code-chart-circles.webp', 'Files sized by their source lines.']],
+    },
     related: ['charts-radar'],
   },
   'charts-radar': {
@@ -90,6 +96,10 @@ export default {
         'Click a file spoke to open that file.',
       ],
     },
+    imagesByMode: {
+      diff: [['diff-chart-radar.webp', 'Added and removed lines of the changed folders at level 3.']],
+      code: [['code-chart-radar.webp', 'One spoke for each file, with declarations and comments as outlines.']],
+    },
     related: ['charts-circles'],
   },
   constructs: {
@@ -111,7 +121,8 @@ export default {
     },
     children: ['constructs-browse', 'constructs-answers', 'constructs-topics'],
     imagesByMode: {
-      diff: [['constructs.webp', 'Diff Review: construct occurrences beside their diff.']],
+      diff: [['diff-constructs.webp', 'Error handling in the changed files, with the selected occurrence highlighted in its diff.']],
+      code: [['code-constructs.webp', 'Error handling in one folder, with the selected occurrence highlighted in its source.']],
     },
     related: ['heatmap', 'words'],
     relatedByMode: { code: ['heatmap', 'code-words'] },
@@ -138,7 +149,8 @@ export default {
     },
     note: 'Chat needs a model.',
     imagesByMode: {
-      diff: [['constructs.webp', 'Diff Review: an error handling occurrence highlighted in its diff.']],
+      diff: [['diff-constructs.webp', 'The occurrences on the left; the selected try/catch highlighted in its diff.']],
+      code: [['code-constructs.webp', 'The occurrences on the left; the selected one highlighted in its source.']],
     },
     related: ['constructs-answers', 'constructs-topics'],
   },
@@ -249,7 +261,8 @@ export default {
     ],
     note: '**Summaries** shows available summaries. Use **Summary** on one card to generate a missing summary. Generating summaries and chatting require a configured model.',
     images: [
-      ['diffs-wall-cards.webp', 'Changed files side by side on the wall, with their summaries.'],
+      ['diff-wall.webp', 'The diffs of the changed files side by side on the wall.'],
+      ['diffs-wall-cards.webp', 'With a model, each file shows its summary above the diff.'],
       ['diffs-wall-focus.webp', 'Zoomed in to read one file diff.'],
     ],
     tours: ['moves-wall-chat', 'context-picker'],
@@ -269,6 +282,7 @@ export default {
       'Open a block’s **Chat** tab for one file, or choose **Chat about these files** for the files on the wall.',
     ],
     note: 'From the Project view, right-click a file or folder and choose **Insights review → Open on Code Wall**. Chat needs a configured model.',
+    images: [['code-wall.webp', 'The source files of one folder side by side on the wall.']],
     related: ['heatmap', 'charts'],
   },
   words: {
@@ -284,8 +298,8 @@ export default {
     ],
     children: ['words-word-changes', 'words-diff-overview', 'words-constructs'],
     images: [
-      ['diff-words-cloud.webp', 'Word changes: removed words on the left, added words on the right.'],
-      ['diff-words-chart.webp', 'Diff overview: line counts and words on both sides.'],
+      ['diff-word-changes.webp', 'Word changes: removed words on the left, added words on the right.'],
+      ['diff-diff-overview.webp', 'Diff overview: line counts and words on both sides.'],
     ],
   },
   'words-word-changes': {
@@ -299,7 +313,7 @@ export default {
       'Look for words that lean left toward removals or right toward additions. Larger words occur more often.',
       'Click a word to open the diffs of the files where it appears.',
     ],
-    images: [['diff-words-cloud.webp', 'Removed words lean left in red and added words lean right in green.']],
+    images: [['diff-word-changes.webp', 'Removed words lean left in red and added words lean right in green.']],
     related: ['words-diff-overview'],
   },
   'words-diff-overview': {
@@ -313,7 +327,7 @@ export default {
       'Compare the deleted and added line counts in the middle. Blank lines are included.',
       'Read the word lists in the corners and click a word to open its file diffs.',
     ],
-    images: [['diff-words-chart.webp', 'Line counts in the middle, words from each side around them.']],
+    images: [['diff-diff-overview.webp', 'Line counts in the middle, words from each side around them.']],
     related: ['words-word-changes'],
   },
   'words-constructs': {
@@ -329,6 +343,7 @@ export default {
       'Click a construct to open the diffs of the files where it changed.',
     ],
     note: 'Constructs are counted in the languages the IDE can parse.',
+    images: [['diff-word-constructs.webp', 'Syntax that was mostly removed on the left, mostly added on the right.']],
     related: ['constructs'],
   },
   'code-words': {
@@ -355,6 +370,7 @@ export default {
       'Choose a file or folder scope if the whole scope is too broad.',
       'Click a word. It opens the file, or lists the files when several contain it.',
     ],
+    images: [['code-word-page-words.webp', 'The most frequent words in the source of one folder.']],
     related: ['code-words-constructs'],
   },
   'code-words-constructs': {
@@ -369,6 +385,7 @@ export default {
       'Click a construct to find the files that contain it.',
     ],
     note: 'Files the IDE cannot parse are left out.',
+    images: [['code-word-page-constructs.webp', 'The syntax of one folder, sized by how often it occurs.']],
     related: ['constructs'],
   },
   metrics: {
@@ -414,6 +431,10 @@ export default {
         'Click a row to open the related diffs.',
       ],
     },
+    imagesByMode: {
+      diff: [['diff-metric-page-metrics.webp', 'Totals before and after the change, grouped by kind.']],
+      code: [['code-metric-page-metrics.webp', 'Totals for the files of one folder, grouped by kind.']],
+    },
     related: ['metrics-complexity'],
   },
   'metrics-complexity': {
@@ -440,6 +461,10 @@ export default {
         'Points above the diagonal grew more complex and points below it got simpler. Click one to open its diff.',
       ],
     },
+    imagesByMode: {
+      diff: [['diff-metric-page-complexity.webp', 'Each point is a function: complexity before the change across, after it upward.']],
+      code: [['code-metric-page-complexity.webp', 'The functions of one folder, ranked by complexity.']],
+    },
     related: ['metrics-metrics'],
   },
   'metrics-trend': {
@@ -455,6 +480,7 @@ export default {
       'Hover a point to read it and click it to open that commit’s diff.',
     ],
     note: 'Trend needs a Git repository.',
+    images: [['diff-metric-page-trend.webp', 'Cyclomatic complexity over a range of four commits.']],
     related: ['metrics-metrics'],
   },
   moves: {
@@ -487,6 +513,7 @@ export default {
       'Press **Verify move** to ask the Decisions API, a scoring service, whether it is really the same code relocated.',
     ],
     note: '**Verify move** requires the Decisions API. Chart and Document share the results.',
+    images: [['moves-move-page-chart.webp', 'A refactoring that split one large file: lines lead from the old file to the new ones.']],
     tours: ['moves', 'moves-wall-chat'],
     related: ['moves-document', 'diffs-wall'],
   },
@@ -504,6 +531,7 @@ export default {
       'Press **Verify moves** to check all of this file’s moves with the Decisions API.',
     ],
     note: '**Verify moves** requires the Decisions API. Chart and Document share the results.',
+    images: [['moves-move-page-document.webp', 'The selected file on the left, joined by ribbons to the files its code moved to.']],
     related: ['moves-chart'],
   },
 };
