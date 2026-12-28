@@ -1,15 +1,15 @@
 package dev.insight.core
 
+import dev.insight.testing.QueueDispatcher
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -17,25 +17,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.coroutines.CoroutineContext
 
 class LatestRunTest {
-    /** Holds dispatched work until [runAll], like an event queue. */
-    private class QueueDispatcher : CoroutineDispatcher() {
-        private val queue = ArrayDeque<Runnable>()
-
-        override fun dispatch(
-            context: CoroutineContext,
-            block: Runnable,
-        ) {
-            queue += block
-        }
-
-        fun runAll() {
-            while (queue.isNotEmpty()) queue.removeFirst().run()
-        }
-    }
-
     private val runs = LatestRun()
     private val immediate = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
@@ -133,23 +116,62 @@ class LatestRunTest {
         assertNull(runs.progress)
     }
 
-    @Test fun `a run stopped before its work began does not keep its progress`() {
+    /** Launches a run that should only clean up; adds what its [LatestRun.Run.finish] gave to [finished]. */
+    private fun LatestRun.Run.launchCancelled(
+        scope: CoroutineScope,
+        finished: MutableList<Boolean>,
+    ) = launch(scope) {
+        try {
+            ensureActive()
+            error("must not work")
+        } finally {
+            finished += finish()
+        }
+    }
+
+    @Test fun `a run stopped before its work began still finishes itself`() {
         val queue = QueueDispatcher()
-        var entered = false
+        val finished = mutableListOf<Boolean>()
         val run = runs.begin(0 to 1)
-        run.launch(CoroutineScope(Job() + queue)) { entered = true }
+        run.launchCancelled(CoroutineScope(Job() + queue), finished)
         assertTrue(runs.isRunning)
         assertTrue(runs.stop())
+        assertTrue("it can still say it was stopped", run.isCurrent)
+        assertEquals(emptyList<Boolean>(), finished)
         queue.runAll()
-        assertFalse(entered)
+        assertEquals(listOf(true), finished)
         assertFalse(run.isCurrent)
         assertNull(runs.progress)
     }
 
-    @Test fun `a run launched into a cancelled scope does not keep its progress`() {
+    @Test fun `a run replaced before its work began leaves the new one alone`() {
+        val queue = QueueDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + queue)
+        val finished = mutableListOf<Boolean>()
+        runs.begin(0 to 1).launchCancelled(scope, finished)
+        val new = runs.begin(0 to 2)
+        new.launch(scope) { awaitCancellation() }
+        queue.runAll()
+        assertEquals(listOf(false), finished)
+        assertTrue(new.isCurrent)
+        assertEquals(0 to 2, runs.progress)
+        scope.cancel()
+        queue.runAll()
+    }
+
+    @Test fun `a run launched into a cancelled scope finishes at once`() {
         immediate.cancel()
-        runs.begin(0 to 1).launch(immediate) { error("must not run") }
+        val finished = mutableListOf<Boolean>()
+        runs.begin(0 to 1).launchCancelled(immediate, finished)
+        assertEquals(listOf(true), finished)
         assertFalse(runs.isRunning)
+        assertNull(runs.progress)
+    }
+
+    @Test fun `a run whose block does not finish it is finished once it completes`() {
+        val run = runs.begin(0 to 1)
+        run.launch(immediate) {}
+        assertFalse(run.isCurrent)
         assertNull(runs.progress)
     }
 

@@ -7,7 +7,11 @@ import dev.insight.prompts.Prompts
 import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -158,6 +162,56 @@ class DeepTopicsControllerTest {
                     .isEmpty(),
             )
         }
+
+    @Test
+    fun `a run cancelled before it began says so and draws its end once`() =
+        runBlockingWithTimeout {
+            val scope = CoroutineScope(coroutineContext + SupervisorJob())
+            val controller = scope.controller { error("must not be asked") }
+            controller.show(fileA)
+            controller.classifyOrStop()
+            assertFalse(controller.content()!!.canRun)
+            val renders = display.renders
+
+            scope.cancel()
+            repeat(20) { yield() }
+
+            assertEquals("Stopped. Classify again to continue.", controller.status)
+            assertEquals(renders + 1, display.renders)
+            assertTrue(controller.content()!!.canRun)
+        }
+
+    @Test
+    fun `a model that turns out unusable after the run was stopped does not replace the stopped status`() {
+        for (failing in listOf(true, false)) {
+            for (abandoned in listOf(true, false)) {
+                runBlockingWithTimeout {
+                    val scope = CoroutineScope(coroutineContext + SupervisorJob())
+                    val asked = CompletableDeferred<Unit>()
+                    val release = CompletableDeferred<Unit>()
+                    val controller =
+                        scope.controller {
+                            asked.complete(Unit)
+                            // Ignores that it was cancelled, as a blocking read of the settings would.
+                            withContext(NonCancellable) { release.await() }
+                            if (failing) error("bad key")
+                            null
+                        }
+                    controller.show(fileA)
+                    controller.classifyOrStop()
+                    asked.await()
+
+                    // Cancelling from outside keeps the run current; stopping it here abandons it.
+                    if (abandoned) controller.classifyOrStop() else scope.cancel()
+                    release.complete(Unit)
+                    repeat(20) { yield() }
+
+                    assertEquals("Stopped. Classify again to continue.", controller.status)
+                    scope.cancel()
+                }
+            }
+        }
+    }
 
     @Test
     fun `changed files stop a run and say so`() =

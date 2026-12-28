@@ -144,6 +144,30 @@ class WalkthroughRunnerTest {
             assertNull(runner.progress)
         }
 
+    @Test fun `a run stopped before it began clears its status`() =
+        onUi {
+            val job = start()
+            runner.stop()
+            job.join()
+            assertNull(runner.progress)
+            assertNull(runner.message)
+            assertNull(runner.running)
+            assertEquals("The start and the end are shown", 2, changes)
+            assertEquals(emptyList<Walkthrough>(), saved)
+            assertEquals(emptyList<String>(), titles)
+        }
+
+    @Test fun `a run reset before it began does not touch the next one`() =
+        onUi {
+            val old = start()
+            runner.reset()
+            val asked = CompletableDeferred<Unit>()
+            val next = start(completion = stuck(asked))
+            old.join()
+            assertSame(next, runner.running)
+            assertNotNull(runner.progress)
+        }
+
     @Test fun `a reset run neither saves nor touches the next one`() =
         onUi {
             val asked = CompletableDeferred<Unit>()

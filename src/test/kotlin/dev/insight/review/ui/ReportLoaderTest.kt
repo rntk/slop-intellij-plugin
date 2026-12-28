@@ -57,12 +57,13 @@ class ReportLoaderTest {
     private val access = FakeAccess()
     private var failures = 0
     private var changes = 0
+    private var renderColors: () -> ReportThemeColors = { ReportThemeColors.DEFAULT }
 
     private fun test(block: suspend (ReportLoader) -> Unit) =
         runBlockingWithTimeout {
             val scope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
             val loader =
-                ReportLoader(view, access, { scope }, { ReportThemeColors.DEFAULT }, failed = { failures++ }, changed = { changes++ })
+                ReportLoader(view, access, { scope }, { renderColors() }, failed = { failures++ }, changed = { changes++ })
             try {
                 block(loader)
             } finally {
@@ -127,6 +128,69 @@ class ReportLoaderTest {
             assertEquals("Cannot read docs/a.md", view.errorMessage)
             assertFalse(view.loading)
             assertNull(view.rendered)
+        }
+
+    @Test fun `a failed rendering ends loading, and a later one clears its message`() =
+        test { loader ->
+            loader.prepare(card())
+            text("docs/a.md").complete("Body")
+            loader.open("docs/a.md")
+            until(::shown)
+
+            renderColors = { error("Cannot render docs/a.md") }
+            loader.showAgain()
+            until { failures == 1 }
+            assertEquals("Cannot render docs/a.md", view.errorMessage)
+            assertFalse(view.loading)
+            assertNull(view.rendered)
+            assertEquals("Body", view.rawContent)
+
+            renderColors = { ReportThemeColors.DEFAULT }
+            loader.showAgain()
+            assertNull(view.errorMessage)
+            until(::shown)
+            assertNull(view.errorMessage)
+            assertEquals(1, access.reads)
+        }
+
+    @Test fun `a failed load cannot clear the text of a replacement render of the same source`() =
+        test { loader ->
+            loader.prepare(card())
+            text("docs/a.md").complete("Body")
+            renderColors = {
+                renderColors = { ReportThemeColors.DEFAULT }
+                loader.showAgain()
+                error("Obsolete render")
+            }
+            loader.open("docs/a.md")
+            until(::shown)
+
+            assertEquals(0, failures)
+            assertNull(view.errorMessage)
+            assertEquals("Body", view.rawContent)
+            assertEquals(1, access.reads)
+        }
+
+    @Test fun `a failed render cannot publish an error after the page closes`() =
+        test { loader ->
+            loader.prepare(card())
+            text("docs/a.md").complete("Body")
+            loader.open("docs/a.md")
+            until(::shown)
+
+            var released = false
+            renderColors = {
+                loader.release()
+                released = true
+                error("Render after release")
+            }
+            loader.showAgain()
+            until { released }
+
+            assertEquals(0, failures)
+            assertNull(view.errorMessage)
+            assertNull(view.rendered)
+            assertFalse(view.loading)
         }
 
     @Test fun `a new revision indexes again and links the shown report to it`() =

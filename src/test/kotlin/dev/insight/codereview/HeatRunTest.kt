@@ -8,7 +8,9 @@ import dev.insight.testing.runBlockingWithTimeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
@@ -132,6 +134,20 @@ class HeatRunTest {
             assertNotNull(run.begin(listOf(fileB), "Scope", null, null, null))
             stopped.await()
             assertEquals("Stopped because the files changed. Ask again to score the rest.", run.notice)
+        }
+
+    @Test fun `scoring cancelled before it began says so and refreshes once`() =
+        runBlockingWithTimeout {
+            val scope = CoroutineScope(coroutineContext + SupervisorJob())
+            val run = scope.heatRun { error("must not be asked") }
+            run.load(fileA)
+            var changes = 0
+            run.start(heatmapAsk("retries", Prompts.BUNDLED)!!, onScores = {}, onChanged = { changes++ })
+            assertEquals(1, changes)
+            scope.cancel()
+            repeat(5) { yield() }
+            assertEquals(2, changes)
+            assertEquals("Stopped. Ask again to score the rest.", run.notice)
         }
 
     @Test fun `a failed extraction is shown and can be tried again`() =

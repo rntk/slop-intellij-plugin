@@ -6,6 +6,7 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.progress.RawProgressReporter
 import com.intellij.platform.util.progress.reportRawProgress
 import dev.insight.core.LatestRun
+import dev.insight.core.launchEntered
 import dev.insight.decisions.DecisionFn
 import dev.insight.model.ReviewSource
 import dev.insight.prompts.Prompts
@@ -23,13 +24,11 @@ import dev.insight.review.constructs.normalizeRankQuestion
 import dev.insight.review.constructs.rankCaseId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.swing.Timer
 
@@ -200,6 +199,7 @@ internal class ConstructRankingController(
             }
 
             try {
+                ensureActive()
                 if (project == null) {
                     rankPending(null)
                 } else {
@@ -260,29 +260,31 @@ internal class ConstructRankingController(
             changed()
             return
         }
-        val job =
-            scope().launch(start = CoroutineStart.LAZY) {
-                try {
-                    val decide = decisions()
-                    if (decide == null) {
-                        scoringFailures[key] = NOT_CONFIGURED
-                        return@launch
-                    }
-                    ConstructRanker(decide, prompts).rank(normalized, listOf(case)) { result ->
-                        // A request whose question was replaced or cleared is cancelled; drop a result that arrives late.
-                        currentCoroutineContext().ensureActive()
-                        cache.record(cacheKey, result.scores)
-                        result.failures[case.id]?.let { scoringFailures[key] = it }
-                    }
-                } finally {
-                    if (scoringJobs[key] === coroutineContext[Job]) scoringJobs -= key
-                    // Skip the refresh when cancelled: a new question or clear refreshes itself, and disposal needs none.
-                    if (isActive) changed()
+        // The occurrence shows as being scored before its request starts.
+        val known = { job: Job ->
+            scoringJobs[key] = job
+            changed()
+        }
+        scope().launchEntered(known) {
+            try {
+                ensureActive()
+                val decide = decisions()
+                if (decide == null) {
+                    scoringFailures[key] = NOT_CONFIGURED
+                    return@launchEntered
                 }
+                ConstructRanker(decide, prompts).rank(normalized, listOf(case)) { result ->
+                    // A request whose question was replaced or cleared is cancelled; drop a result that arrives late.
+                    currentCoroutineContext().ensureActive()
+                    cache.record(cacheKey, result.scores)
+                    result.failures[case.id]?.let { scoringFailures[key] = it }
+                }
+            } finally {
+                if (scoringJobs[key] === coroutineContext[Job]) scoringJobs -= key
+                // Skip the refresh when cancelled: a new question or clear refreshes itself, and disposal needs none.
+                if (isActive) changed()
             }
-        scoringJobs[key] = job
-        changed()
-        job.start()
+        }
     }
 
     /** Cancels the single-occurrence scoring requests and forgets their failures, which belong to the previous question. */

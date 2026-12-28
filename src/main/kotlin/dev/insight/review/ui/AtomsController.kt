@@ -14,6 +14,7 @@ import dev.insight.agent.ChatTool
 import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.TraceFile
 import dev.insight.agent.tracedFileCompletion
+import dev.insight.core.launchEntered
 import dev.insight.core.withFractionProgress
 import dev.insight.llm.CompletionFn
 import dev.insight.model.ReviewSource
@@ -32,9 +33,9 @@ import dev.insight.settings.configuredDecisions
 import dev.insight.settings.configuredPrompts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.swing.Timer
@@ -267,67 +268,65 @@ internal class AtomsController<S : ReviewSource>(
         val scopeLabel = mode.confirmScopeLabel(state.atomsView.scope)
         val revision = state.revision
         val fileTopics = state.topics.labels
-        val job =
-            scope.launch(start = CoroutineStart.LAZY) {
-                fun live() = !isDisposed() && !state.refreshing && state.revision == revision
-
-                try {
-                    withBackgroundProgress(project, InsightBundle.message("atoms.topics.title"), cancellable = true) {
-                        withFractionProgress(InsightBundle.message("atoms.topics.title")) { report ->
-                            loadTopics()
-                            if (!live()) return@withFractionProgress
-                            val keys = atoms.units.mapTo(HashSet()) { it.key }
-                            val missing = keys.count { it !in topicLabels }
-                            if (missing == 0) return@withFractionProgress
-                            if (!mode.confirmLargeRun(missing, scopeLabel, InsightBundle.message("atoms.topics.kind"))) {
-                                return@withFractionProgress
-                            }
-                            val prompts = configuredPrompts()
-                            val complete = tracedFileCompletion({ mode.traceFiles(files) }, resolveCompletion(completionOverride))
-                            val saved = topicLabels
-                            val error =
-                                withContext(Dispatchers.Default) {
-                                    AtomTopicWorkflow(complete, prompts).run(
-                                        files,
-                                        atoms,
-                                        saved,
-                                        fileTopics,
-                                        save = { key, label ->
-                                            state.atomTopicCache?.save(key, label, keys.size)
-                                            withContext(Dispatchers.EDT) {
-                                                if (!live()) throw CancellationException()
-                                                topicLabels = topicLabels + (key to label)
-                                            }
-                                        },
-                                        onProgress = { done, total ->
-                                            val status = InsightBundle.message("atoms.topics.progress", done.toString(), total.toString())
-                                            report(status, if (total > 0) done.toDouble() / total else null)
-                                            withContext(Dispatchers.EDT) {
-                                                if (live()) {
-                                                    topicStatus = status
-                                                    changed()
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                            if (live()) topicStatus = error?.let { InsightBundle.message("atoms.topics.failed", it.take(300)) }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    if (live()) topicStatus = InsightBundle.message("atoms.topics.stopped")
-                    throw e
-                } catch (e: Exception) {
-                    logger<AtomsController<*>>().warn("Atom topics failed", e)
-                    if (live()) topicStatus = InsightBundle.message("atoms.topics.failed", e.message.orEmpty().take(300))
-                } finally {
-                    topicJob = null
-                    changed()
-                }
-            }
         topicStatus = null
-        topicJob = job
-        job.start()
+        scope.launchEntered({ topicJob = it }) {
+            fun live() = !isDisposed() && !state.refreshing && state.revision == revision
+
+            try {
+                ensureActive()
+                withBackgroundProgress(project, InsightBundle.message("atoms.topics.title"), cancellable = true) {
+                    withFractionProgress(InsightBundle.message("atoms.topics.title")) { report ->
+                        loadTopics()
+                        if (!live()) return@withFractionProgress
+                        val keys = atoms.units.mapTo(HashSet()) { it.key }
+                        val missing = keys.count { it !in topicLabels }
+                        if (missing == 0) return@withFractionProgress
+                        if (!mode.confirmLargeRun(missing, scopeLabel, InsightBundle.message("atoms.topics.kind"))) {
+                            return@withFractionProgress
+                        }
+                        val prompts = configuredPrompts()
+                        val complete = tracedFileCompletion({ mode.traceFiles(files) }, resolveCompletion(completionOverride))
+                        val saved = topicLabels
+                        val error =
+                            withContext(Dispatchers.Default) {
+                                AtomTopicWorkflow(complete, prompts).run(
+                                    files,
+                                    atoms,
+                                    saved,
+                                    fileTopics,
+                                    save = { key, label ->
+                                        state.atomTopicCache?.save(key, label, keys.size)
+                                        withContext(Dispatchers.EDT) {
+                                            if (!live()) throw CancellationException()
+                                            topicLabels = topicLabels + (key to label)
+                                        }
+                                    },
+                                    onProgress = { done, total ->
+                                        val status = InsightBundle.message("atoms.topics.progress", done.toString(), total.toString())
+                                        report(status, if (total > 0) done.toDouble() / total else null)
+                                        withContext(Dispatchers.EDT) {
+                                            if (live()) {
+                                                topicStatus = status
+                                                changed()
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        if (live()) topicStatus = error?.let { InsightBundle.message("atoms.topics.failed", it.take(300)) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (live()) topicStatus = InsightBundle.message("atoms.topics.stopped")
+                throw e
+            } catch (e: Exception) {
+                logger<AtomsController<*>>().warn("Atom topics failed", e)
+                if (live()) topicStatus = InsightBundle.message("atoms.topics.failed", e.message.orEmpty().take(300))
+            } finally {
+                topicJob = null
+                changed()
+            }
+        }
         changed()
     }
 

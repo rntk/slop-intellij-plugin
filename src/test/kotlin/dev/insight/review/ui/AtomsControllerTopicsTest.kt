@@ -124,6 +124,22 @@ class AtomsControllerTopicsTest : BasePlatformTestCase() {
         assertEquals(0, requests.get())
     }
 
+    fun testAGenerationStoppedBeforeItBeganCanRunAgain() {
+        val controller = controller(completion("""{"topic":"Core > Input"}"""))
+        confirmation.complete(true)
+
+        controller.actions.toggleAtomTopics()
+        controller.actions.toggleAtomTopics()
+        controller.awaitIdle()
+
+        assertEquals("Atom topic generation stopped", controller.content()!!.atomTopicsStatus)
+        assertEquals(emptyList<Int>(), asked)
+
+        controller.actions.toggleAtomTopics()
+        controller.awaitIdle()
+        assertEquals(mapOf(unit.key to "Core > Input"), controller.content()!!.atomTopics)
+    }
+
     fun testUnusableAnswersReportAnIncompleteRun() {
         val controller = controller(completion("not a topic"))
         confirmation.complete(true)

@@ -19,22 +19,15 @@ import com.intellij.openapi.fileChooser.FileChooser
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
-import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.MessageDialogBuilder
-import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeGlassPane
-import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import dev.insight.InsightBundle
 import dev.insight.agent.ChatMessage
 import dev.insight.agent.ProjectSandbox
@@ -44,13 +37,11 @@ import dev.insight.chat.ChatBackendFactory
 import dev.insight.chat.ChatSession
 import dev.insight.context.prepareContextPicker
 import dev.insight.core.openInEditor
-import dev.insight.graph.CallGraphNode
 import dev.insight.linkedtext.LinkedTextNavigator
 import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.review.ui.WorkbenchToolPages
 import dev.insight.ui.ApplicationUiCoroutineScope
 import dev.insight.ui.ComponentMouseEvents
-import dev.insight.ui.FloatingPanel
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.childSupervisorScope
 import dev.insight.ui.firstFocus
@@ -58,7 +49,6 @@ import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
 import dev.insight.ui.keepFocusWithin
 import dev.insight.ui.keyboardReachable
-import dev.insight.ui.labelListCellRenderer
 import dev.insight.ui.openSourceChain
 import dev.insight.ui.popupAction
 import dev.insight.ui.showActionPopup
@@ -76,29 +66,22 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.FlowLayout
 import java.awt.Font
-import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.datatransfer.StringSelection
-import java.awt.event.ActionEvent
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.HierarchyEvent
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
-import javax.swing.AbstractAction
 import javax.swing.AbstractButton
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.JScrollPane
-import javax.swing.KeyStroke
-import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.text.JTextComponent
@@ -118,7 +101,7 @@ internal class CanvasSessionPanel(
     private val loadChunk: Int = CANVAS_LOAD_CHUNK,
     activeEditorLimit: Int = CANVAS_ACTIVE_EDITOR_LIMIT,
     activeEditorTarget: Int = CANVAS_ACTIVE_EDITOR_TARGET,
-    private val onSwitch: (CanvasSession) -> Unit,
+    onSwitch: (CanvasSession) -> Unit,
 ) : JPanel(null),
     CanvasCardHost,
     Disposable {
@@ -145,7 +128,6 @@ internal class CanvasSessionPanel(
                 ?.line
                 ?.takeIf { it > 0 }
     private val directory = file.source.isDirectory
-    private val rootKind = if (directory) "directory" else "file"
 
     /** Every card's view, the root card's first, once the root file is shown. */
     private val views = LinkedHashMap<String, CanvasCardView>()
@@ -176,12 +158,6 @@ internal class CanvasSessionPanel(
     internal val viewport =
         CanvasViewport(content, onZoomed = ::zoomed)
     private val pan = CanvasPan(content, viewport) { ready && !disposed }
-    private val status =
-        JLabel().apply {
-            name = "canvas-status"
-            isVisible = false
-        }
-    private val zoomLevel = JLabel("100%")
 
     /** The canvas, with the board assistant beside it on the right while it is shown. */
     private val assistantSplit =
@@ -215,113 +191,42 @@ internal class CanvasSessionPanel(
     private var selectionPane: CanvasSourcePane? = null
     private val mouseEvents = ComponentMouseEvents(content, ::drag)
 
-    private val sessions =
-        JButton("Sessions").apply {
-            keyboardReachable()
-            toolTipText = "Browse saved canvas sessions and search by file name"
-            addActionListener { WorkbenchToolPages.getInstance(project).openCanvasSessions() }
-        }
-    private val sessionActions =
-        JButton("Session ▾").apply {
-            keyboardReachable()
-            toolTipText = "Start a new session, switch to another saved session of this file, or delete this one"
-            addActionListener { showSessions(this) }
-        }
-    private val findCard =
-        JButton("Find card").apply {
-            keyboardReachable()
-            toolTipText =
-                "Fuzzy search the cards on the canvas and move to one (Ctrl/⌘ + F outside source text, where it finds in the text)"
-            addActionListener { openCardSearch() }
-        }
-    private val refreshButton =
-        JButton("Refresh").apply {
-            name = "canvas-refresh"
-            keyboardReachable()
-            toolTipText = "Read the code again after it changed, keeping the cards, chats and layout"
-            addActionListener { refresh() }
-        }
-    private val loadMoreButton =
-        JButton().apply {
-            name = "canvas-load-more"
-            isVisible = false
-            keyboardReachable()
-            addActionListener { loadMore() }
-        }
-    private val assistantButton =
-        JButton("Assistant").apply {
-            name = "canvas-assistant-toggle"
-            keyboardReachable()
-            toolTipText = "Show or hide the board assistant, which answers about the whole board ($ASSISTANT_SHORTCUT_TEXT)"
-            isVisible = services.assistantBackend != null
-            addActionListener { toggleAssistant() }
-        }
+    private val sessionMenu = CanvasSessionMenu(project, scope, file, model, services.store, onSwitch, ::showStatus)
     private val controls =
-        FloatingPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
-            add(assistantButton)
-            add(sessions)
-            add(sessionActions)
-            add(findCard)
-            add(refreshButton)
-            add(loadMoreButton)
-            add(
-                JButton("Fold all").apply {
-                    keyboardReachable()
-                    toolTipText = "Fold the file and every card's summary, source and chat; again to unfold them"
-                    addActionListener { foldAll() }
-                },
-            )
-            add(
-                JButton("−").apply {
-                    keyboardReachable()
-                    toolTipText = "Zoom out (− or Ctrl/⌘ + wheel)"
-                    accessibleContext.accessibleName = "Zoom out"
-                    addActionListener { viewport.zoomStep(1 / ZOOM_STEP) }
-                },
-            )
-            add(zoomLevel.apply { toolTipText = "Reset zoom (0)" }.onLeftClick { viewport.glideZoom(1.0) })
-            add(
-                JButton("+").apply {
-                    keyboardReachable()
-                    toolTipText = "Zoom in (+ or Ctrl/⌘ + wheel)"
-                    accessibleContext.accessibleName = "Zoom in"
-                    addActionListener { viewport.zoomStep(ZOOM_STEP) }
-                },
-            )
-            add(status)
-            add(
-                JLabel("?").apply {
-                    font = font.deriveFont(Font.BOLD)
-                    toolTipText = canvasHelpHtml
-                },
-            )
-        }
+        CanvasControls(
+            viewport,
+            loadChunk,
+            hasAssistant = services.assistantBackend != null,
+            object : CanvasControlCommands {
+                override fun toggleAssistant() = this@CanvasSessionPanel.toggleAssistant()
+
+                override fun openSessions() = WorkbenchToolPages.getInstance(project).openCanvasSessions()
+
+                override fun showSessionMenu(anchor: JComponent) = sessionMenu.show(anchor)
+
+                override fun findCard() = openCardSearch()
+
+                override fun refresh() {
+                    this@CanvasSessionPanel.refresh()
+                }
+
+                override fun loadMore() {
+                    this@CanvasSessionPanel.loadMore()
+                }
+
+                override fun foldAll() = presentation.foldAll()
+            },
+        )
 
     private val focusedId: String? get() = presentation.focusedId
     private val cardFocused: Boolean get() = focusedId != null
     internal val hasFocusedCard: Boolean get() = cardFocused
     internal val focusedCard: String? get() = focusedId
-    private val breadcrumbs =
-        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-            name = "canvas-breadcrumbs"
-            isOpaque = false
-        }
     private val trailBar =
-        FloatingPanel(BorderLayout()).apply {
-            isVisible = false
-            add(
-                JBScrollPane(
-                    breadcrumbs,
-                    ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER,
-                    ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED,
-                ).apply {
-                    border = JBUI.Borders.empty()
-                    isOpaque = false
-                    viewport.isOpaque = false
-                },
-                BorderLayout.CENTER,
-            )
-        }
+        CanvasTrailBar(
+            onCrumb = { id -> moveTo(id) },
+            onContext = { id, button -> showCanvasContext(id, button, RelativePoint.getSouthWestOf(button), defaultToWalk = true) },
+        )
 
     /** Pauses the source editors of cards out of view. */
     internal val editors =
@@ -360,7 +265,6 @@ internal class CanvasSessionPanel(
             onStatus = ::showStatus,
             onFinished = editors::scheduleHiddenHibernate,
         )
-    private var selectionSearch: Job? = null
 
     /** The trail from the root file to the current card, as its crumbs read: the file name, then each card's title. */
     internal val trailTitles: List<String> get() = presentation.trail.mapNotNull { model.card(it)?.title }
@@ -377,7 +281,7 @@ internal class CanvasSessionPanel(
                 link: CanvasLink,
                 event: MouseEvent,
             ) {
-                if (!pan.panned && ready) openLink(pane, link, event)
+                if (!pan.panned && ready) lookup.openLink(pane, link, event)
             }
 
             override fun selectionChanged(pane: CanvasSourcePane) {
@@ -392,6 +296,32 @@ internal class CanvasSessionPanel(
             ) {
                 if (ready) showContextMenu(pane, event, line, link)
             }
+        }
+
+    private val commands =
+        object : CanvasCommands {
+            override val active: Boolean get() = ready && !disposed
+            override val canEscape: Boolean get() = cardFocused || revealed != null || selectionPane != null
+
+            override fun navigate(
+                dx: Int,
+                dy: Int,
+                page: Boolean,
+                edge: Boolean,
+            ) {
+                if (!cardFocused) {
+                    // Keys pressed in a card's code scroll that card.
+                    val card = generateSequence(focusedCanvasViewer()) { it.parent }.filterIsInstance<CanvasCardView>().firstOrNull()
+                    if (card != null) setCardFocus(true, card.id)
+                }
+                val rest = focusedNavigationEditor()?.let { scrollCanvasViewer(it, dx, dy, page, edge) } ?: Point(dx, dy)
+                if (rest.x == 0 && rest.y == 0) return
+                viewport.scrollBy(rest.x, rest.y, edge)
+            }
+
+            override fun escape() = exitCardFocus(focusCanvas = true, clearSelection = true)
+
+            override fun step(forward: Boolean) = stepCard(forward)
         }
 
     private val subscription = model.subscribe(::changed)
@@ -429,7 +359,7 @@ internal class CanvasSessionPanel(
         add(assistantSplit)
         // Children inherit Ctrl+Tab traversal keys, so plain Tab cycles canvas cards while Ctrl+Tab leaves the canvas.
         content.useCtrlTabTraversal()
-        installKeys()
+        CanvasKeys(content, viewport, commands).install()
         installContextKeys(
             content,
             focusedBounds = {
@@ -467,10 +397,8 @@ internal class CanvasSessionPanel(
                 override fun actionPerformed(e: AnActionEvent) = toggleAssistant()
 
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
-            }.registerCustomShortcutSet(CustomShortcutSet(KeyboardShortcut(ASSISTANT_SHORTCUT, null)), this, this)
-            if (PropertiesComponent.getInstance(project).getBoolean(ASSISTANT_OPEN, false)) toggleAssistant(open = true, focus = false)
+            }.registerCustomShortcutSet(CustomShortcutSet(KeyboardShortcut(CanvasControls.ASSISTANT_SHORTCUT, null)), this, this)
         }
-        load()
     }
 
     /**
@@ -502,7 +430,7 @@ internal class CanvasSessionPanel(
         } else {
             assistantSplit.secondComponent = null
         }
-        assistantButton.isSelected = open
+        controls.assistantOpen = open
         PropertiesComponent.getInstance(project).setValue(ASSISTANT_OPEN, open, false)
         revalidate()
         repaint()
@@ -590,7 +518,7 @@ internal class CanvasSessionPanel(
         gapRuns.cancelAll()
         hideSelectionButton()
         ready = false
-        refreshButton.isEnabled = false
+        controls.refreshEnabled = false
         return scope.launch(Dispatchers.EDT) {
             showStatus("Reading ${file.source.name} again…")
             var problem: String? = null
@@ -605,7 +533,7 @@ internal class CanvasSessionPanel(
             } finally {
                 if (!disposed) {
                     ready = true
-                    refreshButton.isEnabled = true
+                    controls.refreshEnabled = true
                     resyncViews()
                     showStatus(problem.orEmpty())
                 }
@@ -795,7 +723,12 @@ internal class CanvasSessionPanel(
     private fun syncContinuationControls() {
         val branches = loading.deferredBranches()
         syncMoreViews(branches)
-        updateLoadMoreControl(branches)
+        controls.showLoadMore(
+            loaded = (presentation.loadedIds.size - 1).coerceAtLeast(0),
+            remaining = branches.sumOf { it.total },
+            loading = loadMoreJob?.isActive == true,
+        )
+        revalidate()
     }
 
     private fun syncMoreViews(branches: List<CanvasDeferredBranch>) {
@@ -816,32 +749,6 @@ internal class CanvasSessionPanel(
                 content.add(card)
             }
         }
-    }
-
-    private fun updateLoadMoreControl(branches: List<CanvasDeferredBranch>) {
-        val remaining = branches.sumOf { it.total }
-        if (remaining <= 0) {
-            loadMoreButton.isVisible = false
-            controls.revalidate()
-            controls.repaint()
-            revalidate()
-            return
-        }
-        val loaded = (presentation.loadedIds.size - 1).coerceAtLeast(0)
-        val total = loaded + remaining
-        val loading = loadMoreJob?.isActive == true
-        loadMoreButton.text = if (loading) "Loading…" else "Load more ($loaded / $total)"
-        loadMoreButton.isEnabled = !loading
-        loadMoreButton.toolTipText =
-            if (remaining <= loadChunk) {
-                "Load the remaining $remaining cards"
-            } else {
-                "Load the next $loadChunk of $remaining remaining cards"
-            }
-        loadMoreButton.isVisible = true
-        controls.revalidate()
-        controls.repaint()
-        revalidate()
     }
 
     /**
@@ -883,29 +790,6 @@ internal class CanvasSessionPanel(
         views.values.forEach { view -> view.sourcePane?.highlightAnchors(childAnchors(view.id)) }
     }
 
-    /** Follows [link]: a use opens the card of what it names; a symbol's own declared name lists its callers and users. */
-    private fun openLink(
-        pane: CanvasSourcePane,
-        link: CanvasLink,
-        event: MouseEvent,
-    ) {
-        if (link.definition) return findLinkUsages(pane, link, event)
-        val targets = link.targets.mapNotNull(controller::node)
-        when {
-            targets.isEmpty() -> showStatus("This link leads nowhere the graph knows.")
-            targets.size == 1 -> opener.openSymbol(pane.owner, link, targets.single().id)
-            else ->
-                JBPopupFactory
-                    .getInstance()
-                    .createPopupChooserBuilder(targets)
-                    .setTitle("Open Card")
-                    .setRenderer(labelListCellRenderer { node: CallGraphNode -> canvasTargetLabel(node, controller::relative) })
-                    .setItemChosenCallback { node -> opener.openSymbol(pane.owner, link, node.id) }
-                    .createPopup()
-                    .show(RelativePoint(event))
-        }
-    }
-
     /** Opens cards from links, usages, searches and attached files. */
     internal val opener =
         CanvasCardOpener(
@@ -941,6 +825,9 @@ internal class CanvasSessionPanel(
                 override fun status(text: String) = showStatus(text)
             },
         )
+
+    /** Follows links in the cards' code, and searches for usages and selected code. */
+    private val lookup = CanvasSourceLookup(project, scope, controller, opener, this, { ready }, ::showStatus)
 
     override val chats = CanvasCardChats(model, ::newChat)
 
@@ -1060,6 +947,14 @@ internal class CanvasSessionPanel(
                 readAction { ProjectSandbox(project).resolve(path) }
                     .also { if (it.isDirectory) throw ToolInputException("'$path' is a directory; name a file.") }
         }
+
+    // Below every property it reaches: a restored assistant renders its saved replies at once, which needs [opener].
+    init {
+        if (services.assistantBackend != null && PropertiesComponent.getInstance(project).getBoolean(ASSISTANT_OPEN, false)) {
+            toggleAssistant(open = true, focus = false)
+        }
+        load()
+    }
 
     private fun newChat(
         cardId: String,
@@ -1207,7 +1102,7 @@ internal class CanvasSessionPanel(
                 }
                 if (pane.owner != CANVAS_ROOT) add(sideBySideAction(pane.owner))
                 if (link != null && linkTargets.isNotEmpty()) {
-                    add(popupAction("Find usages") { findLinkUsages(pane, link, event) })
+                    add(popupAction("Find usages") { lookup.findLinkUsages(pane, link, event) })
                 } else if (cardView?.canFindUsages == true) {
                     add(popupAction("Find usages") { cardView.showUsages() })
                 }
@@ -1217,7 +1112,7 @@ internal class CanvasSessionPanel(
                             val doc = pane.editor.document
                             val first = pane.source.firstLine
                             val lines = (first + doc.getLineNumber(selected.first))..(first + doc.getLineNumber(selected.last))
-                            searchSelection(
+                            lookup.searchSelection(
                                 cardId,
                                 pane.source.text.substring(selected.first, selected.last + 1),
                                 RelativePoint(event),
@@ -1243,126 +1138,7 @@ internal class CanvasSessionPanel(
         cardId: String,
         text: String,
         at: RelativePoint,
-    ) = searchSelection(cardId, text, at)
-
-    private fun searchSelection(
-        cardId: String,
-        text: String,
-        at: RelativePoint,
-        source: CanvasSource? = null,
-        range: IntRange? = null,
-        lines: IntRange? = null,
-    ) {
-        selectionSearch?.cancel()
-        selectionSearch =
-            scope.launch(Dispatchers.EDT) {
-                try {
-                    val sandbox = ProjectSandbox(project)
-                    val matches =
-                        withBackgroundProgress(project, InsightBundle.message("canvas.selection.search.progress")) {
-                            findCanvasSelectionMatches(sandbox, text, source?.file, lines)
-                        }
-                    if (!ready || model.card(cardId) == null || !at.component.isShowing) return@launch
-                    if (matches.isEmpty()) {
-                        showStatus(InsightBundle.message("canvas.selection.search.empty"))
-                        return@launch
-                    }
-                    showStatus("")
-                    val popup =
-                        JBPopupFactory
-                            .getInstance()
-                            .createPopupChooserBuilder(matches)
-                            .setTitle(InsightBundle.message("canvas.selection.search.title"))
-                            .setNamerForFiltering { it.path }
-                            .setRenderer(
-                                labelListCellRenderer { match: CanvasSearchMatch ->
-                                    match.line?.let { "${match.path}:${it + 1}  ·  ${match.preview}" } ?: match.path
-                                },
-                            ).setItemChosenCallback { match ->
-                                if (!ready || model.card(cardId) == null) return@setItemChosenCallback
-                                if (!match.file.isValid) {
-                                    showStatus(InsightBundle.message("canvas.selection.search.missing", match.path))
-                                    return@setItemChosenCallback
-                                }
-                                opener.openSearchMatch(cardId, match, text, source, range)
-                            }.createPopup()
-                    Disposer.register(this@CanvasSessionPanel, popup)
-                    popup.show(at)
-                } catch (e: Exception) {
-                    if (e is CancellationException || e is ControlFlowException) throw e
-                    LOG.warn("Unable to search for canvas selection", e)
-                    showStatus(InsightBundle.message("canvas.selection.search.failed"))
-                }
-            }
-    }
-
-    private fun findLinkUsages(
-        pane: CanvasSourcePane,
-        link: CanvasLink,
-        event: MouseEvent,
-    ) {
-        val targets = link.targets.filter(controller::canFindUsages).mapNotNull(controller::node)
-        when {
-            targets.isEmpty() -> showStatus("Cannot search usages for this symbol.")
-            targets.size == 1 -> searchLinkUsages(pane, link, targets.single().id, event)
-            else ->
-                JBPopupFactory
-                    .getInstance()
-                    .createPopupChooserBuilder(targets)
-                    .setTitle("Find Usages Of")
-                    .setRenderer(labelListCellRenderer { node: CallGraphNode -> canvasTargetLabel(node, controller::relative) })
-                    .setItemChosenCallback { node -> searchLinkUsages(pane, link, node.id, event) }
-                    .createPopup()
-                    .show(RelativePoint(event))
-        }
-    }
-
-    internal fun searchLinkUsages(
-        pane: CanvasSourcePane,
-        link: CanvasLink,
-        target: Int,
-        event: MouseEvent,
-    ): Job =
-        scope.launch(Dispatchers.EDT) {
-            val name = controller.node(target)?.name ?: "symbol"
-            reportingFailure(LOG, "Unable to find usages of $name", { reason -> showStatus("Could not find usages of $name: $reason") }) {
-                val found = controller.findUsages(target)
-                showStatus(if (found.usages.isEmpty()) "No project usages found for $name." else "")
-                if (found.usages.isEmpty()) return@launch
-                val files = canvasUsageFiles(found.usages)
-                val choices =
-                    listOfNotNull(usagesOpenAllText(files)?.let { UsageChoice.All(it) }) + files.map { UsageChoice.File(it) }
-                JBPopupFactory
-                    .getInstance()
-                    .createPopupChooserBuilder(choices)
-                    .setTitle("Usages of ${found.targetName}")
-                    .setRenderer(
-                        labelListCellRenderer { choice: UsageChoice ->
-                            when (choice) {
-                                is UsageChoice.All -> choice.label
-                                is UsageChoice.File -> choice.file.let { "${it.fileName} (${it.usages.size}) · ${usageFileDetail(it)}" }
-                            }
-                        },
-                    ).setItemChosenCallback { choice ->
-                        when (choice) {
-                            is UsageChoice.All -> opener.openUsageFiles(pane.owner, link.range, files, found.targetName)
-                            is UsageChoice.File -> opener.openUsageFiles(pane.owner, link.range, listOf(choice.file), found.targetName)
-                        }
-                    }.createPopup()
-                    .show(RelativePoint(event))
-            }
-        }
-
-    /** A row of the usages popup: one file, or every file at once. */
-    private sealed interface UsageChoice {
-        data class All(
-            val label: String,
-        ) : UsageChoice
-
-        data class File(
-            val file: CanvasUsageFile,
-        ) : UsageChoice
-    }
+    ) = lookup.searchSelection(cardId, text, at)
 
     override fun openUsageFile(
         cardId: String,
@@ -1477,11 +1253,6 @@ internal class CanvasSessionPanel(
 
     private fun focusedNavigationEditor(): EditorEx? = if (!cardFocused) null else focusedId?.let(views::get)?.navigationEditor
 
-    private fun typing(): Boolean {
-        val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-        return owner is JTextComponent && owner.isEditable && SwingUtilities.isDescendingFrom(owner, content)
-    }
-
     override fun revealLine(
         cardId: String,
         line: Int,
@@ -1491,7 +1262,7 @@ internal class CanvasSessionPanel(
         view.materializeSource()
         setCardFocus(true, cardId)
         select(cardId)
-        if (!typing()) content.requestFocusInWindow()
+        if (!typingOnCanvas(content)) content.requestFocusInWindow()
         if (CardSection.SOURCE in view.card.folded) model.setFolded(cardId, CardSection.SOURCE, false)
         view.showSource()
         content.validate()
@@ -1524,7 +1295,7 @@ internal class CanvasSessionPanel(
         view.highlighted = true
         select(cardId)
         setCardFocus(true, cardId)
-        if (!typing()) content.requestFocusInWindow()
+        if (!typingOnCanvas(content)) content.requestFocusInWindow()
         if (glide) {
             content.validate()
             val shown = viewport.viewRect
@@ -1559,7 +1330,7 @@ internal class CanvasSessionPanel(
 
     private fun openCardSearch() {
         if (!ready || disposed) return
-        showCardSearch(findCard, model.cards.filter { it.kind != CardKind.ROOT }.map(::canvasCardCandidate)) { id ->
+        showCardSearch(controls.searchAnchor, model.cards.filter { it.kind != CardKind.ROOT }.map(::canvasCardCandidate)) { id ->
             if (id in views) {
                 moveTo(id)
             } else {
@@ -1588,7 +1359,7 @@ internal class CanvasSessionPanel(
             if (cardId != CANVAS_ROOT) reveal(cardId, glide = false) else clearReveal()
         }
         viewport.glideTo(destination.x, destination.y)
-        if (focus && !typing()) content.requestFocusInWindow()
+        if (focus && !typingOnCanvas(content)) content.requestFocusInWindow()
     }
 
     /** Makes [cardId] the card the trail leads to. */
@@ -1599,159 +1370,24 @@ internal class CanvasSessionPanel(
 
     /** Shows the trail from the root file to the selected card. */
     private fun refreshTrail() {
-        breadcrumbs.removeAll()
-        val steps = presentation.trail.mapNotNull { id -> model.card(id)?.let { id to it.title } }
-        steps.forEachIndexed { index, (id, title) ->
-            if (index > 0) breadcrumbs.add(JLabel("›").apply { foreground = UIUtil.getContextHelpForeground() })
-            breadcrumbs.add(
-                ActionLink(title) { moveTo(id) }.apply {
-                    name = "canvas-crumb"
-                    keyboardReachable()
-                    toolTipText =
-                        if (id ==
-                            CANVAS_ROOT
-                        ) {
-                            "Move to ${file.rootPath}"
-                        } else {
-                            this@CanvasSessionPanel.model.card(id)?.let { "Move to ${describe(it)}" }
-                        }
-                    if (index == steps.lastIndex) font = font.deriveFont(Font.BOLD)
-                },
-            )
-        }
-        steps.lastOrNull()?.let { (id, _) ->
-            val hasFile =
-                controller.source(id)?.file?.isValid == true ||
-                    (id == CANVAS_ROOT && controller.rootFile.isValid) ||
-                    model.card(id)?.filePath?.isNotBlank() == true
-            if (hasFile || canvasSessionScopes(model.session, id).isNotEmpty()) {
-                breadcrumbs.add(
-                    JButton(InsightBundle.message("canvas.context.open")).apply {
-                        name = "canvas-open-context"
-                        keyboardReachable()
-                        addActionListener { showCanvasContext(id, this, RelativePoint.getSouthWestOf(this), defaultToWalk = true) }
-                    },
-                )
-            }
-        }
+        val crumbs = canvasCrumbs(model, presentation.trail, file.rootPath)
+        trailBar.show(crumbs, offerContext = crumbs.lastOrNull()?.let { offersContext(it.cardId) } == true)
         trailBar.isVisible = ready
-        breadcrumbs.revalidate()
         revalidate()
         repaint()
     }
+
+    /** Whether card [cardId] has a file or a session scope to open as context. */
+    private fun offersContext(cardId: String): Boolean =
+        controller.source(cardId)?.file?.isValid == true ||
+            (cardId == CANVAS_ROOT && controller.rootFile.isValid) ||
+            model.card(cardId)?.filePath?.isNotBlank() == true ||
+            canvasSessionScopes(model.session, cardId).isNotEmpty()
 
     override fun summarizingGaps(cardId: String): Boolean = gapRuns.running(cardId)
 
     override fun summarizeGaps(cardId: String) {
         if (!disposed) gapRuns.start(cardId)
-    }
-
-    /**
-     * Arrows, pages, Space and Home/End scroll a focused card's code on its scrollable axes, and the canvas otherwise.
-     * Escape or empty space returns to canvas navigation; Tab moves between cards in opening order.
-     */
-    private fun installKeys() {
-        fun acceptsFocus(): Boolean {
-            val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-            return owner != null && (owner === content || SwingUtilities.isDescendingFrom(owner, content)) && !typing()
-        }
-
-        fun ownerCard(): Pair<Boolean, String?>? {
-            val owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner ?: return null
-            if (owner is JTextComponent && owner.isEditable) return null
-            val ancestors = generateSequence(owner) { it.parent }.toList()
-            if (ancestors.none { it is CanvasSourcePane || it is CanvasDiffPane }) return null
-            return true to ancestors.filterIsInstance<CanvasCardView>().firstOrNull()?.id
-        }
-
-        fun focusInViewer(): Boolean = ownerCard() != null
-
-        fun bind(
-            name: String,
-            strokes: List<String>,
-            enabled: () -> Boolean = { true },
-            action: () -> Unit,
-        ) {
-            val keyStrokes = strokes.map { requireNotNull(KeyStroke.getKeyStroke(it)) { "Invalid keystroke: $it" } }
-            keyStrokes.forEach { content.getInputMap(JComponent.WHEN_FOCUSED).put(it, name) }
-            val shortcuts = keyStrokes.filter { it.keyCode != 0 }.map { KeyboardShortcut(it, null) }
-            if (shortcuts.isNotEmpty()) {
-                object : DumbAwareAction() {
-                    override fun actionPerformed(e: AnActionEvent) {
-                        if (ready && !disposed && acceptsFocus() && enabled()) action()
-                    }
-
-                    override fun update(e: AnActionEvent) {
-                        e.presentation.isEnabled = ready && !disposed && acceptsFocus() && enabled()
-                    }
-
-                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                }.registerCustomShortcutSet(CustomShortcutSet(*shortcuts.toTypedArray()), content)
-            }
-            content.actionMap.put(
-                name,
-                object : AbstractAction(name) {
-                    override fun actionPerformed(e: ActionEvent?) {
-                        if (ready && !disposed && enabled()) action()
-                    }
-
-                    override fun isEnabled() = ready && !disposed && enabled()
-                },
-            )
-        }
-        val step = { zoomScaled(KEY_SCROLL_STEP, zoom) }
-
-        fun page(vertical: Boolean) = maxOf(viewport.viewRect.let { if (vertical) it.height else it.width } - step(), step())
-
-        fun scrollBy(
-            dx: Int,
-            dy: Int,
-            page: Boolean = false,
-            edge: Boolean = false,
-        ) {
-            if (!cardFocused) ownerCard()?.let { (_, id) -> setCardFocus(true, id) }
-            val rest = focusedNavigationEditor()?.let { scrollCanvasViewer(it, dx, dy, page, edge) } ?: Point(dx, dy)
-            if (rest.x == 0 && rest.y == 0) return
-            viewport.scrollBy(rest.x, rest.y, edge)
-        }
-        bind("up", listOf("UP", "KP_UP")) { scrollBy(0, -step()) }
-        bind("down", listOf("DOWN", "KP_DOWN")) { scrollBy(0, step()) }
-        bind("left", listOf("LEFT", "KP_LEFT", "shift LEFT", "shift KP_LEFT", "shift UP", "shift KP_UP")) { scrollBy(-step(), 0) }
-        bind("right", listOf("RIGHT", "KP_RIGHT", "shift RIGHT", "shift KP_RIGHT", "shift DOWN", "shift KP_DOWN")) { scrollBy(step(), 0) }
-        bind("page-up", listOf("PAGE_UP", "shift SPACE")) { scrollBy(0, -page(true), page = true) }
-        bind("page-down", listOf("PAGE_DOWN", "SPACE")) { scrollBy(0, page(true), page = true) }
-        bind("page-left", listOf("shift PAGE_UP")) { scrollBy(-page(false), 0, page = true) }
-        bind("page-right", listOf("shift PAGE_DOWN")) { scrollBy(page(false), 0, page = true) }
-        bind("top", listOf("HOME")) { scrollBy(0, -Int.MAX_VALUE / 2, edge = true) }
-        bind("bottom", listOf("END")) { scrollBy(0, Int.MAX_VALUE / 2, edge = true) }
-        bind("start", listOf("ctrl HOME", "meta HOME")) { scrollBy(-Int.MAX_VALUE / 2, -Int.MAX_VALUE / 2, edge = true) }
-        bind("end", listOf("ctrl END", "meta END")) { scrollBy(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2, edge = true) }
-        bind("escape", listOf("ESCAPE"), { cardFocused || revealed != null || selectionPane != null || focusInViewer() }) {
-            exitCardFocus(focusCanvas = true, clearSelection = true)
-        }
-        // Typed keys follow the keyboard layout, and the numeric keypad types the same characters.
-        bind(
-            "zoom-in",
-            listOf(
-                "typed +",
-                "typed =",
-                "ctrl EQUALS",
-                "meta EQUALS",
-                "ctrl shift EQUALS",
-                "meta shift EQUALS",
-                "ctrl PLUS",
-                "meta PLUS",
-                "ctrl ADD",
-                "meta ADD",
-            ),
-        ) { viewport.zoomStep(ZOOM_STEP) }
-        bind(
-            "zoom-out",
-            listOf("typed -", "ctrl MINUS", "meta MINUS", "ctrl SUBTRACT", "meta SUBTRACT"),
-        ) { viewport.zoomStep(1 / ZOOM_STEP) }
-        bind("zoom-reset", listOf("typed 0", "ctrl 0", "meta 0", "ctrl NUMPAD0", "meta NUMPAD0")) { viewport.glideZoom(1.0) }
-        bind("next-card", listOf("TAB")) { stepCard(forward = true) }
-        bind("previous-card", listOf("shift TAB")) { stepCard(forward = false) }
     }
 
     /** Moves to the card after (or before) the current one in opening order, wrapping around through the root file. */
@@ -1760,63 +1396,6 @@ internal class CanvasSessionPanel(
         if (next == CANVAS_ROOT) select(CANVAS_ROOT)
         moveTo(next)
         content.requestFocusInWindow()
-    }
-
-    private fun foldAll() = presentation.foldAll()
-
-    private fun showSessions(button: JComponent) {
-        val store = services.store
-        scope.launch(Dispatchers.EDT) {
-            val entries = store?.let { withContext(Dispatchers.IO) { it.list(file.rootPath) } }.orEmpty()
-            val group =
-                DefaultActionGroup().apply {
-                    add(
-                        popupAction("New session for this $rootKind") {
-                            onSwitch(CanvasSession.new(file.rootPath, file.source.name, directory = directory))
-                        },
-                    )
-                    val others = entries.filter { it.id != model.session.id }
-                    if (others.isNotEmpty()) {
-                        addSeparator()
-                        others.forEach { entry -> add(popupAction(canvasSessionLabel(entry)) { switchTo(entry.id) }) }
-                    }
-                    addSeparator()
-                    add(popupAction("Delete current session…", enabled = store != null) { deleteCurrent() })
-                }
-            showActionPopup(SESSIONS_MENU_PLACE, group, button, 0, button.height)
-        }
-    }
-
-    private fun switchTo(id: String) {
-        val store = services.store ?: return
-        scope.launch(Dispatchers.EDT) {
-            val next = withContext(Dispatchers.IO) { store.load(id) }
-            if (next == null) showStatus("Could not load that session. See the IDE log.") else onSwitch(next)
-        }
-    }
-
-    private fun deleteCurrent() {
-        if (services.store == null) return
-        val session = model.session
-        val opened = session.cards.count { it.kind != CardKind.ROOT }
-        val cards =
-            if (opened ==
-                1
-            ) {
-                InsightBundle.message("dialog.canvas.cards.one")
-            } else {
-                InsightBundle.message("dialog.canvas.cards.many", opened.toString())
-            }
-        val confirmed =
-            MessageDialogBuilder
-                .yesNo(
-                    InsightBundle.message("dialog.canvas.delete.title"),
-                    InsightBundle.message("dialog.canvas.delete.message", session.title, cards),
-                ).ask(project)
-        if (!confirmed) return
-        scope.launch(Dispatchers.EDT) {
-            deleteCanvasSession(project, session.id).failureMessage?.let(::showStatus)
-        }
     }
 
     /** Called on the EDT before any saves are drained and the file is removed. */
@@ -1836,10 +1415,7 @@ internal class CanvasSessionPanel(
     }
 
     private fun showStatus(text: String) {
-        status.text = text
-        status.isVisible = text.isNotBlank()
-        controls.revalidate()
-        controls.repaint()
+        controls.showStatus(text)
         revalidate()
     }
 
@@ -1916,7 +1492,7 @@ internal class CanvasSessionPanel(
     ): T = viewport.zoomFont(component, base)
 
     private fun zoomed() {
-        zoomLevel.text = canvasZoomLabel(zoom)
+        controls.showZoom(zoom)
         if (ready) editors.reconcileSoon()
     }
 
@@ -1994,13 +1570,8 @@ internal class CanvasSessionPanel(
         val controlsWidth = minOf(size.width, maxOf(view.width - 2 * gap, 0))
         controls.setBounds(view.x + view.width - gap - controlsWidth, view.y + gap, controlsWidth, size.height)
         // The trail sits left of the controls; too narrow for both on one row, it drops below them.
-        val trailScroll = trailBar.getComponent(0) as JScrollPane
-        val trailPreferred = breadcrumbs.preferredSize.width + JBUI.scale(16)
-        val (sameRow, trailWidth) = canvasTrailLayout(view.width, size.width, trailPreferred, gap, JBUI.scale(MIN_TRAIL_WIDTH))
-        val trailHeight =
-            breadcrumbs.preferredSize.height + JBUI.scale(8) +
-                if (trailPreferred > trailWidth) trailScroll.horizontalScrollBar.preferredSize.height else 0
-        trailBar.setBounds(view.x + gap, view.y + gap + if (sameRow) 0 else size.height + gap, trailWidth, trailHeight)
+        val (sameRow, trailWidth) = canvasTrailLayout(view.width, size.width, trailBar.wantedWidth, gap, JBUI.scale(MIN_TRAIL_WIDTH))
+        trailBar.setBounds(view.x + gap, view.y + gap + if (sameRow) 0 else size.height + gap, trailWidth, trailBar.heightAt(trailWidth))
     }
 
     override fun dispose() {
@@ -2032,17 +1603,12 @@ internal class CanvasSessionPanel(
     private companion object {
         val LOG = logger<CanvasSessionPanel>()
         const val CONTEXT_MENU_PLACE = "InsightCanvasSourceContext"
-        const val SESSIONS_MENU_PLACE = "InsightCanvasSessions"
-        const val ZOOM_STEP = 1.2
         const val FLOATING_GAP = 6
         const val MIN_TRAIL_WIDTH = 220
-        const val KEY_SCROLL_STEP = 72
         const val WHEEL_ROWS = 3
 
         /** Project property: whether canvas sessions open with the board assistant shown. */
         const val ASSISTANT_OPEN = "insight.canvas.assistant.open"
         const val ASSISTANT_SPLIT = "insight.canvas.assistant.split"
-        val ASSISTANT_SHORTCUT: KeyStroke = KeyStroke.getKeyStroke(if (SystemInfo.isMac) "ctrl alt A" else "alt shift A")
-        val ASSISTANT_SHORTCUT_TEXT: String = KeymapUtil.getKeystrokeText(ASSISTANT_SHORTCUT)
     }
 }

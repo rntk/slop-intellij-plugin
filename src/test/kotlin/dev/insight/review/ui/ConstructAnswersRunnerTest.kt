@@ -266,6 +266,31 @@ class ConstructAnswersRunnerTest {
             assertEquals("Stopped. Get answers again to answer the remaining occurrences.", runner.notice)
         }
 
+    @Test fun `a run cancelled from outside before it began ends with the stopped notice`() =
+        runBlockingWithTimeout {
+            val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
+            val runner =
+                ConstructAnswersRunner(
+                    null,
+                    { scope },
+                    { answering { "Fine" } },
+                    { Prompts.BUNDLED },
+                    { emptyList() },
+                    { ChatBudget.of(ChatProfile.FOCUSED) },
+                    { null },
+                    listener,
+                    EmptyCoroutineContext,
+                )
+            runner.ask("Why?", cases)
+            assertTrue(runner.isPending(first.id))
+            scope.cancel()
+            repeat(5) { yield() }
+            assertEquals(listOf("ended"), events)
+            assertFalse(runner.isPending(first.id))
+            assertTrue(asked.isEmpty())
+            assertEquals("Stopped. Get answers again to answer the remaining occurrences.", runner.notice)
+        }
+
     @Test fun `a failed case can be retried but not during a run`() {
         var failing = true
         withRunner(answering { if (failing) throw IOException("offline") else "Fine" }) { runner ->

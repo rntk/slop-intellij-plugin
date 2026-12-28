@@ -4,6 +4,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.platform.ide.progress.withBackgroundProgress
+import dev.insight.core.launchEntered
 import dev.insight.core.withFractionProgress
 import dev.insight.diff.ReviewSnapshot
 import dev.insight.diff.walk.WalkHunk
@@ -16,10 +17,9 @@ import dev.insight.diff.walk.scopedTo
 import dev.insight.llm.CompletionFn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
@@ -77,11 +77,12 @@ internal class WalkthroughRunner(
         message = null
         progress = "Starting…"
         val launched =
-            scope.launch(start = CoroutineStart.LAZY) {
+            scope.launchEntered({ job = it }) {
                 val run = coroutineContext[Job]
 
                 fun live() = job === run && current()
                 try {
+                    ensureActive()
                     val complete =
                         try {
                             completion()
@@ -91,7 +92,7 @@ internal class WalkthroughRunner(
                                     "set up a model in Settings, then build the walkthrough."
                                 save(Walkthrough(hunks).ensureEveryHunkShown().let { walk -> walkScope?.let(walk::scopedTo) ?: walk })
                             }
-                            return@launch
+                            return@launchEntered
                         }
                     val walk = workflow(complete)
                     indicator(walkScope?.let { "Walking through ${it.label}" } ?: "Building diff walkthrough") { report ->
@@ -132,8 +133,6 @@ internal class WalkthroughRunner(
                     }
                 }
             }
-        job = launched
-        launched.start()
         changed()
         return launched
     }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -87,6 +88,16 @@ class ChartSearchRunnerTest {
             assertFalse(view.searchRunning)
             assertEquals("The search could not start. See the IDE log.", view.searchStatus)
             assertEquals(listOf(ChartType.CIRCLES), refreshed)
+        }
+
+    @Test fun `a search cancelled before it began stops running without a refresh`() =
+        test { runner, scope ->
+            runner.run("handlers", files, 1, ChartType.LINES)
+            scope.cancel()
+            repeat(5) { yield() }
+
+            assertFalse(view.searchRunning)
+            assertTrue(refreshed.isEmpty())
         }
 
     @Test fun `a cancelled search stops running without a refresh`() =

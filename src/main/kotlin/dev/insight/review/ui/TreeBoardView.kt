@@ -13,11 +13,8 @@ import dev.insight.linkedtext.LineLinkMatch
 import dev.insight.linkedtext.ReportTargetKind
 import dev.insight.linkedtext.linkTooltip
 import dev.insight.model.ReviewSource
-import dev.insight.review.PreviewPlacement
-import dev.insight.review.PreviewSide
 import dev.insight.review.ReviewLineChart
 import dev.insight.review.ReviewTreeBoard
-import dev.insight.review.TreeBoardGroupHighlight
 import dev.insight.review.TreeBoardNode
 import dev.insight.review.TreeBoardScope
 import dev.insight.review.TreeBoardViewport
@@ -26,10 +23,7 @@ import dev.insight.review.TreeFileConnections
 import dev.insight.review.TreeFocusLinks
 import dev.insight.review.TreeRailCard
 import dev.insight.review.TreeRailMode
-import dev.insight.review.TreeRailPlacement
-import dev.insight.review.clampedFloatingCardOrigin
 import dev.insight.review.computeTreeRailPlacements
-import dev.insight.review.floatingCardTop
 import dev.insight.review.treeCanvasCardScale
 import dev.insight.ui.firstFocus
 import java.awt.BorderLayout
@@ -49,8 +43,6 @@ import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.awt.event.MouseWheelEvent
-import java.awt.geom.Path2D
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JComponent
@@ -60,8 +52,6 @@ import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
-import kotlin.math.hypot
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 internal data class TreeConnectionSelection(
@@ -112,7 +102,7 @@ internal class TreeBoardPanel(
             showOnlyUnviewed = remembered.showOnlyUnviewed && content.reviewed != null,
             viewed = readViewedPaths(),
             focusFiles = content.focusSelection?.links?.visibleFiles,
-            fileOrder = { railFileOrder },
+            fileOrder = { railSelection.fileOrder },
         )
     private var expandedSummaryPaths: Set<String> = remembered.expandedSummaries.intersect(content.fileSummaries.keys)
     private var savedViewport: Triple<Double, Double, Double>? = null
@@ -121,19 +111,12 @@ internal class TreeBoardPanel(
     private val viewport = TreeBoardViewport(remembered.panX ?: 0.0, remembered.panY, remembered.zoom)
     private var cursorIndex: Int = -1
     private var hoveredIndex: Int = -1
-    private var hoveredRailCard: TreeRailCard? = null
-    private var selectedRailKey: String? = remembered.selectedRailKey?.takeIf { content.railModel?.cardByKey(it) != null }
-    private var railVisible: Boolean = remembered.showRail
-    private var summaryDismissed: Boolean = false
-    private var summaryCustomPosition: Point? = remembered.summaryPosition?.let { Point(it) }
-    private var groupHighlight: TreeBoardGroupHighlight? = null
+    private val railSelection = TreeRailSelection(content.railModel, remembered) { rail != null }
 
-    val isSummaryCustomPositioned: Boolean get() = summaryCustomPosition != null
-    val isRailVisible: Boolean get() = railVisible && rail != null
-    private val railFileOrder: Map<String, Int>
-        get() = if (isRailVisible) content.railModel?.fileOrder.orEmpty() else emptyMap()
-    val activeRailCard: TreeRailCard? get() = if (isRailVisible) hoveredRailCard ?: content.railModel?.cardByKey(selectedRailKey) else null
-    val selectedRailCardKey: String? get() = selectedRailKey
+    val isSummaryCustomPositioned: Boolean get() = summaryFloat.isCustomPositioned
+    val isRailVisible: Boolean get() = railSelection.isShown
+    val activeRailCard: TreeRailCard? get() = railSelection.activeCard
+    val selectedRailCardKey: String? get() = railSelection.selectedKey
 
     /** What the floating summary is anchored to: a tree row or a Topic/Group card. */
     private sealed interface SummaryAnchor {
@@ -158,13 +141,25 @@ internal class TreeBoardPanel(
                     canvas.dispatchEvent(SwingUtilities.convertMouseEvent(e.component, e, canvas))
                 },
                 onClose = { dismissSummary() },
-                onMove = { x, y -> moveSummaryTo(x, y) },
+                onMove = { x, y -> summaryFloat.moveTo(x, y) },
                 onResetPosition = { resetSummaryPosition() },
                 entryMenu = if (actions.contextMenu != null || actions.railContextMenu != null) ({ summaryCardMenu() }) else null,
             )
         } else {
             null
         }
+
+    private val summaryFloat =
+        TreeBoardSummaryFloat(
+            panel = summaryPanel,
+            canvas = { canvas },
+            viewport = viewport,
+            remembered = remembered,
+            hasContent = {
+                content.nodeSummaries.isNotEmpty() || (isRailVisible && content.railModel?.cards?.isNotEmpty() == true)
+            },
+            anchorScreenY = { summaryAnchorScreenY() },
+        )
 
     /** The Topic or Group cards, painted on the canvas to the right of the tree. */
     internal val rail: TreeBoardRail? =
@@ -182,13 +177,6 @@ internal class TreeBoardPanel(
         } else {
             null
         }
-
-    /** Whether the floating summary has anything to show and is not dismissed. */
-    private val summaryEnabled: Boolean
-        get() =
-            !summaryDismissed &&
-                summaryPanel != null &&
-                (content.nodeSummaries.isNotEmpty() || (isRailVisible && content.railModel?.cards?.isNotEmpty() == true))
 
     private val railModeSelector: SegmentedPillControl<TreeRailMode?>? =
         if (rail != null && content.allowGroupingRail) {
@@ -210,17 +198,15 @@ internal class TreeBoardPanel(
                             "Show change Groups",
                         ),
                     ),
-                initial = if (railVisible) content.railMode else null,
+                initial = if (railSelection.visible) content.railMode else null,
                 accentProvider = { accentColor },
             ) { chosen ->
                 if (chosen == null) {
-                    if (railVisible) toggleRailVisible()
+                    if (railSelection.visible) toggleRailVisible()
                 } else {
-                    if (!railVisible) {
+                    if (!railSelection.visible) {
                         if (chosen != content.railMode) {
-                            railVisible = true
-                            hoveredRailCard = null
-                            remembered.showRail = true
+                            railSelection.show(true)
                             actions.railModeChanged(chosen)
                         } else {
                             toggleRailVisible()
@@ -247,7 +233,7 @@ internal class TreeBoardPanel(
             }.apply {
                 name = "charts-tree-rail-level"
                 font = JBFont.small()
-                isEnabled = railVisible
+                isEnabled = railSelection.visible
                 selectedIndex =
                     if (initialRailLevel == null ||
                         initialRailLevel >= model.depth - 1
@@ -360,7 +346,7 @@ internal class TreeBoardPanel(
             icon = AllIcons.Actions.PreviewDetails,
             name = "charts-tree-show-summary",
             tooltip = "Show or hide the floating summary card",
-            selected = !summaryDismissed,
+            selected = !summaryFloat.dismissed,
             accentProvider = { accentColor },
         ).apply {
             addActionListener { if (isSelected) showSummaryCard() else dismissSummary() }
@@ -372,7 +358,7 @@ internal class TreeBoardPanel(
             icon = AllIcons.Nodes.Tag,
             name = "charts-tree-toggle-rail",
             tooltip = "Show or hide the ${content.railMode.plural} rail",
-            selected = railVisible,
+            selected = railSelection.visible,
             accentProvider = { accentColor },
         ).apply {
             addActionListener { toggleRailVisible() }
@@ -479,6 +465,7 @@ internal class TreeBoardPanel(
     private val summaryLinks = TreeBoardSummaryLinks(project, canvas, actions.summaryLinkNavigator, ::shownSummaryTexts)
     private val summaries = TreeBoardSummaries(state, geometry, summaryLinks, fontMetrics)
     private val rowPainter = TreeBoardRowPainter(state, geometry, summaries)
+    private val hits = TreeBoardHitTest(state, rail, geometry, summaries, connections)
 
     private val huds =
         TreeBoardHuds(canvas, focusChip, statusHud, zoomHud) {
@@ -746,7 +733,7 @@ internal class TreeBoardPanel(
 
         add(canvas, BorderLayout.CENTER)
         summaryPanel?.let { panel ->
-            panel.isCustomPositioned = summaryCustomPosition != null
+            panel.isCustomPositioned = summaryFloat.isCustomPositioned
             canvas.add(panel)
         }
         canvas.add(focusChip, 0)
@@ -828,7 +815,7 @@ internal class TreeBoardPanel(
         // The summary and cards keep their screen size when zooming out, so refine the fit a few times.
         repeat(3) {
             val scale = treeCanvasCardScale(viewport.zoom)
-            val left = maxOf(summaryLaneScreenWidth(scale), geometry.metricLaneWorldWidth() * viewport.zoom)
+            val left = maxOf(summaryFloat.laneScreenWidth(scale), geometry.metricLaneWorldWidth() * viewport.zoom)
             val railWidth = rail?.takeIf { isRailVisible }?.let { it.baseWidth * scale / viewport.zoom } ?: 0.0
             val right = if (railWidth > 0.0) railStartWorldX() + railWidth else geometry.treeRightWorldX()
             viewport.fitToBounds(right, contentHeight, (canvas.width - left.roundToInt()).coerceAtLeast(1), canvas.height, padding = 0.0)
@@ -945,6 +932,8 @@ internal class TreeBoardPanel(
 
     private fun visibleSources(path: String): List<ReviewSource> = scope.visibleSources(path)
 
+    private fun visibleFilePaths(directory: String): List<String> = visibleSources(directory).map { it.path }
+
     private fun rebuildBoard(preferredCursorPath: String?) {
         val previousHover = hoveredPath
         val scopeChanged = scope.rebuild()
@@ -987,17 +976,18 @@ internal class TreeBoardPanel(
     }
 
     private fun hoverRailCard(card: TreeRailCard?) {
-        if (hoveredRailCard == card) return
-        hoveredRailCard = card
+        if (!railSelection.hover(card)) return
         updateGroupHighlight()
         updateSidePanels()
         canvas.repaint()
     }
 
     private fun toggleRailCardSelection(card: TreeRailCard) {
-        selectRailCard(card.key.takeUnless { it == selectedRailKey })
-        if (selectedRailKey != null && canvas.height > 0) {
-            val targets = (groupHighlight?.matchingRows.orEmpty() + groupHighlight?.collapsedContainers.orEmpty()).sorted()
+        selectRailCard(card.key.takeUnless { it == railSelection.selectedKey })
+        if (railSelection.selectedKey != null && canvas.height > 0) {
+            val targets =
+                (railSelection.highlight?.matchingRows.orEmpty() + railSelection.highlight?.collapsedContainers.orEmpty())
+                    .sorted()
             val anyVisible =
                 targets.any { idx ->
                     val top = viewport.worldToScreenY(geometry.rowTopWorld(idx))
@@ -1018,66 +1008,32 @@ internal class TreeBoardPanel(
     }
 
     private fun selectRailCard(key: String?) {
-        if (selectedRailKey == key) return
-        selectedRailKey = key
-        remembered.selectedRailKey = selectedRailKey
+        if (!railSelection.select(key)) return
         updateGroupHighlight()
         updateSidePanels()
         canvas.repaint()
     }
 
-    /** Screen width the floating summary and its gap take to the left of the tree at card [scale]. */
-    private fun summaryLaneScreenWidth(scale: Double): Double =
-        if (summaryEnabled && summaryCustomPosition == null) {
-            (JBUI.scale(TreeBoardSummaryPanel.DEFAULT_WIDTH) + 2 * JBUI.scale(TreeBoardSummaryPanel.GAP)) * scale
-        } else {
-            0.0
-        }
-
     /** Horizontal pan of a reset board: leaves room for whichever left lane is wider (metric column or summary). */
-    private fun homePanX(): Double = maxOf(summaryLaneScreenWidth(1.0), geometry.metricLaneWorldWidth())
+    private fun homePanX(): Double = maxOf(summaryFloat.laneScreenWidth(1.0), geometry.metricLaneWorldWidth())
 
     fun dismissSummary() {
-        if (summaryDismissed) return
-        summaryDismissed = true
+        if (!summaryFloat.dismiss()) return
         updateShowSummaryButton()
         positionSummary()
         canvas.repaint()
     }
 
     fun showSummaryCard() {
-        if (!summaryDismissed) return
-        summaryDismissed = false
+        if (!summaryFloat.restore()) return
         updateShowSummaryButton()
         updateSidePanels()
         canvas.repaint()
     }
 
-    private fun moveSummaryTo(
-        x: Int,
-        y: Int,
-    ) {
-        val panel = summaryPanel ?: return
-        if (canvas.width <= 0 || canvas.height <= 0) return
-        val margin = JBUI.scale(TreeBoardSummaryPanel.MARGIN)
-        val width = panel.width.coerceAtLeast(JBUI.scale(TreeBoardSummaryPanel.DEFAULT_WIDTH))
-        val height = panel.height.coerceAtLeast(JBUI.scale(60))
-        val (cx, cy) = clampedFloatingCardOrigin(x, y, width, height, canvas.width, canvas.height, margin)
-        val next = Point(cx, cy)
-        if (summaryCustomPosition == next) return
-        summaryCustomPosition = next
-        panel.isCustomPositioned = true
-        remembered.summaryPosition = Point(next)
-        positionSummary()
-    }
-
     fun resetSummaryPosition() {
-        val panel = summaryPanel ?: return
-        if (summaryCustomPosition == null) return
-        summaryCustomPosition = null
-        panel.isCustomPositioned = false
-        remembered.summaryPosition = null
-        val minPanX = summaryLaneScreenWidth(treeCanvasCardScale(viewport.zoom))
+        if (!summaryFloat.unpin()) return
+        val minPanX = summaryFloat.laneScreenWidth(treeCanvasCardScale(viewport.zoom))
         if (viewport.panX < minPanX) {
             viewport.panX = minPanX
             notifyViewportChanged()
@@ -1088,11 +1044,9 @@ internal class TreeBoardPanel(
     }
 
     private fun updateShowSummaryButton() {
-        val available =
-            summaryPanel != null &&
-                (content.nodeSummaries.isNotEmpty() || (isRailVisible && content.railModel?.cards?.isNotEmpty() == true))
+        val available = summaryFloat.available
         summaryCardToggle.isVisible = available
-        summaryCardToggle.isSelected = available && !summaryDismissed
+        summaryCardToggle.isSelected = available && !summaryFloat.dismissed
     }
 
     private fun resetViewport() {
@@ -1105,51 +1059,7 @@ internal class TreeBoardPanel(
         geometry.treeRightWorldX() + JBUI.scale(TreeBoardRail.TREE_GAP) * treeCanvasCardScale(viewport.zoom) / viewport.zoom
 
     /** Places the floating summary at its custom canvas location or beside the tree, or hides it. */
-    internal fun positionSummary() {
-        val panel = summaryPanel ?: return
-        if (!summaryEnabled || panel.display == null || canvas.width <= 0 || canvas.height <= 0) {
-            panel.isVisible = false
-            return
-        }
-        val customPos = summaryCustomPosition
-        val bounds =
-            if (customPos != null) {
-                panel.show(panel.display, 1.0)
-                val width = JBUI.scale(TreeBoardSummaryPanel.DEFAULT_WIDTH)
-                val margin = JBUI.scale(TreeBoardSummaryPanel.MARGIN)
-                val height = panel.preferredHeightFor(width).coerceAtMost((canvas.height - 2 * margin).coerceAtLeast(JBUI.scale(60)))
-                val (x, y) = clampedFloatingCardOrigin(customPos.x, customPos.y, width, height, canvas.width, canvas.height, margin)
-                Rectangle(x, y, width, height)
-            } else {
-                val anchor =
-                    summaryAnchorScreenY() ?: run {
-                        panel.isVisible = false
-                        return
-                    }
-                val scale = treeCanvasCardScale(viewport.zoom)
-                panel.show(panel.display, scale)
-                val width = (JBUI.scale(TreeBoardSummaryPanel.DEFAULT_WIDTH) * scale).roundToInt()
-                val margin = JBUI.scale(TreeBoardSummaryPanel.MARGIN).toDouble()
-                val height =
-                    panel
-                        .preferredHeightFor(
-                            width,
-                        ).coerceAtMost((canvas.height - 2 * margin).roundToInt().coerceAtLeast(JBUI.scale(60)))
-                val top =
-                    floatingCardTop(anchor.first, anchor.second, height.toDouble(), canvas.height.toDouble(), margin) ?: run {
-                        panel.isVisible = false
-                        return
-                    }
-                val right = viewport.worldToScreenX(0.0) - JBUI.scale(TreeBoardSummaryPanel.GAP) * scale
-                Rectangle((right - width).roundToInt(), top.roundToInt(), width, height)
-            }
-        if (panel.bounds != bounds) {
-            panel.bounds = bounds
-            panel.revalidate()
-        }
-        panel.isVisible = true
-        panel.repaint()
-    }
+    internal fun positionSummary() = summaryFloat.position()
 
     /** The menu of what the floating summary card shows: its row's menu, or its Topic or Group card's, Context… first. */
     private fun summaryCardMenu(): JPopupMenu? =
@@ -1177,19 +1087,18 @@ internal class TreeBoardPanel(
         }
 
     private fun updateRailToggleButton() {
+        val visible = railSelection.visible
         railToggleButton.isVisible = rail != null && railModeSelector == null
-        railToggleButton.isSelected = railVisible
+        railToggleButton.isSelected = visible
         railToggleButton.toolTipText =
-            if (railVisible) "Hide the ${content.railMode.plural} rail" else "Show the ${content.railMode.plural} rail"
-        railModeSelector?.selected = if (railVisible) content.railMode else null
-        railLevelSelector?.isEnabled = railVisible
+            if (visible) "Hide the ${content.railMode.plural} rail" else "Show the ${content.railMode.plural} rail"
+        railModeSelector?.selected = if (visible) content.railMode else null
+        railLevelSelector?.isEnabled = visible
     }
 
     fun toggleRailVisible() {
         if (rail == null) return
-        railVisible = !railVisible
-        if (!railVisible) hoveredRailCard = null
-        remembered.showRail = railVisible
+        railSelection.show(!railSelection.visible)
         updateShowSummaryButton()
         updateRailToggleButton()
         rebuildBoard(cursorPath)
@@ -1197,27 +1106,17 @@ internal class TreeBoardPanel(
 
     private fun syncRailPlacements() {
         val model = content.railModel ?: return
-        val placements = computeTreeRailPlacements(model, board) { dir -> visibleSources(dir).map { it.path } }
+        val placements = computeTreeRailPlacements(model, board, ::visibleFilePaths)
         rail?.setPlacements(placements)
     }
 
-    private fun updateGroupHighlight() {
-        val active = activeRailCard
-        groupHighlight =
-            if (active == null) {
-                null
-            } else {
-                board.highlightFiles(active.files) { dir ->
-                    visibleSources(dir).map { it.path }
-                }
-            }
-    }
+    private fun updateGroupHighlight() = railSelection.updateHighlight(board, ::visibleFilePaths)
 
     private fun updateSidePanels() {
         val hoveredNode = board.nodes.getOrNull(hoveredIndex)
         val cursorNode = board.nodes.getOrNull(cursorIndex)
-        val selectedCard = if (isRailVisible) content.railModel?.cardByKey(selectedRailKey) else null
-        val hoveredCard = hoveredRailCard?.takeIf { isRailVisible }
+        val selectedCard = railSelection.selectedCard
+        val hoveredCard = railSelection.hoveredCard
         val (display, anchor) =
             when {
                 hoveredCard != null -> railSummaryDisplay(hoveredCard) to SummaryAnchor.Card(hoveredCard.key)
@@ -1229,20 +1128,11 @@ internal class TreeBoardPanel(
         summaryAnchor = anchor
         summaryPanel?.show(display)
         if (isRailVisible) {
-            rail?.updateHighlights(hoveredRailCard?.key, selectedRailKey, matchingRailKeys(hoveredNode ?: cursorNode))
+            val matching = railSelection.matchingKeys(hoveredNode ?: cursorNode, ::visibleFilePaths)
+            rail?.updateHighlights(railSelection.hovered?.key, railSelection.selectedKey, matching)
         }
         positionSummary()
         syncSourcePreview()
-    }
-
-    private fun matchingRailKeys(node: TreeBoardNode?): Set<String> {
-        val model = content.railModel ?: return emptySet()
-        if (node == null) return emptySet()
-        return when {
-            node.entry.kind == ReviewLineChart.Kind.FILE -> model.matchingCardKeys(node.entry.path)
-            node.entry.directory -> model.matchingCardKeysForFiles(visibleSources(node.entry.path).map { it.path })
-            else -> emptySet()
-        }
     }
 
     private fun railSummaryDisplay(card: TreeRailCard): TreeSummaryDisplay =
@@ -1255,7 +1145,7 @@ internal class TreeBoardPanel(
             content.diffMode,
             content.nodeSummaries[node.entry.path],
             content.railModel,
-            folderFiles = { dir -> visibleSources(dir).map { it.path } },
+            folderFiles = ::visibleFilePaths,
             accent = DocumentColumnsPanel::accent,
         )
 
@@ -1346,7 +1236,7 @@ internal class TreeBoardPanel(
         board.nodes.getOrNull(cursorIndex)?.let { node ->
             return TreeMenuTarget(geometry.rowScreenBounds(node)) { canvas.rowMenu(node) }
         }
-        val card = if (isRailVisible) content.railModel?.cardByKey(selectedRailKey) else null
+        val card = railSelection.selectedCard
         if (card != null) {
             return TreeMenuTarget(rail?.anchorBounds(card.key, canvas.height)) { at ->
                 actions.railContextMenu?.invoke(card, at)?.takeIf { it.componentCount > 0 }
@@ -1391,6 +1281,192 @@ internal class TreeBoardPanel(
         override fun menuTarget() = focusedMenuTarget()
     }
 
+    /** What the pointer does to the board, by what it is over. */
+    private inner class Pointer : TreeBoardGestureTarget {
+        override fun pressed() {
+            requestFocusInWindow()
+        }
+
+        override fun hover(point: Point) {
+            sourcePreview.pointerMoved(point)
+            connectionPreview.pointerMoved(point)
+            val target = hits.targetAt(point)
+            val cardHit = (target as? TreeBoardTarget.RailCard)?.placement
+            val linkHit = (target as? TreeBoardTarget.SummaryLink)?.hit
+            val nextHover = (target as? TreeBoardTarget.OnRow)?.node?.index ?: -1
+            val route = (target as? TreeBoardTarget.Connection)?.route
+            if (nextHover != hoveredIndex || route != connections.hovered || linkHit != summaries.hovered) {
+                summaries.hovered = linkHit
+                connections.hovered = route
+                val hoverChanged = nextHover != hoveredIndex
+                hoveredIndex = nextHover
+                updateStatus()
+                if (hoverChanged && railSelection.hovered == cardHit?.card) updateSidePanels()
+                if (hoverChanged) syncSourcePreview()
+                canvas.repaint()
+            }
+            hoverRailCard(cardHit?.card)
+            connectionPreview.track(route?.let(connections::target))
+            canvas.cursor =
+                if (target != TreeBoardTarget.Empty) {
+                    Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                } else {
+                    Cursor.getDefaultCursor()
+                }
+        }
+
+        override fun exit(point: Point) {
+            connectionPreview.track(null)
+            // Moving onto the floating summary keeps what it shows, so its links stay reachable.
+            if (summaryPanel?.let { it.isVisible && it.bounds.contains(point) } == true) return
+            // The same holds for the source preview, so the reader can scroll it.
+            if (sourcePreview.shown?.let { it.isVisible && it.bounds.contains(point) } == true) return
+            if (connectionPreview.activePanel?.let { it.isVisible && it.bounds.contains(point) } == true) return
+            if (listOf(zoomHud, statusHud, focusChip).any { it.isVisible && it.bounds.contains(point) }) return
+            hoverRailCard(null)
+            if (hoveredIndex != -1 || connections.hovered != null || summaries.hovered != null) {
+                summaries.hovered = null
+                connections.hovered = null
+                val hoverChanged = hoveredIndex != -1
+                hoveredIndex = -1
+                updateStatus()
+                if (hoverChanged) updateSidePanels()
+                canvas.repaint()
+            }
+            canvas.cursor = Cursor.getDefaultCursor()
+        }
+
+        override fun click(
+            event: MouseEvent,
+            pointerMoved: Boolean,
+        ) {
+            val single = event.clickCount == 1
+            when (val target = hits.targetAt(event.point)) {
+                is TreeBoardTarget.RailCard -> {
+                    if (single && !pointerMoved) {
+                        clearTreeSelection()
+                        toggleRailCardSelection(target.placement.card)
+                    }
+                }
+                is TreeBoardTarget.SummaryLink -> {
+                    if (single) {
+                        summaryLinks.follower(target.hit.text)?.activate(
+                            target.hit.match.link,
+                            event.point,
+                            shift = event.isShiftDown,
+                            inEditor = event.isControlDown || event.isMetaDown,
+                        )
+                    }
+                }
+                is TreeBoardTarget.RowAction -> {
+                    moveCursor(target.node.index, reveal = false)
+                    if (single) runRowAction(target.action, target.node)
+                }
+                is TreeBoardTarget.FoldToggle -> {
+                    moveCursor(target.node.index, reveal = false)
+                    toggleCollapsed(target.node.entry.path)
+                }
+                is TreeBoardTarget.Row -> {
+                    moveCursor(target.node.index, reveal = false)
+                    if (event.clickCount >= 2) activate(target.node.index)
+                }
+                is TreeBoardTarget.Connection -> {
+                    if (single && !pointerMoved && !previewConnection(target.route)) clickBackground(event.point)
+                }
+                TreeBoardTarget.Empty -> if (single && !pointerMoved) clickBackground(event.point)
+            }
+        }
+
+        /** Clears the selection, unless the click was on a row's summary block or the floating summary. */
+        private fun clickBackground(point: Point) {
+            val row = board.nodes.getOrNull(geometry.rowIndexAtWorldY(viewport.screenToWorldY(point.y.toDouble())))
+            if (row?.let(geometry::summaryBlockScreenBounds)?.contains(point) != true &&
+                summaryPanel?.let { it.isVisible && it.bounds.contains(point) } != true
+            ) {
+                clearSelection()
+            }
+        }
+
+        override fun popup(event: MouseEvent): Boolean =
+            when (val target = hits.targetAt(event.point)) {
+                is TreeBoardTarget.RailCard -> showRailCardPopup(target.placement.card, event)
+                is TreeBoardTarget.SummaryLink -> {
+                    connectionPreview.hide()
+                    showSummaryLinkPopup(target.hit, event)
+                }
+                is TreeBoardTarget.OnRow -> showRowPopup(target.node, event)
+                is TreeBoardTarget.Connection -> activateConnection(target.route, event)
+                TreeBoardTarget.Empty -> false
+            }
+
+        private fun showRailCardPopup(
+            card: TreeRailCard,
+            e: MouseEvent,
+        ): Boolean {
+            connectionPreview.hide()
+            val menu =
+                actions.railContextMenu
+                    ?.invoke(card, RelativePoint(canvas, e.point))
+                    ?.takeIf { it.componentCount > 0 } ?: return false
+            clearTreeSelection()
+            selectRailCard(card.key)
+            menu.show(canvas, e.x, e.y)
+            return true
+        }
+
+        private fun showRowPopup(
+            node: TreeBoardNode,
+            e: MouseEvent,
+        ): Boolean {
+            moveCursor(node.index, reveal = false)
+            val menu = canvas.rowMenu(node) ?: return false
+            menu.show(canvas, e.x, e.y)
+            return true
+        }
+
+        private fun showSummaryLinkPopup(
+            hit: SummaryLinkHit,
+            e: MouseEvent,
+        ): Boolean {
+            val follower = summaryLinks.follower(hit.text) ?: return false
+            val link = hit.match.link
+            val menu = JPopupMenu()
+            follower.addMenuItems(menu, link, e.point, hasSelection = false)
+            val primary = link.primaryPath
+            if (link.kind == ReportTargetKind.FILE && primary != null && !link.isAmbiguous) {
+                actions.summaryFileMenuItems?.invoke(primary, link.lines)?.forEach(menu::add)
+            }
+            if (menu.componentCount == 0) return false
+            menu.show(canvas, e.x, e.y)
+            return true
+        }
+
+        private fun previewConnection(route: ConnectionRoute): Boolean {
+            val site = connections.siteFor(route) ?: return false
+            connectionPreview.togglePin(connections.target(route, site))
+            return true
+        }
+
+        private fun activateConnection(
+            route: ConnectionRoute,
+            event: MouseEvent,
+        ): Boolean {
+            val site = connections.siteFor(route) ?: return false
+            actions.openConnection?.invoke(route.from, route.to, site, RelativePoint(event))
+            return true
+        }
+
+        override fun viewportMoved() {
+            notifyViewportChanged()
+            canvas.repaint()
+        }
+
+        override fun zoomTo(
+            zoom: Double,
+            anchor: Point,
+        ) = this@TreeBoardPanel.zoomTo(zoom, anchor)
+    }
+
     private inner class State : TreeBoardState {
         override val chart get() = content.chart
         override val rootLabel get() = content.rootLabel
@@ -1407,7 +1483,7 @@ internal class TreeBoardPanel(
         override val expandedSummaryPaths get() = this@TreeBoardPanel.expandedSummaryPaths
         override val isRailVisible get() = this@TreeBoardPanel.isRailVisible
         override val activeRailFamily get() = activeRailCard?.family
-        override val groupHighlight get() = this@TreeBoardPanel.groupHighlight
+        override val groupHighlight get() = railSelection.highlight
         override val requestedBriefPath get() = this@TreeBoardPanel.requestedBriefPath
         override val shownPreviewPath get() = sourcePreview.shownTarget?.path
         override val numberColor get() = this@TreeBoardPanel.numberColor
@@ -1423,10 +1499,6 @@ internal class TreeBoardPanel(
     }
 
     internal inner class TreeBoardCanvas : JComponent() {
-        private var dragStart: Point? = null
-        private var dragPanStart: Pair<Double, Double>? = null
-        private var dragged = false
-
         fun briefSegments(path: String): List<BriefSegment> = geometry.briefSegments(path)
 
         fun previewButtonBounds(node: TreeBoardNode): Rectangle? = geometry.actionBounds(node, TreeRowAction.PREVIEW)
@@ -1449,201 +1521,13 @@ internal class TreeBoardPanel(
             huds.position()
         }
 
-        private fun railCardAt(point: Point): TreeRailPlacement? =
-            rail?.takeIf { isRailVisible }?.hitTest(point)?.takeUnless { it.card.placeholder }
-
         init {
             name = "charts-tree-canvas"
             isOpaque = true
             toolTipText = ""
             layout = null
 
-            val mouse =
-                object : MouseAdapter() {
-                    private var popupShown = false
-                    private var pointerMoved = false
-
-                    override fun mouseMoved(e: MouseEvent) {
-                        sourcePreview.pointerMoved(e.point)
-                        connectionPreview.pointerMoved(e.point)
-                        val cardHit = railCardAt(e.point)
-                        val linkHit = if (cardHit == null) summaries.linkAt(e.point) else null
-                        val hit = if (linkHit == null && cardHit == null) geometry.nodeAt(e.x, e.y) else null
-                        val nextHover = hit?.index ?: -1
-                        val route = if (hit == null && linkHit == null && cardHit == null) connections.at(e.point) else null
-                        if (nextHover != hoveredIndex || route != connections.hovered || linkHit != summaries.hovered) {
-                            summaries.hovered = linkHit
-                            connections.hovered = route
-                            val hoverChanged = nextHover != hoveredIndex
-                            hoveredIndex = nextHover
-                            updateStatus()
-                            if (hoverChanged && hoveredRailCard == cardHit?.card) updateSidePanels()
-                            if (hoverChanged) syncSourcePreview()
-                            repaint()
-                        }
-                        hoverRailCard(cardHit?.card)
-                        connectionPreview.track(route?.let(connections::target))
-                        cursor =
-                            if (hit != null ||
-                                cardHit != null ||
-                                linkHit != null ||
-                                route != null
-                            ) {
-                                Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                            } else {
-                                Cursor.getDefaultCursor()
-                            }
-                    }
-
-                    override fun mouseExited(e: MouseEvent) {
-                        connectionPreview.track(null)
-                        // Moving onto the floating summary keeps what it shows, so its links stay reachable.
-                        if (summaryPanel?.let { it.isVisible && it.bounds.contains(e.point) } == true) return
-                        // The same holds for the source preview, so the reader can scroll it.
-                        if (sourcePreview.shown?.let { it.isVisible && it.bounds.contains(e.point) } == true) return
-                        if (connectionPreview.activePanel?.let { it.isVisible && it.bounds.contains(e.point) } == true) return
-                        if (listOf(zoomHud, statusHud, focusChip).any { it.isVisible && it.bounds.contains(e.point) }) return
-                        hoverRailCard(null)
-                        if (hoveredIndex != -1 || connections.hovered != null || summaries.hovered != null) {
-                            summaries.hovered = null
-                            connections.hovered = null
-                            val hoverChanged = hoveredIndex != -1
-                            hoveredIndex = -1
-                            updateStatus()
-                            if (hoverChanged) updateSidePanels()
-                            repaint()
-                        }
-                        cursor = Cursor.getDefaultCursor()
-                    }
-
-                    override fun mousePressed(e: MouseEvent) {
-                        this@TreeBoardPanel.requestFocusInWindow()
-                        dragged = false
-                        pointerMoved = false
-                        popupShown = showPopup(e)
-                        if (popupShown) return
-                        if (SwingUtilities.isLeftMouseButton(e) || SwingUtilities.isMiddleMouseButton(e)) {
-                            dragStart = e.point
-                            dragPanStart = viewport.panX to viewport.panY
-                        }
-                    }
-
-                    override fun mouseDragged(e: MouseEvent) {
-                        val start = dragStart ?: return
-                        val panStart = dragPanStart ?: return
-                        val dx = e.x - start.x
-                        val dy = e.y - start.y
-                        pointerMoved = pointerMoved || dx != 0 || dy != 0
-                        val panTrigger =
-                            SwingUtilities.isMiddleMouseButton(e) || e.isAltDown || hypot(dx.toDouble(), dy.toDouble()) > PAN_THRESHOLD_PX
-                        if (!dragged && panTrigger) {
-                            dragged = true
-                            cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-                        }
-                        if (dragged) {
-                            viewport.panX = panStart.first + dx
-                            viewport.panY = panStart.second + dy
-                            notifyViewportChanged()
-                            repaint()
-                        }
-                    }
-
-                    override fun mouseReleased(e: MouseEvent) {
-                        val wasDragged = dragged
-                        pointerMoved = pointerMoved || dragStart?.let { it != e.point } == true
-                        dragStart = null
-                        dragPanStart = null
-                        mouseMoved(e)
-                        if (!wasDragged && !popupShown) popupShown = showPopup(e)
-                    }
-
-                    override fun mouseClicked(e: MouseEvent) {
-                        if (!SwingUtilities.isLeftMouseButton(e) || e.isPopupTrigger || popupShown || e.isAltDown || dragged) return
-                        railCardAt(e.point)?.let { placement ->
-                            if (e.clickCount == 1 && !pointerMoved) {
-                                clearTreeSelection()
-                                toggleRailCardSelection(placement.card)
-                            }
-                            return
-                        }
-                        summaries.linkAt(e.point)?.let { hit ->
-                            if (e.clickCount == 1) {
-                                summaryLinks.follower(hit.text)?.activate(
-                                    hit.match.link,
-                                    e.point,
-                                    shift = e.isShiftDown,
-                                    inEditor = e.isControlDown || e.isMetaDown,
-                                )
-                            }
-                            return
-                        }
-                        val node =
-                            geometry.nodeAt(e.x, e.y) ?: run {
-                                if (e.clickCount == 1 && !pointerMoved && !previewConnection(e)) {
-                                    val row = board.nodes.getOrNull(geometry.rowIndexAtWorldY(viewport.screenToWorldY(e.y.toDouble())))
-                                    if (row?.let(geometry::summaryBlockScreenBounds)?.contains(e.point) != true &&
-                                        summaryPanel?.let { it.isVisible && it.bounds.contains(e.point) } != true
-                                    ) {
-                                        clearSelection()
-                                    }
-                                }
-                                return
-                            }
-                        geometry.actionAt(node, e.point)?.let { action ->
-                            moveCursor(node.index, reveal = false)
-                            if (e.clickCount == 1) runRowAction(action, node)
-                            return
-                        }
-                        if (node.collapsible && geometry.toggleScreenBounds(node).contains(e.point)) {
-                            moveCursor(node.index, reveal = false)
-                            toggleCollapsed(node.entry.path)
-                            return
-                        }
-                        moveCursor(node.index, reveal = false)
-                        if (e.clickCount >= 2) {
-                            activate(node.index)
-                        }
-                    }
-
-                    override fun mouseWheelMoved(e: MouseWheelEvent) {
-                        if (e.isControlDown || e.isMetaDown) {
-                            val factor = ZOOM_WHEEL_BASE.pow(-e.preciseWheelRotation)
-                            zoomTo(viewport.zoom * factor, e.point)
-                        } else if (e.isShiftDown) {
-                            viewport.panBy(-e.preciseWheelRotation * JBUI.scale(32), 0.0)
-                            notifyViewportChanged()
-                            repaint()
-                        } else {
-                            viewport.panBy(0.0, -e.preciseWheelRotation * JBUI.scale(32))
-                            notifyViewportChanged()
-                            repaint()
-                        }
-                    }
-
-                    private fun showPopup(e: MouseEvent): Boolean {
-                        if (!e.isPopupTrigger) return false
-                        railCardAt(e.point)?.let { placement ->
-                            connectionPreview.hide()
-                            val menu =
-                                actions.railContextMenu
-                                    ?.invoke(placement.card, RelativePoint(this@TreeBoardCanvas, e.point))
-                                    ?.takeIf { it.componentCount > 0 } ?: return false
-                            clearTreeSelection()
-                            selectRailCard(placement.card.key)
-                            menu.show(this@TreeBoardCanvas, e.x, e.y)
-                            return true
-                        }
-                        summaries.linkAt(e.point)?.let { hit ->
-                            connectionPreview.hide()
-                            return showSummaryLinkPopup(hit, e)
-                        }
-                        val node = geometry.nodeAt(e.x, e.y) ?: return activateConnection(e)
-                        moveCursor(node.index, reveal = false)
-                        val menu = rowMenu(node) ?: return false
-                        menu.show(this@TreeBoardCanvas, e.x, e.y)
-                        return true
-                    }
-                }
+            val mouse = TreeBoardGestures(this, viewport, Pointer())
             addMouseListener(mouse)
             addMouseMotionListener(mouse)
             addMouseWheelListener(mouse)
@@ -1665,20 +1549,22 @@ internal class TreeBoardPanel(
 
         override fun getToolTipText(event: MouseEvent): String? {
             rail?.takeIf { isRailVisible }?.hitTest(event.point)?.let { return rail.tooltip(it) }
-            summaries.linkAt(event.point)?.let { hit ->
-                return summaryLinks.follower(hit.text)?.tooltip(hit.match.link)
-                    ?: linkTooltip(hit.match.link, inReviewScope = false, isDiffReview = content.diffMode)
+            return when (val target = hits.targetAt(event.point)) {
+                is TreeBoardTarget.SummaryLink ->
+                    summaryLinks.follower(target.hit.text)?.tooltip(target.hit.match.link)
+                        ?: linkTooltip(target.hit.match.link, inReviewScope = false, isDiffReview = content.diffMode)
+                is TreeBoardTarget.Connection ->
+                    "${target.route.from} → ${target.route.to} · Click to inspect snippets · Right-click for context"
+                is TreeBoardTarget.RowAction ->
+                    treeRowActionTooltip(
+                        target.action,
+                        isRowActionOn(target.action, target.node),
+                        target.node.entry.directory,
+                        content.diffMode,
+                    )
+                is TreeBoardTarget.OnRow -> treeRowTooltip(metric, content.rootLabel, target.node)
+                is TreeBoardTarget.RailCard, TreeBoardTarget.Empty -> null
             }
-            val node =
-                geometry.nodeAt(event.x, event.y) ?: run {
-                    return connections.at(event.point)?.let {
-                        "${it.from} → ${it.to} · Click to inspect snippets · Right-click for context"
-                    }
-                }
-            geometry.actionAt(node, event.point)?.let { action ->
-                return treeRowActionTooltip(action, isRowActionOn(action, node), node.entry.directory, content.diffMode)
-            }
-            return treeRowTooltip(metric, content.rootLabel, node)
         }
 
         override fun paintComponent(graphics: Graphics) {
@@ -1710,7 +1596,7 @@ internal class TreeBoardPanel(
                 rowPainter.paint(g, visibleRange, focused = this@TreeBoardPanel.isFocusOwner)
                 connections.paint(g, height, connectionPreview.activePair)
                 paintRail(g)
-                paintPreviewPointer(g)
+                paintDockedPointer(g)
                 paintSummaryShadow(g)
             } finally {
                 g.dispose()
@@ -1727,75 +1613,20 @@ internal class TreeBoardPanel(
             if (isRailVisible) rail?.paint(g, width, height)
         }
 
-        /** A small notch on the docked window's edge, pointing at the row it shows: the link window's, or the source preview's. */
-        private fun paintPreviewPointer(g: Graphics2D) {
+        /** Points the docked window's notch at the row it shows: the link window's, or the source preview's. */
+        private fun paintDockedPointer(g: Graphics2D) {
             connectionPreview.activePanel?.takeIf { it.isVisible }?.let {
                 val placement = connectionPreview.placement ?: return
                 val anchor = connectionPreview.anchor() ?: return
-                return paintPreviewPointer(g, placement, anchor.centerY, connectionPreview.isPinned)
+                return paintPreviewPointer(g, placement, anchor.centerY, pointerColor(connectionPreview.isPinned))
             }
             val panel = sourcePreview.shown?.takeIf { it.isVisible } ?: return
             val placement = sourcePreview.placement ?: return
             val index = board.indexOf(panel.target.path).takeIf { it >= 0 } ?: return
-            paintPreviewPointer(g, placement, viewport.worldToScreenY(geometry.rowCenterWorld(index)), sourcePreview.pinned != null)
+            val centerY = viewport.worldToScreenY(geometry.rowCenterWorld(index))
+            paintPreviewPointer(g, placement, centerY, pointerColor(sourcePreview.pinned != null))
         }
 
-        private fun paintPreviewPointer(
-            g: Graphics2D,
-            placement: PreviewPlacement,
-            centerY: Double,
-            pinned: Boolean,
-        ) {
-            val size = JBUI.scale(7).toDouble()
-            if (centerY - size < placement.y + JBUI.scale(4) || centerY + size > placement.bottom - JBUI.scale(4)) return
-            val right = placement.side == PreviewSide.RIGHT
-            val edge = (if (right) placement.x else placement.right).toDouble()
-            val tip = if (right) edge - size else edge + size
-            g.color = if (pinned) accentColor else JBColor.border()
-            g.fill(
-                Path2D.Double().apply {
-                    moveTo(edge, centerY - size)
-                    lineTo(tip, centerY)
-                    lineTo(edge, centerY + size)
-                    closePath()
-                },
-            )
-        }
-
-        private fun showSummaryLinkPopup(
-            hit: SummaryLinkHit,
-            e: MouseEvent,
-        ): Boolean {
-            val follower = summaryLinks.follower(hit.text) ?: return false
-            val link = hit.match.link
-            val menu = JPopupMenu()
-            follower.addMenuItems(menu, link, e.point, hasSelection = false)
-            val primary = link.primaryPath
-            if (link.kind == ReportTargetKind.FILE && primary != null && !link.isAmbiguous) {
-                actions.summaryFileMenuItems?.invoke(primary, link.lines)?.forEach(menu::add)
-            }
-            if (menu.componentCount == 0) return false
-            menu.show(this@TreeBoardCanvas, e.x, e.y)
-            return true
-        }
-
-        private fun previewConnection(event: MouseEvent): Boolean {
-            val route = connections.at(event.point) ?: return false
-            val site = connections.siteFor(route) ?: return false
-            connectionPreview.togglePin(connections.target(route, site))
-            return true
-        }
-
-        private fun activateConnection(event: MouseEvent): Boolean {
-            val route = connections.at(event.point) ?: return false
-            val site = connections.siteFor(route) ?: return false
-            actions.openConnection?.invoke(route.from, route.to, site, RelativePoint(event))
-            return true
-        }
-    }
-
-    private companion object {
-        const val PAN_THRESHOLD_PX = 4.0
-        const val ZOOM_WHEEL_BASE = 1.15
+        private fun pointerColor(pinned: Boolean): Color = if (pinned) accentColor else JBColor.border()
     }
 }

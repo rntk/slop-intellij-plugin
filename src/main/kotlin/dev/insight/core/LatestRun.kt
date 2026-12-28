@@ -1,9 +1,7 @@
 package dev.insight.core
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 /**
  * Work of which only the latest run counts, such as scoring for the question now asked. The job and the progress belong to
@@ -51,19 +49,24 @@ internal class LatestRun {
         /** False once this run finished, was abandoned, or was replaced. */
         val isCurrent: Boolean get() = latest === this
 
-        /** Starts the work of this run, unless it was already replaced. [block] should end with [finish]. */
+        /**
+         * Starts the work of this run, unless it was already replaced. [block] is entered even when the run was cancelled
+         * before, see [launchEntered]: it should call `ensureActive()` first inside its `try`, and [finish] in the `finally`.
+         */
         fun launch(
             scope: CoroutineScope,
             block: suspend CoroutineScope.() -> Unit,
         ) {
             check(job == null) { "The run was already launched" }
             if (!isCurrent) return
-            // Lazy, so that the job is known before any of the work runs, even when the scope runs it at once.
-            val launched = scope.launch(start = CoroutineStart.LAZY, block = block)
-            job = launched
-            // A job cancelled before it started never enters the block, so the block cannot finish the run.
-            launched.invokeOnCompletion { finish() }
-            launched.start()
+            scope.launchEntered(
+                known = { launched ->
+                    job = launched
+                    // For a block that ends without finishing the run, as one that has nothing to clean up may.
+                    launched.invokeOnCompletion { finish() }
+                },
+                block = block,
+            )
         }
 
         /** Ends this run and clears its progress; false, changing nothing, when it is no longer current. */

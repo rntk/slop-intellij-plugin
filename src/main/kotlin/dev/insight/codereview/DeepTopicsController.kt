@@ -259,6 +259,7 @@ internal class DeepTopicsController(
         run.launch(scope()) {
             var extractedShown = false
             try {
+                ensureActive()
                 val extracted = host.extract(files, targetLines, targetName)
                 summaryCache?.preload(DEEP_TOPIC_SUMMARY_CACHE_CONTEXT)
                 clearJob?.join()
@@ -414,7 +415,7 @@ internal class DeepTopicsController(
         display.topicsChanged()
     }
 
-    /** The model of a run, or null after saying in [status] why there is none. */
+    /** The model of a run, or null after saying in [status] why there is none; a run stopped or replaced meanwhile says nothing. */
     private suspend fun usableCompletion(): CompletionFn? {
         val complete =
             try {
@@ -423,10 +424,14 @@ internal class DeepTopicsController(
                 throw e
             } catch (e: Exception) {
                 LOG.info("Deep topics model is not usable: ${e.message}")
+                currentCoroutineContext().ensureActive()
                 status = modelUnusableStatus(e)
                 return null
             }
-        if (complete == null) status = NO_MODEL
+        if (complete == null) {
+            currentCoroutineContext().ensureActive()
+            status = NO_MODEL
+        }
         return complete
     }
 
@@ -452,6 +457,7 @@ internal class DeepTopicsController(
     ) {
         run.launch(scope()) {
             try {
+                ensureActive()
                 withProgress(title) { report ->
                     // Checked once, so a missing or broken model setup is reported before any symbol is attempted.
                     usableCompletion()?.let { work(it, report) }

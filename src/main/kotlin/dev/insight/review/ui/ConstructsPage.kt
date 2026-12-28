@@ -2,50 +2,25 @@ package dev.insight.review.ui
 
 import com.intellij.diff.util.Side
 import com.intellij.icons.AllIcons
-import com.intellij.ide.util.PropertiesComponent
-import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.EDT
-import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.fileChooser.FileChooserFactory
-import com.intellij.openapi.fileChooser.FileSaverDescriptor
-import com.intellij.openapi.fileTypes.FileTypeManager
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.IconButton
-import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
-import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.ui.ColoredTreeCellRenderer
-import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
-import com.intellij.ui.SearchTextField
-import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
-import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
-import com.intellij.ui.components.JBTextArea
-import com.intellij.ui.components.JBTextField
-import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
-import dev.insight.agent.ChatBackend
-import dev.insight.agent.ChatMessage
-import dev.insight.agent.ChatProfile
 import dev.insight.agent.ChatTool
-import dev.insight.agent.ToolCallEvent
 import dev.insight.agent.projectContextTools
 import dev.insight.context.ContextSummaryActions
 import dev.insight.context.ReviewDestination
-import dev.insight.core.describeFailure
-import dev.insight.core.runCatchingReported
 import dev.insight.decisions.DecisionFn
 import dev.insight.diff.DiffFileEditor
 import dev.insight.llm.CompletionFn
@@ -58,70 +33,34 @@ import dev.insight.review.constructs.ConstructChatTarget
 import dev.insight.review.constructs.ConstructDirectoryNode
 import dev.insight.review.constructs.ConstructExportContext
 import dev.insight.review.constructs.ConstructExportEntry
-import dev.insight.review.constructs.ConstructExportFormat
 import dev.insight.review.constructs.ConstructFileNode
-import dev.insight.review.constructs.ConstructIgnore
 import dev.insight.review.constructs.ConstructKind
 import dev.insight.review.constructs.ConstructRange
 import dev.insight.review.constructs.ConstructReport
 import dev.insight.review.constructs.ConstructResult
-import dev.insight.review.constructs.ConstructSearch
 import dev.insight.review.constructs.ConstructSearchField
 import dev.insight.review.constructs.ConstructSide
 import dev.insight.review.constructs.FileConstructs
-import dev.insight.review.constructs.constructChatBackend
-import dev.insight.review.constructs.constructChatText
-import dev.insight.review.constructs.constructChatWelcome
 import dev.insight.review.constructs.constructSourceText
-import dev.insight.review.constructs.formatConstructExport
 import dev.insight.review.constructs.normalizeRankQuestion
-import dev.insight.review.constructs.suggestedExportFileName
-import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
-import dev.insight.review.wall.WallChats
 import dev.insight.settings.ChatSettings
-import dev.insight.settings.PreferenceKeys
-import dev.insight.settings.configuredChatBudget
 import dev.insight.settings.configuredDecisions
 import dev.insight.settings.configuredPrompts
-import dev.insight.ui.firstFocus
-import dev.insight.ui.installContextKeys
-import dev.insight.ui.notifyWorkbench
 import dev.insight.ui.uiCoroutineScope
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
-import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.datatransfer.StringSelection
-import java.awt.event.MouseAdapter
-import java.awt.event.MouseEvent
-import java.nio.file.Files
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
-import javax.swing.JCheckBoxMenuItem
 import javax.swing.JComponent
-import javax.swing.JMenu
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
-import javax.swing.JSlider
-import javax.swing.JToggleButton
-import javax.swing.JTree
-import javax.swing.SwingConstants
-import javax.swing.SwingUtilities
-import javax.swing.Timer
-import javax.swing.ToolTipManager
-import javax.swing.event.DocumentEvent
 import javax.swing.tree.DefaultMutableTreeNode
-import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
-import javax.swing.tree.TreeSelectionModel
 import com.intellij.openapi.util.Pair as JBPair
 
 /** Snapshot passed from a review tab to [ConstructsPage]. */
@@ -161,16 +100,8 @@ internal class ConstructsPage(
 
     private var content: ConstructsCard? = null
     private var filteredReport: ConstructReport? = null
-    private var flatItems: List<ConstructRangeItem> = emptyList()
-    private var selectedIndex: Int = -1
-    private var syncingSelection = false
     private var syncingMode = false
-    private var selectionChangedByPress = false
     private var userChosenMode: ConstructViewMode? = null
-    private var activeIgnore: ConstructIgnore = ConstructIgnore.NONE
-    private var activeSearch: ConstructSearch = ConstructSearch.NONE
-    private var syncingSearchText = false
-    private var syncingIgnoreText = false
     private var disposed = false
 
     private val summaryLabel =
@@ -179,145 +110,36 @@ internal class ConstructsPage(
             font = JBFont.label().asBold()
         }
 
-    /** Multi-select chooser of construct categories and kinds; starts with the error-handling category. */
-    internal val kindChooser = ConstructKindChooser { rebuildTreeAndSelection() }
+    private val filters =
+        ConstructFilters(
+            project,
+            sourceText = ::searchSourceText,
+            kindsChanged = { rebuildTreeAndSelection() },
+            changedOnlyToggled = { if (!browse.isSyncing) rebuildTreeAndSelection() },
+            scopeChanged = ::rescope,
+            relayout = ::relayout,
+        )
 
+    internal val kindChooser get() = filters.kindChooser
     internal val kindFilterButton: JButton get() = kindChooser.button
+    internal val changedOnlyCheckBox get() = filters.changedOnlyCheckBox
+    internal val ignorePatternsArea get() = filters.ignorePatternsArea
+    internal val clearIgnoreButton get() = filters.clearIgnoreButton
+    internal val ignoreConstructLabel get() = filters.ignoreConstructLabel
+    internal val ignorePanel: JPanel get() = filters.ignorePanel
+    internal val ignoreToggleButton get() = filters.ignoreToggleButton
+    internal val searchField get() = filters.searchField
+    internal val searchFieldsButton get() = filters.searchFieldsButton
 
-    internal val changedOnlyCheckBox =
-        JBCheckBox("Changed lines only").apply {
-            name = "constructs-changed-only"
-            toolTipText = "Show only construct occurrences touching added or modified diff lines"
-            isVisible = false
-            addActionListener {
-                if (!syncingSelection) rebuildTreeAndSelection()
-            }
-        }
+    internal fun searchFieldsMenu(): JPopupMenu = filters.searchFieldsMenu()
 
-    internal val ignorePatternsArea =
-        JBTextArea(3, 40).apply {
-            name = "constructs-ignore-patterns"
-            font = JBFont.regular()
-            emptyText.text = "e.g. test/, *Test.kt, legacy-module/, **/__tests__/**"
-            toolTipText = "<html>Gitignore-style patterns (one per line or comma-separated; <code>#</code> for comments):<br>" +
-                "<code>test/</code> or <code>legacy-module/</code> ignores a folder or module at any depth;<br>" +
-                "<code>*Test.kt</code> or <code>*.spec.ts</code> ignores matching file names;<br>" +
-                "<code>src/test/**</code> or <code>**/__tests__/**</code> matches paths.<br>" +
-                "Hidden paths are left out of every tab, ranking, and export.</html>"
-            document.addDocumentListener(
-                object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) {
-                        if (!syncingIgnoreText) onIgnoreTextChanged()
-                    }
-                },
-            )
-        }
+    internal fun setIgnorePatterns(text: String) = filters.setIgnorePatterns(text)
 
-    internal val clearIgnoreButton =
-        JButton("Clear").apply {
-            name = "constructs-ignore-clear"
-            toolTipText = "Clear all ignore patterns"
-            isEnabled = false
-            addActionListener { ignorePatternsArea.text = "" }
-        }
-
-    internal val ignoreConstructLabel =
-        JBLabel().apply {
-            name = "constructs-ignore-error"
-            foreground = NamedColorUtil.getErrorForeground()
-            isVisible = false
-        }
-
-    internal val ignorePanel: JPanel =
-        JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-            name = "constructs-ignore-panel"
-            isVisible = false
-            border =
-                JBUI.Borders.compound(
-                    JBUI.Borders.customLineTop(JBColor.border()),
-                    JBUI.Borders.empty(6, 0, 2, 0),
-                )
-            add(
-                JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                    isOpaque = false
-                    add(
-                        JBLabel("Ignore patterns (gitignore-style, one per line or comma-separated)").apply {
-                            foreground = UIUtil.getContextHelpForeground()
-                            font = JBFont.small()
-                        },
-                        BorderLayout.WEST,
-                    )
-                    add(clearIgnoreButton, BorderLayout.EAST)
-                },
-                BorderLayout.NORTH,
-            )
-            add(JBScrollPane(ignorePatternsArea), BorderLayout.CENTER)
-            add(ignoreConstructLabel, BorderLayout.SOUTH)
-        }
-
-    /** Debounces typing in [searchField] so source searches don't run on every keystroke. */
-    private val searchDebounce = Timer(SEARCH_DEBOUNCE_MS) { applySearch() }.apply { isRepeats = false }
-
-    internal val searchField =
-        SearchTextField(false).apply {
-            name = "constructs-search"
-            textEditor.emptyText.text = "Search occurrences (fuzzy; -word excludes)"
-            textEditor.toolTipText = "<html>Every word must match the fields chosen on the right, as a substring, " +
-                "as letters of one word in order (<code>ioex</code> for <code>IOException</code>), or with one typo.<br>" +
-                "A word starting with <code>-</code> hides occurrences containing it.<br>" +
-                "Hidden occurrences are left out of every tab, ranking, and export.</html>"
-            addDocumentListener(
-                object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) {
-                        if (!syncingSearchText) searchDebounce.restart()
-                    }
-                },
-            )
-        }
-
-    internal val searchFieldsButton =
-        JButton(searchFieldsText(ConstructSearchField.DEFAULT), AllIcons.General.ArrowDown).apply {
-            name = "constructs-search-fields"
-            toolTipText = "Choose where the search looks: construct, code line, source, or path"
-            horizontalTextPosition = SwingConstants.LEADING
-            addActionListener { searchFieldsMenu().show(this, 0, height) }
-        }
-
-    internal fun searchFieldsMenu(): JPopupMenu =
-        JPopupMenu().apply {
-            for (field in ConstructSearchField.entries) {
-                add(
-                    JCheckBoxMenuItem(field.label, field in activeSearch.fields).apply {
-                        toolTipText = field.description
-                        addActionListener {
-                            val fields = if (isSelected) activeSearch.fields + field else activeSearch.fields - field
-                            setSearch(searchField.text, fields)
-                        }
-                    },
-                )
-            }
-        }
-
-    private val searchRow: JPanel =
-        JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-            name = "constructs-search-row"
-            isOpaque = false
-            add(searchField, BorderLayout.CENTER)
-            add(searchFieldsButton, BorderLayout.EAST)
-        }
-
-    internal val ignoreToggleButton =
-        JToggleButton(pathsButtonText(0), AllIcons.General.Filter).apply {
-            name = "constructs-ignore-toggle"
-            toolTipText = "Hide tests, files, folders, or modules with gitignore-style patterns. " +
-                "Hidden paths are left out of every tab, ranking, and export."
-            addActionListener {
-                ignorePanel.isVisible = isSelected
-                card.revalidate()
-                card.repaint()
-                if (isSelected) ignorePatternsArea.requestFocusInWindow()
-            }
-        }
+    /** Sets the search box to [query] over [fields] and applies it at once, skipping the typing debounce. */
+    internal fun setSearch(
+        query: String,
+        fields: Set<ConstructSearchField> = filters.search.fields,
+    ) = filters.setSearch(query, fields)
 
     internal val exportButton =
         JButton("Export", AllIcons.ToolbarDecorator.Export).apply {
@@ -335,50 +157,18 @@ internal class ConstructsPage(
             cursor = Cursor.getDefaultCursor()
         }
 
-    private val rootNode = DefaultMutableTreeNode("root")
-    private val treeModel = DefaultTreeModel(rootNode)
-    internal val tree =
-        Tree(treeModel).apply {
-            name = "constructs-tree"
-            firstFocus { this }
-            ToolTipManager.sharedInstance().registerComponent(this)
-            isRootVisible = false
-            showsRootHandles = true
-            selectionModel.selectionMode = TreeSelectionModel.SINGLE_TREE_SELECTION
-            emptyText.text = "No construct occurrences found"
-            cellRenderer = TreeRenderer()
-            addTreeSelectionListener {
-                if (syncingSelection) return@addTreeSelectionListener
-                selectionChangedByPress = true
-                activateNode(lastSelectedPathComponent as? DefaultMutableTreeNode)
-            }
-            installContextKeys(
-                this,
-                focusedBounds = { selectionPath?.let { getRowForPath(it) }?.takeIf { it >= 0 }?.let { getRowBounds(it) } },
-                showMenu = { at -> keyboardTreeMenu(at)?.show(this, at.originalPoint.x, at.originalPoint.y) },
-                showPicker = { at -> keyboardTreeMenu(at)?.runContextItem(this, at.originalPoint.x, at.originalPoint.y) },
-            )
-            addMouseListener(
-                object : MouseAdapter() {
-                    override fun mousePressed(e: MouseEvent) {
-                        selectionChangedByPress = false
-                        if (e.isPopupTrigger) showTreeContextMenu(e)
-                    }
-
-                    override fun mouseReleased(e: MouseEvent) {
-                        if (e.isPopupTrigger) showTreeContextMenu(e)
-                    }
-
-                    override fun mouseClicked(e: MouseEvent) {
-                        // Clicking the already-selected node fires no selection event; re-scroll to its range anyway.
-                        if (!SwingUtilities.isLeftMouseButton(e) || selectionChangedByPress) return
-                        val path = getPathForLocation(e.x, e.y) ?: return
-                        if (!isPathSelected(path)) return
-                        activateNode(path.lastPathComponent as? DefaultMutableTreeNode)
-                    }
-                },
-            )
-        }
+    private val browse =
+        ConstructBrowseTree(
+            selectionChanged = ::showSelection,
+            contextMenu = ::treeContextMenu,
+            renderer =
+                ConstructTreeRenderer(
+                    isDiff = { content?.isDiff == true },
+                    isScoring = { ranking.isScoring(it) },
+                    scoringFailure = { ranking.scoringFailure(it) },
+                ),
+        )
+    internal val tree get() = browse.tree
 
     private val selectionLabel =
         JBLabel("No selection").apply {
@@ -454,7 +244,7 @@ internal class ConstructsPage(
                     addActionListener { openChat(ConstructChatScope.File(item.file)) }
                 },
             )
-            if (chatDock.shownKey != null) {
+            if (chatPane.shownKey != null) {
                 addSeparator()
                 add(
                     JMenuItem("Close chat", AllIcons.Actions.Close).apply {
@@ -468,40 +258,13 @@ internal class ConstructsPage(
 
     private val sourceViewer = ConstructSourceViewer(project, focusFallback = tree, openDiff = ::openDiff)
 
-    // Docked LLM chat: scoped to either the selected occurrence or its file, with project read/list tools.
-    private val chatScope = lazy { uiCoroutineScope(project) }
-    private val chatScopes = LinkedHashMap<String, ConstructChatScope>()
-    private val chats =
-        lazy {
-            project?.let { p ->
-                WallChats(
-                    project = p,
-                    scope = chatScope.value,
-                    backend = ::chatBackend,
-                    welcome = { key -> chatScopes[key]?.let(::constructChatWelcome) ?: "Ask about these constructs." },
-                    subject = { key -> chatScopes[key]?.subject ?: key },
-                )
-            }
-        }
-    private val chatTitle =
-        JBLabel().apply {
-            name = "constructs-chat-title"
-            font = JBFont.label().asBold()
-            border = JBUI.Borders.empty(6, 10, 0, 10)
-        }
-    private val viewerSplit =
-        JBSplitter(false, 0.58f).apply {
-            firstComponent = sourceViewer.component
-        }
-    private val chatDock: WallChatDock =
-        WallChatDock(
-            JPanel().apply {
-                name = "constructs-chat-dock"
-                minimumSize = Dimension(JBUI.scale(260), 0)
-            },
-            header = chatTitle,
-            split = viewerSplit,
-            onClose = ::hideChat,
+    private val chatPane: ConstructChatPane =
+        ConstructChatPane(
+            project,
+            viewer = sourceViewer.component,
+            completion = completion,
+            chatTools = chatTools,
+            target = ::chatTarget,
         )
 
     // Rank filter: scores occurrences against a yes/no question with the Decisions API.
@@ -520,70 +283,24 @@ internal class ConstructsPage(
     /** Counts for the asked question within the current kind and diff filter. */
     private var askStats: ConstructAskStats? = null
 
-    internal val questionField =
-        JBTextField().apply {
-            name = "constructs-question"
-            emptyText.text = "Yes/no question, e.g. Is the caught exception ignored?"
-            toolTipText = "Scored once per occurrence; only occurrences likely to be a yes stay in every tab"
-            addActionListener { rankOrStop() }
-        }
-
-    internal val rankButton =
-        JButton("Rank").apply {
-            name = "constructs-rank"
-            toolTipText = "Score every occurrence in the current filters against the question"
-            addActionListener { rankOrStop() }
-        }
-
-    internal val clearRankButton =
-        JButton("Clear", AllIcons.Actions.Close).apply {
-            name = "constructs-rank-clear"
-            toolTipText = "Stop filtering by the question; scores stay cached if you rank with it again"
-            isEnabled = false
-            addActionListener { clearRank() }
-        }
-
-    internal val thresholdSlider =
-        JSlider(0, 100, DEFAULT_THRESHOLD).apply {
-            name = "constructs-threshold"
-            toolTipText = "Keep occurrences whose probability of a yes is at least this value"
-            addChangeListener {
-                thresholdLabel.text = "≥ $value%"
-                updateRankToggleText()
+    private val rankBar: ConstructRankBar =
+        ConstructRankBar(
+            rankOrStop = ::rankOrStop,
+            clearRank = ::clearRank,
+            thresholdChanged = {
+                rankBar.showQuestion(ranking.question)
                 if (isRankActive()) rebuildTreeAndSelection()
-            }
-        }
+            },
+            relayout = ::relayout,
+        )
 
-    private val thresholdPanel = ThresholdSliderPanel(thresholdSlider)
-
-    private val thresholdLabel =
-        JBLabel("≥ $DEFAULT_THRESHOLD%").apply {
-            name = "constructs-threshold-label"
-            preferredSize = Dimension(JBUI.scale(44), preferredSize.height)
-        }
-
-    internal val rankingStatusLabel =
-        JBLabel().apply {
-            name = "constructs-ranking-status"
-            foreground = UIUtil.getContextHelpForeground()
-            setAllowAutoWrapping(true)
-            setCopyable(true)
-        }
-
-    /** Inline rank editor under the filter bar: question, threshold, and progress. */
-    internal val rankPanel: JPanel by lazy { buildRankPanel() }
-
-    internal val rankToggleButton =
-        JToggleButton(rankButtonText(null, DEFAULT_THRESHOLD), AllIcons.Actions.Find).apply {
-            name = "constructs-rank-toggle"
-            toolTipText = "Filter by a yes/no question: the LLM scores each occurrence and every tab keeps the likely yeses"
-            addActionListener {
-                rankPanel.isVisible = isSelected
-                card.revalidate()
-                card.repaint()
-                if (isSelected) questionField.requestFocusInWindow()
-            }
-        }
+    internal val questionField get() = rankBar.questionField
+    internal val rankButton get() = rankBar.rankButton
+    internal val clearRankButton get() = rankBar.clearRankButton
+    internal val thresholdSlider get() = rankBar.thresholdSlider
+    internal val rankingStatusLabel get() = rankBar.statusLabel
+    internal val rankPanel: JPanel get() = rankBar.panel
+    internal val rankToggleButton get() = rankBar.toggleButton
 
     /** List order while a rank filter is active. */
     internal enum class ListOrder(
@@ -664,7 +381,7 @@ internal class ConstructsPage(
                 JPanel(BorderLayout()).apply {
                     minimumSize = Dimension(JBUI.scale(260), 0)
                     add(buildToolbar(), BorderLayout.NORTH)
-                    add(viewerSplit, BorderLayout.CENTER)
+                    add(chatPane.component, BorderLayout.CENTER)
                 }
             val splitter =
                 JBSplitter(false, 0.30f).apply {
@@ -694,7 +411,7 @@ internal class ConstructsPage(
     private fun syncTopics() {
         if (!isTopicsActive()) return
         val ready = content?.result as? ConstructResult.Ready
-        topicsTab.update(ready?.report?.filtered(ignore = activeIgnore), filteredReport, content?.files.orEmpty())
+        topicsTab.update(ready?.report?.filtered(ignore = filters.ignore), filteredReport, content?.files.orEmpty())
     }
 
     /** Passes the current filtered scan, including the rank filter, and sources to the Answers tab while it is shown. */
@@ -711,8 +428,8 @@ internal class ConstructsPage(
         range: ConstructRange,
     ) {
         mainTabs.selectedIndex = 0
-        val index = flatItems.indexOfFirst { it.file.path == path && it.range == range }
-        if (index >= 0) selectFlatIndex(index, syncTree = true)
+        val index = browse.items.indexOfFirst { it.file.path == path && it.range == range }
+        if (index >= 0) browse.select(index, syncTree = true)
     }
 
     /**
@@ -752,7 +469,7 @@ internal class ConstructsPage(
                         },
                         BorderLayout.WEST,
                     )
-                    add(searchRow, BorderLayout.CENTER)
+                    add(filters.searchRow, BorderLayout.CENTER)
                     add(rankToggleButton, BorderLayout.EAST)
                 }
             add(
@@ -765,28 +482,6 @@ internal class ConstructsPage(
                 BorderLayout.CENTER,
             )
         }
-
-    init {
-        val saved =
-            project
-                ?.let {
-                    PropertiesComponent
-                        .getInstance(
-                            it,
-                        ).getValue(PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS, "")
-                }.orEmpty()
-        if (saved.isNotBlank()) {
-            syncingIgnoreText = true
-            try {
-                ignorePatternsArea.text = saved
-            } finally {
-                syncingIgnoreText = false
-            }
-            activeIgnore = runCatching { ConstructIgnore.parse(saved) }.getOrDefault(ConstructIgnore.NONE)
-            clearIgnoreButton.isEnabled = true
-            ignoreToggleButton.text = pathsButtonText(activeIgnore.size)
-        }
-    }
 
     private fun buildToolbar(): JComponent =
         JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -820,75 +515,11 @@ internal class ConstructsPage(
             add(listOrderCombo, BorderLayout.EAST)
         }
 
-    private fun buildRankPanel(): JPanel =
-        JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-            name = "constructs-rank-panel"
-            isOpaque = false
-            isVisible = false
-            border =
-                JBUI.Borders.compound(
-                    JBUI.Borders.customLineTop(JBColor.border()),
-                    JBUI.Borders.empty(6, 0, 2, 0),
-                )
-            add(
-                JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                    isOpaque = false
-                    add(
-                        JBLabel("Rank by a yes/no question (scored by the LLM; every tab and Export keep only likely yeses)").apply {
-                            foreground = UIUtil.getContextHelpForeground()
-                            font = JBFont.small()
-                        },
-                        BorderLayout.WEST,
-                    )
-                },
-                BorderLayout.NORTH,
-            )
-            add(
-                JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                    isOpaque = false
-                    add(
-                        JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-                            isOpaque = false
-                            add(questionField, BorderLayout.CENTER)
-                            add(
-                                JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
-                                    isOpaque = false
-                                    add(rankButton)
-                                    add(clearRankButton)
-                                },
-                                BorderLayout.EAST,
-                            )
-                        },
-                        BorderLayout.NORTH,
-                    )
-                    add(
-                        JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-                            isOpaque = false
-                            add(JBLabel("Threshold"), BorderLayout.WEST)
-                            add(thresholdPanel, BorderLayout.CENTER)
-                            add(thresholdLabel, BorderLayout.EAST)
-                        },
-                        BorderLayout.CENTER,
-                    )
-                },
-                BorderLayout.CENTER,
-            )
-            add(rankingStatusLabel, BorderLayout.SOUTH)
-        }
-
     /** True while a question filters the occurrences in every tab. */
     internal fun isRankActive(): Boolean = ranking.question != null
 
     /** Stops filtering by the question; cached scores are kept for when it is ranked again. */
     internal fun clearRank() = ranking.clear()
-
-    private fun updateRankToggleText() {
-        rankToggleButton.text = rankButtonText(ranking.question, thresholdSlider.value)
-        rankToggleButton.toolTipText =
-            ranking.question?.let { "Ranked by “$it”, keeping occurrences ≥ ${thresholdSlider.value}%. Click to edit." }
-                ?: "Filter by a yes/no question: the LLM scores each occurrence and every tab keeps the likely yeses"
-        clearRankButton.isEnabled = ranking.question != null
-    }
 
     internal fun threshold(): Double = thresholdSlider.value / 100.0
 
@@ -909,7 +540,7 @@ internal class ConstructsPage(
     /** Recomputes the status line, the Rank/Stop button, and the rank toggle from the ranking state. */
     private fun updateRankingStatus() {
         rankButton.text = if (ranking.isRunning) "Stop" else "Rank"
-        updateRankToggleText()
+        rankBar.showQuestion(ranking.question)
         rankingStatusLabel.text = ranking.status(askStats, thresholdSlider.value)
     }
 
@@ -956,6 +587,7 @@ internal class ConstructsPage(
                         "Yes/no question, e.g. Is the caught exception ignored?",
                         currentRankQuestion(),
                         at,
+                        card,
                     ) {
                         rankOccurrence(it, item.file, item.range)
                     }
@@ -972,56 +604,13 @@ internal class ConstructsPage(
                         "Question, e.g. Could this swallow an error?",
                         chatsTab.currentQuestion(),
                         at,
+                        card,
                     ) {
                         askChatsAboutOccurrence(it, item)
                     }
                 }
             },
         )
-    }
-
-    /** Shows a one-line question popup prefilled with [initial]; Enter submits a non-blank question. */
-    private fun promptQuestion(
-        title: String,
-        hint: String,
-        initial: String,
-        at: RelativePoint?,
-        onSubmit: (String) -> Unit,
-    ) {
-        val field =
-            JBTextField(initial, 42).apply {
-                emptyText.text = hint
-                selectAll()
-            }
-        val panel =
-            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                border = JBUI.Borders.empty(8)
-                add(field, BorderLayout.CENTER)
-                add(
-                    JBLabel("Enter to ask · Esc to cancel").apply {
-                        foreground = UIUtil.getContextHelpForeground()
-                        font = JBUI.Fonts.smallFont()
-                    },
-                    BorderLayout.SOUTH,
-                )
-            }
-        val popup =
-            JBPopupFactory
-                .getInstance()
-                .createComponentPopupBuilder(panel, field)
-                .setTitle(title)
-                .setRequestFocus(true)
-                .setFocusable(true)
-                .setMovable(true)
-                .setCancelOnClickOutside(true)
-                .createPopup()
-        field.addActionListener {
-            val question = normalizeRankQuestion(field.text)
-            if (question.isEmpty()) return@addActionListener
-            popup.closeOk(null)
-            onSubmit(question)
-        }
-        if (at != null) popup.show(at) else popup.showInCenterOf(card)
     }
 
     fun show(next: ConstructsCard) {
@@ -1033,8 +622,7 @@ internal class ConstructsPage(
                 previous.isDiff == next.isDiff &&
                 previous.result == next.result
         content = next
-        changedOnlyCheckBox.isVisible = next.isDiff
-        if (!next.isDiff) changedOnlyCheckBox.isSelected = false
+        filters.showDiffControls(next.isDiff)
         syncViewModes(next.isDiff)
         if (preserveSelection) return
 
@@ -1043,16 +631,16 @@ internal class ConstructsPage(
                 summaryLabel.text = "Constructs · Scanning files…"
                 updateKindFilter(null)
                 clearTree("Scanning files for constructs…")
-                clearSelection()
+                browse.clearSelection()
             }
             is ConstructResult.Failed -> {
                 summaryLabel.text = "Constructs · Scan failed"
                 updateKindFilter(null)
                 clearTree("Scan failed: ${result.message}")
-                clearSelection()
+                browse.clearSelection()
             }
             is ConstructResult.Ready -> {
-                updateKindFilter(unkindedReport(result.report))
+                updateKindFilter(filters.unkinded(result.report))
                 rebuildTreeAndSelection()
             }
         }
@@ -1060,16 +648,11 @@ internal class ConstructsPage(
         syncChats()
     }
 
-    internal fun currentItem(): ConstructRangeItem? = flatItems.getOrNull(selectedIndex)
+    internal fun currentItem(): ConstructRangeItem? = browse.currentItem()
 
-    internal fun itemCount(): Int = flatItems.size
+    internal fun itemCount(): Int = browse.items.size
 
-    internal fun step(delta: Int) {
-        if (flatItems.isEmpty()) return
-        val current = if (selectedIndex in flatItems.indices) selectedIndex else 0
-        val next = Math.floorMod(current + delta, flatItems.size)
-        selectFlatIndex(next, syncTree = true)
-    }
+    internal fun step(delta: Int) = browse.step(delta)
 
     /** Shows only occurrences whose kind is in [kinds]. */
     internal fun setKindSelection(kinds: Set<ConstructKind>) = kindChooser.setSelection(kinds)
@@ -1110,98 +693,22 @@ internal class ConstructsPage(
         kindChooser.updateCounts(report?.countsByKind)
     }
 
-    internal fun setIgnorePatterns(text: String) {
-        syncingIgnoreText = true
-        try {
-            ignorePatternsArea.text = text
-        } finally {
-            syncingIgnoreText = false
-        }
-        onIgnoreTextChanged()
+    private fun relayout() {
+        card.revalidate()
+        card.repaint()
     }
 
-    private fun onIgnoreTextChanged() {
-        val raw = ignorePatternsArea.text
-        clearIgnoreButton.isEnabled = raw.isNotEmpty()
-        val parsed =
-            try {
-                ConstructIgnore.parse(raw)
-            } catch (e: IllegalArgumentException) {
-                ignoreConstructLabel.text = e.message ?: "Invalid ignore pattern"
-                ignoreConstructLabel.isVisible = true
-                return
-            }
-        ignoreConstructLabel.isVisible = false
-        ignoreConstructLabel.text = ""
-        project?.let {
-            PropertiesComponent.getInstance(it).setValue(PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS, raw, "")
-        }
-        if (parsed == activeIgnore) return
-        activeIgnore = parsed
-        ignoreToggleButton.text = pathsButtonText(parsed.size)
+    /** The ignored paths or the search changed, so the kind counts change along with the list. */
+    private fun rescope() {
         val ready = content?.result as? ConstructResult.Ready ?: return
-        updateKindFilter(unkindedReport(ready.report))
+        updateKindFilter(filters.unkinded(ready.report))
         rebuildTreeAndSelection()
     }
-
-    /** Sets the search box to [query] over [fields] and applies it at once, skipping the typing debounce. */
-    internal fun setSearch(
-        query: String,
-        fields: Set<ConstructSearchField> = activeSearch.fields,
-    ) {
-        if (searchField.text != query) {
-            syncingSearchText = true
-            try {
-                searchField.text = query
-            } finally {
-                syncingSearchText = false
-            }
-        }
-        applySearch(fields)
-    }
-
-    private fun applySearch(fields: Set<ConstructSearchField> = activeSearch.fields) {
-        searchDebounce.stop()
-        val next = ConstructSearch(searchField.text, fields)
-        searchFieldsButton.text = searchFieldsText(fields)
-        if (next == activeSearch) return
-        val visibleBefore = activeSearch.takeUnless { it.isEmpty }
-        activeSearch = next
-        // Changing only the fields of an empty search hides nothing, so there is nothing to rebuild.
-        if (visibleBefore == null && next.isEmpty) return
-        val ready = content?.result as? ConstructResult.Ready ?: return
-        updateKindFilter(unkindedReport(ready.report))
-        rebuildTreeAndSelection()
-    }
-
-    /** [report] narrowed by the ignore list and the search, before the kind and changed-lines filters. */
-    private fun unkindedReport(report: ConstructReport): ConstructReport =
-        report.filtered(ignore = activeIgnore, search = activeSearch, sourceText = ::searchSourceText)
 
     private fun searchSourceText(
         path: String,
         side: ConstructSide,
     ): String? = constructSourceText(content?.filesByPath?.get(path), side)
-
-    private fun appendIgnorePattern(pattern: String) {
-        val current = ignorePatternsArea.text.trimEnd()
-        ignorePatternsArea.text = if (current.isEmpty()) pattern else "$current\n$pattern"
-        if (!ignoreToggleButton.isSelected) {
-            ignoreToggleButton.isSelected = true
-            ignorePanel.isVisible = true
-            card.revalidate()
-            card.repaint()
-        }
-    }
-
-    /** The menu of the selected tree row, for the menu keys and the Context shortcut. */
-    private fun keyboardTreeMenu(at: RelativePoint): JPopupMenu? = tree.selectionPath?.let { treeContextMenu(it, at) }
-
-    private fun showTreeContextMenu(e: MouseEvent) {
-        val path = tree.getPathForLocation(e.x, e.y) ?: return
-        tree.selectionPath = path
-        treeContextMenu(path, RelativePoint(tree, e.point))?.show(tree, e.x, e.y)
-    }
 
     internal fun treeContextMenu(
         path: TreePath,
@@ -1246,7 +753,7 @@ internal class ConstructsPage(
                 if (menu.componentCount > 0) menu.addSeparator()
                 menu.add(
                     JMenuItem("Ignore folder \"${obj.label}\"").apply {
-                        addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.fullPath, directory = true)) }
+                        addActionListener { filters.appendIgnorePattern(CodeExclusions.exact(obj.fullPath, directory = true)) }
                     },
                 )
             }
@@ -1262,7 +769,7 @@ internal class ConstructsPage(
                 if (menu.componentCount > 0) menu.addSeparator()
                 menu.add(
                     JMenuItem("Ignore file \"${obj.label}\"").apply {
-                        addActionListener { appendIgnorePattern(CodeExclusions.exact(obj.file.path, directory = false)) }
+                        addActionListener { filters.appendIgnorePattern(CodeExclusions.exact(obj.file.path, directory = false)) }
                     },
                 )
             }
@@ -1272,7 +779,7 @@ internal class ConstructsPage(
                     menu.add(
                         JMenuItem("Chat about occurrence", AllIcons.Toolwindows.ToolWindowMessages).apply {
                             addActionListener {
-                                selectFlatIndex(obj.globalIndex, syncTree = false)
+                                browse.select(obj.globalIndex, syncTree = false)
                                 openChat(ConstructChatScope.Occurrence(obj.file, obj.range))
                             }
                         },
@@ -1280,7 +787,7 @@ internal class ConstructsPage(
                     menu.add(
                         JMenuItem("Chat about file", AllIcons.Toolwindows.ToolWindowMessages).apply {
                             addActionListener {
-                                selectFlatIndex(obj.globalIndex, syncTree = false)
+                                browse.select(obj.globalIndex, syncTree = false)
                                 openChat(ConstructChatScope.File(obj.file))
                             }
                         },
@@ -1298,9 +805,7 @@ internal class ConstructsPage(
     private fun baseFilteredReport(): ConstructReport? {
         val cardContent = content ?: return null
         val ready = cardContent.result as? ConstructResult.Ready ?: return null
-        val selectedKinds = kindChooser.selection
-        val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
-        return ready.report.filtered(selectedKinds, changedOnly, activeIgnore, activeSearch, ::searchSourceText)
+        return filters.apply(ready.report, cardContent.isDiff)
     }
 
     private fun isScoringShown(key: Pair<String, ConstructRange>) = ranking.isScoring(key) || ranking.scoringFailure(key) != null
@@ -1308,11 +813,11 @@ internal class ConstructsPage(
     private fun rebuildTreeAndSelection() {
         val cardContent = content ?: return afterRebuild()
         val ready = cardContent.result as? ConstructResult.Ready ?: return afterRebuild()
-        val changedOnly = cardContent.isDiff && changedOnlyCheckBox.isSelected
+        val changedOnly = filters.changedOnly(cardContent.isDiff)
         val base = baseFilteredReport() ?: return afterRebuild()
         val question = ranking.question
         val scores = question?.let { ranking.scores(ConstructRankingInput(base, cardContent.files)) }
-        thresholdPanel.setScores(scores.orEmpty().values)
+        rankBar.showScores(scores.orEmpty().values)
         // Occurrences being scored one at a time, or whose score failed, stay listed so their state shows.
         val listing = constructListing(base, scores, threshold(), listOrderCombo.selectedItem == ListOrder.SCORE, keep = ::isScoringShown)
         askStats = listing.askStats
@@ -1327,42 +832,31 @@ internal class ConstructsPage(
 
         val prevSelected = currentItem()
         val items = listing.items
-        rootNode.removeAllChildren()
-        for (row in listing.rows) rootNode.add(treeNode(row))
-        flatItems = items
+        browse.setListing(listing)
         afterRebuild()
 
-        syncingSelection = true
-        try {
-            tree.emptyText.text =
-                constructTreeEmptyText(
-                    reportHasNoRanges = ready.report.totalRanges == 0,
-                    ignoreActive = !activeIgnore.isEmpty,
-                    allHiddenByIgnore = { ready.report.filtered(ignore = activeIgnore).totalRanges == 0 },
-                    searchActive = !activeSearch.isEmpty,
-                    searchLeavesNothing = { unkindedReport(ready.report).totalRanges == 0 },
-                    noKindsSelected = kindChooser.selection.isEmpty(),
-                    hasQuestion = question != null,
-                    ranking = ranking.progress != null,
-                    thresholdPercent = thresholdSlider.value,
-                    changedOnly = changedOnly,
-                )
-            treeModel.reload()
-            expandDirectories(rootNode)
-        } finally {
-            syncingSelection = false
-        }
+        browse.reload(
+            constructTreeEmptyText(
+                reportHasNoRanges = ready.report.totalRanges == 0,
+                ignoreActive = !filters.ignore.isEmpty,
+                allHiddenByIgnore = { ready.report.filtered(ignore = filters.ignore).totalRanges == 0 },
+                searchActive = !filters.search.isEmpty,
+                searchLeavesNothing = { filters.unkinded(ready.report).totalRanges == 0 },
+                noKindsSelected = kindChooser.selection.isEmpty(),
+                hasQuestion = question != null,
+                ranking = ranking.progress != null,
+                thresholdPercent = thresholdSlider.value,
+                changedOnly = changedOnly,
+            ),
+        )
 
         if (items.isEmpty()) {
-            clearSelection()
+            browse.clearSelection()
             return
         }
 
-        selectFlatIndex(restoredSelection(items, prevSelected), syncTree = true)
+        browse.select(restoredSelection(items, prevSelected), syncTree = true)
     }
-
-    private fun treeNode(row: ConstructListRow): DefaultMutableTreeNode =
-        DefaultMutableTreeNode(row.content).apply { for (child in row.children) add(treeNode(child)) }
 
     /** Refreshes what depends on the filtered occurrences: the other tabs, Export, and the rank status. */
     private fun afterRebuild() {
@@ -1373,103 +867,50 @@ internal class ConstructsPage(
     }
 
     private fun clearTree(emptyMessage: String) {
-        flatItems = emptyList()
+        browse.clear(emptyMessage)
         filteredReport = null
         listCountLabel.text = ""
         listOrderCombo.isVisible = false
         updateExportEnabled()
-        syncingSelection = true
-        try {
-            tree.emptyText.text = emptyMessage
-            rootNode.removeAllChildren()
-            treeModel.reload()
-        } finally {
-            syncingSelection = false
-        }
     }
 
-    private fun expandDirectories(node: DefaultMutableTreeNode) {
-        for (i in 0 until node.childCount) {
-            val child = node.getChildAt(i) as? DefaultMutableTreeNode ?: continue
-            if (child.userObject is ConstructDirectoryNode) {
-                tree.expandPath(TreePath(child.path))
-                expandDirectories(child)
-            }
-        }
-    }
-
-    private fun selectFlatIndex(
-        index: Int,
-        syncTree: Boolean,
-    ) {
-        if (index !in flatItems.indices) {
-            clearSelection()
+    /** Updates the toolbar and the viewer for the occurrence selected in the list. */
+    private fun showSelection() {
+        val item = currentItem()
+        if (item == null) {
+            prevButton.isEnabled = false
+            nextButton.isEnabled = false
+            chatButton.isEnabled = false
+            openEditorButton.isEnabled = false
+            selectionLabel.text = "No selection"
+            sourceViewer.clear()
             return
         }
-        selectedIndex = index
-        val item = flatItems[index]
-        prevButton.isEnabled = flatItems.size > 1
-        nextButton.isEnabled = flatItems.size > 1
+        val count = itemCount()
+        prevButton.isEnabled = count > 1
+        nextButton.isEnabled = count > 1
         chatButton.isEnabled = project != null
         openEditorButton.isEnabled = true
-        selectionLabel.text = "${item.file.path} · ${index + 1} of ${flatItems.size} · " +
+        selectionLabel.text = "${item.file.path} · ${item.globalIndex + 1} of $count · " +
             "${formatLineSpan(item.range)} · ${item.range.label}" +
             (item.score?.let { " · ${(it * 100).toInt()}% yes" } ?: "")
-
-        if (syncTree) {
-            findTreePath(rootNode, item)?.let { path ->
-                syncingSelection = true
-                try {
-                    path.parentPath?.let { tree.expandPath(it) }
-                    tree.selectionPath = path
-                    tree.scrollPathToVisible(path)
-                } finally {
-                    syncingSelection = false
-                }
-            }
-        }
         renderSelectedRange()
     }
 
-    /** Shows the first range at or below [node] (range leaf, file, or directory). */
-    private fun activateNode(node: DefaultMutableTreeNode?) {
-        if (node == null) return
-        val first = firstRangeItem(node) ?: return
-        selectFlatIndex(first.globalIndex, syncTree = false)
-    }
+    internal fun toggleChat(scope: ConstructChatScope) = chatPane.toggle(scope)
 
-    private fun firstRangeItem(node: DefaultMutableTreeNode): ConstructRangeItem? {
-        (node.userObject as? ConstructRangeItem)?.let { return it }
-        for (i in 0 until node.childCount) {
-            val child = node.getChildAt(i) as? DefaultMutableTreeNode ?: continue
-            firstRangeItem(child)?.let { return it }
-        }
-        return null
-    }
+    internal fun openChat(scope: ConstructChatScope) = chatPane.open(scope)
 
-    private fun findTreePath(
-        node: DefaultMutableTreeNode,
-        target: ConstructRangeItem,
-    ): TreePath? {
-        val obj = node.userObject
-        if (obj is ConstructRangeItem && obj.globalIndex == target.globalIndex) {
-            return TreePath(node.path)
-        }
-        for (i in 0 until node.childCount) {
-            val child = node.getChildAt(i) as? DefaultMutableTreeNode ?: continue
-            findTreePath(child, target)?.let { return it }
-        }
-        return null
-    }
+    internal fun hideChat() = chatPane.hide()
 
-    private fun clearSelection() {
-        selectedIndex = -1
-        prevButton.isEnabled = false
-        nextButton.isEnabled = false
-        chatButton.isEnabled = false
-        openEditorButton.isEnabled = false
-        selectionLabel.text = "No selection"
-        sourceViewer.clear()
+    internal fun shownChatKey(): String? = chatPane.shownKey
+
+    internal fun chatWindow(key: String): WallChatPanel? = chatPane.window(key)
+
+    private fun chatTarget(scope: ConstructChatScope): ConstructChatTarget {
+        val cardContent = content
+        val source = cardContent?.filesByPath?.get(scope.file.path)
+        return ConstructChatTarget(scope, source, cardContent?.isDiff == true)
     }
 
     private fun openDiff(
@@ -1498,56 +939,6 @@ internal class ConstructsPage(
         sourceViewer.show(item, cardContent.files.firstOrNull { it.path == item.file.path }, requestedMode, cardContent.revision)
     }
 
-    internal fun toggleChat(scope: ConstructChatScope) {
-        if (chatDock.shownKey == scope.key) hideChat() else openChat(scope)
-    }
-
-    internal fun openChat(scope: ConstructChatScope) {
-        val wallChats = chats.value ?: return
-        chatScopes[scope.key] = scope
-        val text = constructChatText(scope)
-        chatTitle.text = text.title
-        chatTitle.toolTipText = text.titleTooltip
-        chatDock.show(scope.key) { close ->
-            WallChatPanel(
-                path = scope.key,
-                chats = wallChats,
-                words = text,
-                id = "constructs",
-                onClose = close,
-            )
-        }
-    }
-
-    internal fun hideChat() {
-        chatDock.hide()
-    }
-
-    internal fun shownChatKey(): String? = chatDock.shownKey
-
-    internal fun chatWindow(key: String): WallChatPanel? = chatDock.window(key)
-
-    private fun chatBackend(key: String): ChatBackend =
-        object : ChatBackend {
-            override suspend fun reply(
-                messages: List<ChatMessage>,
-                onToolCall: suspend (ToolCallEvent) -> Unit,
-            ): String {
-                val target =
-                    withContext(Dispatchers.EDT) {
-                        val scope = chatScopes[key] ?: return@withContext null
-                        val cardContent = content
-                        val source = cardContent?.filesByPath?.get(scope.file.path)
-                        ConstructChatTarget(scope, source, cardContent?.isDiff == true)
-                    } ?: return "The selected construct context is no longer available."
-                val complete =
-                    completion()
-                        ?: return "No LLM model is configured. Set one up in Insight Chat settings."
-                val budget = configuredChatBudget(ChatProfile.FOCUSED)
-                return constructChatBackend(target, complete, chatTools(), configuredPrompts(), budget).reply(messages, onToolCall)
-            }
-        }
-
     /** What Export writes: the occurrences the current tab shows, with the filters and rank question that chose them. */
     internal fun currentExport(): Pair<List<ConstructExportEntry>, ConstructExportContext> {
         val cardContent = content
@@ -1556,7 +947,7 @@ internal class ConstructsPage(
         val browsing = !isTopicsActive() && !isChatsActive()
         val entries =
             if (browsing) {
-                flatItems.map { ConstructExportEntry(it.file, it.range, it.score) }
+                browse.items.map { ConstructExportEntry(it.file, it.range, it.score) }
             } else {
                 val report = filteredReport
                 val scores = if (report != null) ranking.scores(ConstructRankingInput(report, cardContent?.files.orEmpty())) else emptyMap()
@@ -1575,10 +966,10 @@ internal class ConstructsPage(
         return entries to
             ConstructExportContext(
                 kinds = kindChooser.selection,
-                changedOnly = isDiff && changedOnlyCheckBox.isSelected,
+                changedOnly = filters.changedOnly(isDiff),
                 isDiff = isDiff,
-                ignorePatterns = activeIgnore.patterns,
-                search = activeSearch.takeUnless { it.isEmpty },
+                ignorePatterns = filters.ignore.patterns,
+                search = filters.search.takeUnless { it.isEmpty },
                 question = question,
                 thresholdPercent = if (question != null) thresholdSlider.value else null,
                 rankedByScore = browsing && question != null && listOrderCombo.selectedItem == ListOrder.SCORE,
@@ -1605,190 +996,12 @@ internal class ConstructsPage(
 
     override fun dispose() {
         disposed = true
-        searchDebounce.stop()
-        kindChooser.dispose()
-        Disposer.dispose(chatDock)
-        if (chats.isInitialized()) chats.value?.let(Disposer::dispose)
-        if (chatScope.isInitialized()) chatScope.value.cancel()
+        Disposer.dispose(filters)
+        Disposer.dispose(chatPane)
         Disposer.dispose(topicsTab)
         Disposer.dispose(chatsTab)
         Disposer.dispose(ranking)
         if (rankingScope.isInitialized()) rankingScope.value.cancel()
         Disposer.dispose(sourceViewer)
-    }
-
-    private inner class TreeRenderer : ColoredTreeCellRenderer() {
-        override fun customizeCellRenderer(
-            tree: JTree,
-            value: Any?,
-            selected: Boolean,
-            expanded: Boolean,
-            leaf: Boolean,
-            row: Int,
-            hasFocus: Boolean,
-        ) {
-            val node = value as? DefaultMutableTreeNode ?: return
-            when (val obj = node.userObject) {
-                is ConstructDirectoryNode -> {
-                    icon = AllIcons.Nodes.Folder
-                    append(obj.label, SimpleTextAttributes.REGULAR_ATTRIBUTES)
-                    append("  ${obj.rangeCount}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                }
-                is ConstructFileNode -> {
-                    icon = FileTypeManager.getInstance().getFileTypeByFileName(obj.label).icon
-                    append(obj.label, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
-                    append("  ${obj.rangeCount}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                }
-                is ConstructRangeItem -> {
-                    icon = iconForKind(obj.range.kind)
-                    val key = obj.file.path to obj.range
-                    val scoreFailure = ranking.scoringFailure(key)
-                    when {
-                        obj.score != null -> append("${(obj.score * 100).toInt()}%  ", SCORE_ATTRIBUTES)
-                        ranking.isScoring(key) -> append("scoring…  ", SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES)
-                        scoreFailure != null -> {
-                            append("score failed  ", SimpleTextAttributes.ERROR_ATTRIBUTES)
-                            toolTipText = scoreFailure
-                        }
-                    }
-                    if (obj.showPath) append("${obj.file.path.substringAfterLast('/')}:", SimpleTextAttributes.REGULAR_ATTRIBUTES)
-                    append(formatLineSpan(obj.range), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
-                    append(" [${obj.range.label}]", SimpleTextAttributes.REGULAR_ATTRIBUTES)
-                    if (content?.isDiff == true && obj.range.inDiff) {
-                        append(" [diff]", DIFF_TAG_ATTRIBUTES)
-                    }
-                    if (obj.range.summary.isNotEmpty()) {
-                        append("  ${obj.range.summary}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                    }
-                }
-            }
-        }
-    }
-
-    companion object {
-        private const val SEARCH_DEBOUNCE_MS = 200
-
-        /** Label of the search-fields button, e.g. `In: Construct, Code line, Path`. */
-        private fun searchFieldsText(fields: Set<ConstructSearchField>): String =
-            if (fields.isEmpty()) "In: nothing" else "In: " + fields.sortedBy { it.ordinal }.joinToString(", ") { it.label }
-
-        /** Starting Noul threshold: above 0.7 reads as yes. */
-        private const val DEFAULT_THRESHOLD = 70
-
-        private val SCORE_ATTRIBUTES =
-            SimpleTextAttributes(
-                SimpleTextAttributes.STYLE_BOLD,
-                JBColor(Color(0x1E, 0x5A, 0xA8), Color(0x6F, 0xA8, 0xE8)),
-            )
-
-        private val DIFF_TAG_ATTRIBUTES =
-            SimpleTextAttributes(
-                SimpleTextAttributes.STYLE_BOLD,
-                JBColor(Color(0x2E, 0x7D, 0x32), Color(0x6A, 0xBF, 0x69)),
-            )
-
-        private fun formatLineSpan(range: ConstructRange): String =
-            if (range.startLine == range.endLine) "L${range.startLine}" else "L${range.startLine}–${range.endLine}"
-    }
-}
-
-private val EXPORT_LOG = logger<ConstructsPage>()
-
-internal fun populateConstructExportMenu(
-    menu: JMenu,
-    project: Project?,
-    scope: () -> CoroutineScope,
-    isDisposed: () -> Boolean,
-    entriesProvider: () -> Pair<List<ConstructExportEntry>, ConstructExportContext>,
-) = populateConstructExportMenu(
-    addItem = menu::add,
-    addSeparator = menu::addSeparator,
-    project = project,
-    scope = scope,
-    isDisposed = isDisposed,
-    entriesProvider = entriesProvider,
-)
-
-internal fun populateConstructExportMenu(
-    addItem: (JMenuItem) -> JMenuItem,
-    addSeparator: () -> Unit,
-    project: Project?,
-    scope: () -> CoroutineScope,
-    isDisposed: () -> Boolean,
-    entriesProvider: () -> Pair<List<ConstructExportEntry>, ConstructExportContext>,
-) {
-    for (format in ConstructExportFormat.entries) {
-        addItem(
-            JMenuItem("Copy as ${format.label}", AllIcons.Actions.Copy).apply {
-                addActionListener {
-                    val (entries, context) = entriesProvider()
-                    val text = formatConstructExport(entries, format, context)
-                    CopyPasteManager.getInstance().setContents(StringSelection(text))
-                    if (project != null) {
-                        val count = entries.size
-                        val fileCount = entries.map { it.file.path }.distinct().size
-                        notifyWorkbench(
-                            project,
-                            "Constructs export",
-                            "Copied $count ${if (count == 1) "occurrence" else "occurrences"} in " +
-                                "$fileCount ${if (fileCount == 1) "file" else "files"} as ${format.label}.",
-                        )
-                    }
-                }
-            },
-        )
-    }
-    addSeparator()
-    for (format in ConstructExportFormat.entries) {
-        addItem(
-            JMenuItem("Save as ${format.label}…", AllIcons.Actions.MenuSaveall).apply {
-                addActionListener {
-                    val (entries, context) = entriesProvider()
-                    val descriptor =
-                        FileSaverDescriptor(
-                            "Export Construct Locations",
-                            "Save as ${format.label}",
-                            format.extension,
-                        )
-                    val target =
-                        FileChooserFactory
-                            .getInstance()
-                            .createSaveFileDialog(descriptor, project)
-                            .save(suggestedExportFileName(format, context.topicLabel)) ?: return@addActionListener
-                    val text = formatConstructExport(entries, format, context)
-                    val count = entries.size
-                    val fileCount = entries.map { it.file.path }.distinct().size
-                    scope().launch(Dispatchers.EDT) {
-                        runCatchingReported(EXPORT_LOG, "Could not export construct locations") {
-                            if (project == null) {
-                                withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
-                            } else {
-                                withBackgroundProgress(project, "Exporting construct locations", cancellable = false) {
-                                    withContext(Dispatchers.IO) { Files.writeString(target.file.toPath(), text) }
-                                }
-                            }
-                        }.onSuccess {
-                            if (!isDisposed() && project != null) {
-                                notifyWorkbench(
-                                    project,
-                                    "Constructs export",
-                                    "Saved $count ${if (count == 1) "occurrence" else "occurrences"} in " +
-                                        "$fileCount ${if (fileCount == 1) "file" else "files"} to ${target.file.name}.",
-                                )
-                            }
-                        }.onFailure {
-                            if (!isDisposed() && project != null) {
-                                notifyWorkbench(
-                                    project,
-                                    "Constructs export",
-                                    "Could not export locations: ${describeFailure(it)}",
-                                    NotificationType.ERROR,
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-        )
     }
 }

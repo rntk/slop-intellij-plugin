@@ -33,16 +33,18 @@ import javax.swing.JPanel
 import javax.swing.SwingConstants
 
 /**
- * The files left out of the review, with the reason: a line that says how many and folds out their list, hidden while
- * there are none. A right-click offers a skipped file as context.
+ * The files last given to [show] as left out of the review, with the reason: a line that says how many and folds out their
+ * list, hidden while there are none. The count and a right-click's file come from those same files, not from the review's
+ * current snapshot, so they always match the rows. A right-click offers a listed file as context.
  */
 internal class SkippedFilesPanel(
     private val project: Project,
-    /** The skipped files of the active review, which the line counts and the context menu picks from. */
-    private val skipped: () -> List<SkippedFile>,
     private val destinations: () -> Map<ReviewDestination, () -> Unit>,
 ) : JPanel(BorderLayout()) {
     private val rows = DefaultListModel<String>()
+
+    /** The files last passed to [show]; the rows, the count and the context menu all follow them. */
+    private var listed: List<SkippedFile> = emptyList()
     private val list =
         object : JBList<String>(rows) {
             override fun paintComponent(g: Graphics) {
@@ -89,7 +91,7 @@ internal class SkippedFilesPanel(
                 object : DumbAwareAction(InsightBundle.message("action.Insight.PickContext.text")) {
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
-                    private fun selected() = skippedFileAtRow(skipped(), listedRows(), list.selectedIndex)
+                    private fun selected() = skippedFileAtRow(listed, listedRows(), list.selectedIndex)
 
                     override fun update(e: AnActionEvent) {
                         e.presentation.isEnabledAndVisible = selected() != null
@@ -131,8 +133,12 @@ internal class SkippedFilesPanel(
         )
     }
 
-    /** Lists [files]; while the scope is only listed there are none. */
+    /**
+     * Lists [files] and counts them, replacing what was shown before. While the scope is only listed there are none, which
+     * hides the panel.
+     */
     fun show(files: List<SkippedFile>) {
+        listed = files
         rows.clear()
         skippedListing(files, files.size, MAX_LISTED_SKIPPED).forEach(rows::addElement)
         isVisible = files.isNotEmpty()
@@ -142,7 +148,7 @@ internal class SkippedFilesPanel(
     private fun listedRows(): List<String> = (0 until rows.size()).map(rows::get)
 
     private fun updateToggle() {
-        toggle.text = skippedToggleText(skipped().size)
+        toggle.text = skippedToggleText(listed.size)
         toggle.icon = if (scroll.isVisible) AllIcons.General.ArrowDown else AllIcons.General.ArrowRight
     }
 

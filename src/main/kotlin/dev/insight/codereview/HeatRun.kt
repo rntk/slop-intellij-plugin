@@ -195,6 +195,7 @@ internal class HeatRun(
         onChanged()
         run.launch(scope()) {
             try {
+                ensureActive()
                 withProgress { report ->
                     val decide = decisions()
                     if (decide == null) {

@@ -1,9 +1,11 @@
 package dev.insight.canvas
 
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import com.intellij.util.ui.JBUI
+import dev.insight.agent.ChatRole
 import dev.insight.testing.descendants
 import java.awt.Component
 import java.awt.Cursor
@@ -171,6 +173,33 @@ class CanvasSessionPanelInputTest : LightJavaCodeInsightFixtureTestCase() {
             panel.close(card.id)
             assertEquals(listOf(CANVAS_ROOT), panel.model.cards.map { it.id })
         }
+
+    fun testAShownAssistantIsRestoredWithItsSavedReplies() {
+        val file = myFixture.configureByText("Flow.java", source)
+        val replies =
+            listOf(
+                SavedMessage(ChatRole.USER, "What does entry do?"),
+                SavedMessage(ChatRole.ASSISTANT, "It calls `helper()`, see Flow.java:5."),
+            )
+        val session = CanvasSession.new("Flow.java").let { it.copy(assistant = it.assistant.copy(messages = replies)) }
+        val services =
+            CanvasSessionServices(
+                null,
+                { error("No summary requested") },
+                assistantBackend = { _, _, _ -> error("No assistant reply requested") },
+            ) { _, _ -> error("No chat requested") }
+        val properties = PropertiesComponent.getInstance(project)
+        val openKey = "insight.canvas.assistant.open"
+        val savedOpen = properties.getValue(openKey)
+        properties.setValue(openKey, true)
+        try {
+            withCanvasPanel(project, canvasSessionFile(project, file, session), session, services) { panel ->
+                assertTrue(panel.assistantOpen)
+            }
+        } finally {
+            properties.setValue(openKey, savedOpen)
+        }
+    }
 
     fun testGoingToAMissingFileSaysSo() =
         withPanel { panel ->

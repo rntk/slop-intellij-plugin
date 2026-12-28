@@ -14,6 +14,7 @@ import dev.insight.ui.notifyWorkbench
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
@@ -58,6 +59,7 @@ internal class MetricTrendController(
         run.launch(scope) {
             val result =
                 try {
+                    ensureActive()
                     val repo = resolveRepository() ?: throw VcsException("No Git repository found in this project.")
                     val loaded =
                         loadTrend(repo, trimmed, pathSpecs(repo)) { done, total ->

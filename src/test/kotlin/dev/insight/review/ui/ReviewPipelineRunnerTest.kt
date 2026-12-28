@@ -193,6 +193,16 @@ class ReviewPipelineRunnerTest {
             assertEquals(2, runs().size)
         }
 
+    @Test fun `a run stopped before it began still ends, once`() =
+        test {
+            runner.start(ReviewPipeline.SUMMARIES)
+            runner.stopForRefresh()
+            assertEquals(listOf("started"), events)
+            settle()
+            assertEquals(listOf("started", "ended busy=false"), events)
+            assertEquals(setOf(ReviewPipeline.SUMMARIES), runner.scheduled)
+        }
+
     @Test fun `a run cancelled from its progress ends silently and is not queued again`() =
         test {
             runner.start(ReviewPipeline.SUMMARIES)

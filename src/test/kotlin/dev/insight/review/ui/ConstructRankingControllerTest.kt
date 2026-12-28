@@ -160,6 +160,34 @@ class ConstructRankingControllerTest {
             assertEquals(emptyMap<Any, Any>(), controller.scores(scanned))
         }
 
+    @Test fun `stopping a batch before it began says so and refreshes once`() =
+        withController(yes) { controller ->
+            controller.rank("Old?")
+            val before = changes
+            assertTrue(controller.stop())
+            repeat(5) { yield() }
+            assertNull(controller.progress)
+            assertEquals(before + 1, changes)
+            assertTrue(controller.status(), "Stopped." in controller.status())
+            assertTrue(requests.isEmpty())
+        }
+
+    @Test fun `an occurrence whose request was cancelled before it began is no longer being scored`() =
+        runBlockingWithTimeout {
+            val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
+            val controller =
+                ConstructRankingController(null, { scope }, { yes }, { prompts }, { input }, changed = { changes++ }, statusChanged = {})
+            controller.rankOccurrence("Is it guarded?", constructs, first, file.text)
+            assertTrue(controller.isScoring(firstKey))
+            val before = changes
+            scope.cancel()
+            repeat(5) { yield() }
+            assertFalse(controller.isScoring(firstKey))
+            assertEquals("A cancelled request does not refresh", before, changes)
+            assertTrue(requests.isEmpty())
+            controller.dispose()
+        }
+
     @Test fun `failed cases are counted and a missing Decisions API is reported`() {
         withController({ throw IOException("offline") }) { controller ->
             controller.rank("Is it guarded?")

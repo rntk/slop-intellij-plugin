@@ -7,8 +7,6 @@ import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.ui.ColorUtil
-import com.intellij.ui.JBColor
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -18,21 +16,14 @@ import dev.insight.diff.diffsWallHighlighter
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.WalkLink
-import dev.insight.diff.walk.WalkRelation
-import dev.insight.diff.walk.WalkStep
-import dev.insight.diff.walk.WalkStepKind
 import dev.insight.diff.walk.Walkthrough
-import dev.insight.linkedtext.ReportLink
 import dev.insight.linkedtext.openReportFile
 import dev.insight.model.ReviewFile
 import dev.insight.review.FileSummaries
 import dev.insight.review.WallLine
-import dev.insight.review.lineLinkSpans
 import dev.insight.review.wall.WallHighlights
-import dev.insight.review.wall.wallSegments
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
-import dev.insight.ui.contrastTextOn
 import dev.insight.ui.firstFocus
 import dev.insight.ui.installContextKeys
 import dev.insight.ui.itemAnnouncement
@@ -40,8 +31,6 @@ import dev.insight.ui.paintFocusRing
 import dev.insight.ui.uiCoroutineScope
 import dev.insight.ui.useCtrlTabTraversal
 import kotlinx.coroutines.cancel
-import java.awt.AlphaComposite
-import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Cursor
 import java.awt.Font
@@ -55,15 +44,12 @@ import java.awt.event.ComponentEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
-import java.awt.geom.Path2D
 import java.awt.geom.Point2D
-import java.awt.geom.RoundRectangle2D
 import javax.swing.AbstractAction
 import javax.swing.KeyStroke
 import javax.swing.Timer
 import javax.swing.ToolTipManager
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -116,13 +102,19 @@ internal class WalkCanvas(
     private var files: Map<String, ReviewFile> = emptyMap()
     private var reviewPaths = emptyList<String>()
     private val rows = HashMap<String, Pair<WalkHunk, WalkHunkRows>>()
-    private val noteLinks = project?.let { WalkNoteLinks(it, this) }
+    private val noteLinks =
+        project?.let {
+            WalkNoteLinks(it, this) { stepId ->
+                resizeCards(listOf(walkNoteId(stepId)))
+                repaint()
+            }
+        }
     private var summaries: FileSummaries = FileSummaries()
     private val openedSummaries = HashSet<String>()
     private val summaryLinks =
         project?.let {
-            WalkNoteLinks(it, this) {
-                resizeOpenedSummaries()
+            WalkNoteLinks(it, this) { path ->
+                resizeCards(openedSummaries.filter { walkthrough.hunk(it)?.path == path })
                 repaint()
             }
         }
@@ -161,8 +153,8 @@ internal class WalkCanvas(
     private val animatedCards = HashSet<String>()
     private var gliding = false
     private val frames = Timer(1000 / 60) { frame() }.apply { isCoalesce = true }
-    private val hits = mutableListOf<Hit>()
-    private var hover: Hit? = null
+    private val hits = WalkHits()
+    private var hover: WalkHit? = null
     private var pan: Pan? = null
     private var pendingReveal: String? = null
     private var metricsCache: WalkCardMetrics? = null
@@ -170,92 +162,22 @@ internal class WalkCanvas(
     private var uiFont: Font = UIUtil.getLabelFont()
     private var smallFont: Font = uiFont
 
+    private val hunkSources =
+        WalkHunkSources(
+            layout = ::hunkLayout,
+            chatMark = actions.chatMark.takeIf { actions.toggleChat != null },
+            summaryChip = { cardId, path ->
+                if (hasSummary(path)) WalkSummaryChip(summaries.isPending(path), showsSummary(cardId)) else null
+            },
+            rowSpans = { hunk, rows -> highlights?.rowSpans(hunk.id, rows.block) },
+        )
+
     private class Pan(
         val start: Point,
         val cameraX: Double,
         val cameraY: Double,
     ) {
         var moved = false
-    }
-
-    /** A painted region the pointer can act on, in canvas pixels. */
-    private sealed interface Hit {
-        val rect: Rectangle
-
-        data class Card(
-            val card: String,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class Chip(
-            val card: String,
-            val group: WalkGroupKey,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class More(
-            val card: String,
-            val group: WalkGroupKey,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class OpenAll(
-            val card: String,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class StepMore(
-            val step: String,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class NoteLink(
-            val step: String,
-            val link: ReportLink,
-            override val rect: Rectangle,
-        ) : Hit
-
-        /** Leads from a card back to a step showing it. */
-        data class Step(
-            val card: String,
-            val step: String,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class Status(
-            val card: String,
-            override val rect: Rectangle,
-        ) : Hit
-
-        /** Opens or folds the chat about a hunk card. */
-        data class Chat(
-            val card: String,
-            override val rect: Rectangle,
-        ) : Hit
-
-        /** Toggles the file summary above a hunk card's diff. */
-        data class Summary(
-            val card: String,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class SummaryLink(
-            val path: String,
-            val link: ReportLink,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class Row(
-            val card: String,
-            val line: WallLine,
-            override val rect: Rectangle,
-        ) : Hit
-
-        data class Edge(
-            val edge: WalkEdge,
-            val points: List<Point2D.Double>,
-            override val rect: Rectangle,
-        ) : Hit
     }
 
     private fun metrics(): WalkCardMetrics =
@@ -325,6 +247,8 @@ internal class WalkCanvas(
         loadFonts()
         metricsCache = null
         highlights?.clear()
+        resizeAllCards() // JComponent's constructor doesn't call updateUI, so the board exists
+        repaint()
     }
 
     override fun addNotify() {
@@ -376,7 +300,7 @@ internal class WalkCanvas(
         updateNoteLinks()
         updateSummaryLinks()
         animatedCards.retainAll(board.cards.mapTo(HashSet()) { it.id })
-        resizeHunkCards() // a run's notes and links can give cards captions
+        resizeAllCards() // a run can reword notes, and its notes and links can give cards captions
         if (board.cards.size != before) actions.boardChanged()
         actions.summaryChanged()
         accessibleContext.accessibleDescription =
@@ -463,10 +387,7 @@ internal class WalkCanvas(
         repaint()
     }
 
-    private fun resizeOpenedSummaries() {
-        if (openedSummaries.isEmpty()) return
-        resizeCards(openedSummaries.toList())
-    }
+    private fun resizeAllCards() = resizeCards(board.cards.map { it.id })
 
     private fun resizeHunkCards() = resizeCards(board.cards.filter { it.kind == WalkCard.Kind.HUNK }.map { it.id })
 
@@ -540,9 +461,6 @@ internal class WalkCanvas(
         val step = walkthrough.step(stepId) ?: return
         apply(board.openStepOf(cardId, step, linked = walkthrough.linksOf(step.rootHunk).firstOrNull { cardId in it.hunkIds }?.key))
     }
-
-    /** The steps a hunk card leads back to: those showing it, the unlinked list left out. */
-    private fun backSteps(hunkId: String): List<WalkStep> = walkthrough.stepsOf(hunkId).filter { it.kind != WalkStepKind.UNLINKED }
 
     private fun apply(open: WalkOpen) {
         val now = System.nanoTime()
@@ -765,17 +683,7 @@ internal class WalkCanvas(
 
     private fun canvasPoint(e: MouseEvent) = Point2D.Double(cameraX + e.x / zoom, cameraY + e.y / zoom)
 
-    private fun hitAt(e: MouseEvent): Hit? {
-        val p = canvasPoint(e)
-        val px = p.x.roundToInt()
-        val py = p.y.roundToInt()
-        hits.asReversed().firstOrNull { it !is Hit.Edge && it.rect.contains(px, py) }?.let { return it }
-        val tolerance = JBUI.scale(5) / zoom
-        return hits.asReversed().filterIsInstance<Hit.Edge>().firstOrNull { hit ->
-            Rectangle(hit.rect).apply { grow(tolerance.toInt() + 1, tolerance.toInt() + 1) }.contains(px, py) &&
-                walkDistanceToPolyline(hit.points, p) <= tolerance
-        }
-    }
+    private fun hitAt(e: MouseEvent): WalkHit? = hits.at(canvasPoint(e), JBUI.scale(5) / zoom)
 
     private fun pressed(e: MouseEvent) {
         requestFocusInWindow()
@@ -783,7 +691,7 @@ internal class WalkCanvas(
         if (showContext(e)) return
         val hit = hitAt(e)
         val panAnywhere = e.isAltDown || javax.swing.SwingUtilities.isMiddleMouseButton(e)
-        if (panAnywhere || (javax.swing.SwingUtilities.isLeftMouseButton(e) && (hit == null || hit is Hit.Edge))) {
+        if (panAnywhere || (javax.swing.SwingUtilities.isLeftMouseButton(e) && (hit == null || hit is WalkHit.Edge))) {
             pan = Pan(e.point, cameraX, cameraY)
             cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
         }
@@ -809,18 +717,18 @@ internal class WalkCanvas(
     private fun showContext(e: MouseEvent): Boolean {
         if (!e.isPopupTrigger || e.isAltDown || e.isConsumed) return false
         val hit = hitAt(e)
-        if (hit is Hit.NoteLink) {
+        if (hit is WalkHit.NoteLink) {
             noteLinks?.follower(hit.step)?.showContext(hit.link, e.point)
             e.consume()
             return true
         }
-        if (hit is Hit.SummaryLink) {
+        if (hit is WalkHit.SummaryLink) {
             summaryLinks?.follower(hit.path)?.showContext(hit.link, e.point)
             e.consume()
             return true
         }
         val show = actions.showContext ?: return false
-        if (hit is Hit.Edge) {
+        if (hit is WalkHit.Edge) {
             val target = hunkOfCard(hit.edge.to)
             val source = hunkOfCard(hit.edge.from)
             val edgeShow = actions.showEdgeContext
@@ -837,21 +745,21 @@ internal class WalkCanvas(
         }
         val id =
             when (hit) {
-                is Hit.Card -> hit.card
-                is Hit.Row -> hit.card
-                is Hit.Status -> hit.card
-                is Hit.Chat -> hit.card
-                is Hit.Summary -> hit.card
-                is Hit.Step -> hit.card
-                is Hit.Chip -> hit.card
-                is Hit.More -> hit.card
-                is Hit.OpenAll -> hit.card
-                is Hit.StepMore -> walkNoteId(hit.step)
+                is WalkHit.Card -> hit.card
+                is WalkHit.Row -> hit.card
+                is WalkHit.Status -> hit.card
+                is WalkHit.Chat -> hit.card
+                is WalkHit.Summary -> hit.card
+                is WalkHit.Step -> hit.card
+                is WalkHit.Chip -> hit.card
+                is WalkHit.More -> hit.card
+                is WalkHit.OpenAll -> hit.card
+                is WalkHit.StepMore -> walkNoteId(hit.step)
                 else -> return false
             }
         val hunk = hunkOfCard(id) ?: return false
         focus(id)
-        val line = (hit as? Hit.Row)?.line?.takeIf { it.old != null || it.new != null } ?: firstChangedRow(hunk)
+        val line = (hit as? WalkHit.Row)?.line?.takeIf { it.old != null || it.new != null } ?: firstChangedRow(hunk)
         show(hunk, line, RelativePoint(e))
         e.consume()
         return true
@@ -896,8 +804,8 @@ internal class WalkCanvas(
         val hit = hitAt(e)
         if (e.clickCount >= 2) {
             when (hit) {
-                is Hit.Row -> walkthrough.hunk(hit.card)?.let { actions.openDiff(it, hit.line) }
-                is Hit.Card ->
+                is WalkHit.Row -> walkthrough.hunk(hit.card)?.let { actions.openDiff(it, hit.line) }
+                is WalkHit.Card ->
                     walkthrough.hunk(hit.card)?.let { hunk ->
                         actions.openDiff(hunk, firstChangedRow(hunk))
                     }
@@ -907,37 +815,37 @@ internal class WalkCanvas(
         }
         when (hit) {
             null -> focus(null)
-            is Hit.Chip -> {
+            is WalkHit.Chip -> {
                 focus(hit.card)
                 openGroup(hit.card, hit.group)
             }
-            is Hit.More -> {
+            is WalkHit.More -> {
                 focus(hit.card)
                 openGroup(hit.card, hit.group)
             }
-            is Hit.OpenAll -> {
+            is WalkHit.OpenAll -> {
                 focus(hit.card)
                 openAllLinked(hit.card)
             }
-            is Hit.StepMore -> openStepHunks(hit.step)
-            is Hit.NoteLink -> noteLinks?.follower(hit.step)?.activate(hit.link, e.point, e.isShiftDown)
-            is Hit.Step -> {
+            is WalkHit.StepMore -> openStepHunks(hit.step)
+            is WalkHit.NoteLink -> noteLinks?.follower(hit.step)?.activate(hit.link, e.point, e.isShiftDown)
+            is WalkHit.Step -> {
                 focus(hit.card)
                 openStepOf(hit.card, hit.step)
             }
-            is Hit.Card -> focus(hit.card)
-            is Hit.Status -> focus(hit.card)
-            is Hit.Chat -> {
+            is WalkHit.Card -> focus(hit.card)
+            is WalkHit.Status -> focus(hit.card)
+            is WalkHit.Chat -> {
                 focus(hit.card)
                 actions.toggleChat?.invoke(hit.card)
             }
-            is Hit.Summary -> {
+            is WalkHit.Summary -> {
                 focus(hit.card)
                 toggleSummary(hit.card)
             }
-            is Hit.SummaryLink -> summaryLinks?.follower(hit.path)?.activate(hit.link, e.point, e.isShiftDown)
-            is Hit.Row -> focus(hit.card)
-            is Hit.Edge -> reveal(hit.edge.to)
+            is WalkHit.SummaryLink -> summaryLinks?.follower(hit.path)?.activate(hit.link, e.point, e.isShiftDown)
+            is WalkHit.Row -> focus(hit.card)
+            is WalkHit.Edge -> reveal(hit.edge.to)
         }
     }
 
@@ -950,16 +858,16 @@ internal class WalkCanvas(
             repaintHover(hit)
             cursor =
                 when (hit) {
-                    is Hit.Chip,
-                    is Hit.More,
-                    is Hit.OpenAll,
-                    is Hit.StepMore,
-                    is Hit.NoteLink,
-                    is Hit.Step,
-                    is Hit.Chat,
-                    is Hit.Summary,
-                    is Hit.SummaryLink,
-                    is Hit.Edge,
+                    is WalkHit.Chip,
+                    is WalkHit.More,
+                    is WalkHit.OpenAll,
+                    is WalkHit.StepMore,
+                    is WalkHit.NoteLink,
+                    is WalkHit.Step,
+                    is WalkHit.Chat,
+                    is WalkHit.Summary,
+                    is WalkHit.SummaryLink,
+                    is WalkHit.Edge,
                     -> Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                     else -> Cursor.getDefaultCursor()
                 }
@@ -970,9 +878,9 @@ internal class WalkCanvas(
      * Repaints the screen area of [hit] when its look depends on hover (chips and edges); cards and rows don't change. The
      * paint still lays out every visible card, so [hits] stays complete; only the clip shrinks.
      */
-    private fun repaintHover(hit: Hit?) {
-        if (hit == null || hit is Hit.Card || hit is Hit.Row) return
-        val margin = JBUI.scale(if (hit is Hit.Edge) 12 else 2)
+    private fun repaintHover(hit: WalkHit?) {
+        if (hit == null || hit is WalkHit.Card || hit is WalkHit.Row) return
+        val margin = JBUI.scale(if (hit is WalkHit.Edge) 12 else 2)
         val r = hit.rect
         val x = floor((r.x - margin - cameraX) * zoom).toInt()
         val y = floor((r.y - margin - cameraY) * zoom).toInt()
@@ -1004,33 +912,33 @@ internal class WalkCanvas(
             title: String? = null,
         ): String? = if (links.isEmpty()) null else walkReasonsTooltip(walkLinkReasons(from, links, ::name), title)
         return when (hit) {
-            is Hit.Chip ->
+            is WalkHit.Chip ->
                 walkthrough.linksOf(hit.card).firstOrNull { it.key == hit.group }?.let { group ->
                     val which = if (board.opened(hit.card, hit.group)) "the rest" else "them"
                     reasons(hit.card, group.links, "Click to open $which beside this card")
                 }
-            is Hit.More -> "Open the next ${WALK_OPEN_BATCH} linked changes"
-            is Hit.OpenAll -> "Open the linked changes of every chip (Enter)"
-            is Hit.StepMore -> "Open the step's next ${WALK_OPEN_BATCH} changes beside its root"
-            is Hit.NoteLink -> noteLinks?.follower(hit.step)?.tooltip(hit.link)
-            is Hit.Step ->
+            is WalkHit.More -> "Open the next ${WALK_OPEN_BATCH} linked changes"
+            is WalkHit.OpenAll -> "Open the linked changes of every chip (Enter)"
+            is WalkHit.StepMore -> "Open the step's next ${WALK_OPEN_BATCH} changes beside its root"
+            is WalkHit.NoteLink -> noteLinks?.follower(hit.step)?.tooltip(hit.link)
+            is WalkHit.Step ->
                 walkthrough.step(hit.step)?.let { walkStepTooltip(it.title, atRoot = it.rootHunk == hit.card) }
-            is Hit.Status -> walkStatusTooltip(walkthrough.statusOf(hit.card))
-            is Hit.Chat -> walkChatTooltip(actions.chatMark(hit.card))
-            is Hit.Summary ->
+            is WalkHit.Status -> walkStatusTooltip(walkthrough.statusOf(hit.card))
+            is WalkHit.Chat -> walkChatTooltip(actions.chatMark(hit.card))
+            is WalkHit.Summary ->
                 walkSummaryTooltip(
                     showsSummary(hit.card),
                     walkthrough.hunk(hit.card)?.path?.let { summaries.text(it) == null && !summaries.isPending(it) } == true,
                 )
-            is Hit.SummaryLink -> summaryLinks?.follower(hit.path)?.tooltip(hit.link)
-            is Hit.Row -> "Double-click to open the diff at this line"
-            is Hit.Edge -> {
+            is WalkHit.SummaryLink -> summaryLinks?.follower(hit.path)?.tooltip(hit.link)
+            is WalkHit.Row -> "Double-click to open the diff at this line"
+            is WalkHit.Edge -> {
                 val from = board.card(hit.edge.from)?.ref ?: return null
                 val to = board.card(hit.edge.to)?.ref ?: return null
                 reasons(from, walkthrough.linksTouching(from).filter { it.other(from) == to })
                     ?: "In the same step as ${StringUtil.escapeXmlEntities(name(from))}"
             }
-            is Hit.Card ->
+            is WalkHit.Card ->
                 walkthrough.hunk(hit.card)?.let { hunk ->
                     val title =
                         StringUtil.escapeXmlEntities(
@@ -1076,7 +984,8 @@ internal class WalkCanvas(
         return hunkLayout(hunk, place).size
     }
 
-    private fun measureNote(stepId: String): WalkSize = WalkNoteLayout.of(metrics(), walkthrough.step(stepId)?.explanation.orEmpty()).size
+    private fun measureNote(stepId: String): WalkSize =
+        WalkNoteLayout.of(metrics(), walkthrough.step(stepId)?.explanation.orEmpty(), noteLinks?.content(stepId)).size
 
     /** The caption of a hunk card at [place]: its note in the step it shows, else the reason of the link it was opened through. */
     private fun captionOf(place: WalkPlace): WalkCaption? {
@@ -1091,49 +1000,33 @@ internal class WalkCanvas(
     override fun paintComponent(g: Graphics) {
         val g2 = g.create() as Graphics2D
         try {
-            g2.color = CANVAS_BACKGROUND
+            g2.color = WALK_CANVAS_BACKGROUND
             g2.fillRect(0, 0, width, height)
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             UISettings.setupAntialiasing(g2)
             hits.clear()
             if (board.isEmpty) {
-                paintHint(g2)
+                paintWalkHint(g2, walkthrough, uiFont, width, height)
                 return
             }
             g2.scale(zoom, zoom)
             g2.translate(-cameraX, -cameraY)
             val visible = Rectangle(cameraX.toInt() - 1, cameraY.toInt() - 1, (width / zoom).toInt() + 2, (height / zoom).toInt() + 2)
             val now = System.nanoTime()
-            val placed = board.cards.associate { it.id to placed(it, now) }
-            paintNoteConnectors(g2, placed)
-            board.edges.forEach { paintEdge(g2, it, placed) }
-            val toHighlight = mutableListOf<String>()
-            board.cards.forEach { card ->
-                val rect = placed.getValue(card.id)
-                if (!rect.intersects(visible)) return@forEach
-                val opacity = if (card.id in animatedCards) cardMotion.opacity(card.id, now) else 1f
-                val cg = g2.create() as Graphics2D
-                try {
-                    if (opacity < 1f) cg.composite = AlphaComposite.SrcOver.derive(opacity.coerceIn(0f, 1f))
-                    when (card.kind) {
-                        WalkCard.Kind.HUNK ->
-                            walkthrough.hunk(card.ref)?.let {
-                                paintHunk(cg, card, rect, it)
-                                toHighlight += it.id
-                            }
-                        WalkCard.Kind.NOTE -> paintNote(cg, card, rect)
-                    }
-                } finally {
-                    cg.dispose()
+            val cards =
+                board.cards.map { card ->
+                    val opacity = if (card.id in animatedCards) cardMotion.opacity(card.id, now) else 1f
+                    WalkPlacedCard(card, placed(card, now), opacity)
                 }
-            }
+            val frame = WalkPaintFrame(walkthrough, board, metrics(), codeFont, uiFont, smallFont, zoom, hover, hits)
+            val painter = WalkCanvasPainter(frame, hunkSources) { noteLinks?.content(it) }
+            val toHighlight = painter.paint(g2, cards, visible)
             requestHighlights(toHighlight)
-            if (hasFocus() && board.focused == null) {
-                paintFocusRing(g2, this, 4)
-            }
         } finally {
             g2.dispose()
         }
+        // Frames the viewport, so it takes the graphics without the camera's pan and zoom.
+        if (board.focused == null) paintFocusRing(g, this, 4)
     }
 
     private fun placed(
@@ -1144,693 +1037,6 @@ internal class WalkCanvas(
         val at = cardMotion.position(card.id, now)
         return Rectangle(at.x, at.y, card.rect.width, card.rect.height)
     }
-
-    private fun paintHint(g2: Graphics2D) {
-        g2.font = uiFont
-        g2.color = UIUtil.getContextHelpForeground()
-        val text =
-            if (walkthrough.hunks.isEmpty()) {
-                "No changes to walk through."
-            } else {
-                "Pick a step or a change on the left to open it here; its chips open what it is linked to."
-            }
-        val fm = g2.fontMetrics
-        g2.drawString(text, ((width - fm.stringWidth(text)) / 2).coerceAtLeast(JBUI.scale(12)), height / 2)
-    }
-
-    private fun paintNoteConnectors(
-        g2: Graphics2D,
-        placed: Map<String, Rectangle>,
-    ) {
-        g2.color = NOTE_BORDER
-        g2.stroke = BasicStroke(JBUI.scale(1).toFloat(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(3f, 3f), 0f)
-        board.cards.filter { it.kind == WalkCard.Kind.HUNK && it.parent?.startsWith("note:") == true }.forEach { card ->
-            val note = placed[card.parent] ?: return@forEach
-            val root = placed[card.id] ?: return@forEach
-            g2.drawLine(note.centerX.toInt(), note.y + note.height, root.centerX.toInt(), root.y)
-        }
-    }
-
-    private fun anchorY(rect: Rectangle): Int = rect.y + metrics().pad + metrics().title / 2
-
-    private fun paintEdge(
-        g2: Graphics2D,
-        edge: WalkEdge,
-        placed: Map<String, Rectangle>,
-    ) {
-        val a = placed[edge.from] ?: return
-        val b = placed[edge.to] ?: return
-        val fromRef = board.card(edge.from)?.ref ?: return
-        val toRef = board.card(edge.to)?.ref ?: return
-        val links = walkthrough.linksTouching(fromRef).filter { it.other(fromRef) == toRef }
-        val relation = edge.group?.relation ?: links.firstOrNull()?.relation
-        val color = relation?.let(::relationColor) ?: STEP_EDGE
-        val weak = links.isNotEmpty() && links.all { it.weak }
-        val stacked = a.x == b.x
-        val (start, end) =
-            when {
-                stacked -> Point2D.Double(a.maxX, anchorY(a).toDouble()) to Point2D.Double(b.maxX, anchorY(b).toDouble())
-                b.x >= a.x + a.width ->
-                    Point2D.Double((a.x + a.width).toDouble(), anchorY(a).toDouble()) to
-                        Point2D.Double(b.x.toDouble(), anchorY(b).toDouble())
-                b.x + b.width <= a.x ->
-                    Point2D.Double(a.x.toDouble(), anchorY(a).toDouble()) to
-                        Point2D.Double((b.x + b.width).toDouble(), anchorY(b).toDouble())
-                b.y >= a.y -> Point2D.Double(a.centerX, (a.y + a.height).toDouble()) to Point2D.Double(b.centerX, b.y.toDouble())
-                else -> Point2D.Double(a.centerX, a.y.toDouble()) to Point2D.Double(b.centerX, (b.y + b.height).toDouble())
-            }
-        val horizontal = abs(end.x - start.x) >= abs(end.y - start.y) / 4
-        val bend = if (horizontal) (end.x - start.x) / 2 else 0.0
-        val vbend = if (horizontal) 0.0 else (end.y - start.y) / 2
-        val stackedBend = (abs(end.y - start.y) / 4).coerceIn(JBUI.scale(36).toDouble(), JBUI.scale(120).toDouble())
-        val c1 = if (stacked) Point2D.Double(start.x + stackedBend, start.y) else Point2D.Double(start.x + bend, start.y + vbend)
-        val c2 = if (stacked) Point2D.Double(end.x + stackedBend, end.y) else Point2D.Double(end.x - bend, end.y - vbend)
-        val points = (0..SEGMENTS).map { i -> walkBezier(start, c1, c2, end, i.toDouble() / SEGMENTS) }
-        val hovered = (hover as? Hit.Edge)?.edge == edge
-        val width =
-            JBUI
-                .scale(
-                    if (hovered) {
-                        3
-                    } else if (board.focused == edge.from || board.focused == edge.to) {
-                        2
-                    } else {
-                        1
-                    },
-                ).toFloat() + 0.5f
-        g2.color = color
-        g2.stroke =
-            if (weak || edge.group == null && links.isEmpty()) {
-                BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, floatArrayOf(6f, 5f), 0f)
-            } else {
-                BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-            }
-        val path =
-            Path2D.Double().apply {
-                moveTo(start.x, start.y)
-                curveTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
-            }
-        g2.draw(path)
-        g2.stroke = BasicStroke(width)
-        val arrowAtTo = links.any { !it.relation.symmetric && it.from == fromRef }
-        val arrowAtFrom = links.any { !it.relation.symmetric && it.from == toRef }
-        if (arrowAtTo) arrow(g2, points[SEGMENTS - 1], end)
-        if (arrowAtFrom) arrow(g2, points[1], start)
-        val label =
-            edge.group?.label ?: links.firstOrNull()?.let { link ->
-                WalkGroupKey(
-                    link.relation,
-                    if (link.relation.symmetric) {
-                        dev.insight.diff.walk.LinkDirection.SYMMETRIC
-                    } else if (link.from ==
-                        fromRef
-                    ) {
-                        dev.insight.diff.walk.LinkDirection.OUTGOING
-                    } else {
-                        dev.insight.diff.walk.LinkDirection.INCOMING
-                    },
-                ).label
-            } ?: "in step"
-        if (smallFont.size2D * zoom >= MIN_TEXT_SIZE) {
-            val mid = points[SEGMENTS / 2]
-            g2.font = smallFont
-            val fm = g2.fontMetrics
-            // Only the relation: the reason is in the opened card's caption and the arrow's tooltip.
-            val w = fm.stringWidth(label) + JBUI.scale(8)
-            val h = fm.height
-            val box = Rectangle((mid.x - w / 2).toInt(), (mid.y - h / 2).toInt(), w, h)
-            g2.color = CANVAS_BACKGROUND
-            g2.fillRoundRect(box.x, box.y, box.width, box.height, h, h)
-            g2.color = color
-            g2.drawString(label, box.x + JBUI.scale(4), box.y + fm.ascent)
-        }
-        val xs = points.map { it.x }
-        val ys = points.map { it.y }
-        val bounds =
-            Rectangle(
-                xs.min().toInt() - 6,
-                ys.min().toInt() - 6,
-                (xs.max() - xs.min()).toInt() + 12,
-                (ys.max() - ys.min()).toInt() + 12,
-            )
-        hits += Hit.Edge(edge, points, bounds)
-    }
-
-    private fun arrow(
-        g2: Graphics2D,
-        from: Point2D.Double,
-        to: Point2D.Double,
-    ) {
-        val angle = atan2(to.y - from.y, to.x - from.x)
-        val size = JBUI.scale(8).toDouble()
-        val head =
-            Path2D.Double().apply {
-                moveTo(to.x, to.y)
-                lineTo(to.x - size * Math.cos(angle - 0.45), to.y - size * Math.sin(angle - 0.45))
-                lineTo(to.x - size * Math.cos(angle + 0.45), to.y - size * Math.sin(angle + 0.45))
-                closePath()
-            }
-        g2.fill(head)
-    }
-
-    private fun cardFrame(
-        g2: Graphics2D,
-        rect: Rectangle,
-        fill: Color,
-        border: Color,
-        focused: Boolean,
-    ) {
-        val arc = JBUI.scale(10).toDouble()
-        val shape = RoundRectangle2D.Double(rect.x.toDouble(), rect.y.toDouble(), rect.width.toDouble(), rect.height.toDouble(), arc, arc)
-        g2.color = fill
-        g2.fill(shape)
-        g2.color = if (focused) FOCUS_BORDER else border
-        g2.stroke = BasicStroke(JBUI.scale(if (focused) 2 else 1).toFloat())
-        g2.draw(shape)
-    }
-
-    private fun paintHunk(
-        g2: Graphics2D,
-        card: WalkCard,
-        rect: Rectangle,
-        hunk: WalkHunk,
-    ) {
-        val m = metrics()
-        val status = walkthrough.statusOf(hunk.id)
-        val focused = board.focused == card.id
-        hits += Hit.Card(card.id, rect)
-        cardFrame(g2, rect, codeBackground(), JBColor.border(), focused)
-        g2.color = statusColor(status)
-        g2.fillRect(rect.x + 1, rect.y + JBUI.scale(6), JBUI.scale(4), rect.height - JBUI.scale(12))
-        val text = uiFont.size2D * zoom >= MIN_TEXT_SIZE
-        val layout = hunkLayout(hunk, WalkPlace(card.ref, card.parent, card.step))
-        val left = rect.x + m.pad
-        val right = rect.x + rect.width - m.pad
-        val titleTop = rect.y + layout.titleTop
-        // Title row: the status chip and counts on the right, the path in what is left.
-        g2.font = smallFont
-        val statusText = walkStatusLabel(status)
-        val chipWidth = m.small.stringWidth(statusText) + JBUI.scale(12)
-        val chip =
-            Rectangle(
-                right - chipWidth,
-                titleTop + (m.title - m.small.height - JBUI.scale(4)) / 2,
-                chipWidth,
-                m.small.height + JBUI.scale(4),
-            )
-        g2.color = statusColor(status)
-        g2.fillRoundRect(chip.x, chip.y, chip.width, chip.height, chip.height, chip.height)
-        hits += Hit.Status(card.id, chip)
-        val stats = "+${hunk.added} −${hunk.removed}"
-        val statsWidth = m.small.stringWidth(stats)
-        val chatWidth = if (actions.toggleChat != null) paintChatChip(g2, card.id, chip.x - JBUI.scale(8) - statsWidth, chip, text) else 0
-        val summaryRight = chip.x - JBUI.scale(8) - statsWidth - chatWidth
-        val summaryWidth = if (hasSummary(hunk.path)) paintSummaryChip(g2, card.id, hunk.path, summaryRight, chip, text) else 0
-        if (text) {
-            g2.font = smallFont
-            g2.color = contrastTextOn(statusColor(status))
-            g2.drawString(statusText, chip.x + JBUI.scale(6), chip.y + JBUI.scale(2) + m.small.ascent)
-            g2.color = UIUtil.getContextHelpForeground()
-            g2.drawString(stats, chip.x - JBUI.scale(8) - statsWidth, titleTop + (m.title + m.small.ascent) / 2)
-            val titleRoom = chip.x - JBUI.scale(16) - statsWidth - chatWidth - summaryWidth - left
-            paintPath(
-                g2,
-                walkHunkTitle(hunk) + " #${hunk.index}",
-                left + JBUI.scale(4),
-                titleTop + (m.title + m.ui.ascent) / 2 - JBUI.scale(1),
-                titleRoom,
-            )
-        }
-        if (text) {
-            g2.font = smallFont
-            g2.color = UIUtil.getContextHelpForeground()
-            g2.drawString(
-                walkFitEnd(walkHunkPlace(hunk), right - left - JBUI.scale(4), m.small::stringWidth),
-                left + JBUI.scale(4),
-                rect.y + layout.placeTop + m.small.ascent,
-            )
-        }
-        layout.caption?.let { paintCaption(g2, it, layout, rect) }
-        paintSummary(g2, hunk, layout, rect)
-        paintRows(g2, card.id, hunk, layout.rows, rect, rect.y + layout.rowsTop)
-        paintChips(g2, card.id, hunk, status, left + JBUI.scale(4), right, rect.y + layout.chipsTop)
-    }
-
-    /**
-     * Paints a hunk card's chat chip ending at [right] (before the counts), as tall as the status [chip]: outlined until a chat
-     * has a question, marked while it answers and filled while it is open. Returns the room it takes, gap included.
-     */
-    private fun paintChatChip(
-        g2: Graphics2D,
-        cardId: String,
-        right: Int,
-        chip: Rectangle,
-        text: Boolean,
-    ): Int {
-        val mark = actions.chatMark(cardId)
-        val label =
-            when {
-                mark.busy -> "chat …"
-                mark.started -> "chat ●"
-                else -> "chat"
-            }
-        return paintActionChip(g2, label, right, chip, text, mark.open) { Hit.Chat(cardId, it) }
-    }
-
-    /** Paints a hunk card's summary chip ending at [right], filled while its summary is open. Returns the room it takes, gap included. */
-    private fun paintSummaryChip(
-        g2: Graphics2D,
-        cardId: String,
-        path: String,
-        right: Int,
-        chip: Rectangle,
-        text: Boolean,
-    ): Int {
-        val label = if (summaries.isPending(path)) "summary …" else "summary"
-        return paintActionChip(g2, label, right, chip, text, showsSummary(cardId)) { Hit.Summary(cardId, it) }
-    }
-
-    private fun paintActionChip(
-        g2: Graphics2D,
-        label: String,
-        right: Int,
-        chip: Rectangle,
-        text: Boolean,
-        active: Boolean,
-        hit: (Rectangle) -> Hit,
-    ): Int {
-        val m = metrics()
-        val width = m.small.stringWidth(label) + JBUI.scale(12)
-        val rect = Rectangle(right - JBUI.scale(8) - width, chip.y, width, chip.height)
-        val color = JBUI.CurrentTheme.Link.Foreground.ENABLED
-        val hovered = hover?.rect == rect
-        if (active || hovered) {
-            g2.color = withAlpha(color, if (active) 60 else 35)
-            g2.fillRoundRect(rect.x, rect.y, rect.width, rect.height, rect.height, rect.height)
-        }
-        g2.color = color
-        g2.stroke = BasicStroke(1f)
-        g2.drawRoundRect(rect.x, rect.y, rect.width, rect.height, rect.height, rect.height)
-        if (text) {
-            g2.font = smallFont
-            g2.drawString(label, rect.x + JBUI.scale(6), rect.y + JBUI.scale(2) + m.small.ascent)
-        }
-        hits += hit(rect)
-        return width + JBUI.scale(8)
-    }
-
-    /**
-     * Paints a hunk card's caption band: its part of the step's story, or why the card it was opened from links to
-     * it. The lead (step id or relation) is muted; an accent on the left takes the step's or the relation's colour.
-     */
-    private fun paintCaption(
-        g2: Graphics2D,
-        caption: WalkCaption,
-        layout: WalkHunkLayout,
-        rect: Rectangle,
-    ) {
-        val m = metrics()
-        val top = rect.y + layout.captionTop
-        val boxHeight = layout.captionBoxHeight
-        val accent = caption.relation?.let(::relationColor) ?: STEP_CHIP
-        g2.color = ColorUtil.mix(codeBackground(), accent, 0.08)
-        g2.fillRect(rect.x + JBUI.scale(5), top, rect.width - JBUI.scale(6), boxHeight)
-        g2.color = accent
-        g2.fillRect(rect.x + m.pad, top + JBUI.scale(3), JBUI.scale(2), boxHeight - JBUI.scale(6))
-        val textLeft = rect.x + m.pad + JBUI.scale(8)
-        val textTop = rect.y + layout.captionTextTop
-        val lines = layout.captionLines
-        if (uiFont.size2D * zoom < MIN_TEXT_SIZE) {
-            g2.color = SKETCH_TEXT
-            lines.forEachIndexed { index, line ->
-                g2.fillRect(textLeft, textTop + index * m.ui.height + m.ui.height / 3, m.ui.stringWidth(line), maxOf(1, m.ui.height / 3))
-            }
-            return
-        }
-        g2.font = uiFont
-        lines.forEachIndexed { index, line ->
-            val baseline = textTop + index * m.ui.height + m.ui.ascent
-            if (index == 0 && line.startsWith(caption.lead)) {
-                g2.color = UIUtil.getContextHelpForeground()
-                g2.drawString(caption.lead, textLeft, baseline)
-                g2.color = UIUtil.getLabelForeground()
-                g2.drawString(line.substring(caption.lead.length), textLeft + m.ui.stringWidth(caption.lead), baseline)
-            } else {
-                g2.color = UIUtil.getLabelForeground()
-                g2.drawString(line, textLeft, baseline)
-            }
-        }
-    }
-
-    private fun paintSummary(
-        g2: Graphics2D,
-        hunk: WalkHunk,
-        layout: WalkHunkLayout,
-        rect: Rectangle,
-    ) {
-        val boxHeight = layout.summaryBoxHeight
-        if (boxHeight == 0) return
-        val m = metrics()
-        val top = rect.y + layout.summaryTop
-        g2.color = ColorUtil.mix(codeBackground(), JBUI.CurrentTheme.Link.Foreground.ENABLED, 0.07)
-        g2.fillRect(rect.x + JBUI.scale(5), top, rect.width - JBUI.scale(6), boxHeight)
-        g2.color = ColorUtil.withAlpha(JBColor.border(), 0.5)
-        g2.drawLine(rect.x + JBUI.scale(5), top + boxHeight, rect.x + rect.width - JBUI.scale(2), top + boxHeight)
-        val textLeft = rect.x + m.pad + JBUI.scale(4)
-        val textRight = rect.x + rect.width - m.pad - JBUI.scale(4)
-        val textWidth = textRight - textLeft
-        val textTop = rect.y + layout.summaryTextTop
-        if (uiFont.size2D * zoom < MIN_TEXT_SIZE) {
-            val count = layout.summaryLineCount(textWidth)
-            g2.color = SKETCH_TEXT
-            val barHeight = maxOf(1, m.ui.height / 3)
-            repeat(count) { index ->
-                g2.fillRect(textLeft, textTop + index * m.ui.height + m.ui.height / 3, textWidth * 3 / 4, barHeight)
-            }
-            return
-        }
-        when (val summary = layout.summary) {
-            is WalkSummaryText.Linked -> {
-                g2.font = uiFont
-                paintLinkedText(g2, summary.content, textLeft, textRight, textTop) { link, linkRect ->
-                    Hit.SummaryLink(hunk.path, link, linkRect)
-                }
-            }
-            is WalkSummaryText.Plain -> {
-                g2.font = uiFont
-                g2.color = UIUtil.getLabelForeground()
-                m.wrap(summary.markdown, textWidth, plain = true).forEachIndexed { index, line ->
-                    g2.drawString(line, textLeft, textTop + index * m.ui.height + m.ui.ascent)
-                }
-            }
-            WalkSummaryText.Pending -> {
-                g2.font = uiFont.deriveFont(Font.ITALIC)
-                g2.color = UIUtil.getContextHelpForeground()
-                g2.drawString(SUMMARIZING_TEXT, textLeft, textTop + m.ui.ascent)
-            }
-            null -> {}
-        }
-    }
-
-    private fun paintPath(
-        g2: Graphics2D,
-        path: String,
-        x: Int,
-        baseline: Int,
-        room: Int,
-    ) {
-        val m = metrics()
-        val name = path.substringAfterLast('/')
-        val folder = path.dropLast(name.length)
-        val nameWidth = m.bold.stringWidth(name)
-        g2.font = uiFont.deriveFont(Font.BOLD)
-        g2.color = UIUtil.getLabelForeground()
-        if (nameWidth >= room) {
-            g2.drawString(walkFitEnd(name, room, m.bold::stringWidth), x, baseline)
-            return
-        }
-        g2.font = uiFont
-        g2.color = UIUtil.getContextHelpForeground()
-        val folderText = walkFitStart(folder, room - nameWidth, m.ui::stringWidth)
-        g2.drawString(folderText, x, baseline)
-        g2.font = uiFont.deriveFont(Font.BOLD)
-        g2.color = UIUtil.getLabelForeground()
-        g2.drawString(name, x + m.ui.stringWidth(folderText), baseline)
-    }
-
-    private fun paintRows(
-        g2: Graphics2D,
-        cardId: String,
-        hunk: WalkHunk,
-        rows: WalkHunkRows,
-        rect: Rectangle,
-        top: Int,
-    ) {
-        val m = metrics()
-        val rowSpans = highlights?.rowSpans(hunk.id, rows.block)
-        val sketch = codeFont.size2D * zoom < MIN_TEXT_SIZE
-        val clip = g2.create() as Graphics2D
-        try {
-            clip.clipRect(rect.x + 1, top, rect.width - 2, (rows.lines.size + 1) * m.line)
-            clip.font = codeFont
-            val textX = rect.x + m.pad + m.gutter
-            rows.lines.forEachIndexed { index, line ->
-                val y = top + index * m.line
-                val row = Rectangle(rect.x + 1, y, rect.width - 2, m.line)
-                hits += Hit.Row(cardId, line, row)
-                rowTint(line.kind)?.let {
-                    clip.color = it
-                    clip.fillRect(row.x, row.y, row.width, row.height)
-                }
-                if (sketch) {
-                    clip.color = SKETCH_TEXT
-                    val length = minOf(line.text.trimEnd().length, 84) * m.char
-                    clip.fillRect(textX, y + m.line / 3, length, maxOf(1, m.line / 3))
-                    return@forEachIndexed
-                }
-                clip.color = UIUtil.getContextHelpForeground()
-                line.old?.let { clip.drawString(it.toString().padStart(4), rect.x + m.pad, y + m.code.ascent) }
-                line.new?.let { clip.drawString(it.toString().padStart(4), rect.x + m.pad + m.char * 5, y + m.code.ascent) }
-                var x = textX
-                val plain = codeForeground(line.kind)
-                wallSegments(line.text, rowSpans?.getOrNull(index)).forEach { (piece, style) ->
-                    clip.color = style?.color ?: plain
-                    clip.font = if (style == null || style.fontStyle == Font.PLAIN) codeFont else codeFont.deriveFont(style.fontStyle)
-                    clip.drawString(piece, x, y + m.code.ascent)
-                    x += clip.fontMetrics.stringWidth(piece)
-                }
-                clip.font = codeFont
-            }
-            if (rows.hidden > 0 && !sketch) {
-                clip.font = smallFont
-                clip.color = UIUtil.getContextHelpForeground()
-                clip.drawString(
-                    "… ${rows.hidden} more rows · double-click to open the diff",
-                    textX,
-                    top + rows.lines.size * m.line + m.code.ascent,
-                )
-            }
-        } finally {
-            clip.dispose()
-        }
-    }
-
-    private fun paintChips(
-        g2: Graphics2D,
-        cardId: String,
-        hunk: WalkHunk,
-        status: HunkStatus,
-        left: Int,
-        right: Int,
-        top: Int,
-    ) {
-        val m = metrics()
-        val text = smallFont.size2D * zoom >= MIN_TEXT_SIZE
-        g2.font = smallFont
-        val height = m.small.height + JBUI.scale(4)
-        val groups = walkthrough.linksOf(hunk.id)
-        val steps = backSteps(hunk.id)
-        if (groups.isEmpty() && steps.isEmpty()) {
-            if (text) {
-                g2.color = UIUtil.getContextHelpForeground()
-                g2.drawString(
-                    if (status ==
-                        HunkStatus.PENDING
-                    ) {
-                        "Not walked yet"
-                    } else {
-                        "No links"
-                    },
-                    left,
-                    top + JBUI.scale(2) + m.small.ascent,
-                )
-            }
-            return
-        }
-        val unopened = groups.sumOf { board.remaining(it) }
-        val openAllWidth = if (groups.size > 1 && unopened > 0) m.small.stringWidth(OPEN_ALL) + JBUI.scale(14) else 0
-        var x = left
-        val limit = right - openAllWidth - JBUI.scale(6)
-
-        fun chip(
-            label: String,
-            color: Color,
-            filled: Boolean,
-            dashed: Boolean,
-            hit: (Rectangle) -> Hit,
-        ): Boolean {
-            val width = m.small.stringWidth(label) + JBUI.scale(14)
-            if (x + width > limit) return false
-            val rect = Rectangle(x, top, width, height)
-            val hovered = hover?.rect == rect
-            if (filled || hovered) {
-                g2.color = withAlpha(color, if (hovered) 70 else 40)
-                g2.fillRoundRect(rect.x, rect.y, rect.width, rect.height, height, height)
-            }
-            g2.color = color
-            g2.stroke =
-                if (dashed) {
-                    BasicStroke(
-                        1f,
-                        BasicStroke.CAP_ROUND,
-                        BasicStroke.JOIN_ROUND,
-                        1f,
-                        floatArrayOf(3f, 3f),
-                        0f,
-                    )
-                } else {
-                    BasicStroke(1f)
-                }
-            g2.drawRoundRect(rect.x, rect.y, rect.width, rect.height, height, height)
-            if (text) g2.drawString(label, rect.x + JBUI.scale(7), rect.y + JBUI.scale(2) + m.small.ascent)
-            hits += hit(rect)
-            x += width + JBUI.scale(6)
-            return true
-        }
-        // Steps first, so a card can always lead back to the story it is part of.
-        for (step in steps) {
-            val label = if (step.rootHunk == hunk.id) "step ${step.id} note" else "in step ${step.id}"
-            if (step.rootHunk == hunk.id && board.stepShownFor(cardId, step)) continue
-            if (!chip(label, STEP_CHIP, board.stepShownFor(cardId, step), false) { Hit.Step(cardId, step.id, it) }) break
-        }
-        for (group in groups) {
-            val key = group.key
-            val opened = board.opened(cardId, key)
-            val color = relationColor(group.relation)
-            if (!chip(walkChipLabel(group), color, opened, group.links.all { it.weak }) { Hit.Chip(cardId, key, it) }) break
-            val remaining = board.remaining(group)
-            if (opened && remaining > 0 && !chip(walkMoreLabel(remaining), color, false, false) { Hit.More(cardId, key, it) }) break
-        }
-        if (openAllWidth > 0) {
-            x = right - openAllWidth
-            chip(OPEN_ALL, UIUtil.getLabelForeground(), false, false) { Hit.OpenAll(cardId, it) }
-        }
-    }
-
-    private fun paintNote(
-        g2: Graphics2D,
-        card: WalkCard,
-        rect: Rectangle,
-    ) {
-        val m = metrics()
-        val step = walkthrough.step(card.ref) ?: return
-        hits += Hit.Card(card.id, rect)
-        cardFrame(g2, rect, NOTE_BACKGROUND, NOTE_BORDER, board.focused == card.id)
-        if (uiFont.size2D * zoom < MIN_TEXT_SIZE) return
-        val left = rect.x + m.pad
-        val right = rect.x + rect.width - m.pad
-        val layout = WalkNoteLayout(m, WalkSize(rect.width, rect.height))
-        val titleTop = rect.y + layout.titleTop
-        val badge =
-            when (step.kind) {
-                WalkStepKind.CHAIN -> "Step ${step.id}"
-                WalkStepKind.STANDALONE -> "Standalone ${step.id}"
-                WalkStepKind.UNLINKED -> "Not linked"
-            }
-        g2.font = smallFont
-        g2.color = UIUtil.getContextHelpForeground()
-        val badgeWidth = m.small.stringWidth(badge)
-        g2.drawString(badge, right - badgeWidth, titleTop + (m.title + m.small.ascent) / 2)
-        g2.font = uiFont.deriveFont(Font.BOLD)
-        g2.color = if (step.kind == WalkStepKind.UNLINKED) statusColor(HunkStatus.UNLINKED) else UIUtil.getLabelForeground()
-        g2.drawString(
-            walkFitEnd(step.title, right - left - badgeWidth - JBUI.scale(12), m.bold::stringWidth),
-            left,
-            titleTop + (m.title + m.ui.ascent) / 2,
-        )
-        g2.font = uiFont
-        g2.color = UIUtil.getLabelForeground()
-        val textTop = rect.y + layout.textTop
-        val content = noteLinks?.content(step.id)
-        if (content == null) {
-            layout.lines(step.explanation).forEachIndexed { index, line ->
-                g2.drawString(line, left, textTop + index * m.ui.height + m.ui.ascent)
-            }
-        } else {
-            paintLinkedText(g2, content, left, right, textTop, layout.maxLines) { link, linkRect ->
-                Hit.NoteLink(step.id, link, linkRect)
-            }
-        }
-        val top = rect.y + layout.chipTop
-        g2.font = smallFont
-        val others = step.hunks.size - 1
-        val remaining = board.remaining(step)
-        if (others <= 0) return
-        if (remaining > 0) {
-            val label =
-                "open ${if (board.stepOpened(step.id)) walkMoreLabel(remaining).removePrefix("show ") else "$remaining"} " +
-                    "change${if (remaining == 1) "" else "s"} of this step"
-            val width = m.small.stringWidth(label) + JBUI.scale(14)
-            val chip = Rectangle(left, top, width, m.small.height + JBUI.scale(4))
-            g2.color = if (hover?.rect == chip) withAlpha(NOTE_BORDER, 90) else withAlpha(NOTE_BORDER, 40)
-            g2.fillRoundRect(chip.x, chip.y, chip.width, chip.height, chip.height, chip.height)
-            g2.color = UIUtil.getLabelForeground()
-            g2.drawString(label, chip.x + JBUI.scale(7), chip.y + JBUI.scale(2) + m.small.ascent)
-            hits += Hit.StepMore(step.id, chip)
-        } else {
-            g2.color = UIUtil.getContextHelpForeground()
-            g2.drawString("All ${step.hunks.size} changes of this step are on the canvas", left, top + JBUI.scale(2) + m.small.ascent)
-        }
-    }
-
-    private fun paintLinkedText(
-        g2: Graphics2D,
-        content: WalkNoteContent,
-        left: Int,
-        right: Int,
-        top: Int,
-        maxLines: Int = Int.MAX_VALUE,
-        hit: (ReportLink, Rectangle) -> Hit,
-    ) {
-        val fm = metrics().ui
-        val lines = metrics().linkedWrap(content.text, right - left)
-        lines.take(maxLines).forEachIndexed { index, line ->
-            val y = top + index * fm.height
-            val baseline = y + fm.ascent
-            var start = 0
-            for (span in lineLinkSpans(line, content.links)) {
-                val x = left + fm.stringWidth(line.text.substring(0, span.startCol))
-                val end = left + fm.stringWidth(line.text.substring(0, span.endCol))
-                g2.color = UIUtil.getLabelForeground()
-                g2.drawString(line.text.substring(start, span.startCol), left + fm.stringWidth(line.text.take(start)), baseline)
-                g2.color = JBUI.CurrentTheme.Link.Foreground.ENABLED
-                g2.drawString(line.text.substring(span.startCol, span.endCol), x, baseline)
-                g2.drawLine(x, baseline + 1, end - 1, baseline + 1)
-                hits += hit(span.match.link, Rectangle(x, y, end - x, fm.height))
-                start = span.endCol
-            }
-            g2.color = UIUtil.getLabelForeground()
-            val tail = line.text.substring(start) + if (index == maxLines - 1 && lines.size > maxLines) "…" else ""
-            g2.drawString(tail, left + fm.stringWidth(line.text.take(start)), baseline)
-        }
-    }
-
-    private fun codeBackground(): Color =
-        try {
-            EditorColorsManager.getInstance().globalScheme.defaultBackground
-        } catch (e: Exception) {
-            UIUtil.getPanelBackground()
-        }
-
-    private fun codeForeground(kind: WallLine.Kind): Color =
-        when (kind) {
-            WallLine.Kind.HUNK, WallLine.Kind.NOTE -> UIUtil.getContextHelpForeground()
-            else ->
-                try {
-                    EditorColorsManager.getInstance().globalScheme.defaultForeground
-                } catch (
-                    e: Exception,
-                ) {
-                    UIUtil.getLabelForeground()
-                }
-        }
-
-    private fun rowTint(kind: WallLine.Kind): Color? =
-        when (kind) {
-            WallLine.Kind.ADDED -> ADDED
-            WallLine.Kind.REMOVED -> REMOVED
-            else -> null
-        }
 
     /** Works out the syntax colours of [hunkIds]' rows in the background, as the Diffs wall does; each card repaints when done. */
     private fun requestHighlights(hunkIds: List<String>) {
@@ -1853,43 +1059,7 @@ internal class WalkCanvas(
         const val MAX_ZOOM = 2.5
         const val KEY_ZOOM = 1.25
         const val WHEEL_ZOOM = 1.1
-        const val SEGMENTS = 24
-        const val MIN_TEXT_SIZE = 4.5f
-        const val OPEN_ALL = "open all"
-        const val SUMMARIZING_TEXT = "Summarizing this file…"
-        val CANVAS_BACKGROUND = JBColor(0xF2F3F5, 0x1E1F22)
-        val NOTE_BACKGROUND = JBColor(0xFFF8E1, 0x3A3524)
-        val NOTE_BORDER = JBColor(0xE0C46C, 0x8C7A3C)
 
-        /** Step chips on hunk cards: the note colour, dark enough for text. */
-        val STEP_CHIP = JBColor(0xA0822A, 0xC8AE5C)
-        val FOCUS_BORDER = JBColor(0x3574F0, 0x548AF7)
-        val STEP_EDGE = JBColor(0x9A9A9A, 0x7A7A7A)
-        val SKETCH_TEXT = JBColor(0xC0C0C0, 0x606060)
-        val ADDED = JBColor(0xDDF5E3, 0x2D4535)
-        val REMOVED = JBColor(0xF9DEDE, 0x4D3134)
-
-        fun statusColor(status: HunkStatus): Color =
-            when (status) {
-                HunkStatus.LINKED -> JBColor(0x3F9E5A, 0x5FB878)
-                HunkStatus.COVERED -> JBColor(0x5A9BD5, 0x4F86B0)
-                HunkStatus.STANDALONE -> JBColor(0x9575CD, 0x8E7CC3)
-                HunkStatus.UNLINKED -> JBColor(0xE0902A, 0xC08A2A)
-                HunkStatus.PENDING -> JBColor(0xA8A8A8, 0x5E5E5E)
-            }
-
-        fun relationColor(relation: WalkRelation): Color =
-            when (relation) {
-                WalkRelation.CAUSES -> JBColor(0x3574F0, 0x548AF7)
-                WalkRelation.SAME_EDIT -> JBColor(0x8A6FC9, 0x9D86D9)
-                WalkRelation.TESTS -> JBColor(0x2E9E59, 0x57B579)
-                WalkRelation.DOCUMENTS -> JBColor(0xC77D1A, 0xD69A45)
-                WalkRelation.RELATED -> JBColor(0x8C8C8C, 0x9A9A9A)
-            }
+        fun statusColor(status: HunkStatus): Color = walkStatusColor(status)
     }
 }
-
-private fun withAlpha(
-    color: Color,
-    alpha: Int,
-): Color = Color(color.red, color.green, color.blue, alpha.coerceIn(0, 255))

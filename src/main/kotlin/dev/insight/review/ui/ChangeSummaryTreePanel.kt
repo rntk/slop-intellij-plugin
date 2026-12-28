@@ -3,14 +3,10 @@ package dev.insight.review.ui
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
-import com.intellij.openapi.util.Disposer
-import com.intellij.ui.ColorUtil
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import com.intellij.xml.util.XmlStringUtil
 import dev.insight.agent.SourceSide
 import dev.insight.diff.DiffFileEditor
-import dev.insight.model.PatchSource
 import dev.insight.model.ReviewFile
 import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewSourceBlock
@@ -20,17 +16,11 @@ import dev.insight.ui.firstFocus
 import dev.insight.ui.onThemeChange
 import dev.insight.ui.zoomScaled
 import dev.insight.ui.zoomed
-import java.awt.AlphaComposite
-import java.awt.BasicStroke
-import java.awt.BorderLayout
-import java.awt.Component
 import java.awt.Cursor
 import java.awt.Dimension
-import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
-import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
@@ -39,8 +29,6 @@ import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.awt.geom.CubicCurve2D
-import java.awt.geom.RoundRectangle2D
 import javax.swing.AbstractAction
 import javax.swing.AbstractButton
 import javax.swing.JButton
@@ -81,18 +69,8 @@ internal class ChangeSummaryTreePanel(
     internal var zoom = state.treeZoom ?: zoom
         private set
 
-    /** Live native viewers, at most [MAX_LIVE_EDITORS]; the other opened files show a [placeholders] entry of the same bounds. */
-    private val editors = mutableMapOf<String, EditorFrame>()
-
-    /** Every opened file leaf of the current layout, in tree order, with the bounds its viewer takes. */
-    private val editorSlots = LinkedHashMap<String, EditorSlot>()
-    private val placeholders = mutableMapOf<String, JComponent>()
-
-    private class EditorSlot(
-        val node: SummaryLinkNode,
-        val file: ReviewSource,
-        val bounds: Rectangle,
-    )
+    private val folds = SummaryTreeFolds(root, state)
+    private val editors = SummaryTreeEditors(this, ::openEditor, ::replaceRaised)
 
     /** Swaps viewers and placeholders after scrolling, at most once per [DRAG_REBUILD_MS]. */
     private val editorSync = Timer(DRAG_REBUILD_MS) { syncLiveEditors() }.apply { isRepeats = false }
@@ -114,136 +92,6 @@ internal class ChangeSummaryTreePanel(
     /** Coalesces wheel zoom notches; a full layout per notch recreates every part each time. */
     private val zoomRebuild = Timer(DRAG_REBUILD_MS) { flushZoom() }.apply { isRepeats = false }
 
-    /** Retained while moving and resizing so the native editor and active drag keep their state. */
-    private inner class EditorFrame(
-        val key: String,
-        val editor: JComponent,
-        title: String,
-        titleMenu: (() -> JPopupMenu?)? = null,
-    ) : JPanel(BorderLayout()) {
-        private var dragging = false
-
-        fun inUse(focusOwner: Component?): Boolean =
-            dragging ||
-                (focusOwner != null && SwingUtilities.isDescendingFrom(focusOwner, this)) ||
-                when (editor) {
-                    is DiffFileEditor -> editor.editors.any { it.selectionModel.hasSelection() }
-                    is DiffSourceEditor -> editor.editor.selectionModel.hasSelection()
-                    else -> false
-                }
-
-        private fun endDrag() {
-            dragging = false
-            if (!editorSync.isRunning) editorSync.start()
-        }
-
-        init {
-            add(editor, BorderLayout.CENTER)
-            add(
-                JLabel(title).apply {
-                    name = "summary-diff-move:$key"
-                    font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
-                    foreground = UIUtil.getContextHelpForeground()
-                    background = UIUtil.getPanelBackground()
-                    isOpaque = true
-                    border = JBUI.Borders.empty(2, 6)
-                    toolTipText = "Drag to move the editor; double-click to return it beside its file"
-                    cursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-                    installTitleMenu(titleMenu)
-                    val move =
-                        object : MouseAdapter() {
-                            private var pressed: Point? = null
-                            private var initial = Point()
-
-                            override fun mousePressed(e: MouseEvent) {
-                                raise(this@EditorFrame)
-                                if (!SwingUtilities.isLeftMouseButton(e)) return
-                                dragging = true
-                                pressed = e.locationOnScreen
-                                initial = this@EditorFrame.location
-                                e.consume()
-                            }
-
-                            override fun mouseDragged(e: MouseEvent) {
-                                val start = pressed ?: return
-                                moveDiff(
-                                    key,
-                                    Point(
-                                        maxOf(0, initial.x + e.locationOnScreen.x - start.x),
-                                        maxOf(0, initial.y + e.locationOnScreen.y - start.y),
-                                    ),
-                                )
-                                e.consume()
-                            }
-
-                            override fun mouseReleased(e: MouseEvent) {
-                                if (!SwingUtilities.isLeftMouseButton(e) || pressed == null) return
-                                pressed = null
-                                endDrag()
-                            }
-
-                            override fun mouseClicked(e: MouseEvent) {
-                                if (SwingUtilities.isLeftMouseButton(e) && e.clickCount == 2) dockDiff(key)
-                            }
-                        }
-                    addMouseListener(move)
-                    addMouseMotionListener(move)
-                },
-                BorderLayout.NORTH,
-            )
-            add(
-                JPanel(BorderLayout()).apply {
-                    isOpaque = false
-                    add(
-                        JLabel("◢").apply {
-                            name = "summary-diff-resize:$key"
-                            toolTipText = "Drag to resize the editor"
-                            cursor = Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR)
-                            val resize =
-                                object : MouseAdapter() {
-                                    private var pressed: Point? = null
-                                    private var initial = Dimension()
-
-                                    override fun mousePressed(e: MouseEvent) {
-                                        raise(this@EditorFrame)
-                                        if (!SwingUtilities.isLeftMouseButton(e)) return
-                                        dragging = true
-                                        pressed = e.locationOnScreen
-                                        initial = Dimension(this@EditorFrame.size)
-                                        e.consume()
-                                    }
-
-                                    override fun mouseDragged(e: MouseEvent) {
-                                        val start = pressed ?: return
-                                        val now = e.locationOnScreen
-                                        val scale = scaled(1000) / 1000.0
-                                        resizeDiff(
-                                            key,
-                                            ((initial.width + now.x - start.x) / scale).roundToInt(),
-                                            ((initial.height + now.y - start.y) / scale).roundToInt(),
-                                            dragging = true,
-                                        )
-                                        e.consume()
-                                    }
-
-                                    override fun mouseReleased(e: MouseEvent) {
-                                        if (!SwingUtilities.isLeftMouseButton(e) || pressed == null) return
-                                        pressed = null
-                                        flushRebuild()
-                                        endDrag()
-                                    }
-                                }
-                            addMouseListener(resize)
-                            addMouseMotionListener(resize)
-                        },
-                        BorderLayout.EAST,
-                    )
-                },
-                BorderLayout.SOUTH,
-            )
-        }
-    }
-
     /**
      * Stores the editor's new size in unzoomed pixels. While [dragging], the frame follows at once and the tree,
      * whose layout a docked editor shifts, lays out again at most every [DRAG_REBUILD_MS].
@@ -256,14 +104,12 @@ internal class ChangeSummaryTreePanel(
     ) {
         val size = Dimension(width.coerceAtLeast(320), height.coerceAtLeast(160))
         state.treeDiffSizes[key] = size
-        val frame = editors[key]
+        val frame = editors.frame(key)
         if (!dragging || frame == null || frame.parent !== this) {
             rebuild()
             return
         }
-        frame.setSize(scaled(size.width), scaled(size.height))
-        editorSlots[key]?.bounds?.size = frame.size
-        frame.revalidate()
+        editors.resize(key, Dimension(scaled(size.width), scaled(size.height)))
         updateExtent()
         rebuildSoon()
     }
@@ -282,15 +128,14 @@ internal class ChangeSummaryTreePanel(
         key: String,
         location: Point,
     ) {
-        val frame = editors[key] ?: return
+        if (editors.frame(key) == null) return
         val moved = key in state.treeDiffPositions
         state.treeDiffPositions[key] = Point(unscaled(location.x), unscaled(location.y))
         // The first move frees the leaf's room, which shifts the tree once.
         if (!moved) {
             rebuild()
         } else {
-            frame.location = location
-            editorSlots[key]?.bounds?.location = location
+            editors.move(key, location)
             updateExtent()
         }
     }
@@ -311,7 +156,7 @@ internal class ChangeSummaryTreePanel(
     internal fun showFullSummary(node: SummaryLinkNode) {
         val bounds =
             state.treeSummaryBlocks.remove(node.key) ?: run {
-                val label = entries.firstOrNull { it.node.key == node.key }?.label?.bounds ?: Rectangle()
+                val label = entries[node.key]?.label?.bounds ?: Rectangle()
                 Rectangle(unscaled(label.x + label.width + scaled(50)), unscaled(label.y), FULL_SUMMARY_WIDTH, 0)
             }
         state.treeSummaryBlocks[node.key] = bounds
@@ -329,6 +174,14 @@ internal class ChangeSummaryTreePanel(
         raised.add(component)
         setComponentZOrder(component, 0)
         repaint()
+    }
+
+    private fun replaceRaised(
+        old: JComponent,
+        new: JComponent,
+    ) {
+        val raisedAt = raised.indexOf(old)
+        if (raisedAt >= 0) raised[raisedAt] = new
     }
 
     /** Moves without rebuilding the tree, so dragging stays smooth over open editors. */
@@ -367,68 +220,28 @@ internal class ChangeSummaryTreePanel(
 
     private fun unscaled(n: Int) = (n / (scaled(1000) / 1000.0)).roundToInt()
 
-    private fun folded(
-        node: SummaryLinkNode,
-        depth: Int,
-    ): Boolean =
-        if (node.file) {
-            node.key !in state.treeOpenedFiles
-        } else {
-            node.key in state.treeFolded || depth >= state.treeLevel && node.key !in state.treeExpanded
-        }
-
     private fun levelSelector(): JComboBox<Int>? {
-        val branches = mutableListOf<Pair<SummaryLinkNode, Int>>()
-
-        fun collect(
-            node: SummaryLinkNode,
-            depth: Int,
-        ) {
-            if (!node.file && node.children.isNotEmpty()) branches += node to depth
-            node.children.forEach { collect(it, depth + 1) }
-        }
-        collect(root, 0)
-        val levels = branches.maxOfOrNull { it.second + 1 } ?: return null
+        val levels = folds.levels ?: return null
         return ComboBox((1..levels).toList().toTypedArray()).apply {
             name = "summary-tree-level-selector"
-            selectedItem =
-                (
-                    (1..levels).firstOrNull { level ->
-                        branches.all { (node, depth) -> !folded(node, depth) == (depth < level) }
-                    } ?: state.treeLevel
-                ).coerceIn(1, levels)
+            selectedItem = folds.level().coerceIn(1, levels)
             toolTipText = "Unfold branches through this level (root is level 1) and fold deeper branches"
             addActionListener {
-                state.treeLevel = selectedItem as Int
-                state.treeExpanded.clear()
-                state.treeFolded.clear()
+                folds.showLevel(selectedItem as Int)
                 rebuild(animate = true)
             }
         }
     }
 
-    private fun unfold(
-        node: SummaryLinkNode,
-        withSource: Boolean,
-    ) {
-        if (node.file) {
-            if (withSource) state.treeOpenedFiles.add(node.key)
-        } else {
-            state.treeFolded.remove(node.key)
-            state.treeExpanded.add(node.key)
-        }
-        node.children.forEach { unfold(it, withSource) }
-    }
-
     private fun revealUnfolded(node: SummaryLinkNode) {
         val previous = layout.targets.keys
-        val opened = editorSlots.keys.toSet()
+        val opened = editors.openedKeys.toSet()
 
         fun revealedBounds(
             branch: SummaryLinkNode,
-            next: Layout,
+            next: SummaryTreeLayout,
         ): Rectangle? {
-            if (branch.file) return editorSlots[branch.key]?.bounds?.takeIf { branch.key !in opened }?.let(::Rectangle)
+            if (branch.file) return editors.boundsOf(branch.key)?.takeIf { branch.key !in opened }?.let(::Rectangle)
             val children = branch.children.mapNotNull { child -> next.targets[child.key]?.takeIf { child.key !in previous } }
             return children.reduceOrNull(Rectangle::union) ?: branch.children.firstNotNullOfOrNull { revealedBounds(it, next) }
         }
@@ -441,33 +254,7 @@ internal class ChangeSummaryTreePanel(
     ): Boolean {
         val keys = root.pathKeys(path)
         if (keys.isEmpty()) return false
-
-        fun reveal(
-            node: SummaryLinkNode,
-            depth: Int,
-            hidden: Boolean,
-        ) {
-            if (node.key !in keys) return
-            val childrenHidden = hidden || folded(node, depth)
-            // A level can implicitly open hidden siblings. Revealing this route must not unfold them too.
-            if (childrenHidden) {
-                node.children
-                    .filter { it.key !in keys && !it.file && it.key !in state.treeExpanded }
-                    .forEach { state.treeFolded.add(it.key) }
-            }
-            if (node.file) {
-                if (withSource) state.treeOpenedFiles.add(node.key)
-            } else {
-                state.treeFolded.remove(node.key)
-                state.treeExpanded.add(node.key)
-            }
-            node.children.forEach { reveal(it, depth + 1, childrenHidden) }
-        }
-        reveal(root, 0, false)
-
-        fun leaf(node: SummaryLinkNode): String? =
-            if (node.file && node.key in keys) node.key else node.children.firstNotNullOfOrNull(::leaf)
-        val key = leaf(root)
+        val key = folds.openRoutes(keys, withSource)
         if (key != null) state.treeActive = key
         rebuild(animate = true) { it.targets[key] }
         return true
@@ -476,78 +263,7 @@ internal class ChangeSummaryTreePanel(
     internal fun navigationControls(
         field: JTextField,
         controlFont: Font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL),
-    ): JComponent =
-        JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-            name = "summary-tree-controls"
-            isOpaque = false
-            val leading =
-                JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-                    isOpaque = false
-                    val selector = levelSelector()
-                    if (selector != null) {
-                        add(
-                            JLabel("Level").apply {
-                                font = controlFont
-                                labelFor = selector
-                            },
-                        )
-                        add(selector.apply { font = controlFont })
-                    }
-                    add(
-                        JLabel("Navigate").apply {
-                            font = controlFont
-                            labelFor = field
-                        },
-                    )
-                }
-            add(leading, BorderLayout.WEST)
-            val status =
-                JLabel().apply {
-                    font = controlFont
-                    foreground = UIUtil.getContextHelpForeground()
-                    isVisible = false
-                }
-
-            fun go(withSource: Boolean) {
-                val found = navigate(field.text, withSource)
-                status.text = if (found) "" else "Path not found in this tree"
-                status.isVisible = !found
-                revalidate()
-                repaint()
-            }
-            add(
-                field.apply {
-                    name = "summary-tree-navigate"
-                    font = controlFont
-                    columns = 12
-                    minimumSize = Dimension(JBUI.scale(80), preferredSize.height)
-                    toolTipText = "Paste a relative or absolute file path"
-                    addActionListener { go(false) }
-                },
-                BorderLayout.CENTER,
-            )
-            add(
-                JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-                    isOpaque = false
-                    add(
-                        JButton("Unfold").apply {
-                            name = "summary-tree-navigate-unfold"
-                            font = controlFont
-                            addActionListener { go(false) }
-                        },
-                    )
-                    add(
-                        JButton("Unfold source/diff").apply {
-                            name = "summary-tree-navigate-source"
-                            font = controlFont
-                            addActionListener { go(true) }
-                        },
-                    )
-                },
-                BorderLayout.EAST,
-            )
-            add(status, BorderLayout.SOUTH)
-        }
+    ): JComponent = summaryTreeControls(field, controlFont, levelSelector(), ::navigate)
 
     private val viewport get() = SwingUtilities.getAncestorOfClass(JViewport::class.java, this) as? JViewport
     private var start: Point? = null
@@ -655,7 +371,7 @@ internal class ChangeSummaryTreePanel(
         addFocusListener(
             object : FocusAdapter() {
                 override fun focusGained(e: FocusEvent) {
-                    if (state.treeActive !in layout.targets) entries.firstOrNull()?.let { state.treeActive = it.node.key }
+                    if (state.treeActive !in layout.targets) layout.parts.firstOrNull()?.let { state.treeActive = it.node.key }
                     repaint()
                 }
 
@@ -724,16 +440,19 @@ internal class ChangeSummaryTreePanel(
         bindFocused("TAB") { if (!stepActive(1)) transferFocus() }
         bindFocused("shift TAB") { if (!stepActive(-1)) transferFocusBackward() }
         for (prefix in listOf("", "KP_")) {
-            bindFocused("${prefix}LEFT") { activeLeft() }
-            bindFocused("${prefix}RIGHT") { activeRight() }
-            bindFocused("${prefix}UP") { activeVertical(-1) }
-            bindFocused("${prefix}DOWN") { activeVertical(1) }
+            bindFocused("${prefix}LEFT") { perform(cursor().left()) }
+            bindFocused("${prefix}RIGHT") { perform(cursor().right()) }
+            bindFocused("${prefix}UP") { cursor().vertical(-1)?.let(::activate) }
+            bindFocused("${prefix}DOWN") { cursor().vertical(1)?.let(::activate) }
         }
-        bindFocused("ENTER") { activeEntry()?.let { toggle(it.node, it.folded) } }
-        bindFocused("SPACE") { activeEntry()?.let { toggle(it.node, it.folded) } }
+        bindFocused("ENTER") { cursor().part?.let { toggle(it.node, it.folded) } }
+        bindFocused("SPACE") { cursor().part?.let { toggle(it.node, it.folded) } }
         for (key in listOf("shift F10", "CONTEXT_MENU")) {
             bindFocused(key) {
-                activeEntry()?.label?.let { label -> label.componentPopupMenu?.show(label, 0, label.height) }
+                state.treeActive
+                    ?.let { entries[it] }
+                    ?.label
+                    ?.let { label -> label.componentPopupMenu?.show(label, 0, label.height) }
             }
         }
         bind("PAGE_UP") { move(0, -(viewport?.height ?: 0)) }
@@ -744,45 +463,9 @@ internal class ChangeSummaryTreePanel(
         bind("END") { scrollTo(0, preferredSize.height) }
     }
 
-    /** A branch from a part to one of its children, drawn between their currently shown positions. */
-    private data class Edge(
-        val parent: String,
-        val child: String,
-        val alpha: Double = 1.0,
-    )
-
-    /** A part's button; [alpha] fades it while it appears or leaves, and a [leaving] button no longer reacts. */
-    private class NodeButton : JButton() {
-        var alpha = 1f
-        var leaving = false
-
-        /**
-         * Makes this part's context menu when it is first asked for. Every resize or zoom tick makes the buttons again,
-         * so building each menu eagerly made (and dropped) one popup per node per tick.
-         */
-        var menuFactory: (() -> JPopupMenu)? = null
-        private var menu: JPopupMenu? = null
-
-        override fun getComponentPopupMenu(): JPopupMenu? =
-            menu ?: menuFactory?.invoke()?.also {
-                menu = it
-                menuFactory = null
-            } ?: super.getComponentPopupMenu()
-
-        override fun paint(g: Graphics) {
-            if (alpha >= 1f) return super.paint(g)
-            val faded = g.create() as Graphics2D
-            faded.composite = AlphaComposite.SrcOver.derive(alpha.coerceIn(0f, 1f))
-            super.paint(faded)
-            faded.dispose()
-        }
-    }
-
     private class Entry(
-        val node: SummaryLinkNode,
-        val label: NodeButton,
-        val folded: Boolean,
-        val depth: Int,
+        val part: SummaryTreePart,
+        val label: SummaryTreeNodeButton,
     )
 
     /** The keyboard-active part, framed while the tree has focus; Tab, arrows and Enter act on it. */
@@ -801,9 +484,7 @@ internal class ChangeSummaryTreePanel(
         }
     }
 
-    private fun activeEntry() = entries.firstOrNull { it.node.key == state.treeActive }
-
-    private fun expandable(node: SummaryLinkNode) = node.file || node.children.isNotEmpty()
+    private fun cursor() = SummaryTreeCursor(layout, state.treeActive)
 
     /** Frames [key] and scrolls it into view. */
     private fun activate(key: String) {
@@ -818,43 +499,15 @@ internal class ChangeSummaryTreePanel(
 
     /** Moves the frame [step] parts along the reading order; false past either end. */
     private fun stepActive(step: Int): Boolean {
-        if (entries.isEmpty()) return false
-        val index = entries.indexOfFirst { it.node.key == state.treeActive }
-        val next = if (index < 0) 0 else index + step
-        if (next !in entries.indices) return false
-        activate(entries[next].node.key)
+        activate(cursor().step(step) ?: return false)
         return true
     }
 
-    /** Moves the frame to the nearest shown part above or below at the same depth, across branches. */
-    private fun activeVertical(direction: Int) {
-        val current = activeEntry() ?: return run { entries.firstOrNull()?.let { activate(it.node.key) } }
-        val y = layout.targets[current.node.key]?.centerY ?: return
-        entries
-            .filter { it.depth == current.depth && it !== current }
-            .mapNotNull { entry -> layout.targets[entry.node.key]?.let { entry to (it.centerY - y) * direction } }
-            .filter { it.second > 0 }
-            .minByOrNull { it.second }
-            ?.let { activate(it.first.node.key) }
-    }
-
-    /** Folds an unfolded part, or moves the frame to its parent. */
-    private fun activeLeft() {
-        val current = activeEntry() ?: return
-        if (expandable(current.node) && !current.folded) {
-            toggle(current.node, false)
-        } else {
-            layout.parents[current.node.key]?.let(::activate)
-        }
-    }
-
-    /** Unfolds a folded part, or moves the frame to its first child. */
-    private fun activeRight() {
-        val current = activeEntry() ?: return
-        if (expandable(current.node) && current.folded) {
-            toggle(current.node, true)
-        } else {
-            entries.firstOrNull { layout.parents[it.node.key] == current.node.key }?.let { activate(it.node.key) }
+    private fun perform(move: SummaryTreeMove?) {
+        when (move) {
+            is SummaryTreeMove.Frame -> activate(move.key)
+            is SummaryTreeMove.Toggle -> toggle(move.part.node, move.part.folded)
+            null -> Unit
         }
     }
 
@@ -863,16 +516,8 @@ internal class ChangeSummaryTreePanel(
         node: SummaryLinkNode,
         folded: Boolean,
     ) {
-        if (!expandable(node)) return
-        if (node.file) {
-            if (!state.treeOpenedFiles.add(node.key)) state.treeOpenedFiles.remove(node.key)
-        } else if (folded) {
-            state.treeFolded.remove(node.key)
-            state.treeExpanded.add(node.key)
-        } else {
-            state.treeExpanded.remove(node.key)
-            state.treeFolded.add(node.key)
-        }
+        if (!node.expandable) return
+        folds.toggle(node, folded)
         if (folded) {
             revealUnfolded(node)
         } else {
@@ -880,17 +525,12 @@ internal class ChangeSummaryTreePanel(
         }
     }
 
-    /** One layout's parts: where each ends up and its parent, which is what a transition to the next layout is built from. */
-    private class Layout {
-        val targets = mutableMapOf<String, Rectangle>()
-        val parents = mutableMapOf<String, String?>()
-        val branches = mutableListOf<Pair<String, String>>()
-    }
-
     /** The branches to draw now; during a transition they include the ones that are fading in or out. */
-    private var edges = emptyList<Edge>()
-    private val entries = mutableListOf<Entry>()
-    private var layout = Layout()
+    private var edges = emptyList<SummaryTreeEdge>()
+
+    /** The current layout's parts and their buttons, in reading order. */
+    private val entries = LinkedHashMap<String, Entry>()
+    private var layout = SummaryTreeLayout()
 
     /** Every shown part's current bounds, mid-transition included, so a new transition starts from what the reader sees. */
     private val shown = mutableMapOf<String, Rectangle>()
@@ -916,28 +556,17 @@ internal class ChangeSummaryTreePanel(
     private fun restyle() {
         val review = actions.review
         reviewed = if (review == null) emptySet() else root.reviewedKeys(review::isReviewed)
-        entries.forEach { style(it.label, it.node, it.folded) }
+        entries.values.forEach { style(it.label, it.part) }
     }
 
     private fun style(
         label: JButton,
-        node: SummaryLinkNode,
-        folded: Boolean,
+        part: SummaryTreePart,
     ) {
+        val node = part.node
         val dimmed = node.key in reviewed
         val help = UIUtil.getContextHelpForeground()
         label.foreground = if (dimmed) help else UIUtil.getLabelForeground()
-        val marker =
-            if (node.children.isNotEmpty() || node.file) {
-                if (folded) {
-                    "▸ "
-                } else {
-                    "▾ "
-                }
-            } else {
-                ""
-            }
-        val directory = node.directory().let { if (it.length > MAX_DIRECTORY) "…" + it.takeLast(MAX_DIRECTORY - 1) else it }
         // A claim is a segment of its owner's summary, so it is weighted against the owner's child summaries or leaf source, as in the split view.
         // A file leaf with a heading reads as its summary too.
         val cloud =
@@ -946,31 +575,130 @@ internal class ChangeSummaryTreePanel(
             } else {
                 null
             }
-        if (directory.isEmpty() &&
-            node.text.length <= 60 &&
-            cloud == null &&
-            node.heading.isEmpty()
-        ) {
-            label.text = marker + node.text
-            return
+        label.text = summaryTreeLabelText(node, part.folded, cloud, help, scaled(WRAP_WIDTH))
+    }
+
+    private fun nodeButton(part: SummaryTreePart): SummaryTreeNodeButton {
+        val node = part.node
+        return SummaryTreeNodeButton().apply {
+            name = "summary-tree:${node.key}"
+            font = UIUtil.getLabelFont().zoomed(zoom * FONT_SCALE)
+            horizontalAlignment = SwingConstants.LEFT
+            isContentAreaFilled = false
+            isBorderPainted = false
+            // The tree holds focus and frames its active part, so the parts themselves are not focus stops.
+            isFocusable = false
+            toolTipText = node.owner.location + if (node.text.isEmpty()) "" else " — " + node.text
+            installPointer(this)
+            addMouseListener(
+                object : MouseAdapter() {
+                    override fun mousePressed(e: MouseEvent) {
+                        if (leaving) return
+                        state.treeActive = node.key
+                        this@ChangeSummaryTreePanel.requestFocusInWindow()
+                        this@ChangeSummaryTreePanel.repaint()
+                    }
+                },
+            )
+            addActionListener {
+                if (panned || leaving) return@addActionListener
+                toggle(node, part.folded)
+            }
+            menuFactory = { nodeMenu(node) }
         }
-        val width = if (node.text.length > 60) " style='width:${scaled(WRAP_WIDTH)}px'" else ""
-        val below =
-            if (directory.isEmpty()) {
-                ""
-            } else {
-                "<br><small><font color='" + ColorUtil.toHtmlColor(help) + "'>" +
-                    XmlStringUtil.escapeString(directory) + "</font></small>"
+    }
+
+    private fun nodeMenu(node: SummaryLinkNode): JPopupMenu =
+        (
+            entryMenu?.invoke(node.owner)
+                ?: summaryEntryMenu(node.owner, card, state, actions, vocabulary, "summary-tree-action", canFold = false)
+        ).apply {
+            for ((index, text) in listOf("Unfold all", "Unfold all source/diff").withIndex()) {
+                insert(
+                    JMenuItem(text).apply {
+                        name = "summary-tree-action:$text"
+                        addActionListener {
+                            folds.unfoldAll(node, index == 1)
+                            revealUnfolded(node)
+                        }
+                    },
+                    index,
+                )
             }
-        val heading =
-            if (node.heading.isEmpty()) {
-                ""
+            insert(
+                JMenuItem("Full summary").apply {
+                    name = "summary-tree-action:Full summary"
+                    toolTipText = "Open a movable block with every summary from the root down to this part"
+                    addActionListener { showFullSummary(node) }
+                },
+                2,
+            )
+        }
+
+    /** The size of a part's box around its styled [label]. */
+    private fun partSize(
+        node: SummaryLinkNode,
+        label: JButton,
+    ): Dimension {
+        val width =
+            if (node.text.isEmpty() &&
+                node.heading.isEmpty()
+            ) {
+                scaled(20)
             } else {
-                "<b>" + XmlStringUtil.escapeString(node.heading) + "</b>" +
-                    if (node.text.isEmpty()) "" else "<br>"
+                minOf(scaled(MAX_WIDTH), maxOf(scaled(MIN_WIDTH), label.preferredSize.width))
             }
-        label.text =
-            "<html><div" + width + ">" + marker + heading + (cloud ?: XmlStringUtil.escapeString(node.text)) + below + "</div></html>"
+        return Dimension(width, heightFor(label, width))
+    }
+
+    private fun viewerSize(part: SummaryTreePart): SummaryTreeViewerSize? {
+        if (!part.node.file || part.folded) return null
+        val file = part.node.owner.file ?: return null
+        val size = state.treeDiffSizes[part.node.key] ?: defaultSummaryViewerSize(file)
+        return SummaryTreeViewerSize(
+            Dimension(scaled(size.width), scaled(size.height)),
+            state.treeDiffPositions[part.node.key]?.let { Point(scaled(it.x), scaled(it.y)) },
+        )
+    }
+
+    /** Lays the tree out with new buttons in [entries], and adds them and the opened files' viewers. */
+    private fun placeTree(): SummaryTreeLayout {
+        val next =
+            summaryTreeLayout(
+                root,
+                SummaryTreeSpacing(edge = scaled(16), column = scaled(50), gap = scaled(GAP)),
+                folds::isFolded,
+                measure = { part ->
+                    val label = nodeButton(part)
+                    entries[part.node.key] = Entry(part, label)
+                    style(label, part)
+                    partSize(part.node, label)
+                },
+                viewer = ::viewerSize,
+            )
+        for ((key, bounds) in next.targets) {
+            val entry = entries.getValue(key)
+            add(entry.label)
+            entry.label.bounds = bounds
+            val node = entry.part.node
+            val file = node.owner.file ?: continue
+            next.viewers[key]?.let { editors.place(node, file, it, zoom) }
+        }
+        return next
+    }
+
+    /** Says why the filter left no tree. */
+    private fun placeEmptyMessage(): SummaryTreeLayout {
+        val empty =
+            JLabel(state.emptyFilterMessage()).apply {
+                name = "no-matches"
+                font = UIUtil.getLabelFont().deriveFont(Font.ITALIC).zoomed(zoom)
+                foreground = UIUtil.getContextHelpForeground()
+            }
+        val size = empty.preferredSize
+        empty.setBounds(scaled(16), scaled(16), size.width, size.height)
+        add(empty)
+        return SummaryTreeLayout(extent = Dimension(empty.x + empty.width, empty.y + empty.height))
     }
 
     /**
@@ -979,7 +707,7 @@ internal class ChangeSummaryTreePanel(
      */
     private fun rebuild(
         animate: Boolean = false,
-        reveal: ((Layout) -> Rectangle?)? = null,
+        reveal: ((SummaryTreeLayout) -> Rectangle?)? = null,
     ) {
         dragRebuild.stop()
         // Every layout uses the current zoom, so a pending wheel zoom has nothing left to lay out.
@@ -989,158 +717,19 @@ internal class ChangeSummaryTreePanel(
         val before = if (animate && canAnimate()) snapshot() else null
         val viewBefore = if (reveal != null) viewport?.viewRect else null
         stopMotion()
-        val unused = editors.keys.toMutableSet()
-        val unusedPlaceholders = placeholders.keys.toMutableSet()
-        editorSlots.clear()
+        editors.beginLayout()
         // Keep native editor components attached so a layout preserves keyboard focus and active mouse gestures.
-        components.filterNot { it is EditorFrame }.forEach(::remove)
+        components.filterNot { it is SummaryTreeEditorFrame }.forEach(::remove)
         entries.clear()
-        val next = Layout()
-        val branches = next.branches
-        var bottom = 0
-        var right = 0
-
-        fun place(
-            node: SummaryLinkNode,
-            x: Int,
-            top: Int,
-            depth: Int,
-            parent: String?,
-        ): Pair<Rectangle, Int> {
-            val folded = folded(node, depth)
-            val label =
-                NodeButton().apply {
-                    name = "summary-tree:${node.key}"
-                    font = UIUtil.getLabelFont().zoomed(zoom * FONT_SCALE)
-                    horizontalAlignment = SwingConstants.LEFT
-                    isContentAreaFilled = false
-                    isBorderPainted = false
-                    // The tree holds focus and frames its active part, so the parts themselves are not focus stops.
-                    isFocusable = false
-                    toolTipText = node.owner.location + if (node.text.isEmpty()) "" else " — " + node.text
-                    installPointer(this)
-                    addMouseListener(
-                        object : MouseAdapter() {
-                            override fun mousePressed(e: MouseEvent) {
-                                if (leaving) return
-                                state.treeActive = node.key
-                                this@ChangeSummaryTreePanel.requestFocusInWindow()
-                                this@ChangeSummaryTreePanel.repaint()
-                            }
-                        },
-                    )
-                    addActionListener {
-                        if (panned || leaving) return@addActionListener
-                        toggle(node, folded)
-                    }
-                }
-            entries += Entry(node, label, folded, depth)
-            style(label, node, folded)
-            label.menuFactory = {
-                (
-                    entryMenu?.invoke(node.owner)
-                        ?: summaryEntryMenu(node.owner, card, state, actions, vocabulary, "summary-tree-action", canFold = false)
-                ).apply {
-                    for ((index, text) in listOf("Unfold all", "Unfold all source/diff").withIndex()) {
-                        insert(
-                            JMenuItem(text).apply {
-                                name = "summary-tree-action:$text"
-                                addActionListener {
-                                    unfold(node, index == 1)
-                                    revealUnfolded(node)
-                                }
-                            },
-                            index,
-                        )
-                    }
-                    insert(
-                        JMenuItem("Full summary").apply {
-                            name = "summary-tree-action:Full summary"
-                            toolTipText = "Open a movable block with every summary from the root down to this part"
-                            addActionListener { showFullSummary(node) }
-                        },
-                        2,
-                    )
-                }
-            }
-            val width =
-                if (node.text.isEmpty() &&
-                    node.heading.isEmpty()
-                ) {
-                    scaled(20)
-                } else {
-                    minOf(scaled(MAX_WIDTH), maxOf(scaled(MIN_WIDTH), label.preferredSize.width))
-                }
-            val height = heightFor(label, width)
-            var y = top
-            val children = if (folded) emptyList() else node.children
-            for (child in children) y = place(child, x + width + scaled(50), y, depth + 1, node.key).second + scaled(GAP)
-            var end = maxOf(top + height, y - scaled(GAP))
-            val rect = Rectangle(x, top + (end - top - height) / 2, width, height)
-            add(label)
-            label.bounds = rect
-            next.targets[node.key] = rect
-            next.parents[node.key] = parent
-            children.forEach { branches += node.key to it.key }
-            right = maxOf(right, x + width)
-            if (node.file && !folded && node.key in state.treeOpenedFiles) {
-                val file = node.owner.file
-                if (file != null) {
-                    val size = state.treeDiffSizes[node.key] ?: defaultEditorSize(file)
-                    val moved = state.treeDiffPositions[node.key]
-                    val bounds =
-                        Rectangle(
-                            moved?.let { scaled(it.x) } ?: (x + width + scaled(50)),
-                            moved?.let { scaled(it.y) } ?: top,
-                            scaled(size.width),
-                            scaled(size.height),
-                        )
-                    editorSlots[node.key] = EditorSlot(node, file, Rectangle(bounds))
-                    unused.remove(node.key)
-                    unusedPlaceholders.remove(node.key)
-                    // A live viewer keeps its place; [syncLiveEditors] decides below which files get one.
-                    val editor = editors[node.key]?.also(::zoomEditorText) ?: placeholder(node.key, file)
-                    if (editor.parent === this) setComponentZOrder(editor, componentCount - 1) else add(editor)
-                    editor.bounds = bounds
-                    right = maxOf(right, editor.x + editor.width)
-                    if (moved == null) {
-                        end = maxOf(end, top + editor.height)
-                    } else {
-                        bottom = maxOf(bottom, editor.y + editor.height)
-                    }
-                }
-            }
-            bottom = maxOf(bottom, end)
-            return rect to end
-        }
-        if (card.summaries.total > 0 && root.text.isEmpty() && root.children.isEmpty()) {
-            val empty =
-                JLabel(state.emptyFilterMessage()).apply {
-                    name = "no-matches"
-                    font = UIUtil.getLabelFont().deriveFont(Font.ITALIC).zoomed(zoom)
-                    foreground = UIUtil.getContextHelpForeground()
-                }
-            val size = empty.preferredSize
-            empty.setBounds(scaled(16), scaled(16), size.width, size.height)
-            add(empty)
-            right = empty.x + empty.width
-            bottom = empty.y + empty.height
-        } else {
-            place(root, scaled(16), scaled(16), 0, null)
-        }
-        unused.forEach { key ->
-            editors.remove(key)?.let { frame ->
-                remove(frame)
-                Disposer.dispose(frame.editor as Disposable)
-            }
-        }
-        unusedPlaceholders.forEach { placeholders.remove(it) }
+        val next =
+            if (card.summaries.total > 0 && root.text.isEmpty() && root.children.isEmpty()) placeEmptyMessage() else placeTree()
+        editors.endLayout()
         syncLiveEditors()
         placeBlocks()
         raised.retainAll { it.parent === this }
         raised.forEach { setComponentZOrder(it, 0) }
         restyle()
-        treeExtent = Dimension(right, bottom)
+        treeExtent = next.extent
         updateExtent()
         val previous = layout
         layout = next
@@ -1148,7 +737,7 @@ internal class ChangeSummaryTreePanel(
         state.treeActive = state.treeActive?.let { key -> generateSequence(key) { treeParents[it] }.firstOrNull { it in next.targets } }
         shown.clear()
         shown += next.targets.mapValues { Rectangle(it.value) }
-        edges = branches.map { Edge(it.first, it.second) }
+        edges = next.edges()
         val view =
             viewBefore?.let { start ->
                 reveal?.invoke(next)?.let { bounds ->
@@ -1164,115 +753,55 @@ internal class ChangeSummaryTreePanel(
         }
     }
 
-    /** The box scales with the zoom, so its text must too, or a zoomed-out tree shows a few oversized lines. */
-    private fun zoomEditorText(frame: EditorFrame) {
-        when (val content = frame.editor) {
-            is DiffFileEditor -> content.zoomText(zoom)
-            is DiffSourceEditor -> content.zoomText(zoom)
-        }
-    }
-
-    private fun createFrame(slot: EditorSlot): EditorFrame {
-        val file = slot.file
-        val node = slot.node
-        val content =
-            if (file is ReviewFile) {
-                DiffFileEditor(file, project)
-            } else {
-                val text = file.text.orEmpty()
-                DiffSourceEditor(
-                    ReviewSourceBlock(
-                        ReviewSourceRange(file.path, 1, splitLineCount(text), SourceSide.CURRENT),
-                        text,
-                        fullText =
-                            dev.insight.review.SourceFullText
-                                .of(text),
-                        absolutePath = file.absolutePath,
-                    ),
-                    project,
-                )
-            }
-        return EditorFrame(node.key, content, file.path) {
-            entryMenu?.invoke(node.owner) ?: JPopupMenu().also { actions.addEntryItems(it, node.owner) }
-        }.also(::zoomEditorText)
-    }
-
-    /** Stands in for an opened file's viewer while it is beyond the editor budget; it opens when scrolled near. */
-    private fun placeholder(
-        key: String,
+    private fun openEditor(
+        node: SummaryLinkNode,
         file: ReviewSource,
-    ): JComponent =
-        placeholders.getOrPut(key) {
-            JPanel(BorderLayout()).apply {
-                name = "summary-diff-placeholder:$key"
-                border = JBUI.Borders.customLine(JBUI.CurrentTheme.CustomFrameDecorations.separatorForeground())
-                add(
-                    JLabel("${file.path} — scroll here to open").apply {
-                        font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
-                        foreground = UIUtil.getContextHelpForeground()
-                        border = JBUI.Borders.empty(2, 6)
-                    },
-                    BorderLayout.NORTH,
-                )
-            }
+    ): SummaryTreeEditorFrame =
+        SummaryTreeEditorFrame(
+            node.key,
+            createViewer(file),
+            file.path,
+            titleMenu = { entryMenu?.invoke(node.owner) ?: JPopupMenu().also { actions.addEntryItems(it, node.owner) } },
+            front = ::raise,
+            onMove = { moveDiff(node.key, it) },
+            dock = { dockDiff(node.key) },
+            onResize = { resizeDiff(node.key, unscaled(it.width), unscaled(it.height), dragging = true) },
+            onResizeEnd = ::flushRebuild,
+            onDragEnd = { if (!editorSync.isRunning) editorSync.start() },
+        ).also {
+            // The box scales with the zoom, so its text must too, or a zoomed-out tree shows a few oversized lines.
+            it.viewer.zoomText(zoom)
         }
+
+    private fun createViewer(file: ReviewSource): SummaryTreeViewer {
+        if (file is ReviewFile) {
+            val diff = DiffFileEditor(file, project)
+            return SummaryTreeViewer(diff, diff::zoomText) { diff.editors.any { it.selectionModel.hasSelection() } }
+        }
+        val text = file.text.orEmpty()
+        val source =
+            DiffSourceEditor(
+                ReviewSourceBlock(
+                    ReviewSourceRange(file.path, 1, splitLineCount(text), SourceSide.CURRENT),
+                    text,
+                    fullText =
+                        dev.insight.review.SourceFullText
+                            .of(text),
+                    absolutePath = file.absolutePath,
+                ),
+                project,
+            )
+        return SummaryTreeViewer(source, source::zoomText) { source.editor.selectionModel.hasSelection() }
+    }
 
     /**
-     * Keeps viewers in use, then fills the remaining [MAX_LIVE_EDITORS] slots nearest the viewport center (or in tree
-     * order without a viewport). The other files show placeholders of the same bounds.
+     * Gives the opened files near the middle of the viewport their live viewers.
      * Skipped while a layout transition is running; [endMotion] syncs once the viewport settles.
      */
     internal fun syncLiveEditors() {
         editorSync.stop()
         if (motion != null) return
-        val view = viewport?.viewRect?.takeUnless { it.isEmpty }
-        val wanted =
-            if (editorSlots.size <= MAX_LIVE_EDITORS) {
-                editorSlots.keys
-            } else {
-                val center = view?.let { Point(it.centerX.roundToInt(), it.centerY.roundToInt()) }
-                val focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
-                val pinned = editors.keys.filterTo(LinkedHashSet()) { key -> key in editorSlots && editors.getValue(key).inUse(focusOwner) }
-                editorSlots.entries
-                    .filter { it.key !in pinned }
-                    .sortedBy { (_, slot) -> center?.let { distanceSq(slot.bounds, it) } ?: 0L }
-                    .take(MAX_LIVE_EDITORS - pinned.size)
-                    .mapTo(pinned) { it.key }
-            }
-        var changed = false
-        for (key in editors.keys.filter { it !in wanted }) {
-            val slot = editorSlots[key]
-            val frame = editors.remove(key) ?: continue
-            if (slot != null && frame.parent === this) swap(frame, placeholder(key, slot.file), slot.bounds)
-            Disposer.dispose(frame.editor as Disposable)
-            changed = true
-        }
-        for (key in wanted) {
-            if (key in editors) continue
-            val slot = editorSlots[key] ?: continue
-            val frame = createFrame(slot)
-            editors[key] = frame
-            val shown = placeholders.remove(key)
-            if (shown != null && shown.parent === this) swap(shown, frame, slot.bounds) else add(frame).also { frame.bounds = slot.bounds }
-            changed = true
-        }
-        if (changed) {
-            revalidate()
-            repaint()
-        }
-    }
-
-    private fun swap(
-        old: JComponent,
-        new: JComponent,
-        bounds: Rectangle,
-    ) {
-        val z = getComponentZOrder(old)
-        remove(old)
-        add(new, z)
-        new.bounds = Rectangle(bounds)
-        val raisedAt = raised.indexOf(old)
-        if (raisedAt >= 0) raised[raisedAt] = new
+        editors.sync(viewport?.viewRect?.takeUnless { it.isEmpty })
     }
 
     override fun addNotify() {
@@ -1288,46 +817,36 @@ internal class ChangeSummaryTreePanel(
         super.removeNotify()
     }
 
-    /** The bounds of every shown part, and the viewport and extent they are seen in, as a transition's starting point. */
+    /** What is on the canvas before a layout, as a transition's starting point. */
     private class Snapshot(
-        val shown: Map<String, Rectangle>,
-        val labels: Map<String, NodeButton>,
-        val editorAt: Map<String, Point>,
-        val view: Point,
-        val port: Dimension,
-        val extent: Dimension,
+        val view: SummaryTreeView,
+        val labels: Map<String, SummaryTreeNodeButton>,
+        val editorAt: Map<SummaryTreeEditorFrame, Point>,
     )
 
     private fun snapshot() =
         Snapshot(
-            shown.mapValues { Rectangle(it.value) },
-            entries.associate { it.node.key to it.label } +
-                ghosts.associate { it.key to it.label },
-            editors.mapValues { Point(it.value.location) },
-            viewport?.viewPosition ?: Point(),
-            viewport?.extentSize ?: Dimension(),
-            preferredSize,
+            SummaryTreeView(
+                shown.mapValues { Rectangle(it.value) },
+                Rectangle(viewport?.viewPosition ?: Point(), viewport?.extentSize ?: Dimension()),
+                preferredSize,
+            ),
+            entries.mapValues { it.value.label } +
+                ghosts.associate { it.part.key to it.label },
+            editors.frames.associateWith { Point(it.location) },
         )
 
-    /** A part that is leaving: it glides toward the part that absorbs it while fading out. */
+    /** The button of a part that is leaving. */
     private class Ghost(
-        val key: String,
-        val label: NodeButton,
-        val from: Point,
-        val to: Point,
+        val part: LeavingSummaryPart,
+        val label: SummaryTreeNodeButton,
     )
 
     /** A transition between two layouts, advanced by [motionFrame]. */
     private inner class Motion(
-        val from: Map<String, Point>,
+        val plan: SummaryTreeTransition,
         val ghosts: List<Ghost>,
-        val appearing: Set<String>,
-        val branches: List<Edge>,
-        val editors: List<Triple<EditorFrame, Point, Point>>,
-        val extent: Pair<Dimension, Dimension>,
-        val anchor: String?,
-        val anchorOffset: Point,
-        val reveal: Pair<Point, Point>?,
+        val editors: List<Triple<SummaryTreeEditorFrame, Point, Point>>,
     ) {
         val started = System.nanoTime()
         val timer = Timer(SummaryTreeMotion.FRAME_MS) { tick() }.apply { isCoalesce = true }
@@ -1348,63 +867,23 @@ internal class ChangeSummaryTreePanel(
 
     private fun beginMotion(
         before: Snapshot,
-        previous: Layout,
+        previous: SummaryTreeLayout,
         view: Pair<Point, Point>?,
     ): Boolean {
-        val targets = layout.targets
-        val stays = targets.keys.filter { it in before.shown }.toSet()
-        val leaving = before.shown.keys.filter { it !in targets && it in before.labels }
-        val appearing = targets.keys - stays
-        if (appearing.isEmpty() &&
-            leaving.isEmpty() &&
-            stays.all { before.shown[it]!!.location == targets[it]!!.location } &&
-            before.extent == preferredSize &&
-            (view == null || view.first == view.second)
-        ) {
-            return false
-        }
-        val port = before.port
-        val anchor = if (view == null) SummaryTreeMotion.pickAnchor(before.shown, stays, Rectangle(before.view, port)) else null
-        val offset = anchor?.let { Point(before.shown[it]!!.x - before.view.x, before.shown[it]!!.y - before.view.y) } ?: Point()
-        val from =
-            targets.mapValues { (key, rect) ->
-                before.shown[key]?.location ?: SummaryTreeMotion.origin(key, rect.location, layout.parents, before.shown)
-            }
-        val gone =
-            leaving.map { key ->
-                val here = before.shown[key]!!
-                Ghost(
-                    key,
-                    before.labels.getValue(key),
-                    here.location,
-                    SummaryTreeMotion.destination(key, here.location, previous.parents, targets),
-                )
-            }
-        val staying = previous.branches.toSet()
-        val fading = previous.branches.filter { it.second !in targets }.map { Edge(it.first, it.second, 0.0) }
-        val branches = layout.branches.map { Edge(it.first, it.second, if (it in staying) 1.0 else 0.0) } + fading
+        val plan =
+            summaryTreeTransition(before.view, before.labels.keys, previous, layout, preferredSize, view) ?: return false
+        val gone = plan.leaving.map { Ghost(it, before.labels.getValue(it.key)) }
         val movingEditors =
-            editors.values.mapNotNull { frame ->
-                val was = before.editorAt[frame.key] ?: return@mapNotNull null
+            editors.frames.mapNotNull { frame ->
+                val was = before.editorAt[frame] ?: return@mapNotNull null
                 if (was == frame.location) null else Triple(frame, was, frame.location)
             }
-        val next =
-            Motion(
-                from,
-                gone,
-                appearing,
-                branches,
-                movingEditors,
-                before.extent to Dimension(preferredSize),
-                anchor,
-                offset,
-                view,
-            )
+        val next = Motion(plan, gone, movingEditors)
         editorSync.stop()
         motion = next
         for (ghost in gone) {
             ghost.label.leaving = true
-            ghost.label.bounds = Rectangle(ghost.from, ghost.label.size)
+            ghost.label.bounds = Rectangle(ghost.part.from, ghost.label.size)
             add(ghost.label)
         }
         motionFrame(0.0)
@@ -1416,34 +895,27 @@ internal class ChangeSummaryTreePanel(
     internal fun motionFrame(progress: Double) {
         val current = motion ?: return
         val t = SummaryTreeMotion.ease(progress)
-        for (entry in entries) {
-            val key = entry.node.key
+        val plan = current.plan
+        for ((key, entry) in entries) {
             val target = layout.targets[key] ?: continue
-            val bounds = Rectangle(SummaryTreeMotion.lerp(current.from[key] ?: target.location, target.location, t), target.size)
+            val bounds = Rectangle(SummaryTreeMotion.lerp(plan.from[key] ?: target.location, target.location, t), target.size)
             entry.label.bounds = bounds
-            entry.label.alpha = if (key in current.appearing) t.toFloat() else 1f
+            entry.label.alpha = if (key in plan.appearing) t.toFloat() else 1f
             shown[key] = bounds
         }
         for (ghost in current.ghosts) {
-            val bounds = Rectangle(SummaryTreeMotion.lerp(ghost.from, ghost.to, t), ghost.label.size)
+            val bounds = Rectangle(SummaryTreeMotion.lerp(ghost.part.from, ghost.part.to, t), ghost.label.size)
             ghost.label.bounds = bounds
             ghost.label.alpha = (1 - t).toFloat()
-            shown[ghost.key] = bounds
+            shown[ghost.part.key] = bounds
         }
         for ((frame, from, to) in current.editors) frame.location = SummaryTreeMotion.lerp(from, to, t)
-        edges =
-            current.branches.map { edge ->
-                if (edge.alpha == 1.0) edge else Edge(edge.parent, edge.child, if (edge.child in layout.targets) t else 1 - t)
-            }
-        val extent = SummaryTreeMotion.lerp(current.extent.first, current.extent.second, t)
+        edges = plan.edgesAt(t)
+        val extent = plan.extentAt(t)
         viewport?.let { port ->
             preferredSize = extent
             if (port.viewSize != extent) port.viewSize = extent
-            val target =
-                current.reveal?.let { SummaryTreeMotion.lerp(it.first, it.second, t) }
-                    ?: current.anchor?.let { key ->
-                        shown[key]?.let { SummaryTreeMotion.followAnchor(it.location, current.anchorOffset, extent, port.extentSize) }
-                    }
+            val target = plan.viewAt(t, shown, port.extentSize)
             if (target != null && port.viewPosition != target) port.viewPosition = target
         }
         if (t >= 1.0) endMotion()
@@ -1456,9 +928,9 @@ internal class ChangeSummaryTreePanel(
         motion = null
         current.ghosts.forEach {
             remove(it.label)
-            shown.remove(it.key)
+            shown.remove(it.part.key)
         }
-        edges = layout.branches.map { Edge(it.first, it.second) }
+        edges = layout.edges()
         updateExtent()
         syncLiveEditors()
     }
@@ -1526,7 +998,7 @@ internal class ChangeSummaryTreePanel(
     private fun updateExtent() {
         var right = treeExtent.width
         var bottom = treeExtent.height
-        (blocks.values + editors.values + placeholders.values).filter { it.parent === this }.forEach {
+        (blocks.values + editors.components).filter { it.parent === this }.forEach {
             right = maxOf(right, it.x + it.width)
             bottom =
                 maxOf(bottom, it.y + it.height)
@@ -1550,36 +1022,11 @@ internal class ChangeSummaryTreePanel(
         super.paintComponent(g)
         val graphics = g.create() as Graphics2D
         graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        val branch = JBUI.CurrentTheme.Link.Foreground.ENABLED
-        val dimmed = ColorUtil.withAlpha(branch, 0.3)
-        edges.forEach { (parent, child, alpha) ->
-            val from = shown[parent] ?: return@forEach
-            val to = shown[child] ?: return@forEach
-            val color = if (child in reviewed) dimmed else branch
-            graphics.color = if (alpha >= 1.0) color else ColorUtil.withAlpha(color, alpha.coerceIn(0.0, 1.0) * (color.alpha / 255.0))
-            val x = (from.x + from.width).toDouble()
-            val y = from.centerY
-            graphics.draw(
-                CubicCurve2D.Double(x, y, x + scaled(25), y, to.x - scaled(25).toDouble(), to.centerY, to.x.toDouble(), to.centerY),
-            )
-        }
+        paintSummaryTreeEdges(graphics, edges, shown, reviewed, scaled(25))
         // Drawn beneath the parts' transparent buttons, so an editor or block over the part also covers its frame.
         val active = state.treeActive?.let { shown[it] }
         if (active != null && isFocusOwner) {
-            val stroke = maxOf(1, scaled(2)).toFloat()
-            val arc = scaled(8).toDouble()
-            graphics.color = JBUI.CurrentTheme.Focus.focusColor()
-            graphics.stroke = BasicStroke(stroke)
-            graphics.draw(
-                RoundRectangle2D.Double(
-                    active.x + stroke / 2.0,
-                    active.y + stroke / 2.0,
-                    active.width - stroke.toDouble(),
-                    active.height - stroke.toDouble(),
-                    arc,
-                    arc,
-                ),
-            )
+            paintSummaryTreeFrame(graphics, active, maxOf(1, scaled(2)).toFloat(), scaled(8).toDouble())
         }
         graphics.dispose()
     }
@@ -1589,49 +1036,13 @@ internal class ChangeSummaryTreePanel(
         dragRebuild.stop()
         editorSync.stop()
         zoomRebuild.stop()
-        editors.values.forEach { Disposer.dispose(it.editor as Disposable) }
-        editors.clear()
-        placeholders.clear()
-        editorSlots.clear()
+        editors.dispose()
     }
 
     private companion object {
         /** The least time between the tree layouts a resize drag triggers. */
         const val DRAG_REBUILD_MS = 100
 
-        /** Native viewers kept live at once; "Unfold all source/diff" on a large subtree shows placeholders beyond this. */
-        const val MAX_LIVE_EDITORS = 10
-
-        /** Squared distance from [point] to [rect], 0 inside it. */
-        fun distanceSq(
-            rect: Rectangle,
-            point: Point,
-        ): Long {
-            val dx = maxOf(rect.x - point.x, 0, point.x - (rect.x + rect.width)).toLong()
-            val dy = maxOf(rect.y - point.y, 0, point.y - (rect.y + rect.height)).toLong()
-            return dx * dx + dy * dy
-        }
-
-        /** An editor's size in unzoomed pixels before the reader resizes it: wide enough for a side-by-side diff, tall enough for much of the file. */
-        fun defaultEditorSize(file: ReviewSource): Dimension {
-            val lines =
-                maxOf(
-                    splitLineCount(file.text.orEmpty()),
-                    splitLineCount((file as? PatchSource)?.patch.orEmpty()),
-                )
-            val width = if (file is ReviewFile) DIFF_WIDTH else SOURCE_WIDTH
-            return Dimension(width, (lines * LINE_HEIGHT + EDITOR_CHROME).coerceIn(MIN_EDITOR_HEIGHT, MAX_EDITOR_HEIGHT))
-        }
-
-        const val DIFF_WIDTH = 960
-        const val SOURCE_WIDTH = 800
-        const val LINE_HEIGHT = 20
-
-        /** Title bar, resize handle and editor margins. */
-        const val EDITOR_CHROME = 72
-        const val MIN_EDITOR_HEIGHT = 300
-        const val MAX_EDITOR_HEIGHT = 640
-        const val MAX_DIRECTORY = 48
         const val FULL_SUMMARY_WIDTH = 520
         const val FULL_SUMMARY_HEIGHT = 560
 

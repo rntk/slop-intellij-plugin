@@ -355,15 +355,18 @@ internal class WalkBoard(
     }
 
     /**
-     * Re-measures hunk cards in [cardIds] (e.g. when their file summary opens or closes) and pushes down any overlapping
+     * Re-measures the cards in [cardIds] (e.g. when their file summary opens or closes) and pushes down any overlapping
      * cards below a card that grew. Returns the IDs of cards whose position moved.
      */
     fun resize(cardIds: Collection<String>): List<String> {
         var grew = false
         for (id in cardIds) {
             val card = byId[id] ?: continue
-            if (card.kind != WalkCard.Kind.HUNK) continue
-            val next = measure(WalkPlace(card.ref, card.parent, card.step))
+            val next =
+                when (card.kind) {
+                    WalkCard.Kind.HUNK -> measure(WalkPlace(card.ref, card.parent, card.step))
+                    WalkCard.Kind.NOTE -> noteSize(card.ref)
+                }
             if (next.width != card.rect.width || next.height != card.rect.height) {
                 if (next.height > card.rect.height) grew = true
                 byId[id] = card.copy(rect = card.rect.copy(width = next.width, height = next.height))

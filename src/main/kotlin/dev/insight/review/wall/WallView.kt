@@ -1,6 +1,5 @@
 package dev.insight.review.wall
 
-import com.intellij.ide.ui.UISettings
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -9,13 +8,9 @@ import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.ui.ColorUtil
 import com.intellij.ui.awt.RelativePoint
-import com.intellij.ui.components.ActionLink
-import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
-import com.intellij.util.ui.WrapLayout
 import dev.insight.linkedtext.LinkedTextNavigator
 import dev.insight.links.SymbolCandidate
 import dev.insight.links.SymbolLinkNavigator
@@ -27,8 +22,6 @@ import dev.insight.review.ui.AtomRowTransitions
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.AccessibleCanvas
-import dev.insight.ui.CardChrome
-import dev.insight.ui.UiMotion
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
 import dev.insight.ui.installContextKeys
@@ -41,25 +34,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import org.jetbrains.annotations.TestOnly
 import java.awt.BorderLayout
-import java.awt.Cursor
 import java.awt.Dimension
-import java.awt.FlowLayout
 import java.awt.Graphics
-import java.awt.Graphics2D
 import java.awt.KeyboardFocusManager
 import java.awt.Point
-import java.awt.RenderingHints
 import java.awt.event.FocusEvent
 import java.awt.event.FocusListener
 import java.awt.event.HierarchyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.awt.geom.RoundRectangle2D
 import javax.swing.JComponent
-import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
-import javax.swing.Timer
 import javax.swing.text.JTextComponent
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -153,102 +139,25 @@ internal class WallView(
         review: WallReviewSupport?,
     ) : this(labels, openLine, showAll, chats, highlighter, openOnCanvas, onContext, summarize, cardWidthScale, links, loadChunk) {
         this.review = review
-        unviewedLink.isVisible = review != null
+        header.offerFilter(review != null)
     }
 
     private val host: Host = Host()
-    private val label =
-        JLabel().apply {
-            foreground = UIUtil.getContextHelpForeground()
-            font = JBFont.small()
-            toolTipText = labels.controls
-        }
-    private val zoomLabel =
-        JLabel("100%").apply {
-            name = "${labels.id}-zoom"
-            foreground = ColorUtil.withAlpha(UIUtil.getContextHelpForeground(), 0.8)
-            font = WallPaint.headerControlFont()
-            toolTipText = "Zoom; click for 100% (${WALL_MENU_KEY}0)"
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-            addMouseListener(
-                object : MouseAdapter() {
-                    override fun mouseClicked(e: MouseEvent) {
-                        camera.zoomTo(1.0)
-                    }
-                },
-            )
-        }
-    private val allLink = ActionLink(labels.showAll) { showAll() }.apply { font = WallPaint.headerControlFont() }
-
-    /** Opens the host's context picker over every file open on the wall; there only when the host sets [onContextAll]. */
-    internal var onContextAll: ((RelativePoint) -> Unit)? = null
-        set(value) {
-            field = value
-            contextLink.isVisible = value != null
-        }
-    private val contextLink: ActionLink =
-        ActionLink("Context") { onContextAll?.invoke(RelativePoint.getSouthWestOf(contextLink)) }.apply {
-            name = "${labels.id}-context"
-            font = WallPaint.headerControlFont()
-            toolTipText = "Pick a scope over every file open on the wall: summarize, chat, open elsewhere or use Git"
-            isVisible = false
-        }
-
-    /** Unfolds the wall's own chat about all its files; there only with [chats]. */
-    private val canvasChatLink =
-        ActionLink(labels.canvasChatLink) { toggleCanvasChat() }.apply {
-            name = "${labels.id}-canvas-chat-link"
-            font = WallPaint.headerControlFont()
-            toolTipText = labels.canvasChatLinkTooltip
-            isVisible = chats != null
-        }
 
     /** How the blocks are laid out; the reader's last choice opens the next wall. */
     internal var mode: WallMode = loadMode()
         private set
 
-    /** Switches between the cards and the skim column. */
-    private val modeLink =
-        ActionLink(modeLinkText()) { switchMode(if (mode == WallMode.SKIM) WallMode.CARDS else WallMode.SKIM) }.apply {
-            name = "${labels.id}-mode"
-            font = WallPaint.headerControlFont()
-            toolTipText = modeLinkTooltip()
-        }
-
     /** Filters the wall to unviewed files when [review] is available. */
     internal var showOnlyUnviewed: Boolean = false
         private set
-    private val unviewedLink =
-        ActionLink(unviewedLinkText()) { setShowOnlyUnviewed(!showOnlyUnviewed) }.apply {
-            name = "${labels.id}-unviewed"
-            font = WallPaint.headerControlFont()
-            toolTipText = unviewedLinkTooltip()
-            isVisible = review != null
-        }
+    private val header = WallHeader(labels, mode, hasChats = chats != null, loadChunk, HeaderActions())
 
-    /** Marks every reviewable file on the wall viewed, or unviewed when all are already viewed. */
-    private val markAllViewedLink =
-        ActionLink("Mark all viewed") { toggleAllViewed() }.apply {
-            name = "${labels.id}-mark-all-viewed"
-            font = WallPaint.headerControlFont()
-            toolTipText = "Mark all files on this wall as viewed"
-            isVisible = false
-        }
-
-    /** Shows the summary of every file that has one above its rows, or hides them again; never asks for new summaries. */
-    private val summariesLink =
-        ActionLink("Summaries") { toggleAllSummaries() }.apply {
-            name = "${labels.id}-summaries"
-            font = WallPaint.headerControlFont()
-            isVisible = false
-        }
-
-    /** Loads the next chunk of files when a large wall is chunked. */
-    private val loadMoreLink =
-        ActionLink("") { loadMore() }.apply {
-            name = "${labels.id}-load-more"
-            font = WallPaint.headerControlFont()
-            isVisible = false
+    /** Opens the host's context picker over every file open on the wall; there only when the host sets [onContextAll]. */
+    internal var onContextAll: ((RelativePoint) -> Unit)? = null
+        set(value) {
+            field = value
+            header.offerContext(value != null)
         }
     private val surface: Surface = Surface()
     private val page: WallPage =
@@ -259,54 +168,29 @@ internal class WallView(
         surface.connect(WallKeys(page, camera, Commands()))
     }
 
-    private val header =
-        JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(4))).apply {
-            isOpaque = false
-            add(label)
-            add(zoomLabel)
-            for (control in listOf(
-                modeLink,
-                unviewedLink,
-                markAllViewedLink,
-                summariesLink,
-                loadMoreLink,
-                allLink,
-                contextLink,
-                canvasChatLink,
-            )) {
-                add(WallHeaderDivider(control))
-                add(control)
-            }
-        }
-
     /** The wall's card; a page lifts [header] out of it to pin the header above its scroll pane. */
     internal class Card(
         val header: JPanel,
     ) : JPanel(BorderLayout())
 
     val card: JPanel =
-        Card(header).apply {
+        Card(header.panel).apply {
             name = labels.id
             background = UIUtil.getPanelBackground()
             add(header, BorderLayout.NORTH)
             add(surface, BorderLayout.CENTER)
         }
 
-    init {
-        if (mode == WallMode.SKIM) label.toolTipText = labels.skimControls
-    }
-
     private val contents = WallContentState(loadChunk)
     private val summaryState = WallSummaryState()
-    private val cardMotion = AtomRowTransitions()
-    private val summaryMotion = AtomRowTransitions()
-    private val contentTimer = Timer(15) { advanceContentMotion() }
+    private val motion =
+        WallContentMotion(visible = { surface.isShowing && page.viewport() != null }) { advanceContentMotion() }
 
     @set:TestOnly
-    internal var animateContent: Boolean? = null
+    internal var animateContent: Boolean? by motion::animate
 
     @set:TestOnly
-    internal var contentTime: () -> Long = { System.nanoTime() / 1_000_000 }
+    internal var contentTime: () -> Long by motion::time
 
     /** Paths among [WallSummaryState.openedPaths] currently materialized as rich HTML summary panes. */
     private var activeSummaryPaths: Set<String> = emptySet()
@@ -320,9 +204,7 @@ internal class WallView(
     internal val totalFilesCount: Int get() = contents.listed.size
     internal val remainingFilesCount: Int get() = contents.remainingCount
 
-    /** Path and 0-based row indices currently highlighted after following a line/symbol link. */
-    private var highlightedTarget: Pair<String, Set<Int>>? = null
-    private var highlightClearTimer: Timer? = null
+    private val linkHighlight = WallLinkHighlight { path -> views.firstOrNull { it.block.path == path }?.repaint() }
 
     /** Where the other mode left the wall, restored when the reader switches back within the same scope. */
     private val modeStates = mutableMapOf<WallMode, ModeState>()
@@ -337,8 +219,7 @@ internal class WallView(
     private val navigation: WallNavigation = WallNavigation(host)
 
     /** The chats and link lists laid over the cards. */
-    private val overlays: WallOverlays =
-        WallOverlays(host) { open -> canvasChatLink.text = if (open) CANVAS_CHAT_HIDE else labels.canvasChatLink }
+    private val overlays: WallOverlays = WallOverlays(host) { open -> header.showCanvasChat(open) }
 
     /** Shows a declaration chooser when a file cannot host a wall card and has multiple declarations; overridable in tests. */
     internal var chooseDeclaration: (
@@ -394,11 +275,7 @@ internal class WallView(
     internal val blocks: List<WallBlockView> get() = views
 
     /** The 0-based row indices currently emphasized for [path] after navigating to a link target. */
-    internal fun highlightedRows(path: String): Set<Int> = if (highlightedTarget?.first == path) highlightedTarget!!.second else emptySet()
-
-    private fun unviewedLinkText(): String = wallUnviewedLink(showOnlyUnviewed).first
-
-    private fun unviewedLinkTooltip(): String = wallUnviewedLink(showOnlyUnviewed).second
+    internal fun highlightedRows(path: String): Set<Int> = linkHighlight.rows(path)
 
     private fun canReview(path: String): Boolean = review?.canReview(path) == true
 
@@ -421,10 +298,7 @@ internal class WallView(
 
     private fun refreshMarkAllViewedLink() {
         val paths = reviewablePaths()
-        markAllViewedLink.isVisible = review != null && paths.isNotEmpty()
-        val (text, tooltip) = wallMarkAllViewedLink(allViewed())
-        markAllViewedLink.text = text
-        markAllViewedLink.toolTipText = tooltip
+        header.showMarkAll(available = review != null && paths.isNotEmpty(), allViewed = allViewed())
     }
 
     /** Marks every reviewable file in the current wall scope viewed, or unviewed when all are already viewed. */
@@ -439,8 +313,7 @@ internal class WallView(
     internal fun setShowOnlyUnviewed(onlyUnviewed: Boolean) {
         if (review == null || showOnlyUnviewed == onlyUnviewed) return
         showOnlyUnviewed = onlyUnviewed
-        unviewedLink.text = unviewedLinkText()
-        unviewedLink.toolTipText = unviewedLinkTooltip()
+        header.showFilter(onlyUnviewed)
         if (!onlyUnviewed) contents.refill()
         contents.content?.let { show(it, filterChanged = true) }
     }
@@ -469,19 +342,8 @@ internal class WallView(
         wallScope: WallScope,
         shownCount: Int,
     ) {
-        val total = contents.listed.size
-        val remaining = (total - shownCount).coerceAtLeast(0)
-        val base = labels.header(wallScope.title, total).let { if (showOnlyUnviewed) "$it · unviewed only" else it }
-        if (remaining > 0) {
-            label.text = "$base · $shownCount shown"
-            loadMoreLink.text = wallLoadMoreHeaderText(shownCount, total, loadChunk)
-            loadMoreLink.toolTipText = "Load up to $loadChunk more files onto the wall"
-            loadMoreLink.isVisible = true
-        } else {
-            label.text = base
-            loadMoreLink.isVisible = false
-        }
-        surface.accessibleContext.accessibleDescription = "${label.text}; Tab steps through the file blocks"
+        header.showFiles(wallScope.title, contents.listed.size, shownCount, showOnlyUnviewed)
+        surface.accessibleContext.accessibleDescription = "${header.text}; Tab steps through the file blocks"
     }
 
     /** Shows [content]; a new scope relays the blocks out, the same scope keeps where they were moved. */
@@ -497,11 +359,8 @@ internal class WallView(
 
         if (scopeChanged) {
             camera.stopAnimation()
-            contentTimer.stop()
-            cardMotion.clear()
-            summaryMotion.clear()
-            stopHighlightTimer()
-            highlightedTarget = null
+            motion.reset()
+            linkHighlight.clear()
             cardLayout.clear()
             morePosition = null
             navigation.reset()
@@ -527,17 +386,17 @@ internal class WallView(
         val filteringChangedViews =
             filterChanged ||
                 (filtering && update.listedSet != update.previouslyListed.toSet()) ||
-                cardMotion.active ||
-                contents.shown.any { cardMotion.gone(it.path) }
+                motion.cards.active ||
+                contents.shown.any { motion.cards.gone(it.path) }
         val nextShown =
-            if (!scopeChanged && filteringChangedViews && canAnimateContent()) {
+            if (!scopeChanged && filteringChangedViews && motion.enabled) {
                 animateFilteredCards(content.allPaths, update, target, filterChanged)
             } else {
-                if (!canAnimateContent()) cardMotion.clear()
+                if (!motion.enabled) motion.cards.clear()
                 target
             }
         contents.list(update, target.size)
-        allLink.isVisible = content.scope.paths != null
+        header.offerAll(content.scope.paths != null)
         updateHeaderAndContinuation(content.scope, contents.listedShownCount)
         refreshMarkAllViewedLink()
 
@@ -570,11 +429,8 @@ internal class WallView(
         val retainedPaths = currentPaths + contents.hiddenLoadedPaths
         cardLayout.retain(retainedPaths)
         bodies.retain(retainedPaths)
-        summaryMotion.retain(currentPaths)
-        if (highlightedTarget?.first !in currentPaths) {
-            highlightedTarget = null
-            stopHighlightTimer()
-        }
+        motion.summaries.retain(currentPaths)
+        if (linkHighlight.path !in currentPaths) linkHighlight.clear()
         buildViews(reuse = !scopeChanged)
         if (scopeChanged || update.wasEmpty || (activePath != null && activeBlock == null)) {
             activePath = null
@@ -596,36 +452,14 @@ internal class WallView(
         target: List<WallBlock>,
         filterChanged: Boolean,
     ): List<WallBlock> {
-        val now = contentTime()
-        val listed = update.listedSet
-        val before = contents.shown.associateBy { it.path }
-        val after = target.associateBy { it.path }
-        val previousPaths = update.previouslyListed.toSet()
-        cardMotion.retain(update.all)
-        for (path in before.keys) {
-            if (path in update.all && path !in listed && (path in previousPaths || filterChanged)) {
-                cardMotion.hide(path, now, hold = !filterChanged)
-            }
+        val next = motion.filterCards(order, update, contents.shown, target, filterChanged)
+        // Keep the zoom and the other cards' positions as files come and go.
+        if (motion.cards.active && mode == WallMode.CARDS && !cardLayout.keepsSlots && views.isNotEmpty()) {
+            ensureLayout()
+            cardLayout.hold(views.first().blockWidth)
         }
-        for (path in after.keys) {
-            if (path !in before && (path !in previousPaths || cardMotion.gone(path))) cardMotion.startGone(path)
-            cardMotion.show(path, now)
-        }
-        if (cardMotion.active) {
-            // Keep the zoom and the other cards' positions as files come and go.
-            if (mode == WallMode.CARDS && !cardLayout.keepsSlots && views.isNotEmpty()) {
-                ensureLayout()
-                cardLayout.hold(views.first().blockWidth)
-            }
-            contentTimer.start()
-        }
-        return order.mapNotNull { path ->
-            after[path] ?: before[path]?.takeIf { path !in listed && !cardMotion.gone(path) }
-        }
+        return next
     }
-
-    private fun canAnimateContent(): Boolean =
-        !UiMotion.isReducedMotionEnabled() && (animateContent ?: (surface.isShowing && page.viewport() != null))
 
     private fun releaseFilteredCardLayout() = cardLayout.release { contents.shown.mapTo(mutableSetOf()) { it.path } }
 
@@ -635,40 +469,22 @@ internal class WallView(
     ) {
         if (paths.isEmpty()) return
         releaseFilteredCardLayout()
-        if (!canAnimateContent()) {
-            paths.forEach(summaryMotion::forget)
-            return
-        }
-        val now = contentTime()
-        paths.forEach { path ->
-            if (open) {
-                if (!summaryMotion.moving(path)) summaryMotion.startGone(path)
-                summaryMotion.show(path, now)
-            } else {
-                summaryMotion.hide(path, now, hold = false)
-            }
-        }
-        contentTimer.start()
+        motion.moveSummaries(paths, open)
     }
 
     internal fun advanceContentMotion() {
-        if (!canAnimateContent()) {
+        if (!motion.enabled) {
             finishContentMotion()
             return
         }
-        val now = contentTime()
-        val closingOrOpening = summaryMotion.moving
-        val foldingCards = cardMotion.moving
-        val cardsActive = cardMotion.step(now)
-        val summariesActive = summaryMotion.step(now)
-        summaryMotion.goneKeys.forEach(summaryMotion::forget)
-        val cardsLeft = contents.shown.any { cardMotion.gone(it.path) }
-        if (cardsLeft || closingOrOpening || (mode == WallMode.SKIM && (foldingCards || cardMotion.moving))) {
-            reflowSummaryColumns = closingOrOpening
+        val step = motion.step()
+        val cardsLeft = contents.shown.any { motion.cards.gone(it.path) }
+        if (cardsLeft || step.summariesMoved || (mode == WallMode.SKIM && step.cardsMoved)) {
+            reflowSummaryColumns = step.summariesMoved
             try {
                 relayoutContent {
                     if (cardsLeft) contents.content?.let(::show)
-                    if (closingOrOpening) {
+                    if (step.summariesMoved) {
                         views.filter { !it.showsSummary && it.summaryTextPane != null && !it.paintsSummary }.forEach { it.syncSummary() }
                         views.forEach(::blockResized)
                     }
@@ -676,19 +492,17 @@ internal class WallView(
             } finally {
                 reflowSummaryColumns = false
             }
-        } else if (foldingCards || cardMotion.moving) {
+        } else if (step.cardsMoved) {
             surface.repaint()
         }
-        if (!cardsActive && !summariesActive) contentTimer.stop()
+        // The relayout can start new motion, so ask for what is left only now.
+        motion.stopIfIdle()
     }
 
     private fun finishContentMotion() {
-        if (!contentTimer.isRunning) return
-        contentTimer.stop()
-        cardMotion.finish()
-        summaryMotion.clear()
+        if (!motion.finish()) return
         relayoutContent {
-            if (contents.shown.any { cardMotion.gone(it.path) }) contents.content?.let(::show)
+            if (contents.shown.any { motion.cards.gone(it.path) }) contents.content?.let(::show)
             views.forEach { view ->
                 view.syncSummary()
                 blockResized(view)
@@ -701,7 +515,7 @@ internal class WallView(
         val vp = page.viewport()
         val anchor =
             if (mode == WallMode.SKIM && vp != null) {
-                views.firstOrNull { !cardMotion.moving(it.block.path) && !cardMotion.gone(it.block.path) && !it.visibleRect.isEmpty }
+                views.firstOrNull { !motion.cards.moving(it.block.path) && !motion.cards.gone(it.block.path) && !it.visibleRect.isEmpty }
             } else {
                 null
             }
@@ -861,9 +675,7 @@ internal class WallView(
         firstStep = true
         mode = next
         saveMode()
-        modeLink.text = modeLinkText()
-        modeLink.toolTipText = modeLinkTooltip()
-        label.toolTipText = if (next == WallMode.SKIM) labels.skimControls else labels.controls
+        header.showMode(next)
         val restored = modeStates[next]
         cardLayout.restore(restored?.layout)
         if (restored != null) camera.reset(restored.zoom, restored.zoomTouched) else camera.reset()
@@ -912,15 +724,6 @@ internal class WallView(
 
     private fun modeKey() = PreferenceKeys.wallMode(labels.id)
 
-    private fun modeLinkText() = if (mode == WallMode.SKIM) "Cards" else "Skim"
-
-    private fun modeLinkTooltip() =
-        if (mode == WallMode.SKIM) {
-            "Lay the files out as movable cards on a canvas (M)"
-        } else {
-            "Read every file whole in one column, like git diff (M)"
-        }
-
     /** In the skim column, the file under the viewport's top becomes the active one, which Enter, C and S act on. */
     private fun followScroll() {
         val viewport = page.viewport() ?: return
@@ -940,32 +743,23 @@ internal class WallView(
             // Read again each time round, as loading lines moves the page.
             val viewport = page.viewport() ?: return
             val offset = viewport.offset.y
-            val unfolded = views.filter { it.block.path !in bodies.folded }
-            val tops =
-                unfolded.flatMap { view ->
-                    view.block.lines.withIndex().filter { it.value.kind == WallLine.Kind.HUNK }.map {
-                        offset + view.y + view.rowTop(it.index) -
-                            view.pinnedSummaryPx
-                    }
+            val files =
+                views.filter { it.block.path !in bodies.folded }.map { view ->
+                    val top = offset + view.y
+                    val rows = view.block.lines
+                    WallHunkFile(
+                        view.block.path,
+                        hunkTops =
+                            rows.indices
+                                .filter { rows[it].kind == WallLine.Kind.HUNK }
+                                .map { top + view.rowTop(it) - view.pinnedSummaryPx },
+                        footerTop = top + view.rowTop(rows.size),
+                        bottom = top + view.height,
+                        canLoadMore = view.block.path !in expanded && view.canLoadMoreLines(),
+                    )
                 }
-            val candidate = wallNextTop(tops, current, forward)
-            val toExpand =
-                if (forward) {
-                    unfolded.firstOrNull { view ->
-                        view.block.path !in expanded &&
-                            view.canLoadMoreLines() &&
-                            offset + view.y + view.height > current + 1 &&
-                            (candidate == null || offset + view.y + view.rowTop(view.block.lines.size) <= candidate)
-                    }
-                } else {
-                    unfolded.lastOrNull { view ->
-                        val footerTop = offset + view.y + view.rowTop(view.block.lines.size)
-                        view.block.path !in expanded &&
-                            view.canLoadMoreLines() &&
-                            footerTop < current - 1 &&
-                            (candidate == null || footerTop >= candidate)
-                    }
-                }
+            val step = wallHunkStep(files, current, forward)
+            val toExpand = step.expand?.let { path -> views.first { it.block.path == path } }
             if (toExpand != null) {
                 expanded += toExpand.block.path
                 val oldBottom = toExpand.y + toExpand.height
@@ -985,7 +779,7 @@ internal class WallView(
                     continue
                 }
             }
-            val target = candidate ?: return
+            val target = step.top ?: return
             camera.easeScrollTo(viewport.position.x, target - header)
             return
         }
@@ -1051,32 +845,8 @@ internal class WallView(
                     views.firstOrNull { it.block.path == path }?.repaint()
                 }.also { highlights = it }
             }
-        val vp = camera.logicalViewport()
-        val prioritizedViews =
-            if (vp == null || cardLayout.isEmpty || views.size <= 1) {
-                views
-            } else {
-                val cx = vp.x + vp.width / 2.0
-                val cy = vp.y + vp.height / 2.0
-
-                fun intersects(r: WallRect) =
-                    r.width > 0 &&
-                        r.height > 0 &&
-                        r.x.toLong() < vp.x.toLong() + vp.width &&
-                        r.x.toLong() + r.width > vp.x.toLong() &&
-                        r.y.toLong() < vp.y.toLong() + vp.height &&
-                        r.y.toLong() + r.height > vp.y.toLong()
-                views.sortedWith(
-                    compareBy<WallBlockView> { it.block.path != activePath }
-                        .thenBy { !intersects(rect(it)) }
-                        .thenBy {
-                            val r = rect(it)
-                            val dx = (r.x + r.width / 2.0) - cx
-                            val dy = (r.y + r.height / 2.0) - cy
-                            dx * dx + dy * dy
-                        },
-                )
-            }
+        val viewport = camera.logicalViewport().takeUnless { cardLayout.isEmpty }
+        val prioritizedViews = wallHighlightOrder(views, viewport, isActive = { it.block.path == activePath }, bounds = ::rect)
         queue.request(prioritizedViews.map { it.block.path to it.block }, highlighter)
     }
 
@@ -1170,7 +940,7 @@ internal class WallView(
         val pane = page.scrollPane() ?: return null
         val insets = pane.insets
         val width = pane.width - insets.left - insets.right - pane.verticalScrollBar.preferredSize.width
-        val headerHeight = if (header.parent === card) header.preferredSize.height else 0
+        val headerHeight = if (header.panel.parent === card) header.panel.preferredSize.height else 0
         val height = pane.height - insets.top - insets.bottom - pane.horizontalScrollBar.preferredSize.height - headerHeight
         return Dimension(width, height).takeIf { width >= JBUI.scale(240) && height >= JBUI.scale(120) }
     }
@@ -1199,7 +969,7 @@ internal class WallView(
         }
         val heights = views.map { it.logical.height }
         val width = views.first().logical.width
-        val keepColumns = (summaryMotion.moving || reflowSummaryColumns) && views.all { it.block.path in cardLayout }
+        val keepColumns = (motion.summaries.moving || reflowSummaryColumns) && views.all { it.block.path in cardLayout }
         cardLayout.pack(views.map { it.block.path }, heights, width, target, gap, keepColumns)
         updateMorePosition()
         if (available != null && !keepColumns) camera.autoZoom(wallExtent(extentRects(), gap), available)
@@ -1214,7 +984,7 @@ internal class WallView(
         val tab = if (chats != null) WallChatTab.WIDTH else 0
         val width = wallSkimWidth(target.width, camera.zoom, gap, tab, 40 * metrics.charWidth + 2 * metrics.padding)
         views.forEach { it.blockWidth = width }
-        cardLayout.stack(views.map { it.block.path }, views.map { it.logical.height }, width, gap, cardMotion::shown)
+        cardLayout.stack(views.map { it.block.path }, views.map { it.logical.height }, width, gap, motion.cards::shown)
         updateMorePosition()
     }
 
@@ -1222,7 +992,7 @@ internal class WallView(
         // The skim column's width follows the zoom so it keeps filling the page.
         // Cards pack again only while a summary is shown, whose height depends on whether it is legible at this zoom.
         if (mode == WallMode.SKIM || (!cardLayout.arranged && summaryState.openedPaths.isNotEmpty())) cardLayout.invalidate()
-        zoomLabel.text = "${(camera.zoom * 100).roundToInt()}%"
+        header.showZoom(camera.zoom)
         views.forEach { it.syncSummary() }
     }
 
@@ -1270,14 +1040,7 @@ internal class WallView(
     }
 
     private fun refreshSummariesLink() {
-        summariesLink.isVisible = summarizablePaths().isNotEmpty()
-        if (allSummariesShown()) {
-            summariesLink.text = "Hide summaries"
-            summariesLink.toolTipText = "Hide the summary above every file's rows"
-        } else {
-            summariesLink.text = "Summaries"
-            summariesLink.toolTipText = "Show the summary of every file that has one above its rows"
-        }
+        header.showSummaries(available = summarizablePaths().isNotEmpty(), allShown = allSummariesShown())
     }
 
     /** Shows every available summary, or hides them all when each is already shown. */
@@ -1347,15 +1110,8 @@ internal class WallView(
             relayout = true
         }
         activate(view)
-        val rowsToHighlight = rowTarget?.highlightedRows.orEmpty()
-        val previousHighlighted = highlightedTarget?.first
-        if (rowsToHighlight.isNotEmpty()) {
-            highlightedTarget = path to rowsToHighlight
-            scheduleHighlightClear()
-        } else {
-            highlightedTarget = null
-            stopHighlightTimer()
-        }
+        val previousHighlighted = linkHighlight.path
+        linkHighlight.show(path, rowTarget?.highlightedRows.orEmpty())
         previousHighlighted?.takeIf { it != path }?.let { oldPath ->
             views.firstOrNull { it.block.path == oldPath }?.repaint()
         }
@@ -1369,11 +1125,17 @@ internal class WallView(
             if (rowTarget != null && view.isCompact) {
                 val cap = view.capHeight
                 if (cap != null) {
-                    val pinned = view.pinnedSummary
-                    val bodyHeight = cap - view.metrics.headerHeight - 2 * view.metrics.padding - pinned
-                    val targetY = view.summaryHeight - pinned + rowTarget.rowIndex * view.metrics.lineHeight
-                    val desired = (targetY - bodyHeight / 2 + view.metrics.lineHeight / 2).coerceAtLeast(0)
-                    bodies.reveal(path, wallBodyScroll(0, desired, view.contentHeight, cap))
+                    bodies.reveal(
+                        path,
+                        wallRevealBodyScroll(
+                            rowTarget.rowIndex,
+                            view.metrics,
+                            cap,
+                            view.contentHeight,
+                            summary = view.summaryHeight,
+                            pinned = view.pinnedSummary,
+                        ),
+                    )
                     view.repaint()
                 }
             }
@@ -1382,16 +1144,19 @@ internal class WallView(
                 beginCardFocus()
                 val (targetZoom, pos) = cardFocus(view, viewport)
                 val rect = rect(view)
-                val offset = viewport.offset
                 val height = viewport.size.height
                 if (rowTarget != null && !view.isCompact && rect.height * targetZoom > height) {
-                    val rowCenterY =
-                        offset.y + (
-                            rect.y + view.metrics.headerHeight + view.metrics.padding + view.summaryHeight +
-                                rowTarget.rowIndex * view.metrics.lineHeight + view.metrics.lineHeight / 2.0
-                        ) * targetZoom
-                    val minY = (offset.y + rect.y * targetZoom - gap).roundToInt().coerceAtLeast(0)
-                    pos.y = maxOf(minY, (rowCenterY - height / 2.0).roundToInt())
+                    pos.y =
+                        wallRevealCardY(
+                            rowTarget.rowIndex,
+                            view.metrics,
+                            rect,
+                            view.summaryHeight,
+                            targetZoom,
+                            wallTop = viewport.offset.y,
+                            viewportHeight = height,
+                            gap,
+                        )
                 }
                 camera.easeTo(targetZoom, pos)
             }
@@ -1400,11 +1165,13 @@ internal class WallView(
             if (viewport != null) {
                 val targetY =
                     if (rowTarget != null) {
-                        val offset = viewport.offset.y
-                        val headerPx = (view.metrics.headerHeight * camera.zoom).roundToInt()
-                        val rowY = offset + view.y + view.rowTop(rowTarget.rowIndex)
-                        val leadIn = maxOf(headerPx + view.pinnedSummaryPx + gap, viewport.size.height / 3)
-                        maxOf(skimTop(view), rowY - leadIn)
+                        wallRevealSkimY(
+                            rowY = viewport.offset.y + view.y + view.rowTop(rowTarget.rowIndex),
+                            fileTop = skimTop(view),
+                            sticky = (view.metrics.headerHeight * camera.zoom).roundToInt() + view.pinnedSummaryPx,
+                            viewportHeight = viewport.size.height,
+                            gap,
+                        )
                     } else {
                         skimTop(view)
                     }
@@ -1412,25 +1179,6 @@ internal class WallView(
             }
         }
         if (focusSurface) surface.requestFocusInWindow()
-    }
-
-    private fun scheduleHighlightClear() {
-        stopHighlightTimer()
-        highlightClearTimer =
-            Timer(HIGHLIGHT_MS) {
-                val oldPath = highlightedTarget?.first
-                highlightedTarget = null
-                highlightClearTimer = null
-                oldPath?.let { p -> views.firstOrNull { it.block.path == p }?.repaint() }
-            }.apply {
-                isRepeats = false
-                start()
-            }
-    }
-
-    private fun stopHighlightTimer() {
-        highlightClearTimer?.stop()
-        highlightClearTimer = null
     }
 
     /** Context-aware link navigator for summaries and chats on this wall. */
@@ -1468,8 +1216,8 @@ internal class WallView(
         ownedScope?.cancel()
         highlights?.clear()
         camera.stopAnimation()
-        contentTimer.stop()
-        stopHighlightTimer()
+        motion.stop()
+        linkHighlight.stop()
         overlays.dispose()
         surface.removeAll()
         page.detach()
@@ -1748,32 +1496,33 @@ internal class WallView(
                     ring.dispose()
                 }
             }
-            if (views.isNotEmpty()) return
-            val g2 = g.create() as Graphics2D
-            try {
-                UISettings.setupAntialiasing(g2)
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                val message = emptyWallMessage()
-                g2.font = JBFont.label()
-                val fm = g2.fontMetrics
-                val padX = JBUI.scale(20)
-                val padY = JBUI.scale(14)
-                val textW = fm.stringWidth(message)
-                val boxW = (textW + padX * 2).coerceAtMost((width - JBUI.scale(32)).coerceAtLeast(textW + padX))
-                val boxH = fm.height + padY * 2
-                val x = ((width - boxW) / 2).coerceAtLeast(JBUI.scale(16))
-                val y = ((height - boxH) / 3).coerceAtLeast(JBUI.scale(16))
-                val arc = JBUI.scale(CardChrome.CORNER_ARC).toFloat()
-                g2.color = CardChrome.ELEVATED_BACKGROUND
-                g2.fill(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), boxW.toFloat(), boxH.toFloat(), arc, arc))
-                g2.color = CardChrome.BORDER_COLOR
-                g2.draw(RoundRectangle2D.Float(x.toFloat(), y.toFloat(), boxW.toFloat(), boxH.toFloat(), arc, arc))
-                g2.color = UIUtil.getContextHelpForeground()
-                g2.drawString(message, x + padX, y + padY + fm.ascent)
-            } finally {
-                g2.dispose()
-            }
+            if (views.isEmpty()) paintWallMessage(g, emptyWallMessage(), width, height)
         }
+    }
+
+    /** What the wall does for its header's controls. */
+    private inner class HeaderActions : WallHeaderActions {
+        override fun resetZoom() = camera.zoomTo(1.0)
+
+        override fun switchMode() = this@WallView.switchMode(if (mode == WallMode.SKIM) WallMode.CARDS else WallMode.SKIM)
+
+        override fun toggleOnlyUnviewed() = setShowOnlyUnviewed(!showOnlyUnviewed)
+
+        override fun toggleAllViewed() = this@WallView.toggleAllViewed()
+
+        override fun toggleAllSummaries() = this@WallView.toggleAllSummaries()
+
+        override fun loadMore() {
+            this@WallView.loadMore()
+        }
+
+        override fun showAll() = this@WallView.showAll()
+
+        override fun openContext(at: RelativePoint) {
+            onContextAll?.invoke(at)
+        }
+
+        override fun toggleCanvasChat() = this@WallView.toggleCanvasChat()
     }
 
     /** What the wall does for its keys; the block commands act on the active block. */
@@ -1829,7 +1578,7 @@ internal class WallView(
         override val zoom: Double get() = camera.zoom
         override val views: List<WallBlockView> get() = this@WallView.views
         override val activePath: String? get() = this@WallView.activePath
-        override val cardMotion: AtomRowTransitions get() = this@WallView.cardMotion
+        override val cardMotion: AtomRowTransitions get() = motion.cards
         override val loadChunk: Int get() = this@WallView.loadChunk
         override val totalFilesCount: Int get() = this@WallView.totalFilesCount
         override val shownFilesCount: Int get() = contents.listedShownCount
@@ -1848,7 +1597,7 @@ internal class WallView(
         override val scrolls: MutableMap<String, Int> get() = bodies.scrolls
         override val horizontalScrolls: MutableMap<String, Int> get() = bodies.horizontalScrolls
         override val summaryState: WallSummaryState get() = this@WallView.summaryState
-        override val summaryMotion: AtomRowTransitions get() = this@WallView.summaryMotion
+        override val summaryMotion: AtomRowTransitions get() = motion.summaries
         override val activeSummaryPaths: Set<String> get() = this@WallView.activeSummaryPaths
         override val viewportHeight: Int? get() = page.viewport()?.size?.height
         override val onContext: ((WallBlock, WallLine?, RelativePoint) -> Unit)? get() = this@WallView.onContext
@@ -1962,8 +1711,6 @@ internal class WallView(
     }
 
     private companion object {
-        const val CANVAS_CHAT_HIDE = "Hide chat"
         const val WHEEL_ZOOM = 1.1
-        const val HIGHLIGHT_MS = 2_500
     }
 }

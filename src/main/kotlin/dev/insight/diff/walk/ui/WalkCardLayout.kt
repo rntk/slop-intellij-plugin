@@ -95,12 +95,19 @@ internal class WalkNoteLayout(
         /** Lines of an explanation a new note card makes room for. */
         private const val NOTE_LINES = 12
 
-        /** The layout of a card sized for [explanation]; at least one line. */
+        /** The layout of a card sized for [explanation], or for its [content] once links are resolved; at least one line. */
         fun of(
             metrics: WalkCardMetrics,
             explanation: String,
+            content: WalkNoteContent? = null,
         ): WalkNoteLayout {
-            val lines = plainLines(metrics, explanation, NOTE_LINES).size.coerceAtLeast(1)
+            val needed =
+                if (content == null) {
+                    plainLines(metrics, explanation, NOTE_LINES).size
+                } else {
+                    metrics.linkedWrap(content.text, metrics.width - 2 * metrics.pad).size
+                }
+            val lines = needed.coerceIn(1, NOTE_LINES)
             val height = metrics.pad + metrics.title + lines * metrics.ui.height + JBUI.scale(4) + metrics.chips + metrics.pad
             return WalkNoteLayout(metrics, WalkSize(metrics.width, height))
         }

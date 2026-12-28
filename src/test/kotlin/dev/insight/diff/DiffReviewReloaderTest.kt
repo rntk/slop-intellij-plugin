@@ -1,6 +1,7 @@
 package dev.insight.diff
 
 import dev.insight.model.ReviewFile
+import dev.insight.testing.QueueDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -37,9 +38,11 @@ class DiffReviewReloaderTest {
     private val afterEvent = mutableListOf<() -> Unit>()
     private val afterLocalChanges = mutableListOf<() -> Unit>()
 
-    private val reloader =
+    private val reloader = reloaderIn(scope)
+
+    private fun reloaderIn(loadScope: CoroutineScope) =
         DiffReviewReloader(
-            scope,
+            loadScope,
             object : ReloadedReview {
                 override val snapshot get() = shown
 
@@ -287,6 +290,18 @@ class DiffReviewReloaderTest {
 
         reloader.apply(ReviewDiffRequest())
         assertEquals(1, loads.size)
+    }
+
+    @Test
+    fun `a load stopped before it began still ends the loading state`() {
+        val queue = QueueDispatcher()
+        val reloader = reloaderIn(CoroutineScope(SupervisorJob() + queue))
+        reloader.refresh()
+        reloader.pin()
+        assertEquals(listOf("started"), events)
+        queue.runAll()
+        assertEquals(listOf("started", "ended"), events)
+        assertTrue(loads.isEmpty())
     }
 
     @Test

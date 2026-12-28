@@ -42,7 +42,7 @@ internal fun interface WallTimers {
     ): () -> Unit
 }
 
-private val SWING_TIMERS =
+internal val SWING_TIMERS: WallTimers =
     WallTimers { delayMs, repeats, tick ->
         val timer = Timer(delayMs) { tick() }
         timer.isRepeats = repeats

@@ -22,6 +22,7 @@ internal class ReviewRepositoriesLoader(
     fun load() =
         runs.begin().launch(scope) {
             try {
+                ensureActive()
                 runCatchingReported(LOG, "Repository discovery failed") {
                     onFound(discover())
                 }.onFailure {

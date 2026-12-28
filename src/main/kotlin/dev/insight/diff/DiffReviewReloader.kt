@@ -232,6 +232,7 @@ internal class DiffReviewReloader(
         view.loadingStarted()
         run.launch(scope) {
             try {
+                ensureActive()
                 runCatchingReported(LOG, "Could not load diff") {
                     val snapshot = load(input)
                     review.preloadCache(snapshot.comparison.request)

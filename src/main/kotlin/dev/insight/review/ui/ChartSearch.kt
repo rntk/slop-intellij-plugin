@@ -9,11 +9,12 @@ import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
+import dev.insight.core.launchEntered
 import dev.insight.model.ReviewSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Cursor
@@ -59,8 +60,9 @@ internal class ChartSearchRunner(
             }
         view.searchRunning = true
         view.searchStatus = "Searching…"
-        actions.scope.launch {
+        actions.scope.launchEntered {
             try {
+                ensureActive()
                 val paths = withContext(Dispatchers.IO) { start().find(query) }
                 presentation.searchFinished(query, paths, files, revision, currentRevision())
             } catch (e: Exception) {

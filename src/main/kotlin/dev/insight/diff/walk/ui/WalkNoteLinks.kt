@@ -52,13 +52,13 @@ internal data class WalkNoteSource(
 internal class WalkNoteLinks(
     private val project: Project,
     private val canvas: JComponent,
-    private val onUpdated: () -> Unit = { canvas.repaint() },
+    private val onUpdated: (id: String) -> Unit,
 ) {
     private val links = project.service<LinkedTextLinks>()
     private val scope = uiCoroutineScope(project)
     private val notes = HashMap<String, Note>()
     private var paths = emptyList<String>()
-    private val refresh: () -> Unit = { notes.values.forEach(::render) }
+    private val refresh: () -> Unit = { notes.forEach { (id, note) -> render(id, note) } }
 
     private class Note(
         val source: WalkNoteSource,
@@ -83,7 +83,7 @@ internal class WalkNoteLinks(
             if (id !in notes) {
                 val note = Note(source)
                 notes[id] = note
-                render(note)
+                render(id, note)
             }
         }
     }
@@ -96,7 +96,10 @@ internal class WalkNoteLinks(
 
     fun unwatch() = links.removeListener(refresh)
 
-    private fun render(note: Note) {
+    private fun render(
+        id: String,
+        note: Note,
+    ) {
         note.job?.cancel()
         val (markdown, rootPath) = note.source
         val extraPaths = paths
@@ -114,7 +117,7 @@ internal class WalkNoteLinks(
                     val resolved = rendered
                     note.result = walkNoteContent(resolved.rendered)
                     note.follower = LinkedTextFollower(project, scope, canvas, { null }, { resolved.index })
-                    onUpdated()
+                    onUpdated(id)
                 } catch (exception: Exception) {
                     if (exception is CancellationException || exception is ControlFlowException) throw exception
                     logger<WalkNoteLinks>().warn("Could not render walkthrough note links", exception)

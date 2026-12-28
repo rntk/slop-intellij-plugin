@@ -65,6 +65,7 @@ internal class DiffReviewPreview(
         view.loadingStarted()
         run.launch(scope) {
             try {
+                ensureActive()
                 val loaded = load(input)
                 if (!run.isCurrent) return@launch
                 snapshot = loaded

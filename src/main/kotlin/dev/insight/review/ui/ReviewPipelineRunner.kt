@@ -2,16 +2,16 @@ package dev.insight.review.ui
 
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
+import dev.insight.core.launchEntered
 import dev.insight.review.ReviewPipeline
 import dev.insight.review.ReviewPipelineQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
@@ -95,9 +95,10 @@ internal class ReviewPipelineRunner(
         running = pipeline
         val title = host.progressTitle(pipeline)
         val job =
-            scope.launch(start = CoroutineStart.LAZY) {
+            scope.launchEntered({ work = it }) {
                 val self = coroutineContext.job
                 try {
+                    ensureActive()
                     host.withProgress(title) {
                         val report = host.run(pipeline) ?: return@withProgress
                         withContext(ui) {
@@ -113,8 +114,6 @@ internal class ReviewPipelineRunner(
                     withContext(NonCancellable + ui) { ended(self) }
                 }
             }
-        work = job
-        job.start()
         if (!host.isDisposed) host.started()
         return job
     }

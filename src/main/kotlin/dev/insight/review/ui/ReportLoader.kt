@@ -5,6 +5,7 @@ import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import dev.insight.core.LatestRun
 import dev.insight.linkedtext.MAX_REPORT_CHARS
 import dev.insight.linkedtext.ProjectReportFiles
 import dev.insight.linkedtext.ProjectReportSnapshot
@@ -22,6 +23,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -98,8 +101,8 @@ internal class ProjectReportSourceAccess(
 
 /**
  * Loads the report [view] names, indexes the project its links point into, and renders it, again whenever the index or the
- * symbol names it was rendered with are replaced. A result is dropped when another report was opened meanwhile. Runs on the
- * single thread [scope] dispatches to; [scope] is only asked for once there is work.
+ * symbol names it was rendered with are replaced. Only the current render can update the view. Runs on the single thread
+ * [scope] dispatches to; [scope] is only asked for once there is work.
  */
 internal class ReportLoader(
     private val view: ReportViewerState,
@@ -116,7 +119,7 @@ internal class ReportLoader(
     private var snapshotRevision: Int = -1
     private var snapshotDir: String? = null
     private var indexJob: Job? = null
-    private var renderJob: Job? = null
+    private val rendering = LatestRun()
     private var symbolNames: SymbolNames = SymbolNames.NONE
     private var symbolJob: Job? = null
     private var reloadOnShow = false
@@ -146,7 +149,7 @@ internal class ReportLoader(
     fun release() {
         content = null
         if (view.rendered == null && !view.loading && snapshot == null && indexJob?.isActive != true) return
-        renderJob?.cancel()
+        rendering.abandon()
         indexJob?.cancel()
         view.rendered = null
         view.loading = false
@@ -211,7 +214,7 @@ internal class ReportLoader(
         disposed = true
         symbolJob?.cancel()
         indexJob?.cancel()
-        renderJob?.cancel()
+        rendering.abandon()
         content = null
     }
 
@@ -231,7 +234,7 @@ internal class ReportLoader(
             snapshotRevision = content.revision
             snapshotDir = reportDir
             view.indexLoaded = true
-            val currentText = rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
+            val currentText = rerenderableText(view.source, view.rawContent, view.rawContentSource, rendering.isRunning)
             if (rerender && currentText != null) show(currentText)
             return
         }
@@ -250,8 +253,7 @@ internal class ReportLoader(
                     snapshotDir = reportDir
                     view.reportFiles = loaded.reportFiles
                     view.indexLoaded = true
-                    val currentText =
-                        rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
+                    val currentText = rerenderableText(view.source, view.rawContent, view.rawContentSource, rendering.isRunning)
                     if (currentText != null) {
                         show(currentText)
                     } else {
@@ -275,8 +277,7 @@ internal class ReportLoader(
                     val names = sources.symbolNames()
                     if (disposed || !sources.hasProject || names === symbolNames) return@launch
                     symbolNames = names
-                    val currentText =
-                        rerenderableText(view.source, view.rawContent, view.rawContentSource, renderJob?.isActive == true)
+                    val currentText = rerenderableText(view.source, view.rawContent, view.rawContentSource, rendering.isRunning)
                     if (currentText != null) show(currentText)
                 } catch (e: CancellationException) {
                     throw e
@@ -292,36 +293,33 @@ internal class ReportLoader(
         if (disposed) return
         val content = content
         val src = view.source ?: return
-        renderJob?.cancel()
+        val run = rendering.begin()
         view.loading = true
         view.errorMessage = null
         changed()
 
-        renderJob =
-            scope().launch {
-                try {
-                    val absolutePath = (src as? ReportSource.ProjectFile)?.let { it.absolutePath ?: index?.absolutePathFor(it.path) }
-                    val loaded = sources.read(src, absolutePath)
-                    if (disposed || view.source !== src) return@launch
-                    file = loaded.file
-                    view.rawContent = loaded.text
-                    view.rawContentSource = src
-                    renderLoadedText(src, loaded.text, this@ReportLoader.content ?: content)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Could not load report", e)
-                    if (!disposed && view.source === src) {
-                        view.loading = false
-                        view.rendered = null
-                        view.rawContent = null
-                        view.rawContentSource = null
-                        view.errorMessage = e.message ?: "Could not load report"
-                        failed()
-                    }
-                }
+        if (!run.isCurrent) return
+        run.launch(scope()) {
+            try {
+                ensureActive()
+                val absolutePath = (src as? ReportSource.ProjectFile)?.let { it.absolutePath ?: index?.absolutePathFor(it.path) }
+                val loaded = sources.read(src, absolutePath)
+                ensureActive()
+                if (!run.canPublish(src)) return@launch
+                file = loaded.file
+                view.rawContent = loaded.text
+                view.rawContentSource = src
+                renderLoadedText(run, src, loaded.text, this@ReportLoader.content ?: content)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
+                ensureActive()
+                if (!run.canPublish(src)) return@launch
+                LOG.warn("Could not load report", e)
+                fail(e.message ?: "Could not load report", dropText = true)
             }
+        }
     }
 
     /** Renders [text] as the report [view] names, replacing one still loading. */
@@ -329,32 +327,55 @@ internal class ReportLoader(
         if (disposed) return
         val content = content
         val src = view.source ?: return
-        renderJob?.cancel()
+        val run = rendering.begin()
         view.loading = true
-        renderJob =
-            scope().launch {
-                try {
-                    renderLoadedText(src, text, content)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (e is ControlFlowException) throw e
-                    LOG.warn("Could not render report", e)
-                }
+        view.errorMessage = null
+        run.launch(scope()) {
+            try {
+                ensureActive()
+                renderLoadedText(run, src, text, content)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ControlFlowException) throw e
+                ensureActive()
+                if (!run.canPublish(src)) return@launch
+                LOG.warn("Could not render report", e)
+                // Keep the text for [showAgain] to render without reading it again.
+                fail(e.message ?: "Could not render report", dropText = false)
             }
+        }
+    }
+
+    private fun LatestRun.Run.canPublish(src: ReportSource): Boolean = isCurrent && view.source === src
+
+    /** Ends the current render with [message]; [dropText] forgets the text read. */
+    private fun fail(
+        message: String,
+        dropText: Boolean,
+    ) {
+        view.loading = false
+        view.rendered = null
+        if (dropText) {
+            view.rawContent = null
+            view.rawContentSource = null
+        }
+        view.errorMessage = message
+        failed()
     }
 
     private suspend fun renderLoadedText(
+        run: LatestRun.Run,
         src: ReportSource,
         text: String,
         content: ReportViewerCard?,
     ) {
         for (attempt in 0 until 2) {
             val effectiveContent = this.content ?: content
-            val index = ensureIndexReady(effectiveContent, src.reportFileDir)
+            val index = ensureIndexReady(run, src, effectiveContent)
             val usedSnapshot = snapshot
             val usedSymbols = symbolNames
-            if (disposed || view.source !== src) return
+            if (!run.canPublish(src)) return
             val rawMode = isRawReportMode(view.rawTextOverride, view.source, view.rawContent)
             val colors = colors()
             val rendered =
@@ -365,7 +386,7 @@ internal class ReportLoader(
                         renderMarkdownReport(text, index, colors, mapSource = true, symbols = usedSymbols)
                     }
                 }
-            if (disposed || view.source !== src) return
+            if (!run.canPublish(src)) return
             val latestSnapshot = snapshot
             if (attempt == 0 && latestSnapshot != null && latestSnapshot !== usedSnapshot && snapshotDir == src.reportFileDir) {
                 continue
@@ -380,9 +401,11 @@ internal class ReportLoader(
     }
 
     private suspend fun ensureIndexReady(
+        run: LatestRun.Run,
+        src: ReportSource,
         content: ReportViewerCard?,
-        reportFileDir: String?,
     ): ReportProjectIndex {
+        val reportFileDir = src.reportFileDir
         val reviewFiles = content?.reviewFiles.orEmpty()
         val rev = content?.revision ?: -1
         val existing = snapshot
@@ -397,7 +420,8 @@ internal class ReportLoader(
             return ReportProjectIndex(fileEntries = entries, reportFileDir = reportFileDir)
         }
         val loaded = sources.snapshot(reviewFiles, reportFileDir, fresh = false)
-        if (!disposed) {
+        currentCoroutineContext().ensureActive()
+        if (run.canPublish(src)) {
             snapshot = loaded
             snapshotRevision = rev
             snapshotDir = reportFileDir

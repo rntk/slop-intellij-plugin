@@ -264,6 +264,7 @@ internal class ConstructAnswersRunner(
             }
 
             try {
+                ensureActive()
                 if (project == null) {
                     execute(null)
                 } else {

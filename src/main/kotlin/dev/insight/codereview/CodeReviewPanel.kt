@@ -271,7 +271,7 @@ internal class CodeReviewPanel(
     internal val snapshot: CodeSnapshot? get() = loading.snapshot
     private val tree = CodeFilesTree()
     private val skippedFiles =
-        SkippedFilesPanel(project, skipped = { snapshot?.skipped.orEmpty() }, destinations = { review.reviewDestinations() })
+        SkippedFilesPanel(project, destinations = { review.reviewDestinations() })
     internal val status = JLabel("Choose a folder or an entry file to review")
     private val scopeControls =
         CodeScopeControls(
