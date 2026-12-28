@@ -1,5 +1,9 @@
 package dev.insight.storage.ui
 
+import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.options.SearchableConfigurable
+import com.intellij.openapi.options.ex.ConfigurableExtensionPointUtil
+import com.intellij.openapi.options.ex.ConfigurableVisitor
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.InsightBundle
@@ -36,6 +40,15 @@ class StorageConfigurablePlatformTest : BasePlatformTestCase() {
 
     private val big = item("big", 4096L)
     private val small = item("small", 1024L)
+
+    fun `test the page is shown below the chat settings`() {
+        val root = ConfigurableExtensionPointUtil.getConfigurableGroup(project, true)
+        val chat = ConfigurableVisitor.findById(CHAT_SETTINGS_ID, listOf(root)) as Configurable.Composite
+        val page = chat.configurables.single { (it as? SearchableConfigurable)?.id == "dev.insight.workbench.storage" }
+        assertEquals("Storage & Data", page.displayName)
+        // Manage Stored Data looks the page up by its class.
+        assertSame(page, ConfigurableVisitor.findByType(StorageConfigurable::class.java, listOf(root)))
+    }
 
     fun `test the configurable creates its page, scans, and deletes only after confirmation`() {
         val gateway = FakeGateway(listOf(small, big))

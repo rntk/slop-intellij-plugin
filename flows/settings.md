@@ -2,7 +2,7 @@
 
 The Insight settings page configures the language models used by chats and background analyses. Readers maintain a list of named models across providers, choose a default, and adjust options per model. Chats can switch to another model per turn.
 
-Credentials stay in the IDE password safe. Settings are validated before they are applied, and stored data is also managed from [Manage Stored Data](data-management.md).
+Credentials stay in the IDE password safe. Settings are validated before they are applied, and stored data is managed on the [Storage & Data](data-management.md) subpage.
 
 ## Decisions
 

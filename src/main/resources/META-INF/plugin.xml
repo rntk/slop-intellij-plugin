@@ -77,7 +77,7 @@
         <applicationConfigurable parentId="dev.insight.workbench.chat" id="dev.insight.workbench.prompts"
                                  bundle="messages.InsightBundle" key="configurable.insight.prompts.display.name"
                                  instance="dev.insight.settings.prompts.PromptSettingsConfigurable"/>
-        <projectConfigurable parentId="tools" id="dev.insight.workbench.storage"
+        <projectConfigurable parentId="dev.insight.workbench.chat" id="dev.insight.workbench.storage"
                              bundle="messages.InsightBundle" key="configurable.insight.storage.display.name"
                              instance="dev.insight.storage.ui.StorageConfigurable"/>
         <fileEditorProvider implementation="dev.insight.review.ui.ReviewCanvasEditorProvider"/>

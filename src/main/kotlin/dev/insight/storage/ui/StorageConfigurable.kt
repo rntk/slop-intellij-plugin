@@ -11,7 +11,7 @@ import dev.insight.InsightBundle
 import javax.swing.JComponent
 
 /**
- * Settings | Tools | Insight Storage & Data: Insight Workbench's caches, logs, saved data and settings of this project,
+ * Settings | Tools | Insight Chat | Storage & Data: Insight Workbench's caches, logs, saved data and settings of this project,
  * the IDE and other projects. Its actions take effect at once, so it has nothing to apply.
  */
 class StorageConfigurable internal constructor(

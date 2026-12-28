@@ -12,7 +12,7 @@ Two review flows share one shell (single tool window, Start page, per-review hub
 - **Call Graphs**: static caller/callee views and side-by-side [source call chains](flows/callgraph.md).
 - **Canvas Sessions**: explore code as connected cards with a chat per card; layouts and conversations are saved and reopenable ([details](flows/canvas-session.md)).
 - **Chat**: read-only, tool-using assistant per review or card; tools run through a project sandbox, the context window is budgeted, and models can be switched mid-conversation ([details](flows/chats.md)).
-- **Tools & Data**: [report viewer](flows/report-viewer.md), [API traffic logs](flows/api-logs.md), and [stored data management](flows/data-management.md) (Settings → Tools → Insight Storage & Data).
+- **Tools & Data**: [report viewer](flows/report-viewer.md), [API traffic logs](flows/api-logs.md), and [stored data management](flows/data-management.md) (Settings → Tools → Insight Chat → Storage & Data).
 
 Review state is saved per source snapshot; analyses run as background LLM pipelines started from the views, not from chat. Brief per-feature notes live in [`flows/`](flows/).
 
