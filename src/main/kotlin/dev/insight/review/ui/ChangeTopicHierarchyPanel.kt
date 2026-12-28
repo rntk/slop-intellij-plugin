@@ -144,6 +144,10 @@ internal class ChangeTopicHierarchyPanel(
     ): Int {
         val collapsed = state.isCollapsed(node)
         val identity = ChangeTopicsViewState.identity(node)
+        val unfoldAll = {
+            state.unfoldSubtree(node, outline)
+            actions.refresh()
+        }
         val toggle =
             toggle("toggle:${node.level}:${node.identity}", collapsed, "Show sub-topics and files", "Fold sub-topics and files") {
                 state.toggle(node)
@@ -185,7 +189,7 @@ internal class ChangeTopicHierarchyPanel(
                 readingIds[identity]?.let { actions.review?.decorate(note, reading.tree[it]) }
                 summary?.let { installWordTracing(note, identity, it, state, actions.trace) }
                 preview(note, (node.first..node.last).map { outline.files[it] })
-                actions.installEntryMenu(note, identity)
+                actions.installEntryMenu(note, identity, unfoldAll = unfoldAll)
                 maxOf(component.preferredSize.height, note.preferredSize.height)
             } else {
                 val gap = scaled(ROW_GAP)
@@ -194,7 +198,7 @@ internal class ChangeTopicHierarchyPanel(
                 maxOf(childY - gap - y, component.preferredSize.height)
             }
         preview(component, (node.first..node.last).map { outline.files[it] })
-        actions.installEntryMenu(component, identity)
+        actions.installEntryMenu(component, identity, unfoldAll = unfoldAll)
         add(component.apply { setBounds(column * step, y, cardWidth, height) })
         anchors[identity] = component
         return height

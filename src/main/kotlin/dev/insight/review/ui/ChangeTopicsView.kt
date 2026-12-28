@@ -208,6 +208,18 @@ internal class ChangeTopicsViewState(
 
     fun isCollapsed(node: TopicNode) = key(node) in folds
 
+    fun unfoldSubtree(
+        node: TopicNode,
+        outline: TopicOutline,
+    ) {
+        val foldedTopics = folds
+        for (topic in outline.nodes) {
+            if (topic.level >= node.level && topic.first >= node.first && topic.last <= node.last) {
+                foldedTopics -= key(topic)
+            }
+        }
+    }
+
     /** Level n keeps levels 0..n visible and folds the topics at n and below; the outline's depth shows every file. */
     fun selectLevel(
         level: Int,
@@ -293,9 +305,15 @@ internal class ChangeTopicActions(
         component: JComponent,
         identity: String,
         at: RelativePoint? = null,
+        unfoldAll: (() -> Unit)? = null,
     ) {
-        val menu = entryMenu ?: return
-        installSummaryEntryMenu(component) { menu(identity).also { it.anchorContextItems(at) } }
+        if (entryMenu == null && unfoldAll == null) return
+        installSummaryEntryMenu(component) {
+            (entryMenu?.invoke(identity) ?: JPopupMenu()).also { menu ->
+                menu.anchorContextItems(at)
+                unfoldAll?.let(menu::addUnfoldAll)
+            }
+        }
     }
 }
 

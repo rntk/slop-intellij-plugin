@@ -334,6 +334,19 @@ internal class ChangeSummariesViewState(
         if (!expanded.remove(identity)) expanded += identity
     }
 
+    fun unfoldSubtree(
+        node: SummaryNode,
+        tree: ReviewSummaryTree,
+    ) {
+        val pending = ArrayDeque(listOf(node))
+        while (pending.isNotEmpty()) {
+            val branch = pending.removeLast()
+            folded -= branch.identity
+            expanded += branch.identity
+            tree.shownChildren(branch).filterTo(pending, ::isFolderBranch)
+        }
+    }
+
     fun toggleDirectorySummary(identity: String) {
         if (!shownDirectorySummaries.remove(identity)) shownDirectorySummaries += identity
     }

@@ -11,6 +11,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.InsightBundle
 import dev.insight.canvas.onLeftClick
 import dev.insight.model.ReviewSource
 import dev.insight.review.ReviewVocabulary
@@ -43,7 +44,9 @@ import javax.swing.Icon
 import javax.swing.InputMap
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JTextArea
 import javax.swing.JViewport
 import javax.swing.KeyStroke
@@ -52,6 +55,15 @@ import javax.swing.SwingUtilities
 import javax.swing.border.Border
 import javax.swing.border.MatteBorder
 import javax.swing.text.JTextComponent
+
+internal fun JPopupMenu.addUnfoldAll(unfold: () -> Unit) {
+    add(
+        JMenuItem(InsightBundle.message("hierarchy.unfold.all")).apply {
+            name = "hierarchy-unfold-all"
+            addActionListener { unfold() }
+        },
+    )
+}
 
 /**
  * A hierarchy read left to right, like the article hierarchy: broad nodes in the first column, each card as tall as the rows

@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import javax.swing.JMenuItem
 
 /** A huge scope places a bounded number of cards and offers to show more, a page at a time. */
 class HierarchyRowBudgetTest {
@@ -116,5 +117,52 @@ class HierarchyRowBudgetTest {
     fun testSmallTopicTreesShowNoLink() {
         val small = files.take(20)
         assertTrue(links(topicPanel(ChangeTopicsViewState(), topicCard(small) { "Product>Storage" })).isEmpty())
+    }
+
+    @Test
+    fun testFolderMenuUnfoldsNestedFoldersAndLeavesSiblingsFolded() {
+        val scope = listOf("src/api/nested/a.kt", "src/api/b.kt", "src/c.kt", "docs/d.md", "docs/e.md").map(::Source)
+        val tree = buildSummaryTree(scope)
+        val state =
+            ChangeSummariesViewState().apply {
+                update(tree)
+                selectLevel(1, tree)
+            }
+        val branch = tree.shownChildren(tree.root).single { it.path == "src" }
+        val panel = summaryPanel(state, scope)
+        assertFalse("file:src/api/nested/a.kt" in panel.anchors)
+        unfoldAll(panel, branch.identity)
+
+        assertEquals(1, refreshes)
+        val rebuilt = summaryPanel(state, scope)
+        assertTrue("file:src/api/nested/a.kt" in rebuilt.anchors)
+        assertFalse("file:docs/d.md" in rebuilt.anchors)
+    }
+
+    @Test
+    fun testTopicMenuUnfoldsNestedTopicsAndLeavesSiblingsFolded() {
+        val scope = files.take(2)
+        val card = topicCard(scope) { if (it == 0) "Product>Storage>Cache" else "Tools>Build" }
+        val state = ChangeTopicsViewState().apply { selectLevel(0, outline(card)) }
+        val panel = topicPanel(state, card)
+        assertFalse("file:${scope[0].path}" in panel.anchors)
+        unfoldAll(panel, "topic:product")
+
+        assertEquals(1, refreshes)
+        val rebuilt = topicPanel(state, card)
+        assertTrue("file:${scope[0].path}" in rebuilt.anchors)
+        assertFalse("file:${scope[1].path}" in rebuilt.anchors)
+    }
+
+    private fun unfoldAll(
+        panel: HierarchyColumnsPanel,
+        identity: String,
+    ) {
+        panel.anchors
+            .getValue(identity)
+            .componentPopupMenu.components
+            .filterIsInstance<JMenuItem>()
+            .single { it.name == "hierarchy-unfold-all" }
+            .doClick()
     }
 }

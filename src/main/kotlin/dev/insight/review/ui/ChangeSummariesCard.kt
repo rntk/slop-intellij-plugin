@@ -276,9 +276,23 @@ internal class ChangeSummaryActions(
         component: JComponent,
         node: SummaryNode,
         at: RelativePoint? = null,
+        unfoldAll: (() -> Unit)? = null,
     ) {
-        if (resummarize == null && toChat == null && wallAction(node) == null && contextProject == null && fillEntry(node) == null) return
-        installSummaryEntryMenu(component) { JPopupMenu().also { addEntryItems(it, node, at) } }
+        if (unfoldAll == null &&
+            resummarize == null &&
+            toChat == null &&
+            wallAction(node) == null &&
+            contextProject == null &&
+            fillEntry(node) == null
+        ) {
+            return
+        }
+        installSummaryEntryMenu(component) {
+            JPopupMenu().also { menu ->
+                addEntryItems(menu, node, at)
+                unfoldAll?.let(menu::addUnfoldAll)
+            }
+        }
     }
 
     fun fillLink(

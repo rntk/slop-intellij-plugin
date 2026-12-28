@@ -121,7 +121,11 @@ internal class ChangeSummaryHierarchyPanel(
                 review = actions.review?.control(node, summaryFont()),
             )
         previewNode(component, node)
-        actions.installEntryMenu(component, node)
+        val unfoldAll = {
+            state.unfoldSubtree(node, tree)
+            actions.refresh()
+        }
+        actions.installEntryMenu(component, node, unfoldAll = unfoldAll)
         val height =
             if (collapsed) {
                 val summary = summaries.text(node.id)
@@ -152,7 +156,7 @@ internal class ChangeSummaryHierarchyPanel(
                     }
                 }
                 previewNode(note, node)
-                actions.installEntryMenu(note, node)
+                actions.installEntryMenu(note, node, unfoldAll = unfoldAll)
                 maxOf(component.preferredSize.height, note.preferredSize.height)
             } else {
                 val gap = scaled(ROW_GAP)
