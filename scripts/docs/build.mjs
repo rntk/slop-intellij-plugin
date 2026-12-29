@@ -18,7 +18,7 @@ const modes = {
     hub: "index.html",
     hint: "Each tile is a view of the change you chose: local edits, commits, or a branch comparison.",
     icon: "branch",
-    image: ["main-tiles.webp", "The Diff Review hub in the IDE. Its tiles match the ones on this page."],
+    image: ["diff-hub.webp", "The Diff Review hub in the IDE. Its tiles match the ones on this page."],
     views: [
       "diff", "summaries", "file-tree", "topics", "deep-topics", "grouping", "atoms", "charts", "constructs",
       "heatmap", "diffs-wall", "words", "metrics", "moves", "walkthrough", "chat",
@@ -36,7 +36,7 @@ const modes = {
     hub: "code-review.html",
     hint: "Each tile is a view of the code you chose: a project, a folder, or a file and what it depends on.",
     icon: "code",
-    image: ["pick-scope.webp", "The Start page in the IDE. Choose the code to review in the right column to open the Code Review hub."],
+    image: ["code-hub.webp", "The Code Review hub in the IDE. Its tiles match the ones on this page."],
     views: [
       "code", "summaries", "file-tree", "topics", "deep-topics", "atoms", "charts", "constructs",
       "heatmap", "code-wall", "code-words", "metrics", "chat",

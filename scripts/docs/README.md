@@ -49,6 +49,7 @@ All fields except `title` and `description` are optional. To override a field fo
 ## Add a screenshot or tour
 
 - Save screenshots as WebP in `docs/img/` (the generator reads their size from the file) and add a pair of the filename and caption to the view's `images`. The first image appears near the top and the rest under More screenshots. Images open at full size when selected.
+- Crop screenshots to the view, without the IDE window around it, and scale them so that a full view is about 1600 pixels wide. Keep each one under 200 KB.
 - Save the tour's `index.html` and `poster.webp` under `docs/demos/<slug>/`. Add its title and caption to the generator's `tours` object, then add its slug to the `tours` array of the associated views and the guided tours listing in [guides.mjs](guides.mjs).
 
 A view with a tour but no screenshot shows the tour near the top. For views without media, include a brief description, requirements and a few practical steps. The generator adds a short note that no media is available yet, or links to the subviews or the other mode's page that have some. Guides never get this note.

@@ -86,6 +86,7 @@ export default {
       'Scroll through the diffs while the current file summary stays in view. In a folder, press Tab or Shift+Tab, or use the arrow buttons, to step between files.',
       'Turn off **Summaries** when you want more room for the diffs.',
     ],
+    images: [['diff-summary-diff.webp', 'A folder selected in the tree, with the diffs of its files in sequence. No summaries have been generated yet.']],
     related: ['diffs-wall'],
     note: 'The diffs open without a model. A model is only needed to write the summaries.',
   },
@@ -126,6 +127,10 @@ export default {
         'Right-click a file or folder and choose **Context…** to keep working with that part in another view.',
       ],
     },
+    imagesByMode: {
+      diff: [['diff-hierarchy.webp', 'The changed folders unfolded to level 3. Summaries, once generated, appear to the right of each card.']],
+      code: [['code-hierarchy.webp', 'The files of one folder in columns. Summaries, once generated, appear to the right of each card.']],
+    },
     toursByMode: { diff: ['context-picker'] },
     related: ['context-picker'],
   },
@@ -156,7 +161,11 @@ export default {
       ],
     },
     imagesByMode: {
-      diff: [['files-tree.webp', 'The diff file tree with line counts and change groups alongside each path.']],
+      diff: [
+        ['diff-chart-tree.webp', 'The changed files, with added lines counted on the left and totalled for each folder.'],
+        ['files-tree.webp', 'With a model, change groups and a summary card appear alongside the paths.'],
+      ],
+      code: [['code-chart-tree.webp', 'The files of one folder with their line counts.']],
     },
   },
   'file-tree-document': {
@@ -173,6 +182,10 @@ export default {
       'Zoom out to find the folder or file you want, then zoom in to read its evidence and notes.',
       'Follow a file or folder’s context menu to continue the review in another view or in chat.',
     ],
+    imagesByMode: {
+      diff: [['diff-document.webp', 'Zoomed out to see more of each diff at once.']],
+      code: [['code-document.webp', 'Zoomed out: the source files in folder order, with a card for each on the right. Summaries appear on the cards once generated.']],
+    },
     related: ['context-picker'],
   },
   topics: {
