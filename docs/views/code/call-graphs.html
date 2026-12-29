@@ -17,37 +17,29 @@
         <img src="../../mark.svg" alt="" width="32" height="32">
         <span>Insight Workbench</span>
       </a>
-      <nav aria-label="Site">
+      <nav class="mode-switch" aria-label="Review mode">
+        <a href="../call-graphs.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M6 15c0-5 12-1 12-6"/></svg><span>Diff Review</span></a>
+        <a href="call-graphs.html" aria-current="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg><span>Code Review</span></a>
+      </nav>
+      <nav class="site-nav" aria-label="Site">
         <a class="contents-link" href="#contents">Contents</a>
         <a href="start.html">Getting started</a>
-        <a href="install.html">Install and configure</a>
-        <a href="tours.html">Guided demos</a>
+        <a href="install.html">Install</a>
+        <a href="tours.html">Demos</a>
         <a class="github-link" href="https://github.com/rntk/slop-intellij-plugin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 .9a11.2 11.2 0 0 0-3.54 21.82c.56.1.76-.24.76-.54l-.02-2.08c-3.11.67-3.76-1.32-3.76-1.32-.51-1.29-1.24-1.63-1.24-1.63-1.01-.7.08-.69.08-.69 1.12.08 1.71 1.15 1.71 1.15 1 1.71 2.6 1.22 3.24.93.1-.72.39-1.22.71-1.5-2.48-.28-5.09-1.24-5.09-5.53 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15A10.7 10.7 0 0 1 12 6.32c.95 0 1.9.13 2.8.38 2.14-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.78 1.15 1.78 1.15 3 0 4.3-2.61 5.24-5.1 5.52.4.35.76 1.03.76 2.07l-.01 3.08c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
       </nav>
     </div>
   </header>
-  <div class="mode-bar">
-    <div class="inner">
-      <nav class="mode-tabs" aria-label="Review mode">
-      <a href="../call-graphs.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M6 15c0-5 12-1 12-6"/></svg>Diff Review</a>
-      <a href="call-graphs.html" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>Code Review</a>
-    </nav>
-    </div>
-  </div>
   <div class="inner layout">
     <main class="article" id="main" tabindex="-1">
     <nav class="breadcrumbs" aria-label="Breadcrumb">
-      <ol><li><a href="../../code-review.html">Code Review</a></li><li><a href="../../code-review.html#guides">Guides</a></li><li><span aria-current="page">Call graphs</span></li></ol>
+      <ol><li><a href="../../code-review.html">Code Review</a></li><li><a href="../../code-review.html#guides">Guides</a></li></ol>
     </nav>
     <div class="detail-intro">
-      <h1><span class="view-glyph tone-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="5" rx="1"/><rect x="2.5" y="16" width="7" height="5" rx="1"/><rect x="14.5" y="16" width="7" height="5" rx="1"/><path d="M12 8v4m-6 4v-4h12v4"/></svg></span>Call graphs</h1>
-      <p>Trace a function&#39;s callers and callees.</p>
+      <h1>Call graphs</h1>
+      <p class="lead">Trace a function&#39;s callers and callees.</p>
+      <p class="use-when"><strong>Use it when</strong> you are in the editor and want to know who calls a function or what it calls, without starting a review.</p>
     </div>
-    <div class="facts">
-      <p><strong>When to use it</strong> You are in the editor and want to know who calls a function or what it calls, without starting a review.</p>
-      <p class="needs needs-none">Works without a model</p>
-    </div>
-
     <figure>
       <a href="../../img/call-graph.webp"><img src="../../img/call-graph.webp" decoding="async" width="1600" height="926" alt="Callers on the left, the function in the middle, callees on the right."></a>
       <figcaption>Callers on the left, the function in the middle, callees on the right.</figcaption>
@@ -63,17 +55,19 @@
       </ol>
     </section>
 
-    <p class="note"><strong>Note:</strong> Java, Kotlin, Python, Go, Rust, JavaScript, and TypeScript are supported when the IDE has the language plugin. Static analysis may miss some runtime paths.</p>
-
     <section aria-labelledby="screenshots">
       <h2 id="screenshots">More screenshots</h2>
+      <div class="gallery">
       <figure>
-      <a href="../../img/side-by-side.webp"><img src="../../img/side-by-side.webp" decoding="async" width="1600" height="926" alt="Side by side: a function&#39;s source beside its callers and callees."></a>
+      <a href="../../img/side-by-side.webp"><img src="../../img/side-by-side.webp" decoding="async" loading="lazy" width="1600" height="926" alt="Side by side: a function&#39;s source beside its callers and callees."></a>
       <figcaption>Side by side: a function&#39;s source beside its callers and callees.</figcaption>
     </figure>
+      </div>
     </section>
 
-    <section aria-labelledby="related">
+    <p class="note"><strong>Good to know:</strong> Java, Kotlin, Python, Go, Rust, JavaScript, and TypeScript are supported when the IDE has the language plugin. Static analysis may miss some runtime paths.</p>
+
+    <section class="related" aria-labelledby="related">
       <h2 id="related">See also</h2>
       <ul class="link-list">
         <li><a href="code.html">Scope</a></li>
@@ -82,29 +76,6 @@
     </section>
     </main>
     <nav class="sidebar" id="contents" aria-label="Contents">
-      <a class="back-to-hub" href="../../code-review.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><rect x="14.5" y="14.5" width="6" height="6" rx="1"/></svg>Code Review hub</a>
-      <h2>Views</h2>
-      <ul>
-        <li><a href="code.html">Scope</a></li>
-        <li><a href="summaries.html">Summaries</a></li>
-        <li><a href="file-tree.html">File tree</a></li>
-        <li><a href="topics.html">Topics</a></li>
-        <li><a href="deep-topics.html">Deep topics</a></li>
-        <li><a href="atoms.html">Atoms</a></li>
-        <li><a href="charts.html">Charts</a></li>
-        <li><a href="constructs.html">Constructs</a></li>
-        <li><a href="heatmap.html">Heatmap</a></li>
-        <li><a href="code-wall.html">Code wall</a></li>
-        <li><a href="code-words.html">Words</a></li>
-        <li><a href="metrics.html">Metrics</a></li>
-        <li><a href="chat.html">Open chat</a></li>
-      </ul>
-      <h2>Tools</h2>
-      <ul>
-        <li><a href="report-viewer.html">Report viewer</a></li>
-        <li><a href="canvas-sessions.html">Canvas sessions</a></li>
-        <li><a href="api-logs.html">API logs</a></li>
-      </ul>
       <h2>Guides</h2>
       <ul>
         <li><a href="install.html">Install and configure</a></li>
@@ -113,6 +84,13 @@
         <li><a href="call-graphs.html" aria-current="page">Call graphs</a></li>
         <li><a href="tours.html">Guided demos</a></li>
       </ul>
+      <h2>Tools</h2>
+      <ul>
+        <li><a href="report-viewer.html">Report viewer</a></li>
+        <li><a href="canvas-sessions.html">Canvas sessions</a></li>
+        <li><a href="api-logs.html">API logs</a></li>
+      </ul>
+      <a class="sidebar-more" href="../../code-review.html">Code Review views<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></a>
     </nav>
   </div>
   <footer class="site-footer">

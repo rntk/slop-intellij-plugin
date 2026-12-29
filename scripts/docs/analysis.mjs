@@ -13,7 +13,7 @@ export default {
       code: 'Compare files and folders by lines, size, file count, and code declarations.',
     },
     steps: [
-      'Open Charts from the review hub and pick one of the subview tiles. Each chart opens in its own editor tab.',
+      'Open a chart from its tile. Each one opens in its own editor tab.',
       'Choose a measure from the tabs above the bar or circle chart, or use the controls above Radar.',
       'Click a file to open it. Right-click a file or folder and choose **Context…** to continue in another view.',
     ],
@@ -112,7 +112,6 @@ export default {
       'Open Constructs from the review hub.',
       'Press **Kinds** to choose what to list. Only error handling is selected at first.',
       'Narrow the list with **Paths** (ignore patterns) or the search box, where `-word` excludes matches.',
-      'Use the Browse tab to read occurrences, Answers to ask one question about each, or Topics to group them.',
       'Press **Export** to copy or save what the current tab shows as Markdown, paths and lines, or JSON.',
     ],
     noteByMode: {
@@ -120,10 +119,6 @@ export default {
       code: '**Rank** uses the Decisions API to score occurrences against a yes/no question. Answers and Topics need a configured model.',
     },
     children: ['constructs-browse', 'constructs-answers', 'constructs-topics'],
-    imagesByMode: {
-      diff: [['diff-constructs.webp', 'Error handling in the changed files, with the selected occurrence highlighted in its diff.']],
-      code: [['code-constructs.webp', 'Error handling in one folder, with the selected occurrence highlighted in its source.']],
-    },
     related: ['heatmap', 'words'],
     relatedByMode: { code: ['heatmap', 'code-words'] },
   },
@@ -192,19 +187,13 @@ export default {
     description: 'See relevance scores for functions, classes, and other code blocks highlighted in their source.',
     steps: [
       'Configure the Decisions API in **Settings → Tools → Insight Chat**.',
-      'Open Heatmap from the review hub and choose Heatmap or Code match. Each opens in its own editor tab.',
+      'Open Heatmap or Code match. Each one opens in its own editor tab.',
       'Run the search, then move the **Threshold** slider to show stronger or weaker matches.',
     ],
     children: ['heatmap-heatmap', 'heatmap-code-match'],
     noteByMode: {
       diff: 'The search can match any block within a changed file.',
       code: 'The search covers the files in the current Code Review scope.',
-    },
-    imagesByMode: {
-      diff: [
-        ['heatmap.webp', 'Diff Review: the matching block stands out in the file.'],
-        ['heatmap-zoom-in.webp', 'Diff Review: zoomed in on a match and its score.'],
-      ],
     },
     related: ['constructs'],
   },
@@ -292,15 +281,10 @@ export default {
     needs: 'none',
     description: 'Counts the words and constructs in the lines a diff adds and removes.',
     steps: [
-      'Open Words from the Diff Review hub and choose Word changes, Diff overview, or Constructs.',
       'Use the scope selector at the top to count one file or folder instead of the whole change.',
       'Click a word or construct to open the diffs of the files where it appears.',
     ],
     children: ['words-word-changes', 'words-diff-overview', 'words-constructs'],
-    images: [
-      ['diff-word-changes.webp', 'Word changes: removed words on the left, added words on the right.'],
-      ['diff-diff-overview.webp', 'Diff overview: line counts and words on both sides.'],
-    ],
   },
   'words-word-changes': {
     title: 'Word changes',
@@ -353,7 +337,6 @@ export default {
     needs: 'none',
     description: 'Counts the words and constructs in the source files in scope.',
     steps: [
-      'Open Words from the Code Review hub and choose Words or Constructs.',
       'Choose a file or folder scope to narrow the count.',
       'Click a word or construct to find the files that contain it.',
     ],
@@ -397,13 +380,8 @@ export default {
     useWhen: 'You want to count declarations, compare function complexity, or trace a metric over time.',
     needs: 'none',
     description: 'Counts code structure and function complexity, and follows them through Git history.',
-    steps: [
-      'Open Metrics from the review hub.',
-      'Choose Metrics for totals, Complexity for individual functions, or Trend for history.',
-      'Click an item in the view to reach the files or diffs behind it.',
-    ],
     children: ['metrics-metrics', 'metrics-complexity', 'metrics-trend'],
-    note: 'Counts come from the IDE language support. Skipped files are reported at the top of the view.',
+    note: 'Click any item to reach the files or diffs behind it. Counts come from the IDE language support. Skipped files are reported at the top of the view.',
     related: ['charts'],
   },
   'metrics-metrics': {
@@ -491,12 +469,10 @@ export default {
     description: 'A move is a run of lines removed from one changed file that reappears in another.',
     steps: [
       'Open Moves from the Diff Review hub.',
-      'Choose Chart for the whole picture or Document to read one file beside its related files.',
       'Select a move to compare where the code left and where it arrived.',
     ],
     note: 'Matching compares text, ignoring indentation, and can include minor edits. Blank, brace-only, and import lines are not counted. Check the source before drawing conclusions.',
     children: ['moves-chart', 'moves-document'],
-    tours: ['moves'],
     related: ['diffs-wall'],
   },
   'moves-chart': {
