@@ -76,6 +76,13 @@ internal class ReviewHost<T : ReviewWorkspace<*, *>>(
                 }
             },
         )
+    }
+
+    /**
+     * Opens the Start page, once the project's startup is over. The panel calls this after setting all its properties: opening
+     * an editor dispatches events, so the page can call back into the panel before this returns.
+     */
+    fun openStartPage() {
         if (readyToOpenHub) {
             launcher.open(false)
         } else {
