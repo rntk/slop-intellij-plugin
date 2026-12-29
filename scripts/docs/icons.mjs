@@ -94,17 +94,8 @@ const viewIcons = {
 // Layouts that several categories share, such as Topics and Grouping.
 const layoutIcons = { hierarchy: "group", tree: "tree", radar: "radar", document: "summary" };
 
-const iconTones = {
-  branch: "blue", code: "blue", summary: "violet", folder: "ochre", topics: "teal",
-  layers: "indigo", group: "blue", atom: "violet", chart: "teal", braces: "ochre",
-  heat: "coral", wall: "indigo", words: "rose", metrics: "teal", move: "blue",
-  walk: "ochre", chat: "violet", report: "blue", canvas: "indigo", terminal: "teal",
-  download: "blue", compass: "teal", cursor: "violet", play: "coral", split: "indigo",
-  outline: "violet", explorer: "blue", tree: "teal", radar: "indigo", circle: "ochre", search: "coral",
-};
-
 /** Icon name for a view: its own, its shared layout's, or its category's. */
-export function viewIcon(slug, category) {
+function viewIcon(slug, category) {
   const layout = category && slug.slice(category.length + 1);
   const name = viewIcons[slug] ?? layoutIcons[layout] ?? viewIcons[category];
   if (!name) throw new Error(`No icon for view: ${slug}`);
@@ -112,6 +103,5 @@ export function viewIcon(slug, category) {
 }
 
 export function viewGlyph(slug, category) {
-  const name = viewIcon(slug, category);
-  return `<span class="view-glyph tone-${iconTones[name]}">${icon(name)}</span>`;
+  return `<span class="view-glyph">${icon(viewIcon(slug, category))}</span>`;
 }

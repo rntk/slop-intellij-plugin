@@ -99,11 +99,7 @@ export default {
     useWhen: 'You want to follow the project’s own folders, or you have no model set up yet.',
     needs: 'none',
     description: 'Explore a review by its folders and files.',
-    steps: [
-      'Open **Hierarchy** to step through folders and files in columns, from broad to specific.',
-      'Open **Tree** to see paths, size metrics, and available topics on a board you can pan and zoom.',
-      'Open **Document** to read the files themselves in folder order. Summaries appear beside them once you have generated them.',
-    ],
+    note: 'You can browse all three without a model. Summaries appear in them once you have generated some.',
     children: ['file-tree-hierarchy', 'file-tree-tree', 'file-tree-document'],
     related: ['summaries', 'topics'],
   },
@@ -206,7 +202,6 @@ export default {
     steps: [
       'Open any Topics view and click **Classify** to give each file a topic. A topic can have subtopics, and **Level** sets how many of these layers you see.',
       'Click **Fill summaries** to describe the topics and subtopics. Click **Summarize** or **Continue summaries** if file summaries are missing.',
-      'Pick Hierarchy, Tree, Radar, or Document based on how you want to read the same topics.',
     ],
     children: ['topics-hierarchy', 'topics-tree', 'topics-radar', 'topics-document'],
     related: ['deep-topics', 'file-tree'],
@@ -290,7 +285,6 @@ export default {
     steps: [
       'Open any Deep topics view and click **Classify** to give a topic to each symbol, meaning a function, method, or type.',
       'Click **Fill summaries** to describe the symbols and combine those descriptions into subtopic and topic summaries.',
-      'Choose a view to browse the results and follow a symbol back to its source.',
     ],
     children: ['deep-topics-hierarchy', 'deep-topics-tree', 'deep-topics-radar', 'deep-topics-document'],
     related: ['topics', 'atoms'],
@@ -356,7 +350,6 @@ export default {
     ],
     children: ['grouping-hierarchy', 'grouping-tree', 'grouping-radar', 'grouping-document'],
     related: ['topics', 'diffs-wall'],
-    tours: ['grouping-hierarchy'],
   },
   'grouping-hierarchy': {
     title: 'Hierarchy',
