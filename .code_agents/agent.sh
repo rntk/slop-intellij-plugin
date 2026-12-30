@@ -60,7 +60,7 @@ build_agent() {
     esac
 }
 
-rebuild_all() {
+rebuild_agents() {
     echo "Rebuilding all agent images..."
     local failed=()
     local succeeded=()
@@ -68,7 +68,7 @@ rebuild_all() {
     project_name="$(basename "$(pwd)")"
     local base_image="${project_name}-code-agent:latest"
 
-    if [ -f .code_agents/Dockerfile.code_agent ]; then
+    if [ "${1:-}" = "--with-base" ] && [ -f .code_agents/Dockerfile.code_agent ]; then
         echo "Building base image ${base_image}..."
         docker build --no-cache -f .code_agents/Dockerfile.code_agent -t "${base_image}" .
     fi
@@ -90,18 +90,20 @@ rebuild_all() {
 }
 
 usage() {
-    echo "Usage: ./.code_agents/agent.sh <run|build|rebuild-all> [args...]"
+    echo "Usage: ./.code_agents/agent.sh <run|build|rebuild-all|rebuild-agents> [args...]"
     echo ""
     echo "Commands:"
-    echo "  run         Select and run an agent container (default)"
-    echo "  build       Build a single agent Docker image"
-    echo "  rebuild-all Rebuild ALL agent Docker images sequentially"
+    echo "  run            Select and run an agent container (default)"
+    echo "  build          Build a single agent Docker image"
+    echo "  rebuild-all    Rebuild the base image and all agent images"
+    echo "  rebuild-agents Rebuild all agent images using the existing base image"
     exit 1
 }
 
 case "$1" in
-    run|"")       run_agent ;;
-    build)        build_agent ;;
-    rebuild-all)  rebuild_all ;;
-    *)            usage ;;
+    run|"")         run_agent ;;
+    build)          build_agent ;;
+    rebuild-all)    rebuild_agents --with-base ;;
+    rebuild-agents) rebuild_agents ;;
+    *)              usage ;;
 esac
