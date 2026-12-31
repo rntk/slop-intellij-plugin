@@ -121,6 +121,7 @@ data class ReviewChanges
         val comparison: ReviewComparison,
         /** Null uses the IDE changelist. An empty collection means the provider found no untracked paths. */
         val untrackedPaths: Collection<FilePath>? = null,
+        val commits: ComparisonCommits = ComparisonCommits.EMPTY,
     )
 
 /** Optional VCS integration: the local review remains usable without the Git plugin. Methods run on IO. */

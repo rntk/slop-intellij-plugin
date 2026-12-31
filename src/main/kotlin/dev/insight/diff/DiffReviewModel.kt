@@ -32,6 +32,7 @@ data class ReviewSnapshot(
     val files: List<ReviewFile>,
     val untracked: List<UntrackedFile>,
     val comparison: ReviewComparison = ReviewComparison(),
+    val commits: ComparisonCommits = ComparisonCommits.EMPTY,
 )
 
 /** EDT-owned state. Every tool is checked against the same revision as its evidence. */

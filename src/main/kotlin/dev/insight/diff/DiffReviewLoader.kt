@@ -205,6 +205,7 @@ internal class DiffReviewLoader(
             },
             untracked.map { UntrackedFile(ProjectPaths.relativeToRoots(it.path, roots), it.path) }.sortedBy { it.path },
             comparison,
+            loaded?.commits ?: ComparisonCommits.EMPTY,
         )
     }
 

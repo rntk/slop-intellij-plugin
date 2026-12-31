@@ -6,7 +6,10 @@ import com.intellij.openapi.vcs.VcsException
 import com.intellij.openapi.vcs.changes.ContentRevision
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.vcsUtil.VcsFileUtil
+import dev.insight.core.describeFailure
+import dev.insight.diff.CommitLogQueryResult
 import dev.insight.diff.CommitRangeHistory
+import dev.insight.diff.ComparisonCommits
 import dev.insight.diff.ReviewChanges
 import dev.insight.diff.ReviewComparison
 import dev.insight.diff.ReviewDiffMode
@@ -14,7 +17,9 @@ import dev.insight.diff.ReviewDiffProvider
 import dev.insight.diff.ReviewDiffRequest
 import dev.insight.diff.ReviewRepository
 import dev.insight.diff.SemanticMetrics
+import dev.insight.diff.combineComparisonCommitLogs
 import dev.insight.diff.parseCommitLogOutput
+import dev.insight.diff.parseComparisonCommitsOutput
 import dev.insight.diff.validateCommitRange
 import git4idea.GitContentRevision
 import git4idea.GitVcs
@@ -50,7 +55,7 @@ class GitReviewDiffProvider : ReviewDiffProvider {
             ReviewRepository(
                 repository.root.path,
                 (
-                    listOf("HEAD", "HEAD^") +
+                    listOf("HEAD", "HEAD^", "HEAD~2", "HEAD~5") +
                         repository.branches.localBranches.map { it.name } +
                         repository.branches.remoteBranches.map { it.name }
                 ).distinct(),
@@ -115,9 +120,64 @@ class GitReviewDiffProvider : ReviewDiffProvider {
             val listed = changes.mapNotNullTo(hashSetOf()) { (it.afterRevision ?: it.beforeRevision)?.file?.path }
             changes += unsavedTrackedChanges(project, root, before, listed)
         }
+
+        fun logCommits(
+            range: String,
+            limit: Int = ComparisonCommits.DEFAULT_LIMIT,
+        ): CommitLogQueryResult =
+            try {
+                val output =
+                    Git
+                        .getInstance()
+                        .runCommand(
+                            handler(
+                                GitCommand.LOG,
+                                "--max-count=${limit + 1}",
+                                "--format=%x1e%H%x1f%h%x1f%at%x1f%an%x1f%s%x1f%b",
+                                "--end-of-options",
+                                range,
+                            ),
+                        ).getOutputOrThrow()
+                val parsed = parseComparisonCommitsOutput(output)
+                val truncated = parsed.size > limit
+                CommitLogQueryResult(if (truncated) parsed.take(limit) else parsed, truncated)
+            } catch (e: VcsException) {
+                CommitLogQueryResult(error = "Could not load commit history: ${describeFailure(e)}")
+            }
+
+        val commits =
+            when (request.mode) {
+                ReviewDiffMode.MERGE_BASE -> {
+                    val inc = logCommits("$before..${target!!}")
+                    val rev = if (inc.error == null && inc.commits.isEmpty()) logCommits("$target..$base") else null
+                    combineComparisonCommitLogs(inc, rev)
+                }
+                ReviewDiffMode.REVISIONS -> {
+                    val inc = logCommits("$before..${target!!}")
+                    val rev = if (inc.error == null) logCommits("$target..$before") else null
+                    combineComparisonCommitLogs(inc, rev)
+                }
+                ReviewDiffMode.WORKING_TREE -> {
+                    val headResult =
+                        try {
+                            resolve("HEAD") to null
+                        } catch (e: VcsException) {
+                            null to "Could not load commit history: ${describeFailure(e)}"
+                        }
+                    val head = headResult.first
+                    if (head != null) {
+                        val inc = logCommits("$before..$head")
+                        val rev = if (inc.error == null) logCommits("$head..$before") else null
+                        combineComparisonCommitLogs(inc, rev)
+                    } else {
+                        ComparisonCommits.unavailable(headResult.second!!)
+                    }
+                }
+                ReviewDiffMode.LOCAL -> ComparisonCommits.EMPTY
+            }
         // The changelist cache can lag behind the selected repository's working tree.
         val untrackedPaths = if (request.mode.usesWorkingTree) Git.getInstance().untrackedFilePaths(project, root, null) else emptySet()
-        return ReviewChanges(changes, comparison, untrackedPaths)
+        return ReviewChanges(changes, comparison, untrackedPaths, commits)
     }
 
     override fun commitRangeHistory(

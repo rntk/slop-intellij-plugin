@@ -225,6 +225,32 @@ class GitReviewDiffTest : BasePlatformTestCase() {
         assertNull(sizes[missing])
     }
 
+    fun `test commit metadata is populated for merge base, reversed, diverged, and working tree`() {
+        val mergeBase = load(ReviewDiffRequest(ReviewDiffMode.MERGE_BASE, root.path, "main", "topic"))
+        assertEquals(listOf("topic"), mergeBase.commits.included.map { it.subject })
+        assertTrue(mergeBase.commits.reversed.isEmpty())
+
+        val mergeBaseReversed = load(ReviewDiffRequest(ReviewDiffMode.MERGE_BASE, root.path, "HEAD", "HEAD~1"))
+        assertTrue(mergeBaseReversed.commits.included.isEmpty())
+        assertEquals(listOf("main diverges"), mergeBaseReversed.commits.reversed.map { it.subject })
+
+        val diverged = load(ReviewDiffRequest(ReviewDiffMode.REVISIONS, root.path, "main", "topic"))
+        assertEquals(listOf("topic"), diverged.commits.included.map { it.subject })
+        assertEquals(listOf("main diverges"), diverged.commits.reversed.map { it.subject })
+
+        val reversed = load(ReviewDiffRequest(ReviewDiffMode.REVISIONS, root.path, "HEAD", "HEAD~1"))
+        assertTrue(reversed.commits.included.isEmpty())
+        assertEquals(listOf("main diverges"), reversed.commits.reversed.map { it.subject })
+
+        val forward = load(ReviewDiffRequest(ReviewDiffMode.REVISIONS, root.path, "HEAD~1", "HEAD"))
+        assertEquals(listOf("main diverges"), forward.commits.included.map { it.subject })
+        assertTrue(forward.commits.reversed.isEmpty())
+
+        val workingTree = load(ReviewDiffRequest(ReviewDiffMode.WORKING_TREE, root.path, "HEAD~1"))
+        assertEquals(listOf("main diverges"), workingTree.commits.included.map { it.subject })
+        assertTrue(workingTree.commits.reversed.isEmpty())
+    }
+
     private fun load(
         request: ReviewDiffRequest,
         untracked: Set<String> = emptySet(),

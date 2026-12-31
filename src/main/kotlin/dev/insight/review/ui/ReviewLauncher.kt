@@ -95,6 +95,12 @@ internal class ReviewLauncher(
 
     private val sourceList = JPanel(VerticalLayout(JBUI.scale(4))).apply { isOpaque = false }
 
+    private val detailsHost =
+        JPanel(BorderLayout()).apply {
+            isOpaque = false
+            isVisible = false
+        }
+
     /** What to correct before the picked source can be reviewed; internal for tests. */
     internal val problem =
         JLabel().apply {
@@ -131,6 +137,7 @@ internal class ReviewLauncher(
                         border = JBUI.Borders.empty(16, 16, 12, 12)
                         add(JLabel("What do you want to review?").apply { font = JBFont.label().asBold().biggerOn(5f) })
                         add(sourceList)
+                        add(detailsHost)
                         add(problem)
                         // Keeps the button at its own width.
                         add(
@@ -291,9 +298,24 @@ internal class ReviewLauncher(
             row.screen.sources.fields.components
                 .any { it.isVisible }
         showProblem(null)
+        syncDetails(row.screen.sources.details)
         update()
         sourceList.revalidate()
         sourceList.repaint()
+    }
+
+    private fun syncDetails(details: JComponent?) {
+        val currentChild = detailsHost.components.firstOrNull()
+        if (currentChild !== details) {
+            detailsHost.removeAll()
+            if (details != null) detailsHost.add(details, BorderLayout.CENTER)
+        }
+        val shouldShow = details != null && details.isVisible
+        if (detailsHost.isVisible != shouldShow || currentChild !== details) {
+            detailsHost.isVisible = shouldShow
+            detailsHost.revalidate()
+            detailsHost.repaint()
+        }
     }
 
     /** The inputs of the picked source changed, or what it waited for: lists its files once they rest. */
@@ -328,6 +350,7 @@ internal class ReviewLauncher(
 
     /** Shows what the listed files amount to beside their source, and what starting does. */
     fun update() {
+        syncDetails(current?.screen?.sources?.details)
         for (row in rows) {
             val shown = row.source === row.screen.sources.shown
             row.note.text = if (shown) row.screen.status.text else row.source.hint

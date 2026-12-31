@@ -29,6 +29,9 @@ internal interface ReviewStartSources {
     /** The inputs of the [select]ed option, shown beneath it. */
     val fields: JComponent
 
+    /** Optional details shown above the Start button while one of this source's options is selected. */
+    val details: JComponent? get() = null
+
     /** Shows the inputs [source] needs in [fields]. */
     fun select(source: ReviewStartSource)
 

@@ -1,5 +1,6 @@
 package dev.insight.diff
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -10,6 +11,7 @@ import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.event.ActionListener
 import javax.swing.DefaultComboBoxModel
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -41,8 +43,23 @@ internal class DiffReviewSourceControls(
             isEditable = true
             name = "diffTarget"
         }
+    private val swapButton =
+        JButton(AllIcons.Actions.SwapPanels).apply {
+            name = "diffSwap"
+            toolTipText = "Swap Base and Target"
+            accessibleAs("Swap Base and Target")
+            isBorderPainted = false
+            isContentAreaFilled = false
+            isOpaque = false
+            isFocusable = true
+            val size = JBUI.scale(26)
+            preferredSize = Dimension(size, size)
+            minimumSize = Dimension(size, size)
+            addActionListener { swapRevisions() }
+        }
     private val help = JLabel().apply { foreground = UIUtil.getContextHelpForeground() }
     private var repositoryError: String? = null
+    private var suppressEdit = false
     private val repositoryLabel = JLabel("Repository")
     private val baseLabel = JLabel("Base")
     private val targetLabel = JLabel("Target")
@@ -89,12 +106,23 @@ internal class DiffReviewSourceControls(
                 },
             )
         }
+        add(
+            swapButton,
+            GridBagConstraints().apply {
+                gridx = 2
+                gridy = 1
+                gridheight = 2
+                anchor = GridBagConstraints.CENTER
+                insets = JBUI.insets(0, 6, 4, 0)
+            },
+        )
         help.minimumSize = Dimension(0, help.getFontMetrics(help.font).height)
         add(
             help,
             GridBagConstraints().apply {
                 gridx = 1
                 gridy = fields.size
+                gridwidth = 2
                 weightx = 1.0
                 fill = GridBagConstraints.HORIZONTAL
             },
@@ -111,7 +139,30 @@ internal class DiffReviewSourceControls(
 
     /** Uncommitted changes take none of the inputs. */
     private fun edited() {
-        if (mode != ReviewDiffMode.LOCAL) onEdit()
+        if (!suppressEdit && mode != ReviewDiffMode.LOCAL) onEdit()
+    }
+
+    /** Swaps the Base and Target revision expressions and notifies listeners once. */
+    fun swapRevisions() {
+        if (mode.usesWorkingTree) return
+        val oldBase =
+            base.editor.item
+                ?.toString()
+                .orEmpty()
+        val oldTarget =
+            target.editor.item
+                ?.toString()
+                .orEmpty()
+        suppressEdit = true
+        try {
+            base.selectedItem = oldTarget
+            base.editor.item = oldTarget
+            target.selectedItem = oldBase
+            target.editor.item = oldBase
+        } finally {
+            suppressEdit = false
+        }
+        edited()
     }
 
     /** The comparison to review; its revisions are as typed, so validate it before loading. */
@@ -132,8 +183,13 @@ internal class DiffReviewSourceControls(
         baseRevision: String,
         targetRevision: String,
     ) {
-        base.selectedItem = baseRevision
-        target.selectedItem = targetRevision
+        suppressEdit = true
+        try {
+            base.selectedItem = baseRevision
+            target.selectedItem = targetRevision
+        } finally {
+            suppressEdit = false
+        }
     }
 
     fun setRepositories(
@@ -142,10 +198,15 @@ internal class DiffReviewSourceControls(
     ) {
         val selected = (repository.selectedItem as? ReviewRepository)?.path
         repositoryError = null
-        repository.model = DefaultComboBoxModel(repositories.toTypedArray())
-        (repositories.firstOrNull { it.path == selected } ?: repositories.firstOrNull { it.path == preferredPath })
-            ?.let { repository.selectedItem = it }
-        updateRefs()
+        suppressEdit = true
+        try {
+            repository.model = DefaultComboBoxModel(repositories.toTypedArray())
+            (repositories.firstOrNull { it.path == selected } ?: repositories.firstOrNull { it.path == preferredPath })
+                ?.let { repository.selectedItem = it }
+            updateRefs()
+        } finally {
+            suppressEdit = false
+        }
         updateFields()
         edited()
     }
@@ -157,10 +218,16 @@ internal class DiffReviewSourceControls(
 
     private fun updateRefs() {
         val refs = (repository.selectedItem as? ReviewRepository)?.refs ?: listOf("HEAD", "HEAD^")
-        for (combo in listOf(base, target)) {
-            val selected = combo.editor.item?.toString() ?: "HEAD"
-            combo.model = DefaultComboBoxModel(refs.toTypedArray())
-            combo.selectedItem = selected
+        val wasSuppressed = suppressEdit
+        suppressEdit = true
+        try {
+            for (combo in listOf(base, target)) {
+                val selected = combo.editor.item?.toString() ?: "HEAD"
+                combo.model = DefaultComboBoxModel(refs.toTypedArray())
+                combo.selectedItem = selected
+            }
+        } finally {
+            suppressEdit = wasSuppressed
         }
     }
 
@@ -171,6 +238,7 @@ internal class DiffReviewSourceControls(
         }
         targetLabel.isVisible = !selected.usesWorkingTree
         target.isVisible = !selected.usesWorkingTree
+        swapButton.isVisible = !selected.usesWorkingTree
         help.text =
             when {
                 selected != ReviewDiffMode.LOCAL && repositoryError != null -> repositoryError

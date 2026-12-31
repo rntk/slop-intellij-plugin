@@ -11,6 +11,7 @@ import javax.swing.JPanel
 internal class FakeStartSources(
     prefix: String,
     override val fields: JComponent = JPanel().apply { add(JLabel("Input")) },
+    override val details: JComponent? = null,
 ) : ReviewStartSources {
     override val options = listOf("one", "two").map { ReviewStartSource("$prefix-$it", "$prefix $it", "Hint of $it") }
     override var applied = options.first()

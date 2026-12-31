@@ -35,4 +35,19 @@ class DiffReviewSourceControlsTest : BasePlatformTestCase() {
         controls.mode = ReviewDiffMode.LOCAL
         assertEquals(ReviewDiffRequest(), controls.draft().validated())
     }
+
+    fun `test swapRevisions exchanges base and target and notifies once`() {
+        var edits = 0
+        val controls = DiffReviewSourceControls(onEdit = { edits++ })
+        controls.setRepositories(listOf(ReviewRepository("/repo", listOf("HEAD", "HEAD^", "main", "topic"))))
+        controls.mode = ReviewDiffMode.REVISIONS
+        edits = 0
+        controls.showRevisions("HEAD", "HEAD~2")
+        assertEquals("showRevisions must not fire onEdit", 0, edits)
+        controls.swapRevisions()
+        assertEquals(1, edits)
+        val draft = controls.draft().validated()
+        assertEquals("HEAD~2", draft.base)
+        assertEquals("HEAD", draft.target)
+    }
 }

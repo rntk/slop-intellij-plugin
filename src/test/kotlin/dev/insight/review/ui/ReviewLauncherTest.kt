@@ -153,20 +153,49 @@ class ReviewLauncherTest : BasePlatformTestCase() {
                 combos.getValue("diffRepository"),
                 combos.getValue("diffBase").editor.editorComponent,
                 combos.getValue("diffTarget").editor.editorComponent,
+                selfAndDescendants(comparison).single { it.name == "diffSwap" },
                 launcher.startButton,
             ),
-            order.take(5),
+            order.take(6),
         )
-        assertEquals("review-start-refresh", order[5].name)
+        assertEquals("review-start-refresh", order[6].name)
         assertEquals("Check all follows the analyses", diff.toggleAllButton, order.last { it.name.startsWith("review-start-") })
         assertEquals("review-hub-api-logs-record", order.last().name)
-        assertTrue(order.indexOf(diff.pipelineBoxes.values.first()) in 6 until order.indexOf(diff.toggleAllButton))
+        assertTrue(order.indexOf(diff.pipelineBoxes.values.first()) in 7 until order.indexOf(diff.toggleAllButton))
         order.zipWithNext { before, after -> assertSame(before, policy.getComponentBefore(launcher.page, after)) }
 
         comparison.mode = ReviewDiffMode.WORKING_TREE
         val base = combos.getValue("diffBase").editor.editorComponent
-        assertSame("A hidden revision is passed over", launcher.startButton, policy.getComponentAfter(launcher.page, base))
+        assertSame("A hidden revision and swap button are passed over", launcher.startButton, policy.getComponentAfter(launcher.page, base))
         assertEquals("Base", base.accessibleContext.accessibleName)
+    }
+
+    fun testDetailsShowAboveStartButtonAndHideForSourcesWithoutDetails() {
+        val details = JLabel("Commit details").apply { isVisible = true }
+        val withDetails = startScreen(project, ReviewVocabulary.DIFF, sources = FakeStartSources("details", details = details))
+        try {
+            withDetails.open()
+            pick("details-one")
+            assertShows(details)
+            assertTrue(details.parent.isVisible)
+            val parent = details.parent.parent
+            val detailsIndex = parent.components.indexOf(details.parent)
+            val startIndex = parent.components.indexOfFirst { selfAndDescendants(it as JComponent).contains(launcher.startButton) }
+            assertTrue("Details should precede Start button in container order", detailsIndex in 0 until startIndex)
+
+            details.isVisible = false
+            launcher.update()
+            assertFalse(details.parent.isVisible)
+
+            details.isVisible = true
+            launcher.update()
+            assertTrue(details.parent.isVisible)
+
+            pick("code-one")
+            assertFalse(selfAndDescendants(launcher.page).contains(details))
+        } finally {
+            Disposer.dispose(withDetails)
+        }
     }
 
     fun testDetachedReviewLeavesTheList() {

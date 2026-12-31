@@ -123,6 +123,7 @@ internal class DiffReviewPanel(
     private val state get() = review.state
 
     private var disposed = false
+    private var initialized = false
 
     /** Preparing a canvas of the selected file; one at a time, as it resolves every changed file. */
     private var openJob: Job? = null
@@ -137,6 +138,7 @@ internal class DiffReviewPanel(
             onEdit = { ReviewLauncher.getInstance(project).inputsChanged() },
             onSubmit = { ReviewLauncher.getInstance(project).start() },
         )
+    private val commitsPanel = ComparisonCommitsPanel(onSwap = sourceControls::swapRevisions)
 
     /** Set while the review was started on a diff still loading: the Start page comes back if that fails. */
     private var reopenOnFailure = false
@@ -165,19 +167,43 @@ internal class DiffReviewPanel(
     /** What the review last said and whether it loads, shown again when a preview ends. */
     private var reviewStatus = status.text
     private var reviewLoading = false
+    private var reviewError: String? = null
+    private var previewLoading = false
+    private var previewError: String? = null
+    private var validationError: String? = null
 
     /** The files of a comparison picked on the Start page while the review is on another. */
     private val preview: DiffReviewPreview =
         DiffReviewPreview(
             scope,
             object : DiffReloadView {
-                override fun showStatus(text: String) = setStatus(text)
+                override fun showStatus(text: String) {
+                    if (text.startsWith("Could not load diff:") || text.startsWith("Diff loading cancelled")) {
+                        previewError = text
+                        renderCommits()
+                    }
+                    setStatus(text)
+                }
 
-                override fun loadingStarted() = filesPanel.showLoading(true)
+                override fun loadingStarted() {
+                    previewLoading = true
+                    previewError = null
+                    validationError = null
+                    filesPanel.showLoading(true)
+                    renderCommits()
+                }
 
-                override fun loadingEnded() = filesPanel.showLoading(false)
+                override fun loadingEnded() {
+                    previewLoading = false
+                    filesPanel.showLoading(false)
+                    renderCommits()
+                }
 
-                override fun showFiles() = renderFiles()
+                override fun showFiles() {
+                    if (preview.snapshot != null) previewError = null
+                    renderFiles()
+                    renderCommits()
+                }
             },
         ) { input -> withContext(Dispatchers.IO) { loadDiff(input) } }
 
@@ -236,9 +262,17 @@ internal class DiffReviewPanel(
                 override fun update(snapshot: ReviewSnapshot) = review.update(snapshot)
             },
             object : DiffReloadView {
-                override fun showStatus(text: String) = showReviewStatus(text)
+                override fun showStatus(text: String) {
+                    if (text.startsWith("Could not load diff:") || text.startsWith("Diff loading cancelled")) {
+                        reviewError = text
+                    }
+                    showReviewStatus(text)
+                }
 
-                override fun loadingStarted() = showReviewLoading(true)
+                override fun loadingStarted() {
+                    reviewError = null
+                    showReviewLoading(true)
+                }
 
                 override fun loadFailed() {
                     if (reopenOnFailure) start.open(true)
@@ -249,7 +283,10 @@ internal class DiffReviewPanel(
                     showReviewLoading(false)
                 }
 
-                override fun showFiles() = renderFiles()
+                override fun showFiles() {
+                    reviewError = null
+                    renderFiles()
+                }
             },
             SwingReloadTiming(),
             afterLocalChanges = { ChangeListManager.getInstance(project).invokeAfterUpdate(true, it) },
@@ -307,6 +344,7 @@ internal class DiffReviewPanel(
             },
             this,
         )
+        initialized = true
         host.openStartPage()
         repositories.load()
         reloader.refresh()
@@ -324,6 +362,7 @@ internal class DiffReviewPanel(
             private set
         override val shown get() = preview.request?.let { modes.getValue(it.mode) } ?: applied
         override val fields get() = sourceControls
+        override val details get() = commitsPanel
 
         init {
             sourceControls.showRevisions(
@@ -334,15 +373,30 @@ internal class DiffReviewPanel(
 
         override fun select(source: ReviewStartSource) {
             sourceControls.mode = modes.entries.first { it.value === source }.key
+            validationError = null
+            renderCommits()
         }
 
-        override fun preview(): String? =
-            withDraft { draft ->
-                if (reloader.isOn(draft)) closePreview() else preview.show(draft, reloader.included)
+        override fun preview(): String? {
+            val hadValidationError = validationError != null
+            val error =
+                withDraft { draft ->
+                    validationError = null
+                    if (reloader.isOn(draft)) closePreview() else preview.show(draft, reloader.included)
+                }
+            if (error != null) {
+                validationError = error
+                renderCommits()
+            } else if (hadValidationError) {
+                renderCommits()
             }
+            return error
+        }
 
-        override fun apply(): String? =
-            withDraft { draft ->
+        override fun apply(): String? {
+            val hadValidationError = validationError != null
+            return withDraft { draft ->
+                validationError = null
                 val include = preview.included.toSet().takeIf { preview.request == draft && draft.mode.usesWorkingTree }
                 closePreview()
                 if (!reloader.isCurrent(draft)) {
@@ -350,8 +404,11 @@ internal class DiffReviewPanel(
                     reloader.apply(draft, include)
                     // What was scheduled for the previous comparison must not run on this one.
                     review.dropScheduledPipelines()
+                } else if (hadValidationError) {
+                    renderCommits()
                 }
             }
+        }
 
         private fun withDraft(use: (ReviewDiffRequest) -> Unit): String? {
             val draft =
@@ -400,15 +457,42 @@ internal class DiffReviewPanel(
 
     private fun showReviewLoading(loading: Boolean) {
         reviewLoading = loading
-        if (!preview.isActive) filesPanel.showLoading(loading)
+        if (!preview.isActive) {
+            filesPanel.showLoading(loading)
+            renderCommits()
+        }
     }
 
     /** Shows the review's own files again. */
     private fun closePreview() {
         if (!preview.close()) return
+        previewLoading = false
+        previewError = null
         setStatus(reviewStatus)
         renderFiles()
+        renderCommits()
         filesPanel.showLoading(reviewLoading)
+    }
+
+    private fun renderCommits() {
+        val mode = sourceControls.mode
+        val activeReloader = if (initialized) reloader else null
+        val presentation =
+            resolveComparisonCommitsPresentation(
+                mode = mode,
+                validationError = validationError,
+                previewActive = preview.isActive,
+                previewRequest = preview.request,
+                previewSnapshot = preview.snapshot,
+                previewLoading = previewLoading,
+                previewError = previewError,
+                reloaderRequest = activeReloader?.request,
+                reviewSnapshot = if (initialized) state.snapshot else null,
+                reviewLoading = reviewLoading,
+                reviewError = reviewError,
+            )
+        commitsPanel.render(presentation)
+        if (initialized) ReviewLauncher.getInstance(project).update()
     }
 
     /** The review's files selected on the Start page; previewed files are not among them. */
@@ -516,6 +600,7 @@ internal class DiffReviewPanel(
             val snapshot = preview.snapshot ?: ReviewSnapshot(emptyList(), emptyList())
             filesPanel.showFiles(snapshot, previewed.mode.usesWorkingTree, preview.included)
         }
+        renderCommits()
     }
 
     private fun showListedDiff(path: String) {

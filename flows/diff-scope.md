@@ -3,7 +3,7 @@
 The **Diff** tile in Diff Review and the **Scope** tile in Code Review reopen the shared Start page on that review's current source. Its two columns show everything at once: choose what to review on the left, and see its files and the analyses to generate on the right.
 
 - **What do you want to review?** One list holds the sources of both reviews, so the source decides whether a diff or a code review starts. A source shows its inputs only while it is picked.
-  - **Changes.** Uncommitted changes, everything since a revision, two revisions, or a branch's changes since its merge base.
+  - **Changes.** Uncommitted changes, everything since a revision, two revisions, or a branch's changes since its merge base. For Git comparisons, an **Included commits** section above **Start review** lists the commits in the range with their messages/comments, short hashes, authors, and relative dates, flags reversed or diverged ranges, and offers a one-click swap for Base and Target.
   - **Code.** The whole project, or a folder or an entry file with its project dependencies.
 - **Files.** The right column follows the picked source, and its inputs half a second after the last edit. Open a file to inspect it, include untracked files, or choose **Use as Scope** on a folder to narrow the review. A source that cannot be listed yet says why instead.
 - **Generate.** The analyses to run once the review starts. Each review remembers its own.
