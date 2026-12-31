@@ -12,7 +12,6 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import dev.insight.InsightBundle
 import dev.insight.codereview.CodeReviewLoader
-import dev.insight.codereview.chunkSource
 import dev.insight.codereview.codeScope
 import dev.insight.codereview.codeSummaryReview
 import dev.insight.context.ContextKeys
@@ -32,6 +31,7 @@ import dev.insight.model.CodeScope
 import dev.insight.model.CodeSnapshot
 import dev.insight.model.ReviewFile
 import dev.insight.model.SummaryKind
+import dev.insight.model.chunkSource
 import dev.insight.review.ui.ReviewWorkspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

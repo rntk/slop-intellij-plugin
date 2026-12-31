@@ -1,7 +1,5 @@
-package dev.insight.codereview
+package dev.insight.model
 
-import dev.insight.model.ChunkOptions
-import dev.insight.model.SourceChunk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

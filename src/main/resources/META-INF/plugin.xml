@@ -106,6 +106,7 @@
     </extensions>
     <extensions defaultExtensionNs="dev.insight">
         <storageContributor implementation="dev.insight.review.ReviewStorageContributor"/>
+        <storageContributor implementation="dev.insight.review.safety.SafetyStorageContributor"/>
         <storageContributor implementation="dev.insight.codereview.DeepTopicsStorageContributor"/>
         <storageContributor implementation="dev.insight.enrichment.EnrichmentStorageContributor"/>
         <storageContributor implementation="dev.insight.canvas.CanvasStorageContributor"/>
@@ -122,6 +123,8 @@
         <promptContributor implementation="dev.insight.canvas.CanvasPromptContributor"/>
         <promptContributor implementation="dev.insight.callgraph.CallGraphPromptContributor"/>
         <promptContributor implementation="dev.insight.review.ReviewPromptContributor"/>
+        <promptContributor implementation="dev.insight.review.safety.llm.SafetyPromptContributor"/>
+        <promptContributor implementation="dev.insight.review.safety.checks.SafetyCheckPromptContributor"/>
         <promptContributor implementation="dev.insight.diff.DiffPromptContributor"/>
         <promptContributor implementation="dev.insight.codereview.CodePromptContributor"/>
         <liveStoreCleaner implementation="dev.insight.review.ReviewCacheCleaner"/>
@@ -157,6 +160,10 @@
         <contextAction implementation="dev.insight.context.actions.SessionMovesDocumentAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionReportViewerAction"/>
         <contextAction implementation="dev.insight.context.actions.SessionCodeMatchAction"/>
+        <contextAction implementation="dev.insight.context.actions.SessionSafetyAction"/>
+        <contextAction implementation="dev.insight.context.actions.ScopedSafetyAction"/>
+        <contextAction implementation="dev.insight.context.actions.SessionSafetyScanAction"/>
+        <contextAction implementation="dev.insight.context.actions.ScopedSafetyScanAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenCodeWallContextAction"/>
         <contextAction implementation="dev.insight.context.actions.ShowCallGraphContextAction"/>
         <contextAction implementation="dev.insight.context.actions.OpenSideBySideContextAction"/>

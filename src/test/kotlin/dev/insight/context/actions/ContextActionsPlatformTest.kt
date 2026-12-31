@@ -217,7 +217,8 @@ class ContextActionsPlatformTest : BasePlatformTestCase() {
         val original = request(pick(), ContextScopeKind.LINE)
         val registered = ContextAction.EP_NAME.extensionList.filter { it.group == "Review views" }
         assertEquals(
-            ReviewDestination.entries.map { "review.${it.name.lowercase()}" }.toSet() + "review.atoms.scope",
+            ReviewDestination.entries.map { "review.${it.name.lowercase()}" }.toSet() +
+                setOf("review.atoms.scope", "review.safety.scope", "review.safety_scan.scope"),
             registered.map { it.id }.toSet(),
         )
         val actions = listOf(SessionSummaryTreeAction(), SessionTopicsAction(), SessionWordsAction())

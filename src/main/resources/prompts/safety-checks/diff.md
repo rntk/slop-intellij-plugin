@@ -1,0 +1,1 @@
+The rows are a unified diff. After the row number, a row starting with `+` was added, `-` was removed, and a space is unchanged context. Judge what the code does after the change, including protections that the removed rows took away.

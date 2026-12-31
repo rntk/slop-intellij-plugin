@@ -18,6 +18,8 @@ In Code Review, the Words hub tile opens a category tab with Words and Construct
 
 In both review hubs, the [Metrics](metrics.md) tile opens a category tab with Metrics, Complexity, and Trend tiles. Each opens its own editor tab.
 
+In both review hubs, the [Safety](safety.md) tile opens a category tab with Findings, Scanners, LLM scan, and Checks tiles. Each opens its own editor tab.
+
 In Diff Review, the [Moves](diff-moves.md) hub tile opens a category tab with Chart and Document tiles. Each opens its own editor tab.
 
 In both review hubs, the [Heatmap](code-heatmap.md) tile opens a category tab with Heatmap and [Code match](code-match.md) subview tiles, each opening in its own editor tab.

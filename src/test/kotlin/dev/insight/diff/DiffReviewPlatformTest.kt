@@ -190,6 +190,7 @@ class DiffReviewPlatformTest : FileEditorManagerTestCase() {
                     "Diffs wall",
                     "Words",
                     "Metrics",
+                    "Safety",
                     "Moves",
                     "Walkthrough",
                     "Open chat",

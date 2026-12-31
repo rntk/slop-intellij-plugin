@@ -57,6 +57,7 @@ import dev.insight.review.WordScope
 import dev.insight.review.atoms.ReviewAtom
 import dev.insight.review.atoms.codeAtoms
 import dev.insight.review.chatFocus
+import dev.insight.review.safety.SafetyFinding
 import dev.insight.review.ui.AtomsFileGeneration
 import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
@@ -71,6 +72,7 @@ import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.ReviewViewOption
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
+import dev.insight.review.ui.SafetyMode
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.SymbolSummaryActions
@@ -431,6 +433,12 @@ internal class CodeReviewWorkspace(
                         )
                     }.orEmpty()
             },
+            ReviewViewOption(
+                CanvasTabKey.Safety,
+                "Safety",
+                "Find security problems and code that can lose, damage or leak data, with scanners, an LLM scan and yes/no checks",
+                safetySubViews(),
+            ) { safetyStats() },
         )
 
     override fun sourceStats(): List<ReviewTileStat> {
@@ -642,6 +650,26 @@ internal class CodeReviewWorkspace(
                             }
                         },
                 )
+            }
+        }
+
+    override fun createSafetyMode(): SafetyMode =
+        object : SafetyMode {
+            override fun reviewName(): String = state.snapshot.scope.displayName
+
+            override fun tools(): List<ChatTool> =
+                codeReviewTools(captureContext()).filter { it.definition.name in CODE_CHART_SEARCH_TOOLS } + projectContextTools(project)
+
+            override suspend fun confirmLargeRun(
+                requests: Int,
+                what: String,
+            ): Boolean = confirm(requests, what)
+
+            override fun open(finding: SafetyFinding) {
+                val location = finding.location
+                val lines = location.highlightLines() ?: return openFile(location.path, null)
+                val file = state.snapshot.byPath[location.path]
+                findSourceFile(project, location.path, file?.absolutePath)?.let { openHighlightedLines(project, it, lines) }
             }
         }
 
@@ -944,6 +972,7 @@ internal class CodeReviewWorkspace(
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),
                 constructs = constructsCard(),
+                safety = safetyCard(),
             ),
         )
         canvas.highlight(selectedPaths().toSet())

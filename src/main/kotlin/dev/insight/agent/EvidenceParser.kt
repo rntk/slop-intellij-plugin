@@ -10,7 +10,9 @@ import java.io.StringReader
 
 private val clippedLine = Regex("… \\[\\d+ more characters]$")
 private val numberedLine = Regex("^\\s*(\\d+)\\| (.*)$")
-private val numberedRow = Regex("^(\\d+)\\|(.*)$")
+
+/** Rows are split at line feeds only, so a row may contain other line terminators, such as U+2028. */
+private val numberedRow = Regex("^(\\d+)\\|(.*)$", RegexOption.DOT_MATCHES_ALL)
 private val changedLine = Regex("^([ +\\-])\\s*(\\d+) (.*)$")
 private val hunkHeader = Regex("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*")
 private val projectReadHeader = Regex("^(.+) \\(lines \\d+-\\d+ of \\d+\\)$")
@@ -173,8 +175,20 @@ private class EvidenceParser(
                     }
                 }
             }
+            // read_diff_source numbers the lines of one side of the change.
+            obj.string("source")?.let { source ->
+                val side = sideKey(path, obj.string("side")) ?: return@let
+                for (row in source.split('\n')) {
+                    val match = numberedRow.matchEntire(row) ?: continue
+                    line(side, match.groupValues[1].toIntOrNull() ?: 0, match.groupValues[2])
+                }
+            }
             obj.string("text")?.let { text ->
-                if (obj.has("line")) {
+                if (obj.has("before_line") || obj.has("after_line")) {
+                    // A match of a diff search: its line is a row of the patch, these are the lines of the file.
+                    obj.integer("before_line")?.let { line(TraceKey(path, "Before"), it, text, trimmed = true) }
+                    obj.integer("after_line")?.let { line(TraceKey(path, "After"), it, text, trimmed = true) }
+                } else if (obj.has("line")) {
                     line(key, obj.integer("line") ?: 0, text, trimmed = true)
                 } else {
                     for (row in text.split('\n')) {
@@ -217,6 +231,16 @@ private class EvidenceParser(
         // Summaries, names, coordinates and presentation acknowledgements never count as source.
         for ((name, child) in obj.entrySet()) if (name in setOf("files", "ranges", "matches", "nodes")) visit(child)
     }
+
+    private fun sideKey(
+        path: String,
+        side: String?,
+    ): TraceKey? =
+        when (side) {
+            SourceSide.BEFORE.label -> TraceKey(path, "Before")
+            SourceSide.AFTER.label -> TraceKey(path, "After")
+            else -> null
+        }
 
     private fun parse(message: LlmMessage) {
         // Focused review chats pin their evidence in the system prompt, outside the JSON overview.

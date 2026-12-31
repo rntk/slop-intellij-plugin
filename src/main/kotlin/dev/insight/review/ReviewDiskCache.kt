@@ -379,6 +379,7 @@ class ReviewDiskCache internal constructor(
         internal const val GROUPING = "grouping"
         internal const val GROUPING_FILLED = "grouping_filled"
         internal const val ATOMS = "atoms"
+        internal const val SAFETY = "safety"
 
         /**
          * Where older versions kept review marks. Saves keep the section until [clear], so the marks survive until the
@@ -389,7 +390,7 @@ class ReviewDiskCache internal constructor(
 
         internal fun legacyKeys(entries: Map<String, String>): Set<String> = entries.filterValues { it == LEGACY_MARKED_TEXT }.keys
 
-        private val RESULT_KINDS = listOf(SUMMARIES, TOPICS, FILLED, GROUPING, GROUPING_FILLED, ATOMS, LEGACY_REVIEWED)
+        private val RESULT_KINDS = listOf(SUMMARIES, TOPICS, FILLED, GROUPING, GROUPING_FILLED, ATOMS, SAFETY, LEGACY_REVIEWED)
 
         fun forProject(project: Project): ReviewDiskCache = project.service<ProjectReviewDiskCache>().cache
 

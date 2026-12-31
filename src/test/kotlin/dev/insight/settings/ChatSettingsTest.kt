@@ -6,6 +6,7 @@ import org.jdom.Element
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -100,6 +101,17 @@ class ChatSettingsTest {
         val before = state.modificationCount
         state.modelList[0].model = "edited-model"
         assertTrue(state.modificationCount > before)
+    }
+
+    @Test
+    fun `test a client snapshot keeps the options it was taken with`() {
+        val settings = ChatSettings()
+        settings.loadState(legacyState())
+        val create = settings.clientSnapshot("legacy-llama_cpp")
+        val invalid = settings.state.models.single()
+        invalid.requestTimeoutSeconds = 1
+        assertThrows(IllegalArgumentException::class.java) { settings.clientSnapshot("legacy-llama_cpp")() }
+        create()
     }
 
     private fun model(

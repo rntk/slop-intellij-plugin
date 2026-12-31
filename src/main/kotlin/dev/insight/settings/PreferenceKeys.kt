@@ -23,6 +23,9 @@ internal object PreferenceKeys {
 
     const val CONSTRUCT_IGNORE_PATTERNS = "${PREFIX}constructs.ignorePatterns"
 
+    /** The focus text of the last safety scan. */
+    const val SAFETY_SCAN_FOCUS = "${PREFIX}safety.scanFocus"
+
     internal data class KnownPreference(
         val key: String,
         val label: String,

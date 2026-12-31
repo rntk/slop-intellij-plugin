@@ -123,6 +123,8 @@ enum class ReviewDestination {
     WALKTHROUGH,
     REPORT_VIEWER,
     CODE_MATCH,
+    SAFETY,
+    SAFETY_SCAN,
 }
 
 /**

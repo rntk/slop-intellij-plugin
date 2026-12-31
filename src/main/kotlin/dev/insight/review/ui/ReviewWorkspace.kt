@@ -48,6 +48,7 @@ import dev.insight.review.ScopedSummaryFill
 import dev.insight.review.chatFocus
 import dev.insight.review.constructs.ConstructAnalyzer
 import dev.insight.review.constructs.ConstructReport
+import dev.insight.review.safety.SafetySource
 import dev.insight.settings.ChatSettings
 import dev.insight.ui.REVIEW_SUMMARIES_NOTIFICATION_GROUP
 import dev.insight.ui.notifyWorkbench
@@ -221,6 +222,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             is CanvasTabKey.GroupingPage -> openGrouping(key)
             CanvasTabKey.Atoms -> openAtoms()
             is CanvasTabKey.ChartPage -> openCharts(key)
+            is CanvasTabKey.SafetyPage -> openSafety(key)
             CanvasTabKey.Constructs -> openConstructs()
             CanvasTabKey.ReportViewer -> openReportViewer()
             is CanvasTabKey.CategoryKey ->
@@ -272,6 +274,24 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             destinations[ReviewDestination.CODE_MATCH] =
                 ScopedReviewDestination({ context -> context.files.any { it in paths } }) { context ->
                     if (!disposed && !state.refreshing) openCodeMatch(context)
+                }
+        }
+        if (CanvasTabKey.Safety in available) {
+            val paths = state.snapshotFiles.mapTo(hashSetOf()) { it.path }
+
+            fun safetyDestination(open: (CodeContext?) -> Unit) =
+                ScopedReviewDestination({ context -> context.files.any { it in paths } }) { context ->
+                    if (!disposed && !state.refreshing) open(context)
+                }
+            destinations[ReviewDestination.SAFETY] =
+                safetyDestination { context ->
+                    safety.showFiles(context?.let(::safetyFileScope))
+                    openSafety(CanvasTabKey.SafetyPage.FINDINGS)
+                }
+            destinations[ReviewDestination.SAFETY_SCAN] =
+                safetyDestination { context ->
+                    if (context != null) scanSafety(context.files.toSet())
+                    openSafety(CanvasTabKey.SafetyPage.LLM_SCAN)
                 }
         }
         // The Report viewer is a hub tool rather than one of the review's views, but it still opens on the review canvas.
@@ -394,6 +414,19 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             ReviewViewOption(page, page.label, hint)
         }
 
+    /** Subviews of the Safety category. */
+    protected fun safetySubViews(): List<ReviewViewOption> =
+        CanvasTabKey.SafetyPage.entries.map { page ->
+            val hint =
+                when (page) {
+                    CanvasTabKey.SafetyPage.FINDINGS -> "Filter, dismiss and export what all checks found"
+                    CanvasTabKey.SafetyPage.SCANNERS -> "Run command line scanners such as Semgrep and Gitleaks"
+                    CanvasTabKey.SafetyPage.LLM_SCAN -> "Let a model read every line for security and data safety problems"
+                    CanvasTabKey.SafetyPage.CHECKS -> "Ask your yes/no questions about every block of code"
+                }
+            ReviewViewOption(page, page.label, hint)
+        }
+
     /** Subviews of the Heatmap category. */
     protected fun heatmapSubViews(): List<ReviewViewOption> =
         CanvasTabKey.HeatmapPage.entries.map { page ->
@@ -502,6 +535,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     /** Selects the tile of the view on [key]'s page; pages that are not views leave the selection as it is. */
     private fun showView(key: CanvasTabKey) {
+        if (key is CanvasTabKey.SafetyPage) safety.pageShown()
         when {
             views.any { it.key == key } -> tileGrid.setSelected(viewTileId(key))
             else -> categories.selectSubView(key)?.let { parent -> tileGrid.setSelected(viewTileId(parent)) }
@@ -540,6 +574,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         val (enabled, reason) = tileAvailability()
         tileGrid.setTilesEnabled(views.map { viewTileId(it.key) }, enabled, reason)
         categories.updateEnabled(enabled, reason)
+        if (safetySession.isInitialized()) safety.reviewChanged()
         scheduleTileRefresh()
     }
 
@@ -675,6 +710,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
             state.hide(CanvasTabKey.ReportViewer)
             renderCanvas()
         }
+        canvas.onRemoveSafety = ::removePage
         canvas.onRemoveConstructs = {
             state.hide(CanvasTabKey.Constructs)
             renderCanvas()
@@ -935,6 +971,41 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
 
     protected fun constructsStats(): List<ReviewTileStat> = constructs.stats()
 
+    /** What this review supplies to its Safety pages. */
+    internal abstract fun createSafetyMode(): SafetyMode
+
+    private val safetySession =
+        lazy {
+            val ports = projectSafetyPorts(project, createSafetyMode(), complete, state.safetyCache)
+            SafetySessionImpl(project, scope, state, vocabulary == ReviewVocabulary.DIFF, ports, showPage = ::openSafety).also {
+                it.addListener(this) { scheduleTileRefresh() }
+            }
+        }
+
+    /** The state the Safety pages share, created with the first of them. */
+    internal val safety: SafetySessionImpl by safetySession
+
+    private fun scanSafety(paths: Set<String>) {
+        if (safety.progress(SafetySource.LLM).running) {
+            notifyWorkbench(project, "Safety LLM scan", "A scan is already running. Start this one when it has ended.")
+        } else {
+            safety.scanFiles(paths)
+        }
+    }
+
+    private fun openSafety(key: CanvasTabKey.SafetyPage) {
+        state.show(key)
+        renderCanvas()
+        showCanvas { canvas.focusCard(key) }
+    }
+
+    protected fun safetyCard(): SafetyCard? {
+        val pages = state.pages.visibleSafetyPages
+        return if (pages.isEmpty()) null else SafetyCard(safety, pages)
+    }
+
+    protected fun safetyStats(): List<ReviewTileStat> = if (safetySession.isInitialized()) safety.stats() else emptyList()
+
     fun openTopics(key: CanvasTabKey.TopicPage = CanvasTabKey.TopicPage.HIERARCHY) {
         state.show(key)
         renderCanvas()
@@ -1144,6 +1215,7 @@ internal abstract class ReviewWorkspace<S : ReviewSource, T : ReviewState<S>>(
         canvas.onPagesChanged = {}
         canvas.onRemoveCharts = {}
         canvas.onRemoveConstructs = {}
+        canvas.onRemoveSafety = {}
         canvas.onOpenConstructFile = { _, _ -> }
         canvas.onRemoveReportViewer = {}
         canvas.onTopicSummariesFinished = {}

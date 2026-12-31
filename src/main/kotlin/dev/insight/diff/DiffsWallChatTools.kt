@@ -222,6 +222,9 @@ internal fun wallChatTools(context: DiffReviewContext): List<ChatTool> =
             },
         ) + changeSummaryTools(context)
 
+/** The tools of a safety scan: those of [wallChatTools] that list, read or search the snapshot and show the reader nothing. */
+internal fun diffScanTools(context: DiffReviewContext): List<ChatTool> = wallChatTools(context).filter { it.definition.name in SCAN_TOOLS }
+
 /**
  * The system prompt of a Diffs wall chat about [file]: the chat's opening and shared policy, then the file and its patch,
  * numbered as read_diff_files numbers it, then its [summary] when it has one. A long patch is pinned up to [patchChars]
@@ -334,6 +337,13 @@ private fun wallChatPolicy(
     opening: PromptPart,
 ): String = prompts.text(opening) + "\n\n" + prompts.text(ReviewPrompts.DIFF_CHAT_RULES)
 
+private val SCAN_TOOLS =
+    listOf(
+        DiffToolDefinitions.GET_CURRENT_DIFF,
+        DiffToolDefinitions.READ_FILES,
+        DiffToolDefinitions.SEARCH,
+        DiffToolDefinitions.READ_SOURCE,
+    ).mapTo(hashSetOf()) { it.name }
 private val WALL_REVIEW_TOOLS = setOf("point_to_code", "get_current_diff", "read_diff_files")
 internal const val SEARCH_PAGE = 50
 private const val MAX_SEARCH_MATCHES = 2_000

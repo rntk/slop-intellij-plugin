@@ -16,6 +16,7 @@ import dev.insight.model.CodeScope
 import dev.insight.model.CodeSnapshot
 import dev.insight.model.RadarSymbolKind
 import dev.insight.model.RadarSymbols
+import dev.insight.model.chunkSource
 import dev.insight.model.reviewFingerprint
 import dev.insight.review.OutlineDeclaration
 import dev.insight.review.ReviewSummaries

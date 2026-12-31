@@ -27,7 +27,6 @@ context/actions/ContextActionRules.kt -> dev.insight.review.EvidenceLine
 context/actions/ContextActionRules.kt -> dev.insight.review.LineSide
 context/actions/ContextActionRules.kt -> dev.insight.review.LineTrace
 context/actions/ContextSummaryGeneration.kt -> dev.insight.codereview.CodeReviewLoader
-context/actions/ContextSummaryGeneration.kt -> dev.insight.codereview.chunkSource
 context/actions/ContextSummaryGeneration.kt -> dev.insight.codereview.codeScope
 context/actions/ContextSummaryGeneration.kt -> dev.insight.codereview.codeSummaryReview
 context/actions/ContextSummaryGeneration.kt -> dev.insight.diff.diffSummaryReview

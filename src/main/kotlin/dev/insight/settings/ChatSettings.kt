@@ -219,9 +219,17 @@ class ChatSettings : SimplePersistentStateComponent<ChatSettings.State>(State())
      * default model. Reading the password safe can block; call on IO outside settings dialogs.
      */
     @RequiresBackgroundThread
-    fun createClient(modelId: String? = ChatModelSelection.current()): LlmClient {
-        val model = state.model(modelId) ?: throw IllegalStateException(InsightBundle.message("settings.error.no.model"))
-        return model.configuration().createClient(apiKey(model), ApiLogs.llm)
+    fun createClient(modelId: String? = ChatModelSelection.current()): LlmClient = clientSnapshot(modelId)()
+
+    /**
+     * What creates the client of [createClient] with the model's options as they are now, whatever changes in the settings
+     * before it is called. This itself does not block; call the result on IO.
+     */
+    internal fun clientSnapshot(modelId: String? = ChatModelSelection.current()): () -> LlmClient {
+        val model = state.model(modelId) ?: return { throw IllegalStateException(InsightBundle.message("settings.error.no.model")) }
+        val configuration = model.configuration()
+        val credential = model.credentialName
+        return { configuration.createClient(apiKey(credential), ApiLogs.llm) }
     }
 
     /**

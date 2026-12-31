@@ -187,7 +187,7 @@ private class SearchToolsTool(
             "Find and load more tools when the ones you have can't do what's needed. Search by what you want to do or by " +
                 "tool names; matching tools you don't have yet are loaded. Wait for their schemas in the next reply " +
                 "before calling them; don't batch discovery with calls to the tools being loaded. " +
-                "Leave query empty to load any of them. More tools cover: ${registry.topics(tools.names).joinToString("; ")}.",
+                "Omit query to load any of them. More tools cover: ${registry.topics(tools.names).joinToString("; ")}.",
             JsonSchemas.obj(
                 "query" to
                     JsonSchemas.string(

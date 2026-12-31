@@ -1,0 +1,16 @@
+{"version":"2.1.0","runs":[{
+  "tool":{"driver":{"name":"Trivy","rules":[
+    {"id":"CVE-2024-1","shortDescription":{"text":"lodash: prototype pollution"},"defaultConfiguration":{"level":"error"},
+     "properties":{"security-severity":"9.8"}},
+    {"id":"DS002","shortDescription":{"text":"Image user should not be root"},"defaultConfiguration":{"level":"warning"}}]}},
+  "originalUriBaseIds":{"ROOTPATH":{"uri":"file:///work/scan/"}},
+  "results":[
+    {"ruleId":"CVE-2024-1","ruleIndex":0,"level":"error","message":{"text":"Package: lodash\nInstalled Version: 4.0.0"},
+     "locations":[{"physicalLocation":{"artifactLocation":{"uri":"package-lock.json","uriBaseId":"ROOTPATH"},"region":{"startLine":1}}}]},
+    {"ruleIndex":1,"message":{"text":"Specify a USER"},
+     "locations":[{"physicalLocation":{"artifactLocation":{"uri":"Dockerfile","uriBaseId":"ROOTPATH"}}}]}]},
+ {"tool":{"driver":{"name":"second"}},
+  "artifacts":[{"location":{"uri":"file:///C:/x/%C3%A9%2B+.txt"}}],
+  "results":[{"ruleId":"z","message":{"id":"m","arguments":["key"]},"rule":{"id":"z"},
+    "locations":[{"physicalLocation":{"artifactLocation":{"index":0}}}]},
+   {"ruleId":"p","kind":"pass","message":{"text":"ok"}}]}]}

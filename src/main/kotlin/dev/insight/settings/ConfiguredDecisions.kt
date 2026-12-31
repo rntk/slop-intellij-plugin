@@ -29,3 +29,22 @@ internal suspend fun configuredDecisions(): DecisionFn? =
 /** The limits of the backend chosen in the settings. */
 internal fun configuredDecisionLimits(): DecisionLimits =
     ChatSettings.getInstance().state.let { DecisionLimits.of(it.decisionsBackend, it.decisionsContextWindowTokens) }
+
+/** Why the Decisions API cannot be used as configured; null when a client can be made. Makes no request. */
+internal suspend fun decisionsSetupProblem(): String? =
+    withContext(Dispatchers.IO) {
+        try {
+            ChatSettings.getInstance().createDecisionsClient()
+            null
+        } catch (e: Exception) {
+            if (e is ControlFlowException || e is CancellationException) throw e
+            e.message ?: e.javaClass.simpleName
+        }
+    }
+
+/** Tells answers of the configured server and model from those of another. */
+internal fun decisionsIdentity(): String =
+    ChatSettings.getInstance().state.let {
+        val server = if (it.decisionsBackend.googleModel == null) it.decisionsUrl.orEmpty().trim() else ""
+        "${it.decisionsBackend.name} $server"
+    }

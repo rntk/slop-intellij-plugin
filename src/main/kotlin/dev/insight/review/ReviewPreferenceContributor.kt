@@ -3,7 +3,7 @@ package dev.insight.review
 import dev.insight.settings.PreferenceContributor
 import dev.insight.settings.PreferenceKeys
 
-/** The review Start page's last source and pipeline checkboxes, and the Constructs view's ignore rules. */
+/** The review Start page's last source and pipeline checkboxes, the Constructs view's ignore rules, and the safety scan's focus. */
 internal class ReviewPreferenceContributor : PreferenceContributor {
     override fun projectPreferences(): List<PreferenceKeys.KnownPreference> =
         listOf(ReviewVocabulary.DIFF, ReviewVocabulary.CODE).map {
@@ -38,6 +38,11 @@ internal class ReviewPreferenceContributor : PreferenceContributor {
                     PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS,
                     "Constructs ignore patterns",
                     "Gitignore-style path ignore rules for the Constructs view",
+                ),
+                PreferenceKeys.KnownPreference(
+                    PreferenceKeys.SAFETY_SCAN_FOCUS,
+                    "Safety scan focus",
+                    "The focus text of the last LLM safety scan",
                 ),
             )
 }

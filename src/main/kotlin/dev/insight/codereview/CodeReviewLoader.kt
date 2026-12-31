@@ -30,6 +30,8 @@ import dev.insight.model.CodeTextSpill
 import dev.insight.model.CodeTextStore
 import dev.insight.model.SkipReason
 import dev.insight.model.SkippedFile
+import dev.insight.model.chunkSource
+import dev.insight.model.isMinified
 import dev.insight.model.reviewFingerprint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext

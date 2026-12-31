@@ -36,6 +36,7 @@ class PreferenceKeysTest : BasePlatformTestCase() {
                 PreferenceKeys.START_DIFF_TARGET,
                 PreferenceKeys.START_CODE_PATH,
                 PreferenceKeys.CONSTRUCT_IGNORE_PATTERNS,
+                PreferenceKeys.SAFETY_SCAN_FOCUS,
             ),
             PreferenceKeys.allProjectPreferences().map { it.key },
         )

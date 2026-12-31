@@ -1,0 +1,18 @@
+{"version":"2.1.0","$schema":"https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-schema-2.1.0.json",
+ "runs":[{
+  "invocations":[{"executionSuccessful":true,"toolExecutionNotifications":[
+    {"descriptor":{"id":"PartialParsing"},"level":"warning","message":{"text":"Syntax error at line 3"},
+     "locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/broken.py"}}}]},
+    {"level":"note","message":{"text":"just a note"}}]}],
+  "results":[
+   {"fingerprints":{"matchBasedId/v1":"x"},"message":{"text":"Detected subprocess with shell=True.\nUse shell=False."},
+    "ruleId":"python.lang.security.subprocess-shell-true",
+    "fixes":[{"description":{"text":"Pass a list instead."}}],
+    "locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/my%20app/run.py","uriBaseId":"%SRCROOT%"},
+      "region":{"startLine":2,"endLine":3,"startColumn":5,"endColumn":1}}}]},
+   {"message":{"text":"ignored"},"ruleId":"r2","suppressions":[{"kind":"inSource"}],
+    "locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a.py"},"region":{"startLine":1}}}]}],
+  "tool":{"driver":{"name":"Semgrep OSS","rules":[
+   {"id":"python.lang.security.subprocess-shell-true","defaultConfiguration":{"level":"error"},
+    "shortDescription":{"text":"Semgrep Finding: python.lang.security.subprocess-shell-true"},
+    "helpUri":"https://example.test/rule"}]}}}]}

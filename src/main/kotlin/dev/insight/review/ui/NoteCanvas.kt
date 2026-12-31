@@ -269,6 +269,12 @@ internal class NoteCanvas(
     /** What the Constructs close button does: take the page off the canvas. */
     internal var onRemoveConstructs: () -> Unit = {}
 
+    private val safety: SafetyCard? get() = state.safety
+
+    /** What a Safety page's close button does: take that page off the canvas. */
+    internal var onRemoveSafety: (CanvasTabKey.SafetyPage) -> Unit = {}
+    private val safetyCards = SafetyCanvasCards { onRemoveSafety(it) }
+
     /** Opens a file at a 1-based line from the Constructs page. */
     internal var onOpenConstructFile: (String, Int) -> Unit = { _, _ -> }
     private val constructsView =
@@ -393,6 +399,7 @@ internal class NoteCanvas(
         topicsBuilders.forEach { (key, builder) -> builder.update(if (key is CanvasTabKey.GroupingPage) grouping else topics) }
         summariesCardBuilder.update(summaries)
         chartsCardBuilder.update(charts)
+        safetyCards.update(safety)
         reportViewerCardBuilder.update(reportViewer)
         snapshotCards.update(sources)
         val selected = pages.entries.firstOrNull { it.value === tabs.selectedComponent }?.key
@@ -437,6 +444,7 @@ internal class NoteCanvas(
                     constructs?.let { CanvasTabKey.Constructs to constructsCard(it) },
                     reportViewer?.let { CanvasTabKey.ReportViewer to reportViewerCardBuilder.card(it) },
                 ).toMap() +
+                safety?.let { content -> content.pages.associateWith { safetyCards.card(content, it) } }.orEmpty() +
                 chartCards +
                 listOfNotNull(
                     fileView?.let { deferredOrBuild(CanvasTabKey.FileView) { fileViewCard(it) } },
@@ -589,6 +597,7 @@ internal class NoteCanvas(
             CanvasTabKey.FileView -> "File · ${fileView?.file?.path?.substringAfterLast('/').orEmpty()}"
             is CanvasTabKey.MovePage -> key.title
             is CanvasTabKey.MetricPage -> key.title
+            is CanvasTabKey.SafetyPage -> key.title
             is CanvasTabKey.CodeWordPage -> key.label
             CanvasTabKey.WordChanges -> "Word changes"
             CanvasTabKey.DiffOverview -> "Diff overview"
@@ -715,8 +724,8 @@ internal class NoteCanvas(
         card: JPanel,
     ) {
         val old = cards[key] ?: return
-        // The Moves document keeps one card and updates it in place; adding it again would drop its focus.
-        if (old === card && key == CanvasTabKey.MovePage.DOCUMENT) return
+        // The Moves document and the Safety pages keep one card and update it in place; adding it again would drop its focus.
+        if (old === card && (key == CanvasTabKey.MovePage.DOCUMENT || key is CanvasTabKey.SafetyPage)) return
         val container = old.parent ?: return
         val hierarchyFocus = stickyTargets.remove(key)?.captureCardFocus()
         val horizontal = bodyScroll(old)?.takeIf { it.viewport.extentSize.width > 0 }?.horizontalScrollBar?.value
@@ -1026,6 +1035,7 @@ internal class NoteCanvas(
                 is CanvasTabKey.SummaryPage, is CanvasTabKey.SummarySearch -> null
                 is CanvasTabKey.ChartPage -> charts?.let { chartsCardBuilder.card(it, key.toChartType()) }
                 CanvasTabKey.Constructs -> constructs?.let(::constructsCard)
+                is CanvasTabKey.SafetyPage -> safety?.let { safetyCards.card(it, key) }
                 CanvasTabKey.ReportViewer -> reportViewer?.let(reportViewerCardBuilder::card)
                 CanvasTabKey.FileView -> fileView?.let(::fileViewCard)
                 is CanvasTabKey.CategoryKey, is CanvasTabKey.HeatmapPage -> null
@@ -1059,6 +1069,7 @@ internal class NoteCanvas(
         summarySession.dispose()
         summariesCardBuilder.dispose()
         topicsBuilders.values.forEach { it.dispose() }
+        Disposer.dispose(safetyCards)
         chartsCardBuilder.dispose()
         Disposer.dispose(reportViewerCardBuilder)
         if (atomsView.isInitialized()) Disposer.dispose(atomsPage)

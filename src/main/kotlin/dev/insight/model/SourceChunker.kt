@@ -1,8 +1,6 @@
-package dev.insight.codereview
+package dev.insight.model
 
 import dev.insight.core.Hashing
-import dev.insight.model.ChunkOptions
-import dev.insight.model.SourceChunk
 
 /**
  * Splits [text] into contiguous 1-based line ranges that cover every line once, or returns no parts when the file is small

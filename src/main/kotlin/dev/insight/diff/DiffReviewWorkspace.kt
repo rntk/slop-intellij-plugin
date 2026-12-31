@@ -81,6 +81,7 @@ import dev.insight.review.atoms.diffAtoms
 import dev.insight.review.chatFocus
 import dev.insight.review.incompleteSummariesReport
 import dev.insight.review.incompleteTopicsReport
+import dev.insight.review.safety.SafetyFinding
 import dev.insight.review.ui.AtomsMode
 import dev.insight.review.ui.CanvasState
 import dev.insight.review.ui.ChartSearchActions
@@ -93,6 +94,7 @@ import dev.insight.review.ui.ReviewTileStat
 import dev.insight.review.ui.ReviewViewOption
 import dev.insight.review.ui.ReviewWorkspace
 import dev.insight.review.ui.SYMBOLS_CHANGED
+import dev.insight.review.ui.SafetyMode
 import dev.insight.review.ui.SourceCanvasActions
 import dev.insight.review.ui.SummaryCanvasActions
 import dev.insight.review.ui.TopicCanvasActions
@@ -442,6 +444,12 @@ internal class DiffReviewWorkspace(
                     ?.let { listOf(countStat(it.declarations.size, "function counted", "functions counted")) }
                     .orEmpty()
             },
+            ReviewViewOption(
+                CanvasTabKey.Safety,
+                "Safety",
+                "Find security problems and code that can lose, damage or leak data, with scanners, an LLM scan and yes/no checks",
+                safetySubViews(),
+            ) { safetyStats() },
             ReviewViewOption(
                 CanvasTabKey.Moves,
                 "Moves",
@@ -850,6 +858,23 @@ internal class DiffReviewWorkspace(
             }
         }
 
+    override fun createSafetyMode(): SafetyMode =
+        object : SafetyMode {
+            override fun reviewName(): String = state.snapshot.comparison.summary
+
+            override fun tools(): List<ChatTool> = diffScanTools(captureContext()) + projectContextTools(project)
+
+            override suspend fun confirmLargeRun(
+                requests: Int,
+                what: String,
+            ): Boolean = confirm(requests, what, withContext(Dispatchers.EDT) { reviewName() })
+
+            override fun open(finding: SafetyFinding) {
+                val file = state.snapshot.files.firstOrNull { it.path == finding.location.path } ?: return
+                openSafetyFinding(project, file, finding.location, ::diffSession)
+            }
+        }
+
     private suspend fun confirm(
         requests: Int,
         what: String,
@@ -1176,6 +1201,7 @@ internal class DiffReviewWorkspace(
                 charts = chartsCard(snapshot),
                 reportViewer = reportViewerCard(),
                 constructs = constructsCard(),
+                safety = safetyCard(),
             ),
         )
         countWords()

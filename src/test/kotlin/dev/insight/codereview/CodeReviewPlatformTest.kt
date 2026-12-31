@@ -452,6 +452,7 @@ class CodeReviewPlatformTest : FileEditorManagerTestCase() {
                     "Code wall",
                     "Words",
                     "Metrics",
+                    "Safety",
                     "Open chat",
                 ),
                 tab.tileGrid.tiles.map {

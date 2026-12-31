@@ -41,4 +41,11 @@ class EvidenceParserTest {
 
         assertEquals(1, extractEvidence(messages, state("one", 1, 1)).unparsed)
     }
+
+    @Test fun `numbered rows may contain line separators other than a line feed`() {
+        val text = "a\u2028b\n\u0085\nend"
+        val numbered = LlmMessage(LlmRole.USER, """{"files":[{"path":"A.kt","code":"1|a\u2028b\n2|\u0085\n3|end"}]}""")
+        val found = extractEvidence(listOf(numbered), state(text, 1, 1)).evidence.getValue(source)
+        assertEquals(text.length - 2, found.sumOf { it.last - it.first + 1 })
+    }
 }

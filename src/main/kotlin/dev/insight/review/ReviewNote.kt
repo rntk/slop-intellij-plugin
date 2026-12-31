@@ -93,6 +93,20 @@ internal sealed interface CanvasTabKey {
         TREND("Trend"),
     }
 
+    /** Security and data safety: scanners, an LLM scan and yes/no checks over the reviewed files. */
+    data object Safety : CategoryKey
+
+    /** The Safety subviews; the Safety hub tile opens a screen with one tile per page. */
+    enum class SafetyPage(
+        val label: String,
+        val title: String = "Safety · $label",
+    ) : CanvasTabKey {
+        FINDINGS("Findings"),
+        SCANNERS("Scanners"),
+        LLM_SCAN("LLM scan"),
+        CHECKS("Checks"),
+    }
+
     data object Moves : CategoryKey
 
     /** The Moves subviews; the Moves hub tile opens a screen with one tile per page. */

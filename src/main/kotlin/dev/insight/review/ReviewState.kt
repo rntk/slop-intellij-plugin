@@ -5,6 +5,7 @@ import dev.insight.model.ReviewSource
 import dev.insight.model.SummaryKind
 import dev.insight.review.atoms.AtomSummaryCache
 import dev.insight.review.atoms.AtomTopicCache
+import dev.insight.review.safety.SafetyResultCache
 
 /** The words of a review state's errors: "diff" or "code" phrasing of the same checks. */
 internal class ReviewStateMessages(
@@ -128,6 +129,9 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
     /** Disk cache for per-file atom summaries in this review mode; null in tests without disk storage. */
     internal val atomCache: AtomSummaryCache? = cache?.let { AtomSummaryCache(it, mode) }
     internal val atomTopicCache = cache?.let { AtomTopicCache(it, mode) }
+
+    /** Saved LLM safety scans; null in tests without disk storage. */
+    internal val safetyCache: SafetyResultCache? = cache?.let(::SafetyResultCache)
 
     /** Whether a scheduled pipeline can be skipped because it is complete or unavailable for this review. */
     internal open fun isDone(pipeline: ReviewPipeline): Boolean =

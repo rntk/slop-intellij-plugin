@@ -335,7 +335,8 @@ internal object ReviewCodeNavigation {
 
         fun lineOf(offset: Int) = editor.document.getLineNumber(offset)
 
-        fun selectionLines(): IntRange? =
+        /** The selected lines on the side of [target]; a unified diff can show both sides in one selection. */
+        fun selectionLines(target: ReviewCodeLocation?): IntRange? =
             editor.selectionModel.takeIf { it.hasSelection() }?.let { selected ->
                 val lines =
                     selectedDocumentLines(
@@ -344,7 +345,7 @@ internal object ReviewCodeNavigation {
                         ::lineOf,
                         editor.document::getLineStartOffset,
                     )
-                sourceLines(lines, location)
+                sourceLines(lines, location)?.takeIf { location(lines.first, 0)?.side == target?.side }
             }
 
         fun locationAtOffset(offset: Int): ReviewCodeLocation? {
@@ -363,7 +364,7 @@ internal object ReviewCodeNavigation {
             point: Point,
         ) {
             val group = DefaultActionGroup()
-            group.add(pickerAction(project, target, editor.contentComponent, point, selectionLines()))
+            group.add(pickerAction(project, target, editor.contentComponent, point, selectionLines(target)))
             group.addSeparator()
             group.addAll(actions(project) { target })
             group.addSeparator()
@@ -394,12 +395,13 @@ internal object ReviewCodeNavigation {
             focusedBounds = { caretPoint().let { Rectangle(it.x, it.y, 0, editor.lineHeight) } },
             showMenu = { at -> showEditorMenu(locationAtOffset(editor.caretModel.offset), at.getPoint(editor.contentComponent)) },
             showPicker = { at ->
+                val target = locationAtOffset(editor.caretModel.offset)
                 pick(
                     project,
-                    locationAtOffset(editor.caretModel.offset),
+                    target,
                     editor.contentComponent,
                     at.getPoint(editor.contentComponent),
-                    selectionLines(),
+                    selectionLines(target),
                 )
             },
         )
@@ -421,14 +423,14 @@ internal object ReviewCodeNavigation {
         return first..last
     }
 
-    /** The source lines shown on document lines [lines]; null unless both its ends show source of one file. */
+    /** The source lines shown on document lines [lines]; null unless both its ends show the same side of one file. */
     internal fun sourceLines(
         lines: IntRange,
         location: (Int, Int) -> ReviewCodeLocation?,
     ): IntRange? {
         val start = location(lines.first, 0)
         val end = location(lines.last, 0)
-        return if (start != null && end != null && start.path == end.path) start.line..end.line else null
+        return if (start != null && end != null && start.path == end.path && start.side == end.side) start.line..end.line else null
     }
 
     /** Character under a painted glyph, accounting for the four spaces used to display each tab. */
