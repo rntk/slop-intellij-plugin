@@ -543,7 +543,8 @@ private fun StringBuilder.appendRows(
 internal fun WalkHunk.sameChangeAs(after: WalkHunk): Boolean =
     path == after.path && previousPath == after.previousPath && fileStatus == after.fileStatus && rowsBody() == after.rowsBody()
 
-private fun WalkHunk.rowsBody(): String = if (header.isEmpty()) patch else patch.removePrefix(header).trimStart('\r', '\n')
+/** This hunk's rows without the header, whose line numbers move with edits elsewhere in the file. */
+internal fun WalkHunk.rowsBody(): String = if (header.isEmpty()) patch else patch.removePrefix(header).trimStart('\r', '\n')
 
 /** A Walkthrough chat's own [opening], then the policy both of its chats share. */
 private fun walkChatPolicy(

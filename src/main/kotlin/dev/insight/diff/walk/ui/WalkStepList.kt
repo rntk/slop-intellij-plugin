@@ -40,8 +40,12 @@ internal class WalkStepList(
     /** The hunks and steps the canvas shows a card for. */
     private val onCanvas: () -> Set<String>,
     private val activate: (WalkListRow) -> Unit,
-    private val showMenu: (owner: Component, at: Point, hunk: WalkHunk?) -> Unit,
+    private val showMenu: (owner: Component, at: Point, row: WalkListRow) -> Unit,
     private val showPicker: (hunk: WalkHunk, at: RelativePoint) -> Unit,
+    private val isViewed: (WalkHunk) -> Boolean = { false },
+    private val viewedFilter: () -> WalkViewedFilter = { WalkViewedFilter.ALL },
+    /** Marks a row's changes viewed or not: a step's all, a hunk's own, or its whole file's. */
+    private val toggleViewed: (row: WalkListRow, wholeFile: Boolean) -> Unit = { _, _ -> },
 ) : JPanel(BorderLayout()) {
     private val expanded = HashSet<String>()
     internal val filter =
@@ -76,7 +80,7 @@ internal class WalkStepList(
                         val index =
                             locationToIndex(e.point).takeIf { it >= 0 && getCellBounds(it, it)?.contains(e.point) == true } ?: return
                         selectedIndex = index
-                        showMenu(this@apply, e.point, hunkOfRow(listModel[index]))
+                        showMenu(this@apply, e.point, listModel[index])
                         e.consume()
                     }
                 },
@@ -114,6 +118,18 @@ internal class WalkStepList(
             val row = list.selectedValue as? WalkListRow.Group ?: return@bindList
             if (!row.expanded) activate(row)
         }
+        for ((stroke, wholeFile) in listOf("typed v" to false, "typed V" to true)) {
+            val id = "walkthrough-list-viewed-$wholeFile"
+            list.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(stroke), id)
+            list.actionMap.put(
+                id,
+                object : AbstractAction() {
+                    override fun actionPerformed(e: java.awt.event.ActionEvent?) {
+                        list.selectedValue?.let { toggleViewed(it, wholeFile) }
+                    }
+                },
+            )
+        }
         add(
             JPanel(BorderLayout()).apply {
                 border = JBUI.Borders.empty(4)
@@ -145,18 +161,22 @@ internal class WalkStepList(
     /** Lists the walkthrough's rows, keeping the selected one selected while it is still listed. */
     fun refresh() {
         val selected = list.selectedValue
+        val selectedIndex = list.selectedIndex
         val rows =
             walkListRows(
                 walkthrough(),
                 filter.selectedItem as? WalkListFilter ?: WalkListFilter.ALL,
                 expanded,
                 onCanvas(),
+                isViewed,
+                viewedFilter(),
             )
         if (rows == (0 until listModel.size()).map(listModel::get)) return
         listModel.clear()
         listModel.addAll(rows)
         val keep = rows.indexOfFirst { sameRow(it, selected) }
-        if (keep >= 0) list.selectedIndex = keep
+        // A row the viewed filter took away leaves the selection to the one that moved up into its place.
+        list.selectedIndex = if (keep >= 0 || selected == null) keep else selectedIndex.coerceAtMost(rows.lastIndex)
     }
 
     private fun sameRow(
@@ -173,7 +193,7 @@ internal class WalkStepList(
     internal fun rows(): List<WalkListRow> = (0 until listModel.size()).map(listModel::get)
 
     /** The hunk a list row stands for: a hunk's own, or the root hunk of a step's group; none for the pending group. */
-    private fun hunkOfRow(row: WalkListRow): WalkHunk? =
+    internal fun hunkOfRow(row: WalkListRow): WalkHunk? =
         when (row) {
             is WalkListRow.Hunk -> row.hunk
             is WalkListRow.Group -> row.step?.let { walkthrough().hunk(it.rootHunk) }
@@ -183,8 +203,8 @@ internal class WalkStepList(
         at: RelativePoint,
         viaMenu: Boolean,
     ) {
-        val hunk = list.selectedValue?.let(::hunkOfRow) ?: return
-        if (viaMenu) showMenu(at.component, at.point, hunk) else showPicker(hunk, at)
+        val row = list.selectedValue ?: return
+        if (viaMenu) showMenu(at.component, at.point, row) else hunkOfRow(row)?.let { showPicker(it, at) }
     }
 }
 
@@ -214,6 +234,12 @@ private class RowRenderer : ColoredListCellRenderer<WalkListRow>() {
                     },
                 )
                 append("  ${value.countText}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                if (value.viewed > 0) {
+                    append(
+                        if (value.allViewed) "  ✓ viewed" else "  ${walkViewedText(value.viewed, value.total)}",
+                        SimpleTextAttributes.GRAYED_ATTRIBUTES,
+                    )
+                }
                 append("  ${value.badge}", SimpleTextAttributes(SimpleTextAttributes.STYLE_SMALLER, badgeColor(value.kind)))
                 toolTipText = value.step?.let { "${it.id}: ${it.title}" } ?: "Changes the assistant has not put in a step yet"
             }
@@ -227,8 +253,13 @@ private class RowRenderer : ColoredListCellRenderer<WalkListRow>() {
                 )
                 append(
                     walkHunkName(hunk),
-                    if (value.root) SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES,
+                    when {
+                        value.viewed -> SimpleTextAttributes.GRAYED_ATTRIBUTES
+                        value.root -> SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
+                        else -> SimpleTextAttributes.REGULAR_ATTRIBUTES
+                    },
                 )
+                if (value.viewed) append(" ✓", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 append("  ${walkHunkPlace(hunk)}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 append(
                     "  ${walkStatusLabel(value.status)}",

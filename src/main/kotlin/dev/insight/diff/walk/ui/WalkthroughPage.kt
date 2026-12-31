@@ -1,7 +1,9 @@
 package dev.insight.diff.walk.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
@@ -14,11 +16,13 @@ import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.WrapLayout
 import dev.insight.InsightBundle
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.WalkCanvasView
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.WalkStepKind
+import dev.insight.diff.walk.WalkViewedMarks
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.linkedtext.LinkedTextPane
 import dev.insight.model.ReviewFile
@@ -29,6 +33,8 @@ import dev.insight.review.wall.WALL_CANVAS_CHAT
 import dev.insight.review.wall.WallChatDock
 import dev.insight.review.wall.WallChatPanel
 import dev.insight.review.wall.WallChats
+import dev.insight.review.wall.WallMode
+import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.keyboardReachable
 import dev.insight.ui.showFocusRing
@@ -107,6 +113,8 @@ internal class WalkthroughActions(
     val summarize: ((path: String) -> Boolean)? = null,
     /** Whether a summary can be requested for [path]. */
     val canSummarize: ((path: String) -> Boolean)? = null,
+    /** The review's viewed marks; null leaves the page without them. */
+    val viewed: WalkViewedMarks? = null,
 )
 
 /**
@@ -162,6 +170,10 @@ internal class WalkthroughPage(
                 summarize = actions.summarize,
                 canSummarize = actions.canSummarize,
                 summaryChanged = ::refreshSummariesLink,
+                viewed = actions.viewed,
+                filterChanged = ::showFilter,
+                modeChanged = { showMode() },
+                toggleSteps = { toggleSteps() },
             ),
         )
 
@@ -241,10 +253,13 @@ internal class WalkthroughPage(
     internal val steps: WalkStepList =
         WalkStepList(
             walkthrough = { content.walkthrough },
-            onCanvas = { canvas.board.cards.mapTo(HashSet()) { it.ref } },
+            onCanvas = { canvas.cardBoard.cards.mapTo(HashSet()) { it.ref } },
             activate = ::activate,
-            showMenu = ::showContextMenu,
+            showMenu = ::showRowMenu,
             showPicker = ::showContextPicker,
+            isViewed = { actions.viewed?.isViewed?.invoke(it) == true },
+            viewedFilter = { canvas.viewedFilter },
+            toggleViewed = ::toggleViewed,
         )
     internal val coverageBar = WalkCoverageBar { status -> steps.filter.selectedItem = WalkListFilter.of(status) }
     private val coverageLabel =
@@ -271,20 +286,92 @@ internal class WalkthroughPage(
         show(file, hunk, canvas.firstChangedRow(hunk), at)
     }
 
-    /** A popup of [hunk]'s Context… at [at] in [owner], for lists and crumbs that have no menu of their own. */
-    private fun showContextMenu(
+    /** Marks what [row] stands for viewed, or unviewed when all of it is: a step's changes, one change, or with [wholeFile] its file. */
+    private fun toggleViewed(
+        row: WalkListRow,
+        wholeFile: Boolean,
+    ) {
+        val marks = actions.viewed ?: return
+        when (row) {
+            is WalkListRow.Group -> {
+                val walk = content.walkthrough
+                val ids = row.step?.hunks ?: walk.hunks.map { it.id }.filter { walk.stepsOf(it).isEmpty() }
+                marks.setHunks(ids, !row.allViewed)
+            }
+            is WalkListRow.Hunk -> {
+                val path = row.hunk.path
+                if (wholeFile) {
+                    marks.setFiles(listOf(path), !content.walkthrough.hunksOf(path).all(marks.isViewed))
+                } else {
+                    marks.setHunks(listOf(row.hunk.id), !row.viewed)
+                }
+            }
+        }
+    }
+
+    /** The popup of list row [row] at [at] in [owner]: its viewed marks, then its Context…. */
+    private fun showRowMenu(
         owner: java.awt.Component,
         at: Point,
-        hunk: WalkHunk?,
+        row: WalkListRow,
     ) {
-        if (hunk == null || actions.showContext == null || files[hunk.path] == null) return
         val menu = JPopupMenu()
+        val marks = actions.viewed
+        if (marks != null) {
+            fun item(
+                name: String,
+                text: String,
+                wholeFile: Boolean,
+            ) = menu.add(
+                JMenuItem(text).apply {
+                    this.name = "walkthrough-action:$name"
+                    addActionListener { toggleViewed(row, wholeFile) }
+                },
+            )
+
+            fun state(viewed: Boolean) = if (viewed) "unviewed" else "viewed"
+            when (row) {
+                is WalkListRow.Group ->
+                    item(
+                        "StepViewed",
+                        "Mark ${if (row.step == null) "these changes" else "step"} as ${state(row.allViewed)}",
+                        false,
+                    )
+                is WalkListRow.Hunk -> {
+                    item("Viewed", "Mark change as ${state(row.viewed)}", false)
+                    val fileViewed = content.walkthrough.hunksOf(row.hunk.path).all(marks.isViewed)
+                    item("FileViewed", "Mark ${row.hunk.path.substringAfterLast('/')} as ${state(fileViewed)}", true)
+                }
+            }
+        }
+        steps.hunkOfRow(row)?.let { addContextItem(menu, owner, at, it) }
+        if (menu.componentCount > 0) menu.show(owner, at.x, at.y)
+    }
+
+    private fun addContextItem(
+        menu: JPopupMenu,
+        owner: java.awt.Component,
+        at: Point,
+        hunk: WalkHunk,
+    ) {
+        if (actions.showContext == null || files[hunk.path] == null) return
         menu.add(
             JMenuItem(InsightBundle.message("action.Insight.PickContext.text")).apply {
                 name = "walkthrough-action:Context"
                 addActionListener { showContextPicker(hunk, RelativePoint(owner, at)) }
             },
         )
+    }
+
+    /** A popup of [hunk]'s Context… at [at] in [owner], for crumbs that have no menu of their own. */
+    private fun showContextMenu(
+        owner: java.awt.Component,
+        at: Point,
+        hunk: WalkHunk?,
+    ) {
+        val menu = JPopupMenu()
+        hunk?.let { addContextItem(menu, owner, at, it) }
+        if (menu.componentCount == 0) return
         menu.show(owner, at.x, at.y)
     }
 
@@ -347,6 +434,33 @@ internal class WalkthroughPage(
             }
         }
 
+    /** Which changes the list and the canvas show, by their viewed marks. */
+    internal val viewedFilter =
+        ComboBox(WalkViewedFilter.entries.toTypedArray()).apply {
+            name = "walkthrough-viewed-filter"
+            accessibleAs("Changes shown")
+            toolTipText = "Show every change, or only the unviewed or viewed ones, in the steps and on the canvas"
+            isVisible = actions.viewed != null
+            addActionListener { (selectedItem as? WalkViewedFilter)?.let(canvas::showOnly) }
+        }
+    internal val viewedLabel =
+        JLabel().apply {
+            name = "walkthrough-viewed"
+            font = JBFont.small()
+            foreground = UIUtil.getContextHelpForeground()
+            isVisible = actions.viewed != null
+        }
+    internal val markAllLink: JLabel =
+        smallButton("Mark all viewed", "Mark every change of this walkthrough as viewed") { toggleAllViewed() }.apply {
+            name = "walkthrough-mark-all-viewed"
+            isVisible = false
+        }
+    internal val modeLink: JLabel = smallButton("Skim", "") { canvas.toggleMode() }.apply { name = "walkthrough-mode" }
+    internal val stepsLink: JLabel = smallButton("Hide steps", "") { toggleSteps() }.apply { name = "walkthrough-toggle-steps" }
+    private val fitLink = smallButton("Fit", "Show every card (F)") { canvas.fit() }
+    private val clearLink = smallButton("Clear", "Remove every card from the canvas") { canvas.clear() }
+    internal val stepsPanel: JComponent by lazy(LazyThreadSafetyMode.NONE) { left() }
+
     val card: JPanel =
         JPanel(BorderLayout()).apply {
             name = "walkthrough"
@@ -355,7 +469,7 @@ internal class WalkthroughPage(
             add(header(), BorderLayout.NORTH)
             add(
                 JBSplitter(false, 0.3f).apply {
-                    firstComponent = left()
+                    firstComponent = stepsPanel
                     secondComponent = right()
                 },
                 BorderLayout.CENTER,
@@ -364,6 +478,8 @@ internal class WalkthroughPage(
 
     init {
         Disposer.register(this, canvas)
+        showMode()
+        showSteps(!loadStepsHidden())
     }
 
     private fun header(): JComponent =
@@ -408,25 +524,94 @@ internal class WalkthroughPage(
             add(
                 JPanel(BorderLayout()).apply {
                     border = JBUI.Borders.empty(2, 6)
-                    add(trail, BorderLayout.CENTER)
                     add(
-                        JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
+                        JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2))).apply {
                             isOpaque = false
+                            add(stepsLink)
+                            add(modeLink)
                             add(smallButton("−", "Zoom out (-)") { canvas.zoomTo(canvas.zoom / WalkCanvas.KEY_ZOOM) })
                             add(zoomLabel)
                             add(smallButton("+", "Zoom in (+)") { canvas.zoomTo(canvas.zoom * WalkCanvas.KEY_ZOOM) })
-                            add(smallButton("Fit", "Show every card (F)") { canvas.fit() })
-                            add(smallButton("Clear", "Remove every card from the canvas") { canvas.clear() })
+                            add(fitLink)
+                            add(clearLink)
                             add(summariesLink)
                             canvasChatLink?.let(::add)
+                            add(viewedFilter)
+                            add(markAllLink)
+                            add(viewedLabel)
                         },
-                        BorderLayout.EAST,
+                        BorderLayout.CENTER,
                     )
+                    add(trail, BorderLayout.SOUTH)
                 },
                 BorderLayout.NORTH,
             )
             add(canvasSplit, BorderLayout.CENTER)
         }
+
+    /** Folds the step list away to give the canvas its room, or shows it again; the choice is remembered. */
+    internal fun toggleSteps() {
+        val show = !stepsPanel.isVisible
+        showSteps(show)
+        if (ApplicationManager.getApplication() != null) {
+            PropertiesComponent.getInstance().setValue(PreferenceKeys.WALKTHROUGH_STEPS_HIDDEN, !show, false)
+        }
+        canvas.requestFocusInWindow()
+    }
+
+    private fun loadStepsHidden(): Boolean =
+        ApplicationManager.getApplication() != null &&
+            PropertiesComponent.getInstance().getBoolean(PreferenceKeys.WALKTHROUGH_STEPS_HIDDEN, false)
+
+    private fun showSteps(show: Boolean) {
+        stepsPanel.isVisible = show
+        stepsLink.text = if (show) "Hide steps" else "Show steps"
+        stepsLink.toolTipText = if (show) "Fold the steps away (L)" else "Show the steps beside the canvas (L)"
+        stepsLink.accessibleAs(stepsLink.text, stepsLink.toolTipText)
+        card.revalidate()
+        card.repaint()
+    }
+
+    private fun showMode() {
+        val skim = canvas.mode == WallMode.SKIM
+        modeLink.text = if (skim) "Cards" else "Skim"
+        modeLink.toolTipText =
+            if (skim) "Go back to the cards you opened (M)" else "Read every change whole, in the steps' order (M)"
+        modeLink.accessibleAs(modeLink.text, modeLink.toolTipText)
+        fitLink.isVisible = !skim
+        clearLink.isVisible = !skim
+    }
+
+    private fun showFilter(filter: WalkViewedFilter) {
+        if (viewedFilter.selectedItem != filter) viewedFilter.selectedItem = filter
+        steps.refresh()
+    }
+
+    /** Marks every change of the shown walkthrough viewed, or unviewed when all are. */
+    private fun toggleAllViewed() {
+        val marks = actions.viewed ?: return
+        val hunks = content.walkthrough.hunks
+        if (hunks.isNotEmpty()) marks.setHunks(hunks.map { it.id }, !hunks.all(marks.isViewed))
+    }
+
+    /** Follows viewed marks changed here or in another view. */
+    internal fun syncViewed() {
+        canvas.syncViewed()
+        steps.refresh()
+        refreshViewed()
+    }
+
+    private fun refreshViewed() {
+        val marks = actions.viewed ?: return
+        val hunks = content.walkthrough.hunks
+        val viewed = hunks.count(marks.isViewed)
+        val all = hunks.isNotEmpty() && viewed == hunks.size
+        viewedLabel.text = walkViewedText(viewed, hunks.size)
+        markAllLink.isVisible = hunks.isNotEmpty()
+        markAllLink.text = if (all) "Mark all unviewed" else "Mark all viewed"
+        markAllLink.toolTipText = "Mark every change of this walkthrough as ${if (all) "unviewed" else "viewed"}"
+        markAllLink.accessibleAs(markAllLink.text, markAllLink.toolTipText)
+    }
 
     private fun refreshSummariesLink() {
         summariesLink.isVisible = canvas.summarizableCards().isNotEmpty()
@@ -481,7 +666,7 @@ internal class WalkthroughPage(
 
     /** The hunk cards and step notes the canvas shows, in board order, and the focused card's hunk: what its own chat is about. */
     internal fun canvasView(): WalkCanvasView {
-        val cards = canvas.board.cards
+        val cards = canvas.shownCards()
         val focused =
             canvas.board.focused
                 ?.let(canvas.board::card)
@@ -563,11 +748,7 @@ internal class WalkthroughPage(
         refreshSummariesLink()
         // A scoped walkthrough opens on its pick, and shows what it is linked to once a run has linked it.
         if (scope != null && (switched || (walkthrough.complete && !previous.walkthrough.complete))) {
-            scope.hunks.filter { walkthrough.hunk(it) != null }.forEach {
-                canvas.openHunk(it)
-                canvas.openAllLinked(it)
-            }
-            scope.hunks.firstOrNull { walkthrough.hunk(it) != null }?.let { canvas.reveal(it) }
+            canvas.openPick(scope.hunks)
         }
         fillingRuns = true
         try {
@@ -627,6 +808,7 @@ internal class WalkthroughPage(
             if (walkthrough.warnings.isNotEmpty() || content.message != null) AllIcons.General.Warning else AllIcons.General.Information
         messageLabel.text = "<html>" + notes.joinToString("<br>") { StringUtil.escapeXmlEntities(it) } + "</html>"
         steps.refresh()
+        refreshViewed()
         showExplanation()
         trail.show(content.walkthrough, canvas.board)
     }

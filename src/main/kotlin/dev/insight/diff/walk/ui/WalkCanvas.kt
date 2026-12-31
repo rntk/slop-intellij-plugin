@@ -1,6 +1,7 @@
 package dev.insight.diff.walk.ui
 
 import com.intellij.ide.ui.UISettings
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.colors.EditorColorsManager
@@ -16,12 +17,17 @@ import dev.insight.diff.diffsWallHighlighter
 import dev.insight.diff.walk.HunkStatus
 import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.WalkLink
+import dev.insight.diff.walk.WalkViewedMarks
 import dev.insight.diff.walk.Walkthrough
+import dev.insight.diff.walk.readingOrder
 import dev.insight.linkedtext.openReportFile
 import dev.insight.model.ReviewFile
 import dev.insight.review.FileSummaries
 import dev.insight.review.WallLine
 import dev.insight.review.wall.WallHighlights
+import dev.insight.review.wall.WallMode
+import dev.insight.review.wall.wallFocusZoom
+import dev.insight.settings.PreferenceKeys
 import dev.insight.ui.AccessibleCanvas
 import dev.insight.ui.accessibleAs
 import dev.insight.ui.firstFocus
@@ -39,14 +45,15 @@ import java.awt.Graphics2D
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
+import java.awt.Toolkit
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.geom.Point2D
-import javax.swing.AbstractAction
-import javax.swing.KeyStroke
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
 import javax.swing.Timer
 import javax.swing.ToolTipManager
 import kotlin.math.abs
@@ -76,6 +83,13 @@ internal class WalkCanvasActions(
     val canSummarize: ((path: String) -> Boolean)? = null,
     /** A card's summary visibility or available summaries changed. */
     val summaryChanged: () -> Unit = {},
+    /** The review's viewed marks; null shows no viewed controls. */
+    val viewed: WalkViewedMarks? = null,
+    /** The canvas changed which changes it shows, as when a link leads to a change the filter hid. */
+    val filterChanged: (WalkViewedFilter) -> Unit = {},
+    val modeChanged: (WallMode) -> Unit = {},
+    /** Folds the step list away or shows it again. */
+    val toggleSteps: () -> Unit = {},
 )
 
 /** A hunk card's chats as its chip shows them: [open] beside the canvas, [started] with a question, or [busy] answering. */
@@ -85,11 +99,15 @@ internal data class WalkChatMark(
     val busy: Boolean = false,
 )
 
+/** Names the walkthrough in the preferences it saves. */
+internal const val WALKTHROUGH_PREFERENCES_ID = "walkthrough"
+
 /**
  * The walkthrough's canvas: diff hunks as cards with their link groups as chips, a step's note above its root, and arrows
  * labelled with the relation between open cards. The canvas is unbounded: dragging empty space, or Alt+dragging
- * anywhere, pans it; Ctrl/Cmd+wheel zooms. Moves it makes for the reader glide. Cards are painted, not components, so
- * hundreds stay cheap; their rows reuse the Diffs wall's parsing and syntax colours.
+ * anywhere, pans it; Ctrl/Cmd+wheel zooms. Moves it makes for the reader glide. A click or Tab focuses a card: the view zooms to
+ * it and scrolling moves its rows, until Escape. As a skim column it shows every change whole, in the steps' order. Cards are
+ * painted, not components, so hundreds stay cheap; their rows reuse the Diffs wall's parsing and syntax colours.
  */
 internal class WalkCanvas(
     private val project: Project?,
@@ -121,17 +139,62 @@ internal class WalkCanvas(
     private val highlightScope = if (highlight && ApplicationManager.getApplication() != null) uiCoroutineScope(project) else null
     private val highlights = highlightScope?.let { WallHighlights<String>(it) { repaint() } }
     private val highlighter = diffsWallHighlighter(project) { path -> files[path] }
-    internal val board =
+
+    /** The cards the reader opened, kept while the skim column shows. */
+    internal val cardBoard: WalkBoard = newBoard(WallMode.CARDS)
+
+    /** Every change shown, in one column. */
+    private val skimBoard: WalkBoard = newBoard(WallMode.SKIM)
+    internal var mode = WallMode.CARDS
+        private set
+    private val skimming: Boolean get() = mode == WallMode.SKIM
+
+    /** The cards of the current [mode]. */
+    internal val board: WalkBoard get() = boardOf(mode)
+
+    private fun boardOf(mode: WallMode) = if (mode == WallMode.SKIM) skimBoard else cardBoard
+
+    private fun newBoard(mode: WallMode) =
         WalkBoard(
-            ::measureHunk,
-            ::measureNote,
+            { measureHunk(it, mode) },
+            { measureNote(it, mode) },
             WalkSpacing(JBUI.scale(140), JBUI.scale(20), JBUI.scale(14), JBUI.scale(72), JBUI.scale(40), JBUI.scale(40)),
         )
+
+    /** Which changes the canvas shows, by their viewed marks. */
+    internal var viewedFilter = WalkViewedFilter.ALL
+        private set
+
+    /** Cards shown with all their rows instead of scrolling inside. */
+    private val expanded = HashSet<String>()
+
+    /** Cards the skim column shows as their header alone. */
+    private val folded = HashSet<String>()
+
+    /** The first row each capped card shows, and how far each card's code is scrolled sideways. */
+    private val firstRows = HashMap<String, Int>()
+    private val sides = HashMap<String, Int>()
+
+    /** Set once the reader asks for every summary, so cards opened later show theirs too. */
+    private var summariesWanted = false
+
+    /** The view width and zoom the skim column was last stacked for. */
+    private var stackedFor: Pair<Int, Double>? = null
+
+    /** Where the cards were left when the skim column took over. */
+    private var cardsView: Triple<Double, Double, Double>? = null
+
+    /** The next Tab focuses the current card before it moves on. */
+    private var firstStep = true
+    private var clickZoom: Timer? = null
+
+    /** What is left of wheel turns too small for a row. */
+    private var wheelRest = 0.0
 
     /** Where links in text about the canvas, such as its chats, lead. */
     internal val linkNavigation: WalkLinkNavigation =
         WalkLinkNavigation(
-            board,
+            { board },
             walkthrough = { walkthrough },
             files = { files.values.toList() },
             reviewPaths = { reviewPaths },
@@ -140,36 +203,48 @@ internal class WalkCanvas(
                 project?.let { openReportFile(it, path, lines, column, absolutePath) }
             },
         )
-    internal var zoom = 1.0
-        private set
+
+    /** What part of the canvas is in view. */
+    private val camera =
+        WalkCamera(
+            viewport = { size },
+            isShowing = ::isShowing,
+            moved = {
+                if (isShowing) frames.start()
+                repaint()
+            },
+            zoomChanged = { actions.zoomChanged(it) },
+        )
+    internal val zoom: Double get() = camera.zoom
 
     /** The canvas point at the viewport's top left. */
-    internal var cameraX = 0.0
-        private set
-    internal var cameraY = 0.0
-        private set
-    private val cameraMotion = CanvasMotion(260_000_000L)
+    internal val cameraX: Double get() = camera.x
+    internal val cameraY: Double get() = camera.y
+
+    /** Whether the reader is reading one card, whose rows take the scroll keys and the wheel. */
+    internal val focusing: Boolean get() = camera.focusing && !skimming
     private val cardMotion = CanvasMotion()
     private val animatedCards = HashSet<String>()
-    private var gliding = false
     private val frames = Timer(1000 / 60) { frame() }.apply { isCoalesce = true }
     private val hits = WalkHits()
     private var hover: WalkHit? = null
     private var pan: Pan? = null
     private var pendingReveal: String? = null
     private var metricsCache: WalkCardMetrics? = null
+    private var skimMetricsCache: WalkCardMetrics? = null
     private var codeFont = Font(Font.MONOSPACED, Font.PLAIN, JBUI.scale(12))
     private var uiFont: Font = UIUtil.getLabelFont()
     private var smallFont: Font = uiFont
 
     private val hunkSources =
         WalkHunkSources(
-            layout = ::hunkLayout,
+            layout = { hunk, place -> hunkLayout(hunk, place, mode) },
             chatMark = actions.chatMark.takeIf { actions.toggleChat != null },
             summaryChip = { cardId, path ->
                 if (hasSummary(path)) WalkSummaryChip(summaries.isPending(path), showsSummary(cardId)) else null
             },
             rowSpans = { hunk, rows -> highlights?.rowSpans(hunk.id, rows.block) },
+            side = { id -> sides[id] ?: 0 },
         )
 
     private class Pan(
@@ -180,14 +255,26 @@ internal class WalkCanvas(
         var moved = false
     }
 
-    private fun metrics(): WalkCardMetrics =
-        metricsCache
-            ?: WalkCardMetrics(
+    private fun metrics(mode: WallMode = this.mode): WalkCardMetrics {
+        fun build(width: Int?) =
+            WalkCardMetrics(
                 code = getFontMetrics(codeFont),
                 ui = getFontMetrics(uiFont),
                 bold = getFontMetrics(uiFont.deriveFont(Font.BOLD)),
                 small = getFontMetrics(smallFont),
-            ).also { metricsCache = it }
+                cardWidth = width,
+            )
+        val cards = metricsCache ?: build(null).also { metricsCache = it }
+        if (mode == WallMode.CARDS) return cards
+        // The column fills the view, but never gets too narrow to read when zoomed in.
+        val width =
+            if (width <= 0) {
+                cards.width
+            } else {
+                ((width - 2 * MARGIN) / zoom).toInt().coerceAtLeast(cards.gutter + 40 * cards.char + 2 * cards.pad)
+            }
+        return skimMetricsCache?.takeIf { it.width == width } ?: build(width).also { skimMetricsCache = it }
+    }
 
     init {
         isOpaque = true
@@ -235,17 +322,22 @@ internal class WalkCanvas(
                     pendingReveal?.let {
                         pendingReveal = null
                         reveal(it, glide = false)
+                        return
                     }
+                    if (focusing) board.focused?.let { reveal(it, glide = false) }
                 }
             },
         )
-        installKeys()
+        WalkKeys(commands()).install(this)
+        installContextKeys(this, ::focusedCardBounds, ::showFocusedContext, ::showFocusedContext)
+        mode = loadMode()
     }
 
     override fun updateUI() {
         super.updateUI()
         loadFonts()
         metricsCache = null
+        skimMetricsCache = null
         highlights?.clear()
         resizeAllCards() // JComponent's constructor doesn't call updateUI, so the board exists
         repaint()
@@ -290,27 +382,33 @@ internal class WalkCanvas(
         stale.forEach {
             rows.remove(it)
             highlights?.remove(it)
+            firstRows.remove(it)
+            sides.remove(it)
+            expanded.remove(it)
+            folded.remove(it)
         }
-        val before = board.cards.size
-        board.retain(hunks.keys - stale, walkthrough.steps.mapTo(HashSet()) { it.id })
-        board.showLinks(walkthrough.links)
-        openedSummaries.retainAll { id ->
-            board.card(id)?.kind == WalkCard.Kind.HUNK && walkthrough.hunk(id)?.path?.let(summaries::covers) == true
-        }
+        val before = cardBoard.cards.size
+        cardBoard.retain(hunks.keys - stale, walkthrough.steps.mapTo(HashSet()) { it.id })
+        cardBoard.showLinks(walkthrough.links)
+        openedSummaries.retainAll { id -> walkthrough.hunk(id)?.path?.let(summaries::covers) == true }
+        stackedFor = null
+        if (skimming) restack()
         updateNoteLinks()
         updateSummaryLinks()
-        animatedCards.retainAll(board.cards.mapTo(HashSet()) { it.id })
+        animatedCards.retainAll(cardBoard.cards.mapTo(HashSet()) { it.id })
         resizeAllCards() // a run can reword notes, and its notes and links can give cards captions
-        if (board.cards.size != before) actions.boardChanged()
+        if (cardBoard.cards.size != before) actions.boardChanged()
         actions.summaryChanged()
         accessibleContext.accessibleDescription =
             "${walkthrough.steps.size} steps and ${walkthrough.hunks.size} changed code blocks of ${files.size} files"
         repaint()
     }
 
-    /** Removes every card. */
+    /** Removes every card the reader opened. */
     fun clear() {
-        board.clear()
+        cardBoard.clear()
+        camera.forgetFocus()
+        firstStep = true
         openedSummaries.clear()
         updateNoteLinks()
         updateSummaryLinks()
@@ -330,13 +428,15 @@ internal class WalkCanvas(
     internal fun showsSummary(cardId: String): Boolean =
         cardId in openedSummaries && walkthrough.hunk(cardId)?.path?.let(summaries::covers) == true
 
-    /** Open hunk cards on the board whose file has a summary or one being written. */
-    internal fun summarizableCards(): List<String> =
-        board.cards.mapNotNull { card ->
-            if (card.kind != WalkCard.Kind.HUNK) return@mapNotNull null
-            val path = walkthrough.hunk(card.ref)?.path ?: return@mapNotNull null
-            card.id.takeIf { summaries.covers(path) }
-        }
+    /** Shown hunk cards whose file has a summary or one being written; the skim column needs a file's only once. */
+    internal fun summarizableCards(): List<String> {
+        val hunks =
+            shownCards().mapNotNull { card ->
+                if (card.kind != WalkCard.Kind.HUNK) return@mapNotNull null
+                walkthrough.hunk(card.ref)?.takeIf { summaries.covers(it.path) }
+            }
+        return (if (skimming) hunks.distinctBy { it.path } else hunks).map { it.id }
+    }
 
     /** Whether every open hunk card whose file has a summary is currently showing it. */
     internal fun allSummariesShown(): Boolean = summarizableCards().let { it.isNotEmpty() && it.all(::showsSummary) }
@@ -344,12 +444,15 @@ internal class WalkCanvas(
     /** Updates available file summaries in place, resizing any open cards whose summary changed. */
     fun updateSummaries(incoming: FileSummaries) {
         if (summaries == incoming) return
+        val previous = summaries
         summaries = incoming
-        openedSummaries.retainAll { id ->
-            board.card(id)?.kind == WalkCard.Kind.HUNK && walkthrough.hunk(id)?.path?.let(summaries::covers) == true
+        openedSummaries.retainAll { id -> walkthrough.hunk(id)?.path?.let(summaries::covers) == true }
+        if (summariesWanted) {
+            openedSummaries +=
+                summarizableCards().filter { id -> walkthrough.hunk(id)?.path?.let(previous::covers) == false }
         }
         updateSummaryLinks()
-        resizeCards(board.cards.filter { it.kind == WalkCard.Kind.HUNK }.map { it.id })
+        resizeHunkCards()
         actions.summaryChanged()
         repaint()
     }
@@ -380,34 +483,276 @@ internal class WalkCanvas(
         val cards = summarizableCards()
         if (cards.isEmpty()) return
         val show = !allSummariesShown()
-        if (show) openedSummaries.addAll(cards) else openedSummaries.removeAll(cards.toSet())
+        summariesWanted = show
+        if (show) openedSummaries.addAll(cards) else openedSummaries.clear()
         updateSummaryLinks()
         resizeCards(cards)
         actions.summaryChanged()
         repaint()
     }
 
-    private fun resizeAllCards() = resizeCards(board.cards.map { it.id })
+    private fun resizeAllCards() = resizeCards(cardBoard.cards.map { it.id })
 
-    private fun resizeHunkCards() = resizeCards(board.cards.filter { it.kind == WalkCard.Kind.HUNK }.map { it.id })
+    private fun resizeHunkCards() = resizeCards(cardBoard.cards.filter { it.kind == WalkCard.Kind.HUNK }.map { it.id })
 
+    /** Measures [cardIds] again on the cards' board, and the whole column while that is shown. */
     private fun resizeCards(cardIds: Collection<String>) {
-        if (cardIds.isEmpty()) return
-        val moved = board.resize(cardIds)
+        stackedFor = null
+        if (skimming) restack()
+        val moved = cardBoard.resize(cardIds)
         if (moved.isNotEmpty()) {
             val now = System.nanoTime()
+            val animate = isShowing && !skimming
             for (id in moved) {
                 if (id in animatedCards) {
-                    board.card(id)?.let { cardMotion.target(id, CanvasPlacement(it.rect.x, it.rect.y), now, animate = isShowing) }
+                    cardBoard.card(id)?.let { cardMotion.target(id, CanvasPlacement(it.rect.x, it.rect.y), now, animate) }
                 }
             }
-            if (isShowing) frames.start()
+            if (animate) frames.start()
         }
     }
 
+    // The skim column.
+
+    /** Lays the column out again for the view's width, keeping the current card, or the one at the top, where it is on screen. */
+    private fun restack() {
+        if (!skimming) return
+        val anchorId = skimBoard.focused ?: skimBoard.cards.firstOrNull { it.rect.bottom > cameraY }?.id
+        val before = anchorId?.let(skimBoard::card)?.rect?.y
+        stackedFor = width to zoom
+        skimBoard.stack(
+            walkthrough
+                .readingOrder()
+                .map { section -> section.copy(hunks = section.hunks.filter(::shows)) }
+                .filter { it.hunks.isNotEmpty() },
+        )
+        val after = anchorId?.let(skimBoard::card)?.rect?.y
+        if (width <= 0 || height <= 0) return
+        camera.stop()
+        placeSkim(cameraY + if (before != null && after != null) after - before else 0)
+    }
+
+    private fun skimX(): Double = -MARGIN / zoom
+
+    /** [y] kept where the column fills the view. */
+    private fun skimY(y: Double): Double {
+        val margin = MARGIN / zoom
+        val bottom = (skimBoard.bounds()?.bottom ?: 0) + margin
+        return y.coerceIn(-margin, maxOf(-margin, bottom - height / zoom))
+    }
+
+    private fun placeSkim(y: Double) = camera.place(skimX(), skimY(y))
+
+    /** Puts [card]'s top just under the view's. */
+    private fun skimTo(
+        card: WalkCard,
+        glide: Boolean = true,
+    ) {
+        val y = skimY(card.rect.y - MARGIN / zoom)
+        if (glide) camera.glideTo(skimX(), y) else camera.place(skimX(), y)
+    }
+
+    /** The card under the top of the column's view becomes the current one, which the keys act on. */
+    private fun followScroll() {
+        val top = cameraY + 2 * MARGIN / zoom
+        val cards = skimBoard.cards
+        focus((cards.lastOrNull { it.rect.y <= top } ?: cards.firstOrNull() ?: return).id)
+    }
+
+    /** Shows the cards the reader opened, or every change in one column. The current change stays current where both have it. */
+    fun switchMode(next: WallMode) {
+        if (next == mode) return
+        val current = board.focused
+        stopGlide()
+        if (next == WallMode.SKIM) {
+            cardsView = camera.leaveOverview() ?: Triple(cameraX, cameraY, zoom)
+            mode = next
+            camera.place(0.0, 0.0, 1.0)
+            restack()
+            val card = current?.let(skimBoard::card) ?: skimBoard.cards.firstOrNull()
+            skimBoard.focused = card?.id
+            card?.let { skimTo(it, glide = false) }
+        } else {
+            mode = next
+            val (x, y, zoom) = cardsView ?: Triple(0.0, 0.0, 1.0)
+            camera.place(x, y, zoom)
+            if (current != null && current in cardBoard && current != cardBoard.focused) reveal(current, glide = false)
+        }
+        saveMode()
+        firstStep = true
+        updateNoteLinks()
+        updateSummaryLinks()
+        actions.modeChanged(mode)
+        actions.zoomChanged(zoom)
+        actions.summaryChanged()
+        actions.focusChanged(board.focused)
+        repaint()
+    }
+
+    private fun loadMode(): WallMode {
+        if (ApplicationManager.getApplication() == null) return WallMode.CARDS
+        val saved = PropertiesComponent.getInstance().getValue(PreferenceKeys.wallMode(WALKTHROUGH_PREFERENCES_ID))
+        return WallMode.entries.firstOrNull { it.name == saved } ?: WallMode.CARDS
+    }
+
+    private fun saveMode() {
+        if (ApplicationManager.getApplication() == null) return
+        val key = PreferenceKeys.wallMode(WALKTHROUGH_PREFERENCES_ID)
+        PropertiesComponent.getInstance().setValue(key, mode.name, WallMode.CARDS.name)
+    }
+
+    // Viewed marks.
+
+    internal fun isViewed(hunkId: String): Boolean = walkthrough.hunk(hunkId)?.let { actions.viewed?.isViewed?.invoke(it) } == true
+
+    /** Whether the filter lets hunk [hunkId] show. */
+    private fun shows(hunkId: String): Boolean = viewedFilter == WalkViewedFilter.ALL || viewedFilter.matches(isViewed(hunkId))
+
+    private fun shows(card: WalkCard): Boolean =
+        when (card.kind) {
+            WalkCard.Kind.HUNK -> shows(card.ref)
+            WalkCard.Kind.NOTE -> walkthrough.step(card.ref)?.hunks?.any(::shows) != false
+        }
+
+    /** The cards of [board] the filter lets show, in its order. */
+    internal fun shownCards(): List<WalkCard> = if (viewedFilter == WalkViewedFilter.ALL) board.cards else board.cards.filter(::shows)
+
+    /** Shows only the changes [filter] matches; the other cards keep their places for when they are shown again. */
+    fun showOnly(filter: WalkViewedFilter) {
+        if (viewedFilter == filter) return
+        viewedFilter = filter
+        actions.filterChanged(filter)
+        shownChanged()
+    }
+
+    /** The marks changed, here or in another view. */
+    fun syncViewed() {
+        if (viewedFilter != WalkViewedFilter.ALL) shownChanged() else repaint()
+    }
+
+    /** Follows a change of the shown cards; a current card that went leaves its place to the next one still shown. */
+    private fun shownChanged() {
+        val before = board.cards
+        val current = board.focused
+        if (skimming) restack()
+        val shown = shownCards()
+        val ids = shown.mapTo(HashSet()) { it.id }
+        if (current != null && current !in ids) {
+            val at = before.indexOfFirst { it.id == current }
+            val next =
+                (before.drop(at + 1).filter { it.kind == WalkCard.Kind.HUNK } + before.take(maxOf(at, 0)).asReversed())
+                    .firstOrNull { it.id in ids }
+            if (next != null && at >= 0) {
+                reveal(next.id)
+            } else {
+                camera.forgetFocus()
+                board.focused = null
+                actions.focusChanged(null)
+            }
+        }
+        updateNoteLinks()
+        updateSummaryLinks()
+        actions.summaryChanged()
+        repaint()
+    }
+
+    /** Shows every change again when the filter hides all of [cardIds]. */
+    private fun ensureShown(cardIds: List<String>) {
+        if (viewedFilter == WalkViewedFilter.ALL || cardIds.isEmpty()) return
+        val visible =
+            cardIds.any { id -> if (walkthrough.hunk(id) != null) shows(id) else cardBoard.card(id)?.let(::shows) != false }
+        if (!visible) showOnly(WalkViewedFilter.ALL)
+    }
+
+    /** Marks card [cardId]'s change viewed or not: every change of the step for a note, of the file with [wholeFile]. */
+    fun toggleViewed(
+        cardId: String,
+        wholeFile: Boolean = false,
+    ) {
+        val marks = actions.viewed ?: return
+        val hunk = walkthrough.hunk(cardId)
+        if (hunk != null && wholeFile) {
+            marks.setFiles(listOf(hunk.path), !walkthrough.hunksOf(hunk.path).all(marks.isViewed))
+            return
+        }
+        val ids =
+            if (hunk != null) {
+                listOf(cardId)
+            } else {
+                board
+                    .card(cardId)
+                    ?.let { walkthrough.step(it.ref) }
+                    ?.hunks
+                    .orEmpty()
+            }
+        val hunks = ids.mapNotNull(walkthrough::hunk)
+        if (hunks.isNotEmpty()) marks.setHunks(ids, !hunks.all(marks.isViewed))
+    }
+
+    // Rows.
+
+    /** Shows card [cardId] whole or capped, and in the skim column as its header alone or whole. */
+    fun toggleRows(cardId: String) {
+        if (walkthrough.hunk(cardId) == null) return
+        val set = if (skimming) folded else expanded
+        if (!set.add(cardId)) set.remove(cardId)
+        rowsChanged(listOf(cardId))
+    }
+
+    /** Folds or expands every card alike; when all are already, undoes it. */
+    fun toggleAllRows() {
+        val ids = board.cards.filter { it.kind == WalkCard.Kind.HUNK }.map { it.id }
+        val set = if (skimming) folded else expanded
+        if (set.containsAll(ids)) set.removeAll(ids.toSet()) else set.addAll(ids)
+        rowsChanged(ids)
+    }
+
+    private fun rowsChanged(cardIds: List<String>) {
+        resizeCards(cardIds)
+        val current = board.focused?.let(board::card)
+        if (skimming) {
+            // A card folded while its header was stuck at the top leaves the reader at its header, not past it.
+            if (current != null && current.rect.y < cameraY) skimTo(current, glide = false)
+        } else if (focusing && current != null) {
+            reveal(current.id)
+        }
+        repaint()
+    }
+
+    /** The longest side scroll of [hunk]'s card. */
+    private fun maxSide(hunk: WalkHunk): Int {
+        val m = metrics()
+        return ((rowsOf(hunk).columns + 1) * m.char - (m.width - m.pad - m.gutter)).coerceAtLeast(0)
+    }
+
+    private fun scrollSide(
+        hunk: WalkHunk,
+        by: Int,
+    ) {
+        sides[hunk.id] = ((sides[hunk.id] ?: 0) + by).coerceIn(0, maxSide(hunk))
+        repaint()
+    }
+
+    /** How many rows down [hunk]'s capped card can scroll; 0 when it shows them all. */
+    private fun maxFirstRow(hunk: WalkHunk): Int = if (skimming || hunk.id in expanded) 0 else rowsOf(hunk).lastFirst(WALK_CARD_ROWS)
+
+    private fun scrollRows(
+        hunk: WalkHunk,
+        by: Int,
+    ) {
+        firstRows[hunk.id] = ((firstRows[hunk.id] ?: 0) + by).coerceIn(0, maxFirstRow(hunk))
+        repaint()
+    }
+
+    /** The first row card [cardId] shows; for tests. */
+    internal fun firstRow(cardId: String): Int = firstRows[cardId] ?: 0
+
+    /** The focused card's hunk, whose scrollable axes take the keys and the wheel. */
+    private fun scrolledHunk(): WalkHunk? = board.focused?.takeIf { focusing || skimming }?.let(walkthrough::hunk)
+
     private fun updateSummaryLinks() {
         val sources =
-            board.cards
+            shownCards()
                 .mapNotNull { card ->
                     if (card.kind != WalkCard.Kind.HUNK || !showsSummary(card.id)) return@mapNotNull null
                     val path = walkthrough.hunk(card.ref)?.path ?: return@mapNotNull null
@@ -419,38 +764,72 @@ internal class WalkCanvas(
 
     fun openStep(stepId: String) {
         val step = walkthrough.step(stepId) ?: return
-        apply(board.openStep(step))
+        open(step.hunks, note = walkNoteId(stepId)) { cardBoard.openStep(step) }
     }
 
     fun openHunk(hunkId: String) {
         if (walkthrough.hunk(hunkId) == null) return
-        apply(board.openHunk(hunkId))
+        open(listOf(hunkId)) { cardBoard.openHunk(hunkId) }
     }
 
+    /** Opens the hunks of a link group beside card [cardId]; the skim column has them all, so there it goes to one, asking which [at] a click. */
     fun openGroup(
         cardId: String,
         key: WalkGroupKey,
+        at: Point? = null,
     ) {
         val group = walkthrough.linksOf(cardId).firstOrNull { it.key == key } ?: return
-        apply(board.openGroup(cardId, group))
+        if (skimming && at != null && group.hunkIds.size > 1) {
+            chooseHunk(group.hunkIds, at)
+            return
+        }
+        open(group.hunkIds) { cardBoard.openGroup(cardId, group) }
+    }
+
+    private fun chooseHunk(
+        hunkIds: List<String>,
+        at: Point,
+    ) {
+        val menu = JPopupMenu()
+        hunkIds.mapNotNull(walkthrough::hunk).forEach { hunk ->
+            val text = "${walkHunkName(hunk)} · ${walkHunkPlace(hunk)}" + if (isViewed(hunk.id)) " · viewed" else ""
+            menu.add(JMenuItem(text).apply { addActionListener { openHunk(hunk.id) } })
+        }
+        menu.show(this, at.x, at.y)
     }
 
     /** Opens a batch of every link group of [cardId]. */
     fun openAllLinked(cardId: String) {
-        val opens = walkthrough.linksOf(cardId).map { board.openGroup(cardId, it) }
-        apply(
-            WalkOpen(
-                opens.firstNotNullOfOrNull {
-                    it.added.firstOrNull()
-                } ?: opens.firstNotNullOfOrNull { it.reveal },
-                opens.flatMap { it.added },
-            ),
+        if (skimming) return
+        val groups = walkthrough.linksOf(cardId)
+        open(groups.flatMap { it.hunkIds }) { allLinked(cardId) }
+    }
+
+    private fun allLinked(cardId: String): WalkOpen {
+        val opens = walkthrough.linksOf(cardId).map { cardBoard.openGroup(cardId, it) }
+        return WalkOpen(
+            opens.firstNotNullOfOrNull {
+                it.added.firstOrNull()
+            } ?: opens.firstNotNullOfOrNull { it.reveal },
+            opens.flatMap { it.added },
         )
+    }
+
+    /** Opens the picked [hunkIds] with what they are linked to, and shows the first. */
+    fun openPick(hunkIds: List<String>) {
+        val picked = hunkIds.filter { walkthrough.hunk(it) != null }
+        if (picked.isEmpty()) return
+        open(picked.take(1)) {
+            val opens = picked.flatMap { listOf(cardBoard.openHunk(it), allLinked(it)) }
+            WalkOpen(picked.first(), opens.flatMap { it.added })
+        }
     }
 
     fun openStepHunks(stepId: String) {
         val step = walkthrough.step(stepId) ?: return
-        apply(board.openStepHunks(step, linked = { id -> walkthrough.linksOf(step.rootHunk).firstOrNull { id in it.hunkIds }?.key }))
+        open(step.hunks) {
+            cardBoard.openStepHunks(step, linked = { id -> walkthrough.linksOf(step.rootHunk).firstOrNull { id in it.hunkIds }?.key })
+        }
     }
 
     /** Leads from card [cardId] back to step [stepId]: its root beside the card, joined by an arrow, with its note. */
@@ -459,10 +838,33 @@ internal class WalkCanvas(
         stepId: String,
     ) {
         val step = walkthrough.step(stepId) ?: return
-        apply(board.openStepOf(cardId, step, linked = walkthrough.linksOf(step.rootHunk).firstOrNull { cardId in it.hunkIds }?.key))
+        open(step.hunks, note = walkNoteId(stepId)) {
+            cardBoard.openStepOf(cardId, step, linked = walkthrough.linksOf(step.rootHunk).firstOrNull { cardId in it.hunkIds }?.key)
+        }
     }
 
-    private fun apply(open: WalkOpen) {
+    /**
+     * Brings [hunkIds] to the reader: opens their cards with [onCards], or scrolls the skim column to their step's [note] or
+     * the first of them it has. A filter hiding every one of them is dropped.
+     */
+    private fun open(
+        hunkIds: List<String>,
+        note: String? = null,
+        onCards: () -> WalkOpen,
+    ) {
+        ensureShown(hunkIds)
+        if (skimming) {
+            (listOfNotNull(note) + hunkIds).firstOrNull { it in skimBoard }?.let { reveal(it) }
+        } else {
+            apply(onCards(), note)
+        }
+    }
+
+    /** Shows what [open] did, ending at its card to reveal, or at another one or the [note] when the filter hides that. */
+    private fun apply(
+        open: WalkOpen,
+        note: String?,
+    ) {
         val now = System.nanoTime()
         open.added.forEach { id ->
             val card = board.card(id) ?: return@forEach
@@ -478,13 +880,23 @@ internal class WalkCanvas(
             actions.boardChanged()
             actions.summaryChanged()
         }
-        open.reveal?.let { reveal(it) }
+        if (summariesWanted) {
+            val covered = open.added.filter { id -> walkthrough.hunk(id)?.path?.let(summaries::covers) == true }
+            if (openedSummaries.addAll(covered)) {
+                updateSummaryLinks()
+                resizeCards(covered)
+                actions.summaryChanged()
+            }
+        }
+        (listOfNotNull(open.reveal) + open.added + listOfNotNull(note))
+            .firstOrNull { id -> board.card(id)?.let(::shows) == true }
+            ?.let { reveal(it) }
         repaint()
     }
 
     private fun updateNoteLinks() {
         noteLinks?.show(
-            board.cards
+            (if (skimming) cardBoard.cards + skimBoard.cards else cardBoard.cards)
                 .mapNotNull { card ->
                     if (card.kind != WalkCard.Kind.NOTE) return@mapNotNull null
                     val step = walkthrough.step(card.ref) ?: return@mapNotNull null
@@ -494,75 +906,83 @@ internal class WalkCanvas(
         )
     }
 
-    /** Focuses [cardId] and glides the view to it: centred when it fits, else its top left in view. */
+    /**
+     * Focuses [cardId] and glides the view to it: centred when it fits, else its top left in view. While a card is read, this
+     * one is zoomed to instead; the skim column puts it at the top.
+     */
     fun reveal(
         cardId: String,
         glide: Boolean = true,
     ) {
+        if (skimming && stackedFor != (width to zoom)) restack()
         val card = board.card(cardId) ?: return
         focus(cardId)
         if (width <= 0 || height <= 0) {
             pendingReveal = cardId
             return
         }
-        val margin = JBUI.scale(24) / zoom
-        val viewWidth = width / zoom
-        val viewHeight = height / zoom
-        val r = card.rect
-        val x = if (r.width + 2 * margin <= viewWidth) r.centerX - viewWidth / 2 else r.x - margin
-        val y = if (r.height + 2 * margin <= viewHeight) r.centerY - viewHeight / 2 else r.y - margin
-        if (glide) {
-            glideTo(x, y)
-        } else {
-            stopGlide()
-            cameraX = x
-            cameraY = y
-            repaint()
+        clickZoom?.stop()
+        if (skimming) return skimTo(card, glide)
+        val target = if (focusing) focusZoom(card) else zoom
+        val (x, y) = camera.viewOf(card.rect, MARGIN, target)
+        if (glide) camera.glideTo(x, y, target) else camera.place(x, y, target)
+    }
+
+    /** The zoom to read [card] at: its width fitting, and its height too unless it was expanded. */
+    private fun focusZoom(card: WalkCard): Double =
+        wallFocusZoom(
+            card.rect.width,
+            width,
+            zoom,
+            MARGIN,
+            blockHeight = card.rect.height.takeIf { card.id !in expanded },
+            viewportHeight = height,
+        ).coerceIn(MIN_ZOOM, MAX_ZOOM)
+
+    /** Reads card [cardId]: the view zooms to it, and scrolling moves its rows until [leaveFocus]. */
+    fun read(cardId: String) {
+        if (board.card(cardId) == null) return
+        if (!skimming) {
+            firstStep = false
+            camera.beginFocus()
         }
+        reveal(cardId)
+    }
+
+    /** Waits before zooming to a clicked card, so a second click can still open the row under the pointer. */
+    private fun readOnClick(cardId: String) {
+        focus(cardId)
+        if (skimming) return
+        val delay = (Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") as? Int) ?: 500
+        clickZoom?.stop()
+        clickZoom =
+            Timer(delay) { if (board.focused == cardId) read(cardId) }.apply {
+                isRepeats = false
+                start()
+            }
     }
 
     fun focus(cardId: String?) {
         if (board.focused == cardId) return
         board.focused = cardId
         actions.focusChanged(board.focused)
-        val cards = board.cards
+        val cards = shownCards()
         val idx = cards.indexOfFirst { it.id == cardId }
         val card = cards.getOrNull(idx)
-        val label = card?.let { walkthrough.hunk(it.ref)?.let(::walkHunkTitle) ?: walkthrough.step(it.ref)?.title ?: it.id }
+        val viewed = if (card != null && isViewed(card.ref)) ", viewed" else ""
+        val label = card?.let { walkthrough.hunk(it.ref)?.let(::walkHunkTitle) ?: walkthrough.step(it.ref)?.title ?: it.id }?.plus(viewed)
         accessibleContext.accessibleDescription = itemAnnouncement("Walkthrough canvas", label, idx, cards.size)
         repaint()
     }
 
-    private fun glideTo(
-        x: Double,
-        y: Double,
-    ) {
-        if (!isShowing) {
-            cameraX = x
-            cameraY = y
-            repaint()
-            return
-        }
-        val now = System.nanoTime()
-        cameraMotion.target(CAMERA, CanvasPlacement(cameraX.roundToInt(), cameraY.roundToInt()), now, animate = false)
-        cameraMotion.target(CAMERA, CanvasPlacement(x.roundToInt(), y.roundToInt()), now, animate = true)
-        gliding = true
-        frames.start()
-    }
-
     private fun stopGlide() {
-        gliding = false
+        clickZoom?.stop()
+        camera.stop()
     }
 
     private fun frame() {
-        val now = System.nanoTime()
-        if (gliding) {
-            val at = cameraMotion.position(CAMERA, now)
-            cameraX = at.x.toDouble()
-            cameraY = at.y.toDouble()
-            if (!cameraMotion.active(now)) gliding = false
-        }
-        if (!gliding && !cardMotion.active(now)) frames.stop()
+        val gliding = camera.frame()
+        if (!gliding && !cardMotion.active(System.nanoTime())) frames.stop()
         repaint()
     }
 
@@ -570,113 +990,175 @@ internal class WalkCanvas(
         target: Double,
         anchor: Point = Point(width / 2, height / 2),
     ) {
-        val next = target.coerceIn(MIN_ZOOM, MAX_ZOOM)
-        if (next == zoom) return
-        stopGlide()
-        val x = cameraX + anchor.x / zoom
-        val y = cameraY + anchor.y / zoom
-        zoom = next
-        cameraX = x - anchor.x / zoom
-        cameraY = y - anchor.y / zoom
-        actions.zoomChanged(zoom)
-        repaint()
+        clickZoom?.stop()
+        camera.zoomTo(target.coerceIn(MIN_ZOOM, MAX_ZOOM), anchor)
+        if (skimming) restack()
     }
 
     /** Zooms out, never past 100%, so every card fits, and centres them. */
     fun fit() {
-        val bounds = board.bounds() ?: return
+        if (skimming) return
+        val bounds = shownCards().map { it.rect }.reduceOrNull(WalkRect::union) ?: return
         if (width <= 0 || height <= 0) return
-        val margin = JBUI.scale(24)
-        zoom = walkFitZoom(bounds.width.toDouble(), bounds.height.toDouble(), width, height, margin, MIN_ZOOM, MAX_ZOOM)
-        cameraX = bounds.centerX - width / zoom / 2
-        cameraY = bounds.centerY - height / zoom / 2
         stopGlide()
-        actions.zoomChanged(zoom)
-        repaint()
+        camera.forgetFocus()
+        val zoom = walkFitZoom(bounds.width.toDouble(), bounds.height.toDouble(), width, height, MARGIN, MIN_ZOOM, MAX_ZOOM)
+        camera.place(bounds.centerX - width / zoom / 2, bounds.centerY - height / zoom / 2, zoom)
     }
 
-    private fun installKeys() {
-        fun bind(
-            name: String,
-            vararg strokes: String,
-            run: () -> Unit,
-        ) {
-            strokes.forEach { getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(it), name) }
-            actionMap.put(
-                name,
-                object : AbstractAction() {
-                    override fun actionPerformed(e: java.awt.event.ActionEvent?) = run()
-                },
-            )
-        }
-        bind("walk-escape", "ESCAPE") { focus(null) }
-        bind("walk-zoom-reset", "typed 0", "ctrl 0", "ctrl NUMPAD0", "meta 0", "meta NUMPAD0") { zoomTo(1.0) }
-        bind(
-            "walk-zoom-in",
-            "typed +",
-            "typed =",
-            "ctrl EQUALS",
-            "ctrl PLUS",
-            "ctrl ADD",
-            "meta EQUALS",
-            "meta PLUS",
-            "meta ADD",
-        ) { zoomTo(zoom * KEY_ZOOM) }
-        bind("walk-zoom-out", "typed -", "ctrl MINUS", "ctrl SUBTRACT", "meta MINUS", "meta SUBTRACT") { zoomTo(zoom / KEY_ZOOM) }
-        bind("walk-fit", "typed f", "typed F") { fit() }
-        bind("walk-next", "TAB") { step(forward = true) }
-        bind("walk-previous", "shift TAB") { step(forward = false) }
-        bind("walk-open-linked", "ENTER") { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::openAllLinked) }
-        installContextKeys(this, ::focusedCardBounds, ::showFocusedContext, ::showFocusedContext)
-        bind(
-            "walk-summary",
-            "typed s",
-            "typed S",
-        ) { board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }?.let(::toggleSummary) }
-        val step = { JBUI.scale(48) / zoom }
+    private fun focusedHunkCard(): String? = board.focused?.takeIf { board.card(it)?.kind == WalkCard.Kind.HUNK }
 
-        fun page(vertical: Boolean): Double = walkPageDistance(if (vertical) height else width, zoom, step())
+    private fun commands() =
+        object : WalkCommands {
+            override fun navigate(
+                dx: Int,
+                dy: Int,
+                page: Boolean,
+                edge: Boolean,
+            ) = this@WalkCanvas.navigate(dx, dy, page, edge)
 
-        fun move(
-            dx: Double,
-            dy: Double,
-        ) {
-            stopGlide()
-            cameraX += dx
-            cameraY += dy
-            repaint()
+            override fun step(forward: Boolean) = this@WalkCanvas.step(forward)
+
+            override fun stepUnviewed(forward: Boolean) = this@WalkCanvas.stepUnviewed(forward)
+
+            override fun escape() = this@WalkCanvas.escape()
+
+            override fun resetZoom() = zoomTo(1.0)
+
+            override fun zoomBy(factor: Double) = zoomTo(zoom * factor)
+
+            override fun fit() = this@WalkCanvas.fit()
+
+            override fun switchMode() = toggleMode()
+
+            override fun openFocused() {
+                val id = focusedHunkCard() ?: return
+                if (skimming) walkthrough.hunk(id)?.let { actions.openDiff(it, firstChangedRow(it)) } else openAllLinked(id)
+            }
+
+            override fun toggleFocusedSummary() {
+                focusedHunkCard()?.let(::toggleSummary)
+            }
+
+            override fun toggleFocusedRows() {
+                focusedHunkCard()?.let(::toggleRows)
+            }
+
+            override fun toggleAllRows() = this@WalkCanvas.toggleAllRows()
+
+            override fun toggleFocusedViewed(wholeFile: Boolean) {
+                board.focused?.let { toggleViewed(it, wholeFile) }
+            }
+
+            override fun toggleSteps() = actions.toggleSteps()
         }
 
-        fun edge(
-            end: Boolean,
-            horizontal: Boolean = false,
-        ) {
-            val bounds = board.bounds() ?: return
-            stopGlide()
-            val margin = JBUI.scale(24) / zoom
-            cameraY = if (end) bounds.bottom + margin - height / zoom else bounds.y - margin
-            if (horizontal) cameraX = if (end) bounds.right + margin - width / zoom else bounds.x - margin
-            repaint()
+    fun toggleMode() = switchMode(if (skimming) WallMode.CARDS else WallMode.SKIM)
+
+    /** Leaves the card being read on the first Escape, and clears the current card on the next. */
+    private fun escape() {
+        clickZoom?.stop()
+        if (!skimming && camera.leaveFocus()) return
+        firstStep = true
+        if (!skimming) focus(null)
+    }
+
+    /** Scrolls in direction [dx], [dy]. Each axis belongs to the card being read where it can scroll, and else to the canvas. */
+    private fun navigate(
+        dx: Int,
+        dy: Int,
+        page: Boolean,
+        edge: Boolean,
+    ) {
+        var sideways = dx
+        var down = dy
+        scrolledHunk()?.let { hunk ->
+            val m = metrics()
+            if (dx != 0 && maxSide(hunk) > 0) {
+                val by =
+                    when {
+                        edge -> maxSide(hunk)
+                        page -> m.width / 2
+                        else -> m.char * SIDE_COLUMNS
+                    }
+                scrollSide(hunk, dx * by)
+                sideways = 0
+            }
+            if (dy != 0 && maxFirstRow(hunk) > 0) {
+                val by =
+                    when {
+                        edge -> maxFirstRow(hunk)
+                        page -> WALK_CARD_ROWS - 1
+                        else -> WHEEL_ROWS
+                    }
+                scrollRows(hunk, dy * by)
+                down = 0
+            }
         }
-        bind("walk-up", "UP", "KP_UP") { move(0.0, -step()) }
-        bind("walk-down", "DOWN", "KP_DOWN") { move(0.0, step()) }
-        bind("walk-left", "LEFT", "KP_LEFT", "shift LEFT", "shift KP_LEFT", "shift UP", "shift KP_UP") { move(-step(), 0.0) }
-        bind("walk-right", "RIGHT", "KP_RIGHT", "shift RIGHT", "shift KP_RIGHT", "shift DOWN", "shift KP_DOWN") { move(step(), 0.0) }
-        bind("walk-page-up", "PAGE_UP", "shift SPACE") { move(0.0, -page(true)) }
-        bind("walk-page-down", "PAGE_DOWN", "SPACE") { move(0.0, page(true)) }
-        bind("walk-page-left", "shift PAGE_UP") { move(-page(false), 0.0) }
-        bind("walk-page-right", "shift PAGE_DOWN") { move(page(false), 0.0) }
-        bind("walk-top", "HOME") { edge(end = false) }
-        bind("walk-bottom", "END") { edge(end = true) }
-        bind("walk-start", "ctrl HOME", "meta HOME") { edge(end = false, horizontal = true) }
-        bind("walk-end", "ctrl END", "meta END") { edge(end = true, horizontal = true) }
+        if (sideways == 0 && down == 0) return
+        val step = JBUI.scale(48) / zoom
+        if (skimming) {
+            if (down == 0) return
+            val by =
+                when {
+                    edge -> (skimBoard.bounds()?.height ?: 0) + 2.0 * height / zoom
+                    page -> walkPageDistance(height, zoom, step)
+                    else -> step
+                }
+            scrollSkim(camera.targetY + down * by)
+            return
+        }
+        stopGlide()
+        if (!edge) {
+            fun distance(
+                direction: Int,
+                extent: Int,
+            ) = direction * if (page) walkPageDistance(extent, zoom, step) else step
+            camera.moveBy(distance(sideways, width), distance(down, height))
+            return
+        }
+        val bounds = shownCards().map { it.rect }.reduceOrNull(WalkRect::union) ?: return
+        val margin = MARGIN / zoom
+        camera.place(
+            when {
+                sideways < 0 -> bounds.x - margin
+                sideways > 0 -> bounds.right + margin - width / zoom
+                else -> cameraX
+            },
+            when {
+                down < 0 -> bounds.y - margin
+                down > 0 -> bounds.bottom + margin - height / zoom
+                else -> cameraY
+            },
+        )
+    }
+
+    private fun scrollSkim(y: Double) {
+        placeSkim(y)
+        followScroll()
     }
 
     private fun step(forward: Boolean) {
-        val cards = board.cards
+        val cards = shownCards()
         if (cards.isEmpty()) return
         val index = cards.indexOfFirst { it.id == board.focused }
-        reveal(cards[walkNextCardIndex(index, cards.size, forward)].id)
+        val next = if (firstStep && index >= 0 && !skimming) index else walkNextCardIndex(index, cards.size, forward)
+        read(cards[next].id)
+    }
+
+    private fun stepUnviewed(forward: Boolean) {
+        val cards = shownCards()
+        val index = cards.indexOfFirst { it.id == board.focused }
+        val after =
+            if (forward) {
+                cards.drop(index + 1) + cards.take(index + 1)
+            } else {
+                (
+                    cards.drop(maxOf(index, 0)) +
+                        cards.take(maxOf(index, 0))
+                ).asReversed()
+            }
+        after.firstOrNull { it.kind == WalkCard.Kind.HUNK && it.id != board.focused && !isViewed(it.id) }?.let { read(it.id) }
     }
 
     // Pointer handling. Screen points become canvas points through the camera and zoom.
@@ -702,9 +1184,7 @@ internal class WalkCanvas(
         val dx = e.x - pan.start.x
         val dy = e.y - pan.start.y
         if (abs(dx) + abs(dy) > JBUI.scale(3)) pan.moved = true
-        cameraX = pan.cameraX - dx / zoom
-        cameraY = pan.cameraY - dy / zoom
-        repaint()
+        if (skimming) scrollSkim(pan.cameraY - dy / zoom) else camera.place(pan.cameraX - dx / zoom, pan.cameraY - dy / zoom)
     }
 
     private fun released(e: MouseEvent) {
@@ -750,6 +1230,8 @@ internal class WalkCanvas(
                 is WalkHit.Status -> hit.card
                 is WalkHit.Chat -> hit.card
                 is WalkHit.Summary -> hit.card
+                is WalkHit.Viewed -> hit.card
+                is WalkHit.Expand -> hit.card
                 is WalkHit.Step -> hit.card
                 is WalkHit.Chip -> hit.card
                 is WalkHit.More -> hit.card
@@ -776,7 +1258,7 @@ internal class WalkCanvas(
 
     /** Where the focused card is on screen, kept within the view, for anchoring keyboard-opened popups. */
     private fun focusedCardBounds(): Rectangle? {
-        val card = board.focused?.let(board::card) ?: return null
+        val card = board.focused?.let(board::card)?.takeIf(::shows) ?: return null
         val rect = card.rect
         val onScreen =
             Rectangle(
@@ -814,10 +1296,15 @@ internal class WalkCanvas(
             return
         }
         when (hit) {
-            null -> focus(null)
+            null ->
+                if (!skimming) {
+                    camera.forgetFocus()
+                    firstStep = true
+                    focus(null)
+                }
             is WalkHit.Chip -> {
                 focus(hit.card)
-                openGroup(hit.card, hit.group)
+                openGroup(hit.card, hit.group, e.point)
             }
             is WalkHit.More -> {
                 focus(hit.card)
@@ -833,8 +1320,16 @@ internal class WalkCanvas(
                 focus(hit.card)
                 openStepOf(hit.card, hit.step)
             }
-            is WalkHit.Card -> focus(hit.card)
-            is WalkHit.Status -> focus(hit.card)
+            is WalkHit.Card -> readOnClick(hit.card)
+            is WalkHit.Status -> readOnClick(hit.card)
+            is WalkHit.Viewed -> {
+                focus(hit.card)
+                toggleViewed(hit.card, wholeFile = e.isShiftDown)
+            }
+            is WalkHit.Expand -> {
+                focus(hit.card)
+                toggleRows(hit.card)
+            }
             is WalkHit.Chat -> {
                 focus(hit.card)
                 actions.toggleChat?.invoke(hit.card)
@@ -844,7 +1339,7 @@ internal class WalkCanvas(
                 toggleSummary(hit.card)
             }
             is WalkHit.SummaryLink -> summaryLinks?.follower(hit.path)?.activate(hit.link, e.point, e.isShiftDown)
-            is WalkHit.Row -> focus(hit.card)
+            is WalkHit.Row -> readOnClick(hit.card)
             is WalkHit.Edge -> reveal(hit.edge.to)
         }
     }
@@ -867,6 +1362,8 @@ internal class WalkCanvas(
                     is WalkHit.Chat,
                     is WalkHit.Summary,
                     is WalkHit.SummaryLink,
+                    is WalkHit.Viewed,
+                    is WalkHit.Expand,
                     is WalkHit.Edge,
                     -> Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                     else -> Cursor.getDefaultCursor()
@@ -896,9 +1393,24 @@ internal class WalkCanvas(
             return
         }
         stopGlide()
+        val hunk = scrolledHunk()
+        if (hunk != null && (if (e.isShiftDown) maxSide(hunk) else maxFirstRow(hunk)) > 0) {
+            if (e.isShiftDown) {
+                scrollSide(hunk, (rotation * SIDE_COLUMNS * metrics().char).roundToInt())
+            } else {
+                wheelRest += rotation * WHEEL_ROWS
+                val whole = wheelRest.toInt()
+                wheelRest -= whole
+                if (whole != 0) scrollRows(hunk, whole)
+            }
+            return
+        }
         val step = rotation * JBUI.scale(48) / zoom
-        if (e.isShiftDown) cameraX += step else cameraY += step
-        repaint()
+        when {
+            skimming -> if (!e.isShiftDown) scrollSkim(cameraY + step)
+            e.isShiftDown -> camera.moveBy(step, 0.0)
+            else -> camera.moveBy(0.0, step)
+        }
     }
 
     override fun getToolTipText(event: MouseEvent): String? {
@@ -915,7 +1427,7 @@ internal class WalkCanvas(
             is WalkHit.Chip ->
                 walkthrough.linksOf(hit.card).firstOrNull { it.key == hit.group }?.let { group ->
                     val which = if (board.opened(hit.card, hit.group)) "the rest" else "them"
-                    reasons(hit.card, group.links, "Click to open $which beside this card")
+                    reasons(hit.card, group.links, if (skimming) "Click to go to one of them" else "Click to open $which beside this card")
                 }
             is WalkHit.More -> "Open the next ${WALK_OPEN_BATCH} linked changes"
             is WalkHit.OpenAll -> "Open the linked changes of every chip (Enter)"
@@ -931,6 +1443,21 @@ internal class WalkCanvas(
                     walkthrough.hunk(hit.card)?.path?.let { summaries.text(it) == null && !summaries.isPending(it) } == true,
                 )
             is WalkHit.SummaryLink -> summaryLinks?.follower(hit.path)?.tooltip(hit.link)
+            is WalkHit.Viewed -> {
+                val note = board.card(hit.card)?.takeIf { it.kind == WalkCard.Kind.NOTE }
+                val viewed =
+                    if (note == null) {
+                        isViewed(hit.card)
+                    } else {
+                        walkthrough
+                            .step(note.ref)
+                            ?.hunks
+                            .orEmpty()
+                            .all(::isViewed)
+                    }
+                walkViewedTooltip(viewed, note != null)
+            }
+            is WalkHit.Expand -> "Show all of this change's rows (C)"
             is WalkHit.Row -> "Double-click to open the diff at this line"
             is WalkHit.Edge -> {
                 val from = board.card(hit.edge.from)?.ref ?: return null
@@ -947,7 +1474,7 @@ internal class WalkCanvas(
                     val caption =
                         board
                             .card(hit.card)
-                            ?.let { captionOf(WalkPlace(it.ref, it.parent, it.step)) }
+                            ?.let { captionOf(WalkPlace(it.ref, it.parent, it.step), mode) }
                             ?.let { "<br><i>${StringUtil.escapeXmlEntities(it.lead)}</i> ${StringUtil.escapeXmlEntities(it.text)}" }
                             .orEmpty()
                     "<html><body style='width: 420px'>$title$caption</body></html>"
@@ -961,7 +1488,7 @@ internal class WalkCanvas(
     private fun rowsOf(hunk: WalkHunk): WalkHunkRows {
         val cached = rows[hunk.id]
         if (cached != null && cached.first.patch == hunk.patch) return cached.second
-        return walkHunkRows(hunk, files[hunk.path]).also { rows[hunk.id] = hunk to it }
+        return walkHunkRows(hunk, files[hunk.path], WALK_MAX_ROWS).also { rows[hunk.id] = hunk to it }
     }
 
     /** What the open summary of [hunk]'s card shows; null while it is closed. */
@@ -973,23 +1500,52 @@ internal class WalkCanvas(
         return if (summaries.isPending(path)) WalkSummaryText.Pending else null
     }
 
+    /** The rows [hunk]'s card shows in [mode]. */
+    private fun shownRows(
+        hunk: WalkHunk,
+        mode: WallMode,
+    ): WalkHunkRows {
+        val all = rowsOf(hunk)
+        return if (mode == WallMode.SKIM || hunk.id in expanded) all else all.window(firstRows[hunk.id] ?: 0, WALK_CARD_ROWS)
+    }
+
     private fun hunkLayout(
         hunk: WalkHunk,
         place: WalkPlace,
-    ) = WalkHunkLayout(metrics(), rowsOf(hunk), captionOf(place), summaryText(hunk))
+        mode: WallMode,
+    ) = WalkHunkLayout(
+        metrics(mode),
+        shownRows(hunk, mode),
+        captionOf(place, mode),
+        summaryText(hunk),
+        folded = mode == WallMode.SKIM && hunk.id in folded,
+    )
 
-    private fun measureHunk(place: WalkPlace): WalkSize {
-        val m = metrics()
+    private fun measureHunk(
+        place: WalkPlace,
+        mode: WallMode,
+    ): WalkSize {
+        val m = metrics(mode)
         val hunk = walkthrough.hunk(place.hunkId) ?: return WalkSize(m.width, m.pad * 2 + m.title + m.chips)
-        return hunkLayout(hunk, place).size
+        return hunkLayout(hunk, place, mode).size
     }
 
-    private fun measureNote(stepId: String): WalkSize =
-        WalkNoteLayout.of(metrics(), walkthrough.step(stepId)?.explanation.orEmpty(), noteLinks?.content(stepId)).size
+    private fun measureNote(
+        stepId: String,
+        mode: WallMode,
+    ): WalkSize {
+        val text = walkthrough.step(stepId)?.explanation.orEmpty()
+        val content = noteLinks?.content(stepId)
+        val m = metrics(mode)
+        return (if (mode == WallMode.SKIM) WalkNoteLayout.of(m, text, content, Int.MAX_VALUE) else WalkNoteLayout.of(m, text, content)).size
+    }
 
     /** The caption of a hunk card at [place]: its note in the step it shows, else the reason of the link it was opened through. */
-    private fun captionOf(place: WalkPlace): WalkCaption? {
-        val parent = place.parent?.let(board::card)
+    private fun captionOf(
+        place: WalkPlace,
+        mode: WallMode,
+    ): WalkCaption? {
+        val parent = place.parent?.let(boardOf(mode)::card)
         val parentRef = parent?.takeIf { it.kind == WalkCard.Kind.HUNK }?.ref
         val step = place.step ?: parent?.takeIf { it.kind == WalkCard.Kind.NOTE }?.ref
         return walkCardCaption(walkthrough, place.hunkId, parentRef, step)
@@ -998,6 +1554,7 @@ internal class WalkCanvas(
     // Painting.
 
     override fun paintComponent(g: Graphics) {
+        if (skimming && stackedFor != (width to zoom)) restack()
         val g2 = g.create() as Graphics2D
         try {
             g2.color = WALK_CANVAS_BACKGROUND
@@ -1005,8 +1562,10 @@ internal class WalkCanvas(
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             UISettings.setupAntialiasing(g2)
             hits.clear()
-            if (board.isEmpty) {
-                paintWalkHint(g2, walkthrough, uiFont, width, height)
+            val shown = shownCards()
+            if (shown.isEmpty()) {
+                val hides = viewedFilter.takeIf { skimming || !board.isEmpty } ?: WalkViewedFilter.ALL
+                paintWalkHint(g2, walkthrough, uiFont, width, height, hides)
                 return
             }
             g2.scale(zoom, zoom)
@@ -1014,11 +1573,25 @@ internal class WalkCanvas(
             val visible = Rectangle(cameraX.toInt() - 1, cameraY.toInt() - 1, (width / zoom).toInt() + 2, (height / zoom).toInt() + 2)
             val now = System.nanoTime()
             val cards =
-                board.cards.map { card ->
-                    val opacity = if (card.id in animatedCards) cardMotion.opacity(card.id, now) else 1f
+                shown.map { card ->
+                    val opacity = if (!skimming && card.id in animatedCards) cardMotion.opacity(card.id, now) else 1f
                     WalkPlacedCard(card, placed(card, now), opacity)
                 }
-            val frame = WalkPaintFrame(walkthrough, board, metrics(), codeFont, uiFont, smallFont, zoom, hover, hits)
+            val frame =
+                WalkPaintFrame(
+                    walkthrough,
+                    board,
+                    metrics(),
+                    codeFont,
+                    uiFont,
+                    smallFont,
+                    zoom,
+                    hover,
+                    hits,
+                    visible,
+                    skimming,
+                    actions.viewed?.isViewed,
+                )
             val painter = WalkCanvasPainter(frame, hunkSources) { noteLinks?.content(it) }
             val toHighlight = painter.paint(g2, cards, visible)
             requestHighlights(toHighlight)
@@ -1033,7 +1606,7 @@ internal class WalkCanvas(
         card: WalkCard,
         now: Long,
     ): Rectangle {
-        if (card.id !in animatedCards) return Rectangle(card.rect.x, card.rect.y, card.rect.width, card.rect.height)
+        if (skimming || card.id !in animatedCards) return Rectangle(card.rect.x, card.rect.y, card.rect.width, card.rect.height)
         val at = cardMotion.position(card.id, now)
         return Rectangle(at.x, at.y, card.rect.width, card.rect.height)
     }
@@ -1050,11 +1623,17 @@ internal class WalkCanvas(
         highlightScope?.cancel()
         highlights?.clear()
         frames.stop()
+        clickZoom?.stop()
         ToolTipManager.sharedInstance().unregisterComponent(this)
     }
 
     internal companion object {
-        const val CAMERA = "camera"
+        /** Rows a wheel notch or an arrow key scrolls a card by, and columns sideways. */
+        const val WHEEL_ROWS = 3
+        const val SIDE_COLUMNS = 8
+
+        /** Pixels kept free around what the view moves to. */
+        val MARGIN: Int get() = JBUI.scale(24)
         const val MIN_ZOOM = 0.15
         const val MAX_ZOOM = 2.5
         const val KEY_ZOOM = 1.25

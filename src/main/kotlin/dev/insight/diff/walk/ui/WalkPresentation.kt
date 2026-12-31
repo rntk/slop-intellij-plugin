@@ -158,6 +158,39 @@ internal enum class WalkListFilter(
     }
 }
 
+/** Which changes the page shows, in its list and on its canvas alike. */
+internal enum class WalkViewedFilter(
+    val label: String,
+) {
+    ALL("All changes"),
+    UNVIEWED("Only unviewed"),
+    VIEWED("Only viewed"),
+    ;
+
+    fun matches(viewed: Boolean): Boolean = this == ALL || viewed == (this == VIEWED)
+
+    override fun toString() = label
+}
+
+/** "12 / 40 viewed". */
+internal fun walkViewedText(
+    viewed: Int,
+    total: Int,
+): String = "${tileCount(viewed)} / ${tileCount(total)} viewed"
+
+/** The tooltip of a card's viewed chip; [note] on a step's note, whose chip marks the whole step. */
+internal fun walkViewedTooltip(
+    viewed: Boolean,
+    note: Boolean,
+): String {
+    val state = if (viewed) "unviewed" else "viewed"
+    return if (note) {
+        "Mark every change of this step as $state (V)"
+    } else {
+        "Mark this change as $state (V); Shift+click or Shift+V marks its whole file"
+    }
+}
+
 /** The id of the list's group of hunks in no step yet, such as every hunk before a run. */
 internal const val WALK_PENDING_GROUP = "pending"
 
@@ -172,7 +205,11 @@ internal sealed interface WalkListRow {
         val shown: Int,
         val expanded: Boolean,
         val step: WalkStep?,
+        /** How many of all the group's hunks are viewed. */
+        val viewed: Int = 0,
     ) : WalkListRow {
+        val allViewed: Boolean get() = viewed == total
+
         /** The unlinked step and the pending group stand out: their changes have no story yet. */
         val flagged: Boolean get() = kind == WalkStepKind.UNLINKED || kind == null
         val badge: String get() =
@@ -193,26 +230,33 @@ internal sealed interface WalkListRow {
         val group: String,
         val onCanvas: Boolean,
         val root: Boolean,
+        val viewed: Boolean = false,
     ) : WalkListRow
 }
 
 /**
  * The step list of [walkthrough]: each step, then a group of the hunks in no step, with the hunks of [expanded] groups
  * under them. A filter keeps the groups with a matching hunk and lists only those; [onCanvas] holds the hunks the canvas
- * shows. A lone group, such as every hunk before a run, is expanded.
+ * shows. A lone group, such as every hunk before a run, is expanded. [viewedFilter] narrows both further by [viewed].
  */
 internal fun walkListRows(
     walkthrough: Walkthrough,
     filter: WalkListFilter,
     expanded: Set<String>,
     onCanvas: Set<String>,
+    viewed: (WalkHunk) -> Boolean = { false },
+    viewedFilter: WalkViewedFilter = WalkViewedFilter.ALL,
 ): List<WalkListRow> {
+    val viewedIds = walkthrough.hunks.filter(viewed).mapTo(HashSet()) { it.id }
+
     fun matches(id: String) =
-        when (filter) {
-            WalkListFilter.ALL -> true
-            WalkListFilter.NOT_ON_CANVAS -> id !in onCanvas
-            else -> walkthrough.statusOf(id) == filter.status
-        }
+        viewedFilter.matches(id in viewedIds) &&
+            when (filter) {
+                WalkListFilter.ALL -> true
+                WalkListFilter.NOT_ON_CANVAS -> id !in onCanvas
+                else -> walkthrough.statusOf(id) == filter.status
+            }
+    val everything = filter == WalkListFilter.ALL && viewedFilter == WalkViewedFilter.ALL
 
     data class Source(
         val id: String,
@@ -230,12 +274,23 @@ internal fun walkListRows(
         sources
             .mapNotNull { source ->
                 source to
-                    source.hunks.filter(::matches).takeIf { it.isNotEmpty() || filter == WalkListFilter.ALL }
+                    source.hunks.filter(::matches).takeIf { it.isNotEmpty() || everything }
             }.mapNotNull { (source, hunks) -> hunks?.let { source to it } }
     val lone = visible.size == 1
     return visible.flatMap { (source, hunks) ->
         val open = lone || source.id in expanded
-        listOf(WalkListRow.Group(source.id, source.title, source.kind, source.hunks.size, hunks.size, open, source.step)) +
+        listOf(
+            WalkListRow.Group(
+                source.id,
+                source.title,
+                source.kind,
+                source.hunks.size,
+                hunks.size,
+                open,
+                source.step,
+                source.hunks.count { it in viewedIds },
+            ),
+        ) +
             if (!open) {
                 emptyList()
             } else {
@@ -247,6 +302,7 @@ internal fun walkListRows(
                             source.id,
                             id in onCanvas,
                             source.step?.rootHunk == id,
+                            id in viewedIds,
                         )
                     }
                 }
@@ -281,15 +337,51 @@ internal fun walkHunkPlace(hunk: WalkHunk): String {
 internal fun walkHunkTitle(hunk: WalkHunk): String =
     hunk.previousPath?.takeIf { it != hunk.path }?.let { "$it → ${hunk.path}" } ?: hunk.path
 
-/** The rows a hunk card paints, at most [maxRows], with [hidden] more, as a wall block for highlighting. */
+/**
+ * The rows of a hunk card as a wall block for highlighting, with [hidden] more left out of it. A card paints [lines]: the
+ * [count] rows from [first], which a [window] moves without parsing the hunk again.
+ */
 internal data class WalkHunkRows(
     val block: WallBlock,
     val hidden: Int,
+    val first: Int = 0,
+    val count: Int = block.lines.size,
+    /** The length of the longest row, for scrolling sideways. */
+    val columns: Int = block.lines.maxOfOrNull { it.text.trimEnd().length } ?: 0,
 ) {
-    val lines: List<WallLine> get() = block.lines
+    val lines: List<WallLine> get() = block.lines.subList(first, first + count)
+    val total: Int get() = block.lines.size + hidden
+
+    /** Whether the card says which of its rows it shows. */
+    val clipped: Boolean get() = count < total
+
+    /** How far down [window] can start. */
+    fun lastFirst(count: Int): Int = (block.lines.size - count).coerceAtLeast(0)
+
+    /** These rows with at most [count] shown, from [first] or the nearest row that fills the card. */
+    fun window(
+        first: Int,
+        count: Int,
+    ): WalkHunkRows = copy(first = first.coerceIn(0, lastFirst(count)), count = count.coerceIn(0, block.lines.size))
 }
 
-/** Rows a hunk card shows before it notes the rest; double-clicking opens the native diff with all of them. */
+/** What a card that leaves rows out says below them. */
+internal fun walkRowsText(rows: WalkHunkRows): String {
+    val range =
+        if (rows.first ==
+            0
+        ) {
+            "${rows.count} of ${tileCount(rows.total)} rows"
+        } else {
+            "rows ${rows.first + 1}–${rows.first + rows.count} of ${tileCount(rows.total)}"
+        }
+    return if (rows.count < rows.block.lines.size) "$range · click for all of them (C)" else "$range · double-click to open the diff"
+}
+
+/** The most rows a hunk card keeps for scrolling, expanding and skimming; the native diff has the rest. */
+internal const val WALK_MAX_ROWS = 2_000
+
+/** Rows a hunk card shows before it scrolls inside; double-clicking opens the native diff with all of them. */
 internal const val WALK_CARD_ROWS = 28
 
 /**

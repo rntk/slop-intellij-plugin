@@ -18,6 +18,9 @@ internal object PreferenceKeys {
 
     fun wallMode(wallId: String) = "${PREFIX}wall.$wallId.mode"
 
+    /** Whether the Walkthrough's step list is folded away. */
+    const val WALKTHROUGH_STEPS_HIDDEN = "${PREFIX}walkthrough.stepsHidden"
+
     const val CONSTRUCT_IGNORE_PATTERNS = "${PREFIX}constructs.ignorePatterns"
 
     internal data class KnownPreference(

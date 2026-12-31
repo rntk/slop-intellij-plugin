@@ -29,8 +29,10 @@ internal class WalkCanvasPainter(
     ): List<String> {
         val placed = cards.associate { it.card.id to it.rect }
         val edges = WalkEdgePainter(frame)
-        edges.paintNoteConnectors(g2, placed)
-        frame.board.edges.forEach { edges.paintEdge(g2, it, placed) }
+        if (!frame.skim) {
+            edges.paintNoteConnectors(g2, placed)
+            frame.board.edges.forEach { edges.paintEdge(g2, it, placed) }
+        }
         val hunks = WalkHunkPainter(frame, sources)
         val notes = WalkNotePainter(frame, noteContent)
         val painted = mutableListOf<String>()
@@ -54,7 +56,20 @@ internal class WalkCanvasPainter(
                 cg.dispose()
             }
         }
+        if (frame.skim) paintStuckHeader(g2, hunks, cards, visible)
         return painted
+    }
+
+    /** Keeps the header of the hunk card under the top of the view in sight while its rows scroll by. */
+    private fun paintStuckHeader(
+        g2: Graphics2D,
+        hunks: WalkHunkPainter,
+        cards: List<WalkPlacedCard>,
+        visible: Rectangle,
+    ) {
+        val stuck = cards.firstOrNull { it.rect.y < visible.y && it.rect.y + it.rect.height > visible.y } ?: return
+        val hunk = stuck.card.takeIf { it.kind == WalkCard.Kind.HUNK }?.let { frame.walkthrough.hunk(it.ref) } ?: return
+        hunks.paintStuckHeader(g2, stuck.card, stuck.rect, hunk, visible.y + 1)
     }
 }
 
@@ -65,12 +80,17 @@ internal fun paintWalkHint(
     uiFont: Font,
     width: Int,
     height: Int,
+    filter: WalkViewedFilter = WalkViewedFilter.ALL,
 ) {
     g2.font = uiFont
     g2.color = UIUtil.getContextHelpForeground()
     val text =
         if (walkthrough.hunks.isEmpty()) {
             "No changes to walk through."
+        } else if (filter == WalkViewedFilter.UNVIEWED) {
+            "No unviewed changes here. Show all changes above to see the viewed ones."
+        } else if (filter == WalkViewedFilter.VIEWED) {
+            "No viewed changes here. Show all changes above to see the unviewed ones."
         } else {
             "Pick a step or a change on the left to open it here; its chips open what it is linked to."
         }

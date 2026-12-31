@@ -320,7 +320,8 @@ internal class NoteCanvas(
         toggleViewedPaths(node.files, value)
     }
 
-    private fun toggleViewedPaths(
+    /** Marks files viewed or not and shows it in every view. */
+    internal fun toggleViewedPaths(
         paths: List<String>,
         value: Boolean,
     ) {
@@ -332,7 +333,8 @@ internal class NoteCanvas(
         syncReviewedViews()
     }
 
-    private fun syncReviewedViews() {
+    /** Shows viewed marks that changed in every view. */
+    internal fun syncReviewedViews() {
         chartsCardBuilder.refreshViewed()
         summariesCardBuilder.syncReview()
         topicsBuilders.forEach { (key, builder) ->

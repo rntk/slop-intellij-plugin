@@ -22,11 +22,13 @@ internal class WalkHunkSources(
     val summaryChip: (cardId: String, path: String) -> WalkSummaryChip?,
     /** The syntax colours of a hunk's rows; null until they are worked out. */
     val rowSpans: (WalkHunk, WalkHunkRows) -> List<List<WallSpan>?>?,
+    /** How far a card's code is scrolled sideways. */
+    val side: (cardId: String) -> Int = { 0 },
 )
 
 /** Paints a hunk card: its title and place, then its caption, summary, rows and chips. */
 internal class WalkHunkPainter(
-    frame: WalkPaintFrame,
+    private val frame: WalkPaintFrame,
     private val sources: WalkHunkSources,
 ) {
     private val walkthrough = frame.walkthrough
@@ -51,8 +53,53 @@ internal class WalkHunkPainter(
         walkCardFrame(g2, rect, codeBackground(), JBColor.border(), focused)
         g2.color = walkStatusColor(status)
         g2.fillRect(rect.x + 1, rect.y + JBUI.scale(6), JBUI.scale(4), rect.height - JBUI.scale(12))
-        val text = uiFont.size2D * zoom >= WALK_MIN_TEXT_SIZE
         val layout = sources.layout(hunk, WalkPlace(card.ref, card.parent, card.step))
+        paintHeader(g2, card, rect, hunk, layout)
+        if (layout.folded) return
+        layout.caption?.let { paintCaption(g2, it, layout, rect) }
+        paintSummary(g2, hunk, layout, rect)
+        rows.paint(
+            g2,
+            card.id,
+            layout.rows,
+            sources.rowSpans(hunk, layout.rows),
+            rect,
+            rect.y + layout.rowsTop,
+            frame.visible,
+            sources.side(card.id),
+        )
+        val left = rect.x + m.pad + JBUI.scale(4)
+        chips.paintLinkChips(g2, card.id, hunk, status, left, rect.x + rect.width - m.pad, rect.y + layout.chipsTop)
+    }
+
+    /** Paints [card]'s header over its rows, from [top] or as low as the card still reaches. */
+    fun paintStuckHeader(
+        g2: Graphics2D,
+        card: WalkCard,
+        rect: Rectangle,
+        hunk: WalkHunk,
+        top: Int,
+    ) {
+        val layout = sources.layout(hunk, WalkPlace(card.ref, card.parent, card.step))
+        val at = Rectangle(rect.x, minOf(top, rect.y + rect.height - layout.headerHeight), rect.width, layout.headerHeight)
+        hits += WalkHit.Card(card.id, at)
+        g2.color = codeBackground()
+        g2.fillRect(at.x + 1, at.y, at.width - 2, at.height)
+        g2.color = JBColor.border()
+        g2.drawLine(at.x, at.y + at.height, at.x + at.width, at.y + at.height)
+        paintHeader(g2, card, at, hunk, layout)
+    }
+
+    /** The title row, with its chips, and the place below it. */
+    private fun paintHeader(
+        g2: Graphics2D,
+        card: WalkCard,
+        rect: Rectangle,
+        hunk: WalkHunk,
+        layout: WalkHunkLayout,
+    ) {
+        val status = walkthrough.statusOf(hunk.id)
+        val text = uiFont.size2D * zoom >= WALK_MIN_TEXT_SIZE
         val left = rect.x + m.pad
         val right = rect.x + rect.width - m.pad
         val titleTop = rect.y + layout.titleTop
@@ -77,13 +124,15 @@ internal class WalkHunkPainter(
         val summaryRight = chip.x - JBUI.scale(8) - statsWidth - chatWidth
         val summaryWidth =
             sources.summaryChip(card.id, hunk.path)?.let { chips.paintSummaryChip(g2, card.id, summaryRight, chip, text, it) } ?: 0
+        val viewedWidth =
+            frame.viewed?.let { chips.paintViewedChip(g2, card.id, summaryRight - summaryWidth, chip, text, it(hunk)) } ?: 0
         if (text) {
             g2.font = smallFont
             g2.color = contrastTextOn(walkStatusColor(status))
             g2.drawString(statusText, chip.x + JBUI.scale(6), chip.y + JBUI.scale(2) + m.small.ascent)
             g2.color = UIUtil.getContextHelpForeground()
             g2.drawString(stats, chip.x - JBUI.scale(8) - statsWidth, titleTop + (m.title + m.small.ascent) / 2)
-            val titleRoom = chip.x - JBUI.scale(16) - statsWidth - chatWidth - summaryWidth - left
+            val titleRoom = chip.x - JBUI.scale(16) - statsWidth - chatWidth - summaryWidth - viewedWidth - left
             paintPath(
                 g2,
                 walkHunkTitle(hunk) + " #${hunk.index}",
@@ -101,10 +150,6 @@ internal class WalkHunkPainter(
                 rect.y + layout.placeTop + m.small.ascent,
             )
         }
-        layout.caption?.let { paintCaption(g2, it, layout, rect) }
-        paintSummary(g2, hunk, layout, rect)
-        rows.paint(g2, card.id, layout.rows, sources.rowSpans(hunk, layout.rows), rect, rect.y + layout.rowsTop)
-        chips.paintLinkChips(g2, card.id, hunk, status, left + JBUI.scale(4), right, rect.y + layout.chipsTop)
     }
 
     /**

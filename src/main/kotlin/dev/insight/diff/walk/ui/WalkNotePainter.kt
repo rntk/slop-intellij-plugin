@@ -10,7 +10,7 @@ import java.awt.Rectangle
 
 /** Paints a step's note card: its title and badge, its explanation with links, and the chip opening its other changes. */
 internal class WalkNotePainter(
-    frame: WalkPaintFrame,
+    private val frame: WalkPaintFrame,
     /** A note's text with resolved links, by step; null until they are resolved. */
     private val noteContent: (stepId: String) -> WalkNoteContent?,
 ) {
@@ -22,6 +22,7 @@ internal class WalkNotePainter(
     private val zoom = frame.zoom
     private val hover = frame.hover
     private val hits = frame.hits
+    private val chips = WalkHunkChipsPainter(frame)
 
     fun paint(
         g2: Graphics2D,
@@ -46,10 +47,17 @@ internal class WalkNotePainter(
         g2.color = UIUtil.getContextHelpForeground()
         val badgeWidth = m.small.stringWidth(badge)
         g2.drawString(badge, right - badgeWidth, titleTop + (m.title + m.small.ascent) / 2)
+        val viewedWidth =
+            frame.viewed?.let { viewed ->
+                val height = m.small.height + JBUI.scale(4)
+                val row = Rectangle(0, titleTop + (m.title - height) / 2, 0, height)
+                val all = step.hunks.mapNotNull(walkthrough::hunk).all(viewed)
+                chips.paintViewedChip(g2, card.id, right - badgeWidth, row, true, all)
+            } ?: 0
         g2.font = uiFont.deriveFont(Font.BOLD)
         g2.color = if (step.kind == WalkStepKind.UNLINKED) walkStatusColor(HunkStatus.UNLINKED) else UIUtil.getLabelForeground()
         g2.drawString(
-            walkFitEnd(step.title, right - left - badgeWidth - JBUI.scale(12), m.bold::stringWidth),
+            walkFitEnd(step.title, right - left - badgeWidth - viewedWidth - JBUI.scale(12), m.bold::stringWidth),
             left,
             titleTop + (m.title + m.ui.ascent) / 2,
         )
@@ -71,6 +79,11 @@ internal class WalkNotePainter(
         val others = step.hunks.size - 1
         val remaining = board.remaining(step)
         if (others <= 0) return
+        if (frame.skim) {
+            g2.color = UIUtil.getContextHelpForeground()
+            g2.drawString("${step.hunks.size} changes in this step", left, top + JBUI.scale(2) + m.small.ascent)
+            return
+        }
         if (remaining > 0) {
             val label =
                 "open ${if (board.stepOpened(step.id)) walkMoreLabel(remaining).removePrefix("show ") else "$remaining"} " +
