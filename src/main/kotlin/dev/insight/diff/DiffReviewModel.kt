@@ -1,8 +1,10 @@
 package dev.insight.diff
 
 import dev.insight.callgraph.LineChange
+import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.walkHunks
+import dev.insight.diff.walk.walkViewedKeys
 import dev.insight.model.ReviewFile
 import dev.insight.review.CanvasTabKey
 import dev.insight.review.ReviewDiskCache
@@ -167,6 +169,60 @@ class DiffReviewState(
     /** The walkthrough the page shows: the selected scoped one, else [walkthroughOrPending]. */
     internal val shownWalkthrough: Walkthrough get() = walkSelection?.let(scopedWalkthroughs::get) ?: walkthroughOrPending
 
+    /** Viewed marks of single hunks by [walkViewedKeys], for files not viewed as a whole. */
+    private var viewedHunks: Set<String> = emptySet()
+    private val hunkKeys = SnapshotBound<Map<String, String>> { snapshot.files }
+
+    private fun hunkKey(id: String): String? = hunkKeys.getOrPut { walkViewedKeys(walkthroughOrPending.hunks) }[id]
+
+    /** Whether the reader viewed [hunk], on its own or with its whole file. */
+    internal fun isHunkViewed(hunk: WalkHunk): Boolean =
+        reviewed.isReviewed(hunk.path) || viewedHunks.isNotEmpty() && hunkKey(hunk.id) in viewedHunks
+
+    /**
+     * Marks single hunks. A file is viewed once all its hunks are; unmarking a hunk of a viewed file leaves its other hunks
+     * viewed on their own.
+     */
+    internal fun setHunksViewed(
+        ids: List<String>,
+        value: Boolean,
+    ) {
+        val targets = ids.toSet()
+        val byPath = walkthroughOrPending.hunks.groupBy { it.path }
+        val touched = byPath.filterValues { hunks -> hunks.any { it.id in targets } }
+        val marked = touched.values.flatten().filter { it.id in targets }
+        if (value) {
+            markHunks(marked, true)
+            super.setReviewedPaths(touched.filter { (_, hunks) -> hunks.all(::isHunkViewed) }.keys.toList(), true)
+        } else {
+            val whole = touched.filterKeys(reviewed::isReviewed)
+            markHunks(whole.values.flatten(), true)
+            super.setReviewedPaths(whole.keys.toList(), false)
+            markHunks(marked, false)
+        }
+    }
+
+    private fun markHunks(
+        hunks: List<WalkHunk>,
+        value: Boolean,
+    ) {
+        val keys = hunks.mapNotNull { hunkKey(it.id) }
+        if (keys.isEmpty()) return
+        viewedHunks = if (value) viewedHunks + keys else viewedHunks - keys.toSet()
+        saveMarks(keys, value)
+    }
+
+    override fun setReviewedPaths(
+        paths: List<String>,
+        value: Boolean,
+    ) {
+        super.setReviewedPaths(paths, value)
+        if (!value && viewedHunks.isNotEmpty()) {
+            val unmarked = paths.toSet()
+            markHunks(walkthroughOrPending.hunks.filter { it.path in unmarked }, false)
+        }
+    }
+
     fun update(loaded: ReviewSnapshot) {
         // An equal reload keeps the current instances, so identity-keyed caches (metrics, words, moves) stay valid.
         val next =
@@ -177,6 +233,7 @@ class DiffReviewState(
             }
         val comparisonChanged = next.comparison != snapshot.comparison
         val requestChanged = next.comparison.request != snapshot.comparison.request
+        val updated = revision
         // Moving refs invalidate captured tool metadata; only a new request discards unchanged file evidence.
         if (next.files != snapshot.files || comparisonChanged || revision == 0) {
             val old = snapshot.files.associateBy { it.path }
@@ -188,6 +245,7 @@ class DiffReviewState(
             applyRevision(next.files, next.comparison.request, reset = requestChanged, ::changed)
         }
         snapshot = next
+        if (revision != updated) viewedHunks = savedMarks() ?: if (requestChanged) emptySet() else viewedHunks
         dropStale()
         wordsModel.updateFiles(next.files)
         refreshing = false
@@ -198,6 +256,7 @@ class DiffReviewState(
         found.dropStale()
         deepTopicsInput.dropStale()
         preview.dropStale()
+        hunkKeys.dropStale()
         semantic.dropStale()
         if (walkedRevision != revision) walked = null
         if (scopedRevision != revision) scoped.clear()

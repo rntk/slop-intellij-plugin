@@ -41,6 +41,7 @@ import dev.insight.core.openedEditors
 import dev.insight.core.withCountProgress
 import dev.insight.diff.walk.WalkOptions
 import dev.insight.diff.walk.WalkScope
+import dev.insight.diff.walk.WalkViewedMarks
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.diff.walk.WalkthroughWorkflow
 import dev.insight.diff.walk.sameChangeAs
@@ -650,6 +651,15 @@ internal class DiffReviewWorkspace(
                 },
                 openDiff = { file, line -> openWallDiff(project, file, line, ::diffSession) },
                 chats = walkChats,
+                viewed =
+                    WalkViewedMarks(
+                        isViewed = state::isHunkViewed,
+                        setHunks = { ids, value ->
+                            state.setHunksViewed(ids, value)
+                            canvas.syncReviewedViews()
+                        },
+                        setFiles = { paths, value -> canvas.toggleViewedPaths(paths, value) },
+                    ),
             )
         Disposer.register(this, chat)
         Disposer.register(this, canvas)

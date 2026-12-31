@@ -18,7 +18,7 @@ class WalkLinkNavigationTest {
     private val openedFiles = mutableListOf<String>()
     private val navigation =
         WalkLinkNavigation(
-            board,
+            { board },
             walkthrough = { walkthrough },
             files = { RenameFixture.files },
             reviewPaths = { listOf("src/User.kt", "src/A.kt") },

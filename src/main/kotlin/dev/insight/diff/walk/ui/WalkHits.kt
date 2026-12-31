@@ -67,6 +67,18 @@ internal sealed interface WalkHit {
         override val rect: Rectangle,
     ) : WalkHit
 
+    /** Marks a hunk card's change, or every change of a note card's step, as viewed or not. */
+    data class Viewed(
+        val card: String,
+        override val rect: Rectangle,
+    ) : WalkHit
+
+    /** Shows a hunk card whole, or capped again. */
+    data class Expand(
+        val card: String,
+        override val rect: Rectangle,
+    ) : WalkHit
+
     data class SummaryLink(
         val path: String,
         val link: ReportLink,

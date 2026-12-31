@@ -19,7 +19,7 @@ internal data class WalkSummaryChip(
 
 /** Paints a hunk card's chips: chat and summary in its title row, and at its bottom the steps and links it leads to. */
 internal class WalkHunkChipsPainter(
-    frame: WalkPaintFrame,
+    private val frame: WalkPaintFrame,
 ) {
     private val walkthrough = frame.walkthrough
     private val board = frame.board
@@ -62,6 +62,16 @@ internal class WalkHunkChipsPainter(
         val label = if (summary.pending) "summary …" else "summary"
         return paintActionChip(g2, label, right, chip, text, summary.open) { WalkHit.Summary(cardId, it) }
     }
+
+    /** Paints a card's viewed chip ending at [right], filled once it is [viewed]. Returns the room it takes, gap included. */
+    fun paintViewedChip(
+        g2: Graphics2D,
+        cardId: String,
+        right: Int,
+        chip: Rectangle,
+        text: Boolean,
+        viewed: Boolean,
+    ): Int = paintActionChip(g2, if (viewed) "✓ viewed" else "viewed", right, chip, text, viewed) { WalkHit.Viewed(cardId, it) }
 
     private fun paintActionChip(
         g2: Graphics2D,
@@ -123,7 +133,7 @@ internal class WalkHunkChipsPainter(
             return
         }
         val unopened = groups.sumOf { board.remaining(it) }
-        val openAllWidth = if (groups.size > 1 && unopened > 0) m.small.stringWidth(OPEN_ALL) + JBUI.scale(14) else 0
+        val openAllWidth = if (!frame.skim && groups.size > 1 && unopened > 0) m.small.stringWidth(OPEN_ALL) + JBUI.scale(14) else 0
         var x = left
         val limit = right - openAllWidth - JBUI.scale(6)
 

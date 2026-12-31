@@ -143,6 +143,8 @@ internal class ReviewCacheSession(
         current.restore(sources, marks?.keys(slot, legacy) ?: current.keys)
     }
 
+    fun savedMarks(marks: ReviewedMarkStore?): Set<String>? = if (slot.isEmpty()) null else marks?.keys(slot)
+
     /** Apply only this operation so stale tabs cannot discard or resurrect unrelated marks. */
     fun saveReviewed(
         keys: List<String>,

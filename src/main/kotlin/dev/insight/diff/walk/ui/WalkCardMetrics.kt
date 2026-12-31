@@ -11,6 +11,8 @@ internal class WalkCardMetrics(
     val ui: FontMetrics,
     val bold: FontMetrics,
     val small: FontMetrics,
+    /** The width of every card; null for the canvas's own, which fits usual code lines. */
+    cardWidth: Int? = null,
 ) {
     val pad = JBUI.scale(8)
     val line = code.height
@@ -19,7 +21,7 @@ internal class WalkCardMetrics(
     val title = ui.height + JBUI.scale(4)
     val place = small.height + JBUI.scale(4)
     val chips = small.height + JBUI.scale(10)
-    val width = (pad + gutter + char * 84 + pad) * 6 / 5
+    val width = cardWidth ?: ((pad + gutter + char * 84 + pad) * 6 / 5)
 
     /** Wrapped lines by text, width and line limit, so painting and measuring don't re-wrap and re-measure each frame. */
     private val wraps = WrapCache<List<String>>()

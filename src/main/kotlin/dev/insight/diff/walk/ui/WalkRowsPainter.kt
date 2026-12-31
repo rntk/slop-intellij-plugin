@@ -27,14 +27,23 @@ internal class WalkRowsPainter(
         rowSpans: List<List<WallSpan>?>?,
         rect: Rectangle,
         top: Int,
+        /** The part of the canvas in view; rows outside it are skipped. */
+        visible: Rectangle,
+        /** How far the code is scrolled sideways. */
+        side: Int,
     ) {
         val sketch = codeFont.size2D * zoom < WALK_MIN_TEXT_SIZE
         val clip = g2.create() as Graphics2D
         try {
-            clip.clipRect(rect.x + 1, top, rect.width - 2, (rows.lines.size + 1) * m.line)
+            clip.clipRect(rect.x + 1, top, rect.width - 2, (rows.count + 1) * m.line)
             clip.font = codeFont
             val textX = rect.x + m.pad + m.gutter
-            rows.lines.forEachIndexed { index, line ->
+            val code = clip.create() as Graphics2D
+            code.clipRect(textX, top, rect.x + rect.width - 1 - textX, rows.count * m.line)
+            val from = ((visible.y - top) / m.line).coerceIn(0, rows.count)
+            val to = ((visible.y + visible.height - top) / m.line + 1).coerceIn(from, rows.count)
+            for (index in from until to) {
+                val line = rows.block.lines[rows.first + index]
                 val y = top + index * m.line
                 val row = Rectangle(rect.x + 1, y, rect.width - 2, m.line)
                 hits += WalkHit.Row(cardId, line, row)
@@ -46,28 +55,31 @@ internal class WalkRowsPainter(
                     clip.color = WALK_SKETCH_TEXT
                     val length = minOf(line.text.trimEnd().length, 84) * m.char
                     clip.fillRect(textX, y + m.line / 3, length, maxOf(1, m.line / 3))
-                    return@forEachIndexed
+                    continue
                 }
                 clip.color = UIUtil.getContextHelpForeground()
                 line.old?.let { clip.drawString(it.toString().padStart(4), rect.x + m.pad, y + m.code.ascent) }
                 line.new?.let { clip.drawString(it.toString().padStart(4), rect.x + m.pad + m.char * 5, y + m.code.ascent) }
-                var x = textX
+                var x = textX - side
                 val plain = codeForeground(line.kind)
-                wallSegments(line.text, rowSpans?.getOrNull(index)).forEach { (piece, style) ->
-                    clip.color = style?.color ?: plain
-                    clip.font = if (style == null || style.fontStyle == Font.PLAIN) codeFont else codeFont.deriveFont(style.fontStyle)
-                    clip.drawString(piece, x, y + m.code.ascent)
-                    x += clip.fontMetrics.stringWidth(piece)
+                wallSegments(line.text, rowSpans?.getOrNull(rows.first + index)).forEach { (piece, style) ->
+                    code.color = style?.color ?: plain
+                    code.font = if (style == null || style.fontStyle == Font.PLAIN) codeFont else codeFont.deriveFont(style.fontStyle)
+                    code.drawString(piece, x, y + m.code.ascent)
+                    x += code.fontMetrics.stringWidth(piece)
                 }
-                clip.font = codeFont
             }
-            if (rows.hidden > 0 && !sketch) {
+            code.dispose()
+            if (!rows.clipped) return
+            val footer = Rectangle(rect.x + 1, top + rows.count * m.line, rect.width - 2, m.line)
+            if (rows.count < rows.block.lines.size) hits += WalkHit.Expand(cardId, footer)
+            if (!sketch) {
                 clip.font = smallFont
                 clip.color = UIUtil.getContextHelpForeground()
                 clip.drawString(
-                    "… ${rows.hidden} more rows · double-click to open the diff",
+                    "… ${walkRowsText(rows)}",
                     textX,
-                    top + rows.lines.size * m.line + m.code.ascent,
+                    footer.y + m.code.ascent,
                 )
             }
         } finally {

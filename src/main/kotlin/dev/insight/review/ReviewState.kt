@@ -50,13 +50,22 @@ abstract class ReviewState<S : ReviewSource> internal constructor(
         setReviewedPaths(node.files, value)
     }
 
-    fun setReviewedPaths(
+    open fun setReviewedPaths(
         paths: List<String>,
         value: Boolean,
     ) {
         val keys = reviewed.set(paths, value)
         disk.saveReviewed(keys, value, markStore)
     }
+
+    /** Saves marks finer than a file next to the file marks of this review; their [keys] must not collide with file keys. */
+    internal fun saveMarks(
+        keys: List<String>,
+        value: Boolean,
+    ) = disk.saveReviewed(keys, value, markStore)
+
+    /** Every mark saved for this review, or null when it keeps none. */
+    internal fun savedMarks(): Set<String>? = disk.savedMarks(markStore)
 
     /** Saves the topic summaries as last built, so a save during a Topics run does not rebuild their trees. */
     private fun persist() = disk.save(summaries, topics, topicLayer.builtSummaries, grouping, groupingLayer.builtSummaries)

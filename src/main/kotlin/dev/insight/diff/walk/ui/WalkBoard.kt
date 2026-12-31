@@ -4,7 +4,9 @@ import dev.insight.diff.walk.LinkDirection
 import dev.insight.diff.walk.WalkLink
 import dev.insight.diff.walk.WalkLinkGroup
 import dev.insight.diff.walk.WalkRelation
+import dev.insight.diff.walk.WalkSection
 import dev.insight.diff.walk.WalkStep
+import dev.insight.diff.walk.WalkStepKind
 
 /** A card's size, in canvas pixels at 100%. */
 internal data class WalkSize(
@@ -393,6 +395,32 @@ internal class WalkBoard(
             placed += updated
         }
         return moved
+    }
+
+    /** Replaces every card with [sections] in one column: each step's note with its hunks below. The focused card stays focused if it is still there. */
+    fun stack(sections: List<WalkSection>) {
+        val kept = focused
+        clear()
+        var y = 0
+        sections.forEach { section ->
+            if (y > 0) y += spacing.sectionGap - spacing.rowGap
+            val step = section.step
+            if (step != null) {
+                val id = walkNoteId(step.id)
+                val size = noteSize(step.id)
+                add(WalkCard(id, WalkCard.Kind.NOTE, step.id, WalkRect(0, y, size.width, size.height), step = step.id))
+                y += size.height + spacing.noteGap
+            }
+            section.hunks.forEach { hunkId ->
+                // Only a chain's root led to its other hunks; the rest of a step's hunks just stand under its note.
+                val root = step?.takeIf { it.kind == WalkStepKind.CHAIN }?.rootHunk
+                val parent = root?.takeIf { it != hunkId && it in byId } ?: step?.let { walkNoteId(it.id) }
+                val size = measure(WalkPlace(hunkId, parent, step?.id))
+                add(WalkCard(hunkId, WalkCard.Kind.HUNK, hunkId, WalkRect(0, y, size.width, size.height), parent, step?.id))
+                y += size.height + spacing.rowGap
+            }
+        }
+        focused = kept
     }
 
     fun clear() {

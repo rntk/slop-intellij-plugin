@@ -24,6 +24,8 @@ internal class WalkHunkLayout(
     val rows: WalkHunkRows,
     val caption: WalkCaption? = null,
     val summary: WalkSummaryText? = null,
+    /** Only the title and place, as the skim column folds a card. */
+    val folded: Boolean = false,
 ) {
     val titleTop = metrics.pad
     val placeTop = titleTop + metrics.title
@@ -48,8 +50,9 @@ internal class WalkHunkLayout(
         }
 
     val rowsTop = summaryTop + if (summaryBoxHeight == 0) 0 else summaryBoxHeight + BAND_GAP
-    val chipsTop = rowsTop + (rows.lines.size + if (rows.hidden > 0) 1 else 0) * metrics.line + JBUI.scale(6)
-    val size = WalkSize(metrics.width, chipsTop + metrics.chips + metrics.pad)
+    val chipsTop = rowsTop + (rows.count + if (rows.clipped) 1 else 0) * metrics.line + JBUI.scale(6)
+    val headerHeight = captionTop
+    val size = WalkSize(metrics.width, if (folded) headerHeight + JBUI.scale(4) else chipsTop + metrics.chips + metrics.pad)
 
     /**
      * The lines the summary takes when wrapped [textWidth] wide. The box is sized for the measured width, while the text is
@@ -100,14 +103,15 @@ internal class WalkNoteLayout(
             metrics: WalkCardMetrics,
             explanation: String,
             content: WalkNoteContent? = null,
+            maxLines: Int = NOTE_LINES,
         ): WalkNoteLayout {
             val needed =
                 if (content == null) {
-                    plainLines(metrics, explanation, NOTE_LINES).size
+                    plainLines(metrics, explanation, maxLines).size
                 } else {
                     metrics.linkedWrap(content.text, metrics.width - 2 * metrics.pad).size
                 }
-            val lines = needed.coerceIn(1, NOTE_LINES)
+            val lines = needed.coerceIn(1, maxLines)
             val height = metrics.pad + metrics.title + lines * metrics.ui.height + JBUI.scale(4) + metrics.chips + metrics.pad
             return WalkNoteLayout(metrics, WalkSize(metrics.width, height))
         }

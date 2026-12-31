@@ -241,6 +241,7 @@ internal class DiffCanvasCards(
                     chats = walkthroughActions.chats,
                     summarize = contextSummaryActions?.let { actions -> { path -> actions.generate(path, SummaryKind.FILE) } },
                     canSummarize = contextSummaryActions?.let { actions -> { path -> actions.available(path, SummaryKind.FILE) } },
+                    viewed = walkthroughActions.viewed,
                 ),
             )
         }
@@ -313,6 +314,7 @@ internal class DiffCanvasCards(
 
     override fun syncReviewed() {
         if (wallView.isInitialized()) wall.syncReviewed()
+        if (walkView.isInitialized()) walkthroughPage.syncViewed()
         metricsCards.syncReviewed()
     }
 

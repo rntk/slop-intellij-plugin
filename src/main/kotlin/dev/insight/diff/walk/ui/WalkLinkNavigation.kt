@@ -15,11 +15,11 @@ import dev.insight.model.ReviewFile
 import dev.insight.review.wall.WALL_MENU_KEY
 
 /**
- * Where links in text about the walkthrough lead: to the diff's hunk cards on [board], which [openHunk] shows and adds when
+ * Where links in text about the walkthrough lead: to the diff's hunk cards on the canvas's current board, which [openHunk] shows and adds when
  * needed, and to [openFile] for anything no hunk shows.
  */
 internal class WalkLinkNavigation(
-    private val board: WalkBoard,
+    private val currentBoard: () -> WalkBoard,
     private val walkthrough: () -> Walkthrough,
     private val files: () -> List<ReviewFile>,
     /** Every path of the diff, previous ones included. */
@@ -27,6 +27,8 @@ internal class WalkLinkNavigation(
     private val openHunk: (hunkId: String) -> Unit,
     private val openFile: (path: String, absolutePath: String?, lines: IntRange?, column: Int?) -> Unit,
 ) {
+    private val board: WalkBoard get() = currentBoard()
+
     /** The paths of the hunk cards on the canvas, in board order. */
     private fun canvasPaths(): List<String> =
         board.cards.mapNotNull { card -> if (card.kind == WalkCard.Kind.HUNK) walkthrough().hunk(card.ref)?.path else null }.distinct()

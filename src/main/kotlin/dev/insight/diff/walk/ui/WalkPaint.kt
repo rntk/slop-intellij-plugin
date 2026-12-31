@@ -2,6 +2,7 @@ package dev.insight.diff.walk.ui
 
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.insight.diff.walk.WalkHunk
 import dev.insight.diff.walk.Walkthrough
 import dev.insight.linkedtext.ReportLink
 import dev.insight.review.lineLinkSpans
@@ -28,6 +29,12 @@ internal class WalkPaintFrame(
     /** The region under the pointer in the last paint. */
     val hover: WalkHit?,
     val hits: WalkHits,
+    /** The part of the canvas in view. */
+    val visible: Rectangle = Rectangle(Int.MIN_VALUE / 2, Int.MIN_VALUE / 2, Int.MAX_VALUE, Int.MAX_VALUE),
+    /** Whether the cards are the skim column, which holds every change shown. */
+    val skim: Boolean = false,
+    /** Whether a change is viewed; null when the page tracks no marks. */
+    val viewed: ((WalkHunk) -> Boolean)? = null,
 )
 
 internal fun walkCardFrame(

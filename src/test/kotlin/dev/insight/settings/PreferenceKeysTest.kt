@@ -3,6 +3,7 @@ package dev.insight.settings
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.insight.codereview.CODE_WALL_LABELS
 import dev.insight.diff.DIFFS_WALL_LABELS
+import dev.insight.diff.walk.ui.WALKTHROUGH_PREFERENCES_ID
 import dev.insight.review.ReviewVocabulary
 
 @Suppress("ktlint:standard:function-naming")
@@ -39,7 +40,12 @@ class PreferenceKeysTest : BasePlatformTestCase() {
             PreferenceKeys.allProjectPreferences().map { it.key },
         )
         assertEquals(
-            listOf(PreferenceKeys.wallMode(DIFFS_WALL_LABELS.id), PreferenceKeys.wallMode(CODE_WALL_LABELS.id)),
+            listOf(
+                PreferenceKeys.wallMode(DIFFS_WALL_LABELS.id),
+                PreferenceKeys.wallMode(WALKTHROUGH_PREFERENCES_ID),
+                PreferenceKeys.WALKTHROUGH_STEPS_HIDDEN,
+                PreferenceKeys.wallMode(CODE_WALL_LABELS.id),
+            ),
             PreferenceKeys.allApplicationPreferences().map { it.key },
         )
     }
